@@ -1,0 +1,52 @@
+{
+  "environment": {
+    "os": "Windows Server 2025 Datacenter 10.0.26100",
+    "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "cores": 4,
+    "memoryGiB": 16,
+    "tempDrive": "C:\\",
+    "webview": "Edg/157.0.0.0"
+  },
+  "items": {
+    "files": 120000,
+    "dirs": 1231,
+    "total": 121231,
+    "bytes": 5999466
+  },
+  "note": "Files were created just before measuring, so run 1 is not a cold-cache measurement.",
+  "runs": [
+    {
+      "coreFirstResultMs": 1,
+      "coreTotalMs": 140,
+      "firstShownOnScreenMs": 130
+    },
+    {
+      "coreFirstResultMs": 0,
+      "coreTotalMs": 105,
+      "firstShownOnScreenMs": 17
+    },
+    {
+      "coreFirstResultMs": 1,
+      "coreTotalMs": 106,
+      "firstShownOnScreenMs": 26
+    }
+  ],
+  "list": {
+    "rows": 30000,
+    "openMs": 95,
+    "jumpToEndMs": 44,
+    "domRows": 26
+  },
+  "memory": {
+    "beforeScan": {
+      "appPeakMiB": 30,
+      "webviewPeaksSumMiB": 307,
+      "processes": 7
+    },
+    "afterThreeScans": {
+      "appPeakMiB": 54,
+      "webviewPeaksSumMiB": 369,
+      "processes": 7
+    }
+  }
+}

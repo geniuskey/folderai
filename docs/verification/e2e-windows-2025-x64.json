@@ -1,0 +1,92 @@
+{
+  "environment": {
+    "os": "Windows Server 2025 Datacenter 10.0.26100",
+    "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "cores": 4,
+    "memoryGiB": 16,
+    "ai": "stub server, not a real model"
+  },
+  "failed": false,
+  "results": [
+    {
+      "name": "starts offline with AI off, and switches language",
+      "ok": true,
+      "detail": {
+        "firstLabel": "Analyze size"
+      }
+    },
+    {
+      "name": "opens a pasted path with Korean, spaces and emoji",
+      "ok": true
+    },
+    {
+      "name": "keeps not calculated and zero bytes apart",
+      "ok": true
+    },
+    {
+      "name": "favorites and tabs are independent",
+      "ok": true
+    },
+    {
+      "name": "bad addresses report an error and stay put",
+      "ok": true
+    },
+    {
+      "name": "analysis totals match the disk, the tree and the chart",
+      "ok": true,
+      "detail": {
+        "bytes": 12644365,
+        "arcs": 9
+      }
+    },
+    {
+      "name": "the 'other' slice opens its items in the tree",
+      "ok": true
+    },
+    {
+      "name": "chart, tree and list share one location and one scan",
+      "ok": true
+    },
+    {
+      "name": "the keyboard reaches the same place through the tree",
+      "ok": true
+    },
+    {
+      "name": "a deep selection never makes its parent folder a delete target",
+      "ok": true
+    },
+    {
+      "name": "file changes mark the analysis stale, and a rescan updates it",
+      "ok": true
+    },
+    {
+      "name": "paste never replaces a file without confirmation",
+      "ok": true
+    },
+    {
+      "name": "AI settings accept only this computer",
+      "ok": true
+    },
+    {
+      "name": "answers link only to scanned items, in the tree and chart",
+      "ok": true
+    },
+    {
+      "name": "items moved after the scan ask for another look",
+      "ok": true
+    },
+    {
+      "name": "a lost model connection leaves browsing and analysis working",
+      "ok": true
+    },
+    {
+      "name": "a busy scan allows tab switches, and a cancelled scan stays frozen",
+      "ok": true,
+      "detail": {
+        "switchMs": 42,
+        "cancelMs": 106
+      }
+    }
+  ],
+  "errors": []
+}

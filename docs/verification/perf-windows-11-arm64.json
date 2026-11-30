@@ -1,0 +1,52 @@
+{
+  "environment": {
+    "os": "Windows 11 Enterprise 10.0.26200",
+    "cpu": "Cobalt 100",
+    "cores": 4,
+    "memoryGiB": 16,
+    "tempDrive": "C:\\",
+    "webview": "Edg/158.0.0.0"
+  },
+  "items": {
+    "files": 120000,
+    "dirs": 1231,
+    "total": 121231,
+    "bytes": 5999466
+  },
+  "note": "Files were created just before measuring, so run 1 is not a cold-cache measurement.",
+  "runs": [
+    {
+      "coreFirstResultMs": 2,
+      "coreTotalMs": 160,
+      "firstShownOnScreenMs": 129
+    },
+    {
+      "coreFirstResultMs": 2,
+      "coreTotalMs": 143,
+      "firstShownOnScreenMs": 57
+    },
+    {
+      "coreFirstResultMs": 1,
+      "coreTotalMs": 117,
+      "firstShownOnScreenMs": 56
+    }
+  ],
+  "list": {
+    "rows": 30000,
+    "openMs": 203,
+    "jumpToEndMs": 47,
+    "domRows": 26
+  },
+  "memory": {
+    "beforeScan": {
+      "appPeakMiB": 42,
+      "webviewPeaksSumMiB": 332,
+      "processes": 7
+    },
+    "afterThreeScans": {
+      "appPeakMiB": 66,
+      "webviewPeaksSumMiB": 394,
+      "processes": 7
+    }
+  }
+}

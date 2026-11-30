@@ -1,0 +1,66 @@
+running 28 tests
+test ai::tests::dates_and_sizes_are_formatted ... ok
+test ai::tests::example_questions_are_understood ... ok
+test ai::tests::failures_are_reported_without_touching_the_scan ... ok
+test ai::tests::lm_studio_reasoning_field_and_older_servers_work ... ok
+test ai::tests::only_loopback_http_endpoints_are_accepted ... ok
+test ai::tests::redirects_are_not_followed ... ok
+test ai::tests::replies_can_only_point_at_offered_items ... ok
+test ai::tests::the_app_selects_and_sorts_candidates ... ok
+test ai::tests::unverifiable_text_is_withheld ... ok
+test listing::tests::finds_rows_for_nested_items_and_by_prefix ... ok
+test listing::tests::size_column_separates_unknown_from_zero ... ok
+test listing::tests::sorts_folders_first_and_numbers_naturally ... ok
+test ops::tests::conflicts_that_were_not_confirmed_are_never_replaced ... ok
+test ops::tests::create_and_rename_never_replace ... ok
+test ops::tests::each_conflict_choice_does_only_what_it_says ... ok
+test ops::tests::folders_are_never_merged_or_copied_into_themselves ... ok
+test ops::tests::partial_failures_are_reported_per_item ... ok
+test ops::tests::same_folder_paste_duplicates_on_copy_and_does_nothing_on_move ... ok
+test ops::tests::trash_refuses_items_that_changed_after_confirmation ... ok
+test paths::tests::containment_is_by_component ... ok
+test paths::tests::keys_reject_relative_and_malformed_input ... ok
+test paths::tests::names_cannot_escape_the_folder ... ok
+test paths::tests::non_unicode_paths_round_trip ... ok
+test paths::tests::typed_paths_are_unquoted_and_must_be_absolute ... ok
+test paths::tests::unicode_paths_round_trip_as_plain_text ... ok
+test paths::tests::windows_specific_forms ... ok
+test settings::tests::ai_is_off_by_default_and_settings_round_trip ... ok
+test settings::tests::damaged_settings_fall_back_and_are_kept ... ok
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.31s
+running 8 tests
+test cancelled_scan_is_frozen_and_consistent ... ok
+test changes_mark_overlapping_scans_stale ... ok
+test combined_size_counts_nested_items_once ... ok
+test empty_root_has_an_empty_chart ... ok
+test folder_deleted_mid_scan_is_recorded_as_partial ... ok
+test known_sizes_match_in_tree_and_chart ... ok
+test presence_notices_edits_and_moves ... ok
+test totals_stay_consistent_while_running ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+running 10 tests
+test denied_folder_is_not_shown_as_zero ... ok
+test disabled_recycle_bin_never_deletes ... ignored, needs the Recycle Bin disabled
+test file_in_use_is_reported_and_kept ... ok
+test hard_links_count_once_per_path ... ok
+test junction_cycle_is_skipped ... ok
+test long_paths_work_everywhere ... recycling a long path: Report { done: 1, skipped: 0, failures: [], created
+test move_across_volumes_recycles_the_source ... ignored, needs FOLDERAI_OTHER_VOLUME
+test recycled_items_are_in_the_recycle_bin ... ok
+test recycling_a_junction_leaves_its_target ... recycling a junction: Report { done: 1, skipped: 0, failures: 
+test trailing_dot_names_survive ... recycling a trailing-dot name: Report { done: 0, skipped: 0, failures: [Fa
+test result: ok. 8 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 2.73s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+DiskPart successfully created the virtual disk file.
+DiskPart successfully selected the virtual disk file.
+DiskPart successfully attached the virtual disk file.
+DiskPart succeeded in creating the specified partition.
+DiskPart successfully formatted the volume.
+DiskPart successfully assigned the drive letter or mount point.
+running 1 test
+test move_across_volumes_recycles_the_source ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.08s
+running 1 test
+test disabled_recycle_bin_never_deletes ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.08s

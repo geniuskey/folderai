@@ -8,7 +8,7 @@ Folderai는 Windows 11 x64용 오픈소스 파일 탐색기입니다. 탭과 즐
 
 ![용량 트리와 차트, AI 답변에서 같은 항목을 선택한 화면](docs/images/ai-ko.png)
 
-[시연 영상 보기](docs/demo.mp4) · [검증 결과](docs/verification/README.md) · [UI 기술 선택 기록](docs/decisions/0001-ui-tauri.md)
+[시연 영상 보기](docs/demo.mp4)(24초, AI 답변은 테스트용 고정 응답) · [검증 결과](docs/verification/README.md) · [UI 기술 선택 기록](docs/decisions/0001-ui-tauri.md)
 
 ## 주요 기능
 

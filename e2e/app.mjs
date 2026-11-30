@@ -100,11 +100,11 @@ async function rescan() {
   await page.waitForFunction((o) => document.querySelector(".scanbar")?.dataset.scan !== o, old);
   await scanDone();
 }
-async function go(p) {
+async function go(typed, expected = typed) {
   await page.keyboard.press("Control+l");
-  await page.locator("#address-input").fill(p);
+  await page.locator("#address-input").fill(typed);
   await page.keyboard.press("Enter");
-  await waitAt(p);
+  await waitAt(expected);
 }
 async function choose(name) {
   await row(name).click();
@@ -154,8 +154,8 @@ try {
   await cdp.send("Page.startScreencast", { format: "jpeg", quality: 70, maxWidth: 1280, maxHeight: 800 });
 
   await step("opens a pasted path with Korean, spaces and emoji", async () => {
-    await go(`"${root}"`).catch(() => {});
-    await waitAt(root);
+    // Explorer's "Copy as path" adds quotes; the address bar removes them.
+    await go(`"${root}"`, root);
     await row("영상 모음").waitFor();
     assert.equal(await page.title(), `${path.basename(root)} - Folderai`);
     await beat();
