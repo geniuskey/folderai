@@ -1,0 +1,21 @@
+{
+  "os": "Windows 11 Enterprise 10.0.26200",
+  "hostArch": "ARM64",
+  "cpu": "Cobalt 200",
+  "cores": 4,
+  "memoryGiB": 16,
+  "webview": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+  "startupMs": 5251,
+  "arcs": 372,
+  "domRows": 27,
+  "scroll": {
+    "frameP50": 15.599999999999909,
+    "frameP95": 15.700000000000273,
+    "frameMax": 31.299999999999955,
+    "jumpToEndMs": 29.899999999965075
+  },
+  "chartClickMs": {
+    "max": 15,
+    "mean": 14.070000000006985
+  }
+}

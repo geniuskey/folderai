@@ -1,0 +1,484 @@
+// End-to-end check of the installed Windows app against files on disk.
+// Usage: node e2e/app.mjs <folderai.exe>
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import * as fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { launch } from "./harness.mjs";
+
+const OUT = path.resolve("e2e/out");
+fs.mkdirSync(path.join(OUT, "frames"), { recursive: true });
+const root = path.join(fs.realpathSync.native(os.tmpdir()), `폴더라이 테스트 🧪 ${process.pid}`);
+const MB = 1024 * 1024;
+const at = (...p) => path.join(root, ...p);
+
+function write(size, ...p) {
+  fs.mkdirSync(path.dirname(at(...p)), { recursive: true });
+  fs.writeFileSync(at(...p), Buffer.alloc(size, 7));
+}
+write(6 * MB, "영상 모음", "큰 영상 🎬.bin");
+write(3 * MB, "영상 모음", "여름 휴가", "clip one.bin");
+write(1 * MB, "영상 모음", "여름 휴가", "clip two.bin");
+write(2 * MB, "문서", "발표 자료.pptx");
+write(5, "문서", "메모.txt");
+write(0, "zero.txt");
+write(4096, "비공개", "secret.bin");
+for (let i = 0; i < 60; i++) write(1024, "작은 파일", `file${i}.txt`);
+fs.mkdirSync(at("빈 폴더"));
+fs.mkdirSync(at("받는 곳"));
+fs.writeFileSync(at("받는 곳", "메모.txt"), "original");
+fs.writeFileSync(at("문서", "메모.txt"), "fresh");
+fs.utimesSync(at("영상 모음", "큰 영상 🎬.bin"), new Date("2020-01-02"), new Date("2020-01-02"));
+execFileSync("cmd", ["/c", "mklink", "/J", at("문서", "순환 링크"), root]);
+execFileSync("icacls", [at("비공개"), "/deny", "*S-1-1-0:(RD)"]);
+const EXPECTED = 12 * MB + 5 + 60 * 1024 + 8;
+
+// A stub that speaks the OpenAI protocol. It also returns ids that were never
+// offered and an invented path, which the app must not show.
+const requests = [];
+let mode = "good";
+const stub = http.createServer((req, res) => {
+  let body = "";
+  req.on("data", (d) => (body += d));
+  req.on("end", () => {
+    res.setHeader("content-type", "application/json");
+    if (req.url === "/v1/models") return res.end(JSON.stringify({ data: [{ id: "stub-model" }] }));
+    requests.push(body);
+    const answer = mode === "good" ? "[c1]부터 확인해 보세요. [c99]도 있습니다." : "C:\\Windows\\fake 를 확인하세요.";
+    const content = JSON.stringify({
+      answer,
+      items: [{ id: "c1", reason: "가장 큽니다" }, { id: "c99", reason: "지어낸 항목" }],
+    });
+    res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+  });
+});
+await new Promise((r) => stub.listen(0, "127.0.0.1", r));
+const endpoint = `http://localhost:${stub.address().port}/v1`;
+
+const app = await launch(process.argv[2]);
+const { page } = app;
+const results = [];
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+page.setDefaultTimeout(20000);
+
+async function step(name, run) {
+  try {
+    const detail = await run();
+    results.push({ name, ok: true, ...(detail ? { detail } : {}) });
+    console.log(`ok   ${name}${detail ? ` ${JSON.stringify(detail)}` : ""}`);
+  } catch (e) {
+    results.push({ name, ok: false, error: String(e.stack ?? e) });
+    await page.screenshot({ path: path.join(OUT, "failure.png") }).catch(() => {});
+    throw e;
+  }
+}
+const shot = (name) => page.screenshot({ path: path.join(OUT, `${name}.png`) });
+const row = (name) => page.locator(`.row[data-name="${name}"]`);
+const node = (name) => page.locator(`.node[data-name="${name}"]`);
+const arc = (name) => page.locator(`.arc[data-name="${name}"]`);
+const location = () => page.locator("#address").getAttribute("title");
+const scanId = () => page.locator(".scanbar").getAttribute("data-scan");
+const waitAt = (p) => page.waitForFunction((want) => document.querySelector("#address")?.title === want, p);
+const scanDone = () => page.waitForSelector('.scanbar[data-status="done"]', { timeout: 180000 });
+async function go(p) {
+  await page.keyboard.press("Control+l");
+  await page.locator("#address-input").fill(p);
+  await page.keyboard.press("Enter");
+  await waitAt(p);
+}
+async function choose(name) {
+  await row(name).click();
+  await page.waitForFunction((n) => document.querySelector(".row.selected")?.dataset.name === n, name);
+}
+/** Clicks inside a slice; the center of its box can lie outside a ring. */
+async function clickArc(locator) {
+  const p = await locator.evaluate((el) => {
+    const mid = (Number(el.dataset.start) + Number(el.dataset.end)) * Math.PI;
+    const r = 60 + (Number(el.dataset.depth) - 0.5) * 37;
+    const q = new DOMPoint(r * Math.sin(mid), -r * Math.cos(mid)).matrixTransform(el.getScreenCTM());
+    return { x: q.x, y: q.y };
+  });
+  await page.mouse.click(p.x, p.y);
+}
+
+// Records the window while the main flow runs.
+const cdp = await page.context().newCDPSession(page);
+let frame = 0;
+const frames = [];
+cdp.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
+  const file = `${String(frame++).padStart(5, "0")}.jpg`;
+  fs.writeFileSync(path.join(OUT, "frames", file), Buffer.from(data, "base64"));
+  frames.push({ file, time: metadata.timestamp });
+  cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
+});
+const beat = () => sleep(900);
+
+let failed = false;
+try {
+  await step("starts offline with AI off, and switches language", async () => {
+    const first = await page.locator("#analyze").innerText();
+    await page.click("#settings");
+    assert.equal(await page.locator("#ai-enabled").isChecked(), false);
+    await page.selectOption("#language", "en");
+    await page.click("#save-settings");
+    await page.getByText("Analyze size").waitFor();
+    await page.click("#settings");
+    await page.getByText("Information sent to the model").waitFor();
+    await shot("settings-en");
+    await page.selectOption("#language", "ko");
+    await page.click("#save-settings");
+    await page.getByText("용량 분석").waitFor();
+    return { firstLabel: first };
+  });
+
+  await cdp.send("Page.startScreencast", { format: "jpeg", quality: 70, maxWidth: 1280, maxHeight: 800 });
+
+  await step("opens a pasted path with Korean, spaces and emoji", async () => {
+    await go(`"${root}"`).catch(() => {});
+    await waitAt(root);
+    await row("영상 모음").waitFor();
+    assert.equal(await page.title(), `${path.basename(root)} - Folderai`);
+    await beat();
+  });
+
+  await step("keeps not calculated and zero bytes apart", async () => {
+    assert.equal(await row("빈 폴더").locator(".size").innerText(), "미계산");
+    assert.equal(await row("zero.txt").locator(".size").innerText(), "0바이트");
+  });
+
+  await step("favorites and tabs are independent", async () => {
+    await page.click("#favorite");
+    const favorite = page.locator("#favorites .place", { hasText: path.basename(root) });
+    await favorite.waitFor();
+    await page.keyboard.press("Control+t");
+    await page.waitForFunction(() => document.querySelectorAll("[data-tab]").length === 2);
+    await go(at("문서"));
+    await row("메모.txt").waitFor();
+    await page.keyboard.press("Control+Shift+Tab");
+    await waitAt(root);
+    assert.equal(await page.locator("#back").isDisabled(), false);
+    await page.keyboard.press("Control+Tab");
+    await waitAt(at("문서"));
+    await favorite.click();
+    await waitAt(root);
+    await page.keyboard.press("Alt+ArrowLeft");
+    await waitAt(at("문서"));
+    await page.keyboard.press("Alt+ArrowRight");
+    await waitAt(root);
+    await page.keyboard.press("Control+w");
+    await page.waitForFunction(() => document.querySelectorAll("[data-tab]").length === 1);
+    await waitAt(root);
+  });
+
+  await step("bad addresses report an error and stay put", async () => {
+    await page.keyboard.press("Control+l");
+    await page.locator("#address-input").fill(at("없는 폴더"));
+    await page.keyboard.press("Enter");
+    await page.locator(".address-error").waitFor();
+    await page.keyboard.press("Escape");
+    assert.equal(await location(), root);
+  });
+
+  await step("analysis totals match the disk, the tree and the chart", async () => {
+    await page.keyboard.press("Control+Shift+U");
+    await scanDone();
+    await page.waitForFunction((n) => document.querySelector("#chart")?.dataset.bytes === String(n), EXPECTED);
+    await node("영상 모음").waitFor();
+    const tree = await page.locator('.node[aria-level="2"]').evaluateAll((els) =>
+      els.map((e) => [e.dataset.name, Number(e.dataset.bytes)]),
+    );
+    assert.equal(tree.reduce((a, [, n]) => a + n, 0), EXPECTED);
+    assert.deepEqual(tree.slice(0, 3), [["영상 모음", 10 * MB], ["문서", 2 * MB + 5], ["작은 파일", 60 * 1024]]);
+    const arcs = await page.locator(".arc").evaluateAll((els) => els.map((e) => ({ ...e.dataset })));
+    const inner = arcs.filter((a) => a.depth === "1");
+    assert.equal(inner.reduce((a, x) => a + Number(x.bytes), 0), EXPECTED);
+    for (const a of arcs) {
+      assert.ok(Math.abs(a.end - a.start - a.bytes / EXPECTED) < 1e-9, a.name);
+      const shown = tree.find(([name]) => a.depth === "1" && name === a.name);
+      if (shown) assert.equal(Number(a.bytes), shown[1]);
+    }
+    assert.equal(await page.locator(".scanbar").getAttribute("data-partial"), "true");
+    assert.equal(await row("빈 폴더").locator(".size").innerText(), "0바이트");
+    await page.waitForFunction(() => document.querySelector('.row[data-name="비공개"]')?.dataset.size === "denied");
+    await page.locator(".scanbar .link").click();
+    await page.locator("#issues li").nth(1).waitFor();
+    const issues = await page.locator("#issues li").evaluateAll((els) => els.map((e) => e.dataset.issue).sort());
+    assert.deepEqual(issues, ["denied", "link"]);
+    await page.keyboard.press("Escape");
+    await page.locator("dialog").waitFor({ state: "detached" });
+    await beat();
+    await shot("analysis-ko");
+    return { bytes: EXPECTED, arcs: arcs.length };
+  });
+
+  await step("the 'other' slice opens its items in the tree", async () => {
+    await clickArc(page.locator('.arc[data-id="other"][data-depth="1"]'));
+    await page.waitForFunction(() => document.querySelector(".node.cursor")?.dataset.name === "작은 파일");
+    assert.equal(await location(), root);
+  });
+
+  await step("chart, tree and list share one location and one scan", async () => {
+    const scan = await scanId();
+    await clickArc(arc("영상 모음"));
+    await waitAt(at("영상 모음"));
+    await row("큰 영상 🎬.bin").waitFor();
+    await page.waitForFunction((n) => document.querySelector("#chart")?.dataset.bytes === String(n), 10 * MB);
+    assert.equal(await scanId(), scan, "entering a scanned folder must reuse its result");
+    await beat();
+    await clickArc(arc("큰 영상 🎬.bin"));
+    await page.waitForSelector('.row.selected[data-name="큰 영상 🎬.bin"]');
+    await page.waitForSelector('.node.selected[data-name="큰 영상 🎬.bin"]');
+    await page.waitForSelector('.arc.selected[data-name="큰 영상 🎬.bin"]');
+    const details = await page.locator("#details").innerText();
+    assert.ok(details.includes("6 MB") && details.includes("60%"), details);
+    await beat();
+    await page.click("#chart-center");
+    await waitAt(root);
+    assert.equal(await scanId(), scan);
+  });
+
+  await step("the keyboard reaches the same place through the tree", async () => {
+    await page.focus("#tree");
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowDown");
+    await page.waitForSelector('.node.selected[data-name="영상 모음"]');
+    await page.keyboard.press("Enter");
+    await waitAt(at("영상 모음"));
+    await page.focus("#tree");
+    await page.keyboard.press("Backspace");
+    await waitAt(root);
+  });
+
+  await step("a deep selection never makes its parent folder a delete target", async () => {
+    await page.focus("#tree");
+    if ((await node("여름 휴가").count()) === 0) {
+      await node("영상 모음").locator(".twisty").click();
+    }
+    await node("여름 휴가").click();
+    await page.waitForSelector('.row.contains[data-name="영상 모음"]');
+    assert.equal(await page.locator(".row.selected").count(), 0);
+    await page.focus("#list");
+    await page.keyboard.press("Delete");
+    await sleep(700);
+    assert.equal(await page.locator("dialog").count(), 0);
+    assert.ok(fs.existsSync(at("영상 모음")));
+  });
+
+  await step("file changes mark the analysis stale, and a rescan updates it", async () => {
+    const before = await scanId();
+    await clickArc(arc("문서"));
+    await waitAt(at("문서"));
+    await page.keyboard.press("Control+Shift+N");
+    await page.locator("#name-input").fill("새 폴더 ✨");
+    await page.click("#confirm");
+    await page.waitForSelector('.row.selected[data-name="새 폴더 ✨"]');
+    assert.ok(fs.statSync(at("문서", "새 폴더 ✨")).isDirectory());
+    await page.waitForSelector('.scanbar[data-stale="true"]');
+    await choose("새 폴더 ✨");
+    await page.focus("#list");
+    await page.keyboard.press("F2");
+    await page.locator("#name-input").fill("메모.txt");
+    await page.click("#confirm");
+    await page.locator("dialog .warning").waitFor();
+    assert.equal(fs.readFileSync(at("문서", "메모.txt"), "utf8"), "fresh");
+    await page.locator("#name-input").fill("정리함");
+    await page.click("#confirm");
+    await page.waitForSelector('.row.selected[data-name="정리함"]');
+
+    await choose("발표 자료.pptx");
+    await page.focus("#list");
+    await page.keyboard.press("Delete");
+    await page.locator("dialog .targets", { hasText: "발표 자료.pptx" }).waitFor();
+    await beat();
+    await shot("confirm-recycle");
+    await page.keyboard.press("Escape");
+    await page.locator("dialog").waitFor({ state: "detached" });
+    assert.ok(fs.existsSync(at("문서", "발표 자료.pptx")), "cancel must not recycle");
+    await page.focus("#list");
+    await page.keyboard.press("Shift+Delete");
+    await page.click("#confirm");
+    await row("발표 자료.pptx").waitFor({ state: "detached" });
+    assert.ok(!fs.existsSync(at("문서", "발표 자료.pptx")));
+    await beat();
+
+    await page.click("#rescan");
+    await page.waitForFunction((old) => document.querySelector(".scanbar")?.dataset.scan !== old, before);
+    await scanDone();
+    await page.waitForFunction(() => document.querySelector("#chart")?.dataset.bytes === "5");
+    assert.equal(await page.locator(".scanbar").getAttribute("data-stale"), "false");
+    assert.equal(Number(await page.locator('.node[data-id="0"]').getAttribute("data-bytes")), EXPECTED - 2 * MB);
+    await beat();
+  });
+
+  await step("paste never replaces a file without confirmation", async () => {
+    const target = at("받는 곳", "메모.txt");
+    const paste = async (button) => {
+      await go(at("문서"));
+      await choose("메모.txt");
+      await page.focus("#list");
+      await page.keyboard.press("Control+c");
+      await go(at("받는 곳"));
+      await row("메모.txt").waitFor();
+      await page.focus("#list");
+      await page.keyboard.press("Control+v");
+      await page.locator("dialog .targets", { hasText: "메모.txt" }).waitFor();
+      assert.equal(fs.readFileSync(target, "utf8"), "original");
+      if (button) await page.click(button);
+      else await page.keyboard.press("Escape");
+    };
+    await paste(null);
+    await page.locator("dialog").waitFor({ state: "detached" });
+    assert.equal(fs.readFileSync(target, "utf8"), "original");
+    await paste("#skip");
+    await page.locator("#report").waitFor();
+    await page.click("#confirm");
+    assert.equal(fs.readFileSync(target, "utf8"), "original");
+    await paste("#keep-both");
+    await row("메모 (2).txt").waitFor();
+    assert.equal(fs.readFileSync(at("받는 곳", "메모 (2).txt"), "utf8"), "fresh");
+    assert.equal(fs.readFileSync(target, "utf8"), "original");
+    await paste("#replace");
+    await page.locator("dialog").waitFor({ state: "detached" });
+    for (let i = 0; i < 50 && fs.readFileSync(target, "utf8") !== "fresh"; i++) await sleep(100);
+    assert.equal(fs.readFileSync(target, "utf8"), "fresh");
+    await choose("메모 (2).txt");
+    await page.focus("#list");
+    await page.keyboard.press("Control+x");
+    await go(at("빈 폴더"));
+    await page.focus("#list");
+    await page.keyboard.press("Control+v");
+    await row("메모 (2).txt").waitFor();
+    assert.ok(!fs.existsSync(at("받는 곳", "메모 (2).txt")));
+  });
+
+  await step("AI settings accept only this computer", async () => {
+    await page.click("#settings");
+    await page.check("#ai-enabled");
+    await page.fill("#ai-endpoint", "http://example.com/v1");
+    await page.click("#save-settings");
+    await page.getByText("이 컴퓨터의 http 주소만").waitFor();
+    await page.fill("#ai-endpoint", endpoint);
+    await page.click("#load-models");
+    await page.getByText("모델 1개를 찾았습니다.").waitFor();
+    assert.equal(await page.inputValue("#ai-model"), "stub-model");
+    await shot("settings-ko");
+    await page.click("#save-settings");
+    await page.locator("dialog").waitFor({ state: "detached" });
+  });
+
+  await step("answers link only to scanned items, in the tree and chart", async () => {
+    await go(root);
+    await page.click("#rescan");
+    await scanDone();
+    await page.waitForSelector("#chart");
+    await page.fill("#question", "용량 큰 하위 폴더 5개 보여줘");
+    await beat();
+    await page.keyboard.press("Enter");
+    await page.locator("#answer .chip").waitFor();
+    const chips = await page.locator("#answer .chip").allInnerTexts();
+    assert.deepEqual(chips, ["영상 모음"]);
+    const answer = await page.locator("#answer").innerText();
+    assert.ok(!answer.includes("지어낸 항목") && answer.includes("2개를 제외"), answer);
+    const id = await page.locator("#answer .chip").getAttribute("data-id");
+    await beat();
+    await page.click("#answer .chip");
+    await page.waitForSelector(`.node.selected[data-id="${id}"]`);
+    await page.waitForSelector(`.arc.selected[data-id="${id}"]`);
+    await page.waitForSelector('.row.selected[data-name="영상 모음"]');
+    await beat();
+    await shot("ai-ko");
+    const sent = requests.at(-1);
+    assert.ok(sent.includes("영상 모음") && !sent.includes(path.basename(root)) && !sent.includes('"tools"'));
+
+    mode = "invented";
+    await page.fill("#question", "가장 큰 폴더는?");
+    await page.keyboard.press("Enter");
+    await page.getByText("확인할 수 없는 경로나 크기").waitFor();
+    assert.ok(!(await page.locator("#answer").innerText()).includes("Windows"));
+  });
+
+  await step("items moved after the scan ask for another look", async () => {
+    fs.renameSync(at("영상 모음"), at("옮긴 영상"));
+    await page.locator("#answer .pick").first().click();
+    await page.getByText("삭제되었거나 이동된 항목입니다").waitFor();
+    fs.renameSync(at("옮긴 영상"), at("영상 모음"));
+  });
+
+  await step("a lost model connection leaves browsing and analysis working", async () => {
+    stub.closeAllConnections();
+    await new Promise((r) => stub.close(r));
+    await page.fill("#question", "큰 파일은?");
+    await page.keyboard.press("Enter");
+    await page.getByText("로컬 모델에 연결하지 못했습니다").waitFor();
+    await go(at("작은 파일"));
+    await row("file2.txt").waitFor();
+    await page.click("#rescan");
+    await scanDone();
+    await page.waitForFunction(() => document.querySelector("#chart")?.dataset.bytes === String(60 * 1024));
+  });
+
+  await cdp.send("Page.stopScreencast");
+
+  await step("a busy scan allows tab switches, and a cancelled scan stays frozen", async () => {
+    await page.keyboard.press("Control+Shift+U");
+    await page.keyboard.press("Control+t");
+    await go("C:\\");
+    await page.keyboard.press("Control+Shift+U");
+    await page.waitForSelector('.scanbar[data-status="running"]');
+    const first = await scanId();
+    const t0 = performance.now();
+    await page.keyboard.press("Control+Shift+Tab");
+    await waitAt(at("작은 파일"));
+    const switchMs = Math.round(performance.now() - t0);
+    await page.keyboard.press("Control+Tab");
+    await waitAt("C:\\");
+    const status = await page.locator(".scanbar").getAttribute("data-status");
+    assert.equal(status, "running", "C:\\ finished before it could be cancelled");
+    const t1 = performance.now();
+    await page.click("#cancel-scan");
+    await page.waitForSelector('.scanbar[data-status="cancelled"]');
+    const cancelMs = Math.round(performance.now() - t1);
+    await sleep(600);
+    const bytes = () => page.locator('.node[data-id="0"]').getAttribute("data-bytes");
+    const frozen = await bytes();
+    await sleep(1500);
+    assert.equal(await bytes(), frozen);
+
+    // Replace it with a small scan: nothing from the old one may return.
+    await go(at("받는 곳"));
+    await page.locator(".analysis .primary").first().click();
+    await page.waitForFunction((old) => document.querySelector(".scanbar")?.dataset.scan !== old, first);
+    await scanDone();
+    const now = await scanId();
+    await sleep(1500);
+    assert.equal(await scanId(), now);
+    assert.equal(await page.locator("#chart").getAttribute("data-bytes"), "5");
+    assert.equal(await page.locator("#chart").getAttribute("data-scan"), now);
+    return { switchMs, cancelMs };
+  });
+
+  assert.deepEqual(errors, [], "page errors");
+} catch (e) {
+  failed = true;
+  console.error(e);
+  console.error("page errors:", errors);
+} finally {
+  await app.close();
+  stub.closeAllConnections();
+  stub.close();
+  execFileSync("icacls", [at("비공개"), "/remove:d", "*S-1-1-0"]);
+  // Remove the junction itself before deleting the folder around it.
+  if (fs.existsSync(at("문서", "순환 링크"))) fs.rmdirSync(at("문서", "순환 링크"));
+  fs.rmSync(root, { recursive: true, force: true });
+  const environment = {
+    os: `${os.version()} ${os.release()}`, cpu: os.cpus()[0].model, cores: os.cpus().length,
+    memoryGiB: Math.round(os.totalmem() / 2 ** 30), ai: "stub server, not a real model",
+  };
+  fs.writeFileSync(path.join(OUT, "app.json"), JSON.stringify({ environment, failed, results, errors }, null, 2));
+  fs.writeFileSync(path.join(OUT, "frames.json"), JSON.stringify(frames));
+}
+process.exit(failed ? 1 : 0);

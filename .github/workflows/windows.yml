@@ -52,6 +52,7 @@ jobs:
           exit $code
       - run: cargo clippy -p folderai-core --all-targets -- -D warnings
       - run: pnpm install --frozen-lockfile
+      - run: pnpm test
       - run: pnpm tauri build --target x86_64-pc-windows-msvc
       - uses: actions/upload-artifact@v7
         with:
@@ -83,7 +84,7 @@ jobs:
           $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
           New-Item $key -Force | Out-Null
           Set-ItemProperty $key 'folderai.exe' '--remote-debugging-port=9333'
-      - name: Install silently and run the installed app
+      - name: Install silently
         shell: pwsh
         run: |
           $setup = (Get-ChildItem installer/*.exe)[0]
@@ -92,8 +93,11 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "installer exit $($p.ExitCode)" }
           $exe = "$env:LOCALAPPDATA\Folderai\folderai.exe"
           if (-not (Test-Path $exe)) { throw "missing $exe" }
-          node e2e/prototype.mjs $exe
-          exit $LASTEXITCODE
+          "EXE=$exe" >> $env:GITHUB_ENV
+      - name: End-to-end flow
+        run: node e2e/app.mjs "$env:EXE"
+      - name: Large synthetic folder
+        run: node e2e/perf.mjs "$env:EXE"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

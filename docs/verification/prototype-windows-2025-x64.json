@@ -1,0 +1,21 @@
+{
+  "os": "Windows Server 2025 Datacenter 10.0.26100",
+  "hostArch": "AMD64",
+  "cpu": "AMD EPYC 7763 64-Core Processor                ",
+  "cores": 4,
+  "memoryGiB": 16,
+  "webview": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0",
+  "startupMs": 6255,
+  "arcs": 372,
+  "domRows": 27,
+  "scroll": {
+    "frameP50": 15.600000000000023,
+    "frameP95": 15.700000000000045,
+    "frameMax": 15.700000000000273,
+    "jumpToEndMs": 30.100000000034925
+  },
+  "chartClickMs": {
+    "max": 14.5,
+    "mean": 13.729999999993016
+  }
+}
