@@ -281,6 +281,9 @@ try {
     const before = await scanId();
     await clickArc(arc("문서"));
     await waitAt(at("문서"));
+    // An item selected earlier must not take the selection from a new one.
+    await node("발표 자료.pptx").click();
+    await page.waitForSelector('.row.selected[data-name="발표 자료.pptx"]');
     await page.keyboard.press("Control+Shift+N");
     await page.locator("#name-input").fill("새 폴더 ✨");
     await page.click("#confirm");

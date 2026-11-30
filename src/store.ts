@@ -55,6 +55,11 @@ export const clipboard = signal<{ mode: Mode; paths: PathKey[] } | null>(null);
 export const dialog = signal<Dialog | null>(null);
 export const toast = signal<string | null>(null);
 export const busy = signal(false);
+/**
+ * Address being edited. Kept here, not in the address bar, so a shortcut
+ * pressed before a new tab is drawn still works.
+ */
+export const address = signal<{ tab: number; text: string } | null>(null);
 /** Rises when live scan data should be fetched again. */
 export const tick = signal(0);
 
@@ -180,9 +185,12 @@ async function load(id: number, path: PathKey, select: PathKey[] = [], keepNode 
   if (!tab) return;
   const current = begin(id, "list");
   const moved = tab.path !== path;
+  // Rows of the old folder must not be usable under the new address.
+  if (moved && tab.listing !== null) void api.listClose(tab.listing);
+  if (moved && address.peek()?.tab === id) address.value = null;
   patch(id, {
     path, loading: true,
-    ...(moved ? { error: null, selected: new Set<number>(), cursor: 0, anchor: 0, contains: null, focus: null, place: null } : {}),
+    ...(moved ? { listing: null, total: 0, error: null, selected: new Set<number>(), cursor: 0, anchor: 0, contains: null, focus: null, place: null } : {}),
     ...(moved && !keepNode ? { node: null } : {}),
   });
   const [place] = await api.places([path]).catch(() => [null]);
@@ -208,8 +216,10 @@ async function load(id: number, path: PathKey, select: PathKey[] = [], keepNode 
     selected: new Set(found), cursor: found[0] ?? 0, anchor: found[0] ?? 0,
   });
   if (old !== null) void api.listClose(old);
+  // A restored or new selection wins over the previously analyzed item.
   const node = getTab(id)?.node;
-  if (node) await markInList(id, node);
+  if (found.length) await syncNodeFromList(id);
+  else if (node) await markInList(id, node);
 }
 
 export async function navigate(id: number, path: PathKey, options: { select?: PathKey[]; keepNode?: boolean } = {}) {
@@ -251,6 +261,13 @@ export async function reload(id: number, select?: PathKey[]) {
 export async function goToText(id: number, text: string) {
   const target = await api.resolve(text);
   await navigate(id, target.folder, { select: target.select ? [target.select] : [] });
+}
+
+export function editAddress(id: number) {
+  const tab = getTab(id);
+  if (!tab || address.peek()?.tab === id) return;
+  // A path without a text form starts empty instead of showing its key.
+  address.value = { tab: id, text: tab.place?.display ?? (tab.path.startsWith("\0") ? "" : tab.path) };
 }
 
 export async function setSort(id: number, sort: SortBy) {
@@ -431,9 +448,9 @@ async function poll() {
       } catch {
         // Released while the request was in flight.
       }
+      // The folder may have been found only now, in any tab.
+      await syncFocus(id);
       if (id === activeId.peek()) {
-        // The folder may have been found only now.
-        await syncFocus(id);
         await refreshNode(id);
         tick.value++;
       }

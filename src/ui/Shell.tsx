@@ -1,14 +1,13 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { bytes, number } from "../format";
-import { t } from "../i18n";
+import { errorText, t } from "../i18n";
 import {
-  active, activeId, askNewFolder, askRename, askTrash, asError, busy, clipboard, closeTab, cycleTab, dialog, drives,
+  active, activeId, address, askNewFolder, askRename, askTrash, asError, busy, clipboard, closeTab, cycleTab, dialog, drives, editAddress,
   favorites, goBack, goForward, goToText, goUp, navigate, newTab, paste, reload, selectAll, tabs, toast, toClipboard,
   toggleAnalysis, toggleFavorite,
 } from "../store";
 import type { Tab } from "../store";
-import { errorText } from "../i18n";
 import { Analysis } from "./Analysis";
 import { Dialogs } from "./Dialogs";
 import { FileList } from "./FileList";
@@ -133,35 +132,29 @@ function Toolbar({ tab }: { tab: Tab }) {
 }
 
 function Address({ tab }: { tab: Tab }) {
-  const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
-  const display = tab.place?.display ?? "";
+  const edit = address.value?.tab === tab.id ? address.value : null;
+  const editing = edit !== null;
   const stop = () => {
-    setDraft(null);
-    setError("");
+    if (address.peek()?.tab === tab.id) address.value = null;
   };
-  useEffect(stop, [tab.path]);
-  useEffect(() => {
-    const edit = () => {
-      setDraft((d) => d ?? display);
-      requestAnimationFrame(() => input.current?.select());
-    };
-    window.addEventListener("edit-address", edit);
-    return () => window.removeEventListener("edit-address", edit);
-  }, [display]);
-  useEffect(() => {
-    if (draft !== null) input.current?.select();
-  }, [draft === null]);
 
-  if (draft === null) {
+  useLayoutEffect(() => {
+    setError("");
+    if (!editing) return;
+    input.current?.focus();
+    input.current?.select();
+  }, [editing]);
+
+  if (!edit) {
     return (
       <nav
         id="address"
         class="address"
         aria-label={t("address")}
-        title={display}
-        onClick={(e) => e.target === e.currentTarget && setDraft(display)}
+        title={tab.place?.display ?? ""}
+        onClick={(e) => e.target === e.currentTarget && editAddress(tab.id)}
       >
         {tab.place?.crumbs.map((c, i) => (
           <span key={c.path} class="crumb">
@@ -177,7 +170,8 @@ function Address({ tab }: { tab: Tab }) {
       class="address editing"
       onSubmit={(e) => {
         e.preventDefault();
-        goToText(tab.id, draft).then(
+        setError("");
+        goToText(tab.id, edit.text).then(
           () => {
             stop();
             document.getElementById("list")?.focus();
@@ -191,15 +185,14 @@ function Address({ tab }: { tab: Tab }) {
         ref={input}
         aria-label={t("address")}
         aria-invalid={error !== ""}
-        value={draft}
+        value={edit.text}
         spellcheck={false}
-        onInput={(e) => setDraft(e.currentTarget.value)}
+        onInput={(e) => (address.value = { tab: tab.id, text: e.currentTarget.value })}
         onBlur={stop}
         onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            stop();
-            document.getElementById("list")?.focus();
-          }
+          if (e.key !== "Escape") return;
+          stop();
+          document.getElementById("list")?.focus();
         }}
       />
       {error && <span class="address-error" role="alert">{error}</span>}
@@ -268,9 +261,9 @@ function shortcuts(e: KeyboardEvent) {
     "C-w": () => closeTab(id),
     "C-Tab": () => cycleTab(1),
     "C-S-Tab": () => cycleTab(-1),
-    "C-l": () => window.dispatchEvent(new Event("edit-address")),
-    "A-d": () => window.dispatchEvent(new Event("edit-address")),
-    F4: () => window.dispatchEvent(new Event("edit-address")),
+    "C-l": () => editAddress(id),
+    "A-d": () => editAddress(id),
+    F4: () => editAddress(id),
     F5: () => reload(id),
     "C-r": () => reload(id),
     "A-ArrowLeft": () => goBack(id),
