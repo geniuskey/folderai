@@ -1,0 +1,43 @@
+// Starts the packaged app and attaches Playwright to its WebView2 over CDP.
+import { spawn } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
+import { chromium } from "playwright-core";
+
+export async function launch(exe, { port = 9333, env = {} } = {}) {
+  const started = performance.now();
+  const child = spawn(exe, [], {
+    env: {
+      ...process.env,
+      ...env,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+    },
+    stdio: "ignore",
+  });
+  let exited = null;
+  child.on("exit", (code) => (exited = code ?? "signal"));
+  for (let i = 0; i < 120; i++) {
+    if (exited !== null) throw new Error(`app exited early: ${exited}`);
+    try {
+      const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+      const page = browser.contexts()[0]?.pages()[0];
+      if (page) {
+        await page.waitForSelector("#app > *", { timeout: 30000 });
+        return {
+          page,
+          child,
+          startupMs: Math.round(performance.now() - started),
+          async close() {
+            await browser.close().catch(() => {});
+            if (exited === null) child.kill();
+            await sleep(1500);
+          },
+        };
+      }
+      await browser.close();
+    } catch (e) {
+      if (i === 119) throw e;
+    }
+    await sleep(500);
+  }
+  throw new Error("WebView2 did not expose a page");
+}
