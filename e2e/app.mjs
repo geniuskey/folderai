@@ -93,6 +93,13 @@ const location = () => page.locator("#address").getAttribute("title");
 const scanId = () => page.locator(".scanbar").getAttribute("data-scan");
 const waitAt = (p) => page.waitForFunction((want) => document.querySelector("#address")?.title === want, p);
 const scanDone = () => page.waitForSelector('.scanbar[data-status="done"]', { timeout: 180000 });
+/** Waits for the new scan; the old one already says it is done. */
+async function rescan() {
+  const old = await scanId();
+  await page.click("#rescan");
+  await page.waitForFunction((o) => document.querySelector(".scanbar")?.dataset.scan !== o, old);
+  await scanDone();
+}
 async function go(p) {
   await page.keyboard.press("Control+l");
   await page.locator("#address-input").fill(p);
@@ -278,7 +285,6 @@ try {
   });
 
   await step("file changes mark the analysis stale, and a rescan updates it", async () => {
-    const before = await scanId();
     await clickArc(arc("문서"));
     await waitAt(at("문서"));
     // An item selected earlier must not take the selection from a new one.
@@ -317,9 +323,7 @@ try {
     assert.ok(!fs.existsSync(at("문서", "발표 자료.pptx")));
     await beat();
 
-    await page.click("#rescan");
-    await page.waitForFunction((old) => document.querySelector(".scanbar")?.dataset.scan !== old, before);
-    await scanDone();
+    await rescan();
     await page.waitForFunction(() => document.querySelector("#chart")?.dataset.bytes === "5");
     assert.equal(await page.locator(".scanbar").getAttribute("data-stale"), "false");
     assert.equal(Number(await page.locator('.node[data-id="0"]').getAttribute("data-bytes")), EXPECTED - 2 * MB);
@@ -384,11 +388,16 @@ try {
 
   await step("answers link only to scanned items, in the tree and chart", async () => {
     await go(root);
-    await page.click("#rescan");
-    await scanDone();
+    await rescan();
     await page.waitForSelector("#chart");
     await page.fill("#question", "용량 큰 하위 폴더 5개 보여줘");
+    // Starting a rescan while typing must not take focus from the question.
+    const typingScan = await scanId();
+    await page.evaluate(() => document.querySelector("#rescan").dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await page.waitForFunction((o) => document.querySelector(".scanbar")?.dataset.scan !== o, typingScan);
+    await scanDone();
     await beat();
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "question");
     await page.keyboard.press("Enter");
     await page.locator("#answer .chip").waitFor();
     const chips = await page.locator("#answer .chip").allInnerTexts();
@@ -428,8 +437,7 @@ try {
     await page.getByText("로컬 모델에 연결하지 못했습니다").waitFor();
     await go(at("작은 파일"));
     await row("file2.txt").waitFor();
-    await page.click("#rescan");
-    await scanDone();
+    await rescan();
     await page.waitForFunction(() => document.querySelector("#chart")?.dataset.bytes === String(60 * 1024));
   });
 

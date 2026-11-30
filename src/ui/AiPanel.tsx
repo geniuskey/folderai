@@ -29,12 +29,12 @@ export function AiPanel({ tab }: { tab: Tab }) {
           placeholder={t("askPlaceholder")}
           onInput={(e) => patch(tab.id, { question: e.currentTarget.value })}
         />
-        <button class="primary" disabled={tab.asking || !tab.question.trim()}>{t("send")}</button>
+        <button class="primary" disabled={tab.asking || !tab.focus || !tab.question.trim()}>{t("send")}</button>
       </form>
       {!tab.answer && !tab.asking && !tab.aiError && (
         <div class="examples">
           {(["example1", "example2", "example3"] as const).map((k) => (
-            <button key={k} onClick={() => void ask(tab.id, t(k))}>{t(k)}</button>
+            <button key={k} disabled={!tab.focus} onClick={() => void ask(tab.id, t(k))}>{t(k)}</button>
           ))}
         </div>
       )}

@@ -66,12 +66,18 @@ export function Analysis({ tab }: { tab: Tab }) {
             />
           </div>
           <Details tab={tab} />
-          <AiPanel tab={tab} />
         </>
       ) : tab.scan ? (
         <div class="empty">
-          <p>{t("notCovered")}</p>
-          <button class="primary" onClick={() => void startScan(tab.id)}>{t("analyzeFolder")}</button>
+          {tab.scan.status === "running" ? (
+            // The scan may simply not have reached this folder yet.
+            <p>{t("computing")}</p>
+          ) : (
+            <>
+              <p>{t("notCovered")}</p>
+              <button class="primary" onClick={() => void startScan(tab.id)}>{t("analyzeFolder")}</button>
+            </>
+          )}
           <button onClick={() => void navigate(tab.id, tab.scan!.root)}>{t("backToScan")}</button>
         </div>
       ) : (
@@ -80,6 +86,8 @@ export function Analysis({ tab }: { tab: Tab }) {
           <button class="primary" onClick={() => void startScan(tab.id)}>{t("analyzeFolder")}</button>
         </div>
       )}
+      {/* Stays mounted during a rescan, so typing is not interrupted. */}
+      {tab.scan && <AiPanel tab={tab} />}
     </section>
   );
 }

@@ -404,8 +404,15 @@ export async function startScan(id: number, path?: PathKey) {
       void api.scanRelease(summary.scan);
       return;
     }
+    // Swap results in one step, so a rescan does not blank the view.
+    const at = getTab(id)?.path;
+    const focus = at === undefined ? null : await api.scanLocate(summary.scan, at).catch(() => null);
+    if (!current()) {
+      void api.scanRelease(summary.scan);
+      return;
+    }
     const old = getTab(id)?.scan;
-    patch(id, { scan: summary, focus: null, node: null, contains: null });
+    patch(id, { scan: summary, focus: getTab(id)?.path === at ? focus : null, node: null, contains: null });
     if (old) void api.scanRelease(old.scan);
     await syncFocus(id);
   } catch (e) {
