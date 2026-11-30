@@ -22,7 +22,7 @@ Folderai는 Windows 11 x64용 오픈소스 파일 탐색기입니다. 탭과 즐
 
 Windows 11 x64와 WebView2 Runtime이 필요합니다. WebView2는 Windows 11에 기본으로 들어 있습니다. WebView2가 없으면 설치 프로그램이 내려받으므로 이때만 인터넷 연결이 필요합니다.
 
-아직 정식 릴리스는 없습니다. 저장소 관리자가 [Actions의 Windows 워크플로](https://github.com/geniuskey/folderai/actions/workflows/windows.yml)에서 **Run workflow**를 누르면 설치 파일을 빌드합니다. GitHub에 로그인한 뒤 성공한 수동 실행에서 `folderai-windows-x64`를 내려받으세요(14일 동안 보관). 직접 빌드해도 됩니다. 압축을 풀고 `Folderai_0.1.0_x64-setup.exe`를 실행하면 현재 사용자에게 설치됩니다. 코드 서명이 없어 SmartScreen 경고가 나타날 수 있습니다.
+[최신 릴리스](https://github.com/geniuskey/folderai/releases/latest)에서 `Folderai_<버전>_x64-setup.exe`를 내려받아 실행하면 현재 사용자에게 설치됩니다. 코드 서명이 없어 SmartScreen 경고가 나타날 수 있습니다.
 
 ## 소스에서 빌드
 
@@ -36,6 +36,8 @@ pnpm install --frozen-lockfile
 pnpm tauri dev      # 개발용 실행
 pnpm tauri build    # 설치 파일: target\release\bundle\nsis\
 ```
+
+릴리스하려면 `package.json`, `Cargo.toml`, `src-tauri/tauri.conf.json`의 버전을 맞춘 뒤 같은 버전의 태그(예: `v0.1.0`)를 푸시하세요. GitHub Actions가 테스트와 빌드를 거쳐 설치 파일을 릴리스에 올립니다. Windows 워크플로를 직접 실행하면 릴리스하지 않고 설치 파일만 빌드합니다(14일 동안 보관).
 
 테스트는 다음과 같이 실행합니다.
 
