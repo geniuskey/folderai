@@ -21,6 +21,35 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Core tests on NTFS
         run: cargo test --release -p folderai-core -- --nocapture --test-threads=1
+      - name: Move to another volume
+        shell: pwsh
+        run: |
+          $vhd = "$env:RUNNER_TEMP\other.vhdx"
+          $mount = "$env:RUNNER_TEMP\other volume"
+          New-Item -ItemType Directory $mount | Out-Null
+          @"
+          create vdisk file="$vhd" maximum=256 type=expandable
+          select vdisk file="$vhd"
+          attach vdisk
+          create partition primary
+          format fs=ntfs quick label=FolderaiTest
+          assign mount="$mount"
+          "@ | Set-Content "$env:RUNNER_TEMP\vhd.txt" -Encoding ascii
+          diskpart /s "$env:RUNNER_TEMP\vhd.txt"
+          if ($LASTEXITCODE -ne 0) { throw 'diskpart failed' }
+          $env:FOLDERAI_OTHER_VOLUME = $mount
+          cargo test --release -p folderai-core --test windows -- --ignored --exact --nocapture move_across_volumes_recycles_the_source
+          exit $LASTEXITCODE
+      - name: Disabled Recycle Bin must not delete
+        shell: pwsh
+        run: |
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key NoRecycleFiles 1 -Type DWord
+          cargo test --release -p folderai-core --test windows -- --ignored --exact --nocapture disabled_recycle_bin_never_deletes
+          $code = $LASTEXITCODE
+          Remove-ItemProperty $key NoRecycleFiles
+          exit $code
       - run: cargo clippy -p folderai-core --all-targets -- -D warnings
       - run: pnpm install --frozen-lockfile
       - run: pnpm tauri build --target x86_64-pc-windows-msvc
@@ -46,6 +75,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@v8
         with: { name: folderai-windows-x64, path: installer }
+      # Elevated WebView2 hosts ignore the environment variable and the HKCU
+      # policy. This machine policy lets the test attach to the shipped build.
+      - name: Allow the test to attach to WebView2
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key 'folderai.exe' '--remote-debugging-port=9333'
       - name: Install silently and run the installed app
         shell: pwsh
         run: |
