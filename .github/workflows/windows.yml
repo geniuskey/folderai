@@ -1,105 +1,60 @@
 name: Windows
 on:
   push:
-    branches: [feat/mvp]
+    branches: [main, feat/mvp]
+    paths-ignore: ["**.md", "docs/**"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**"]
+  # "Run workflow" builds the installer. Nothing else does.
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  build:
+  check:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - run: npm install -g pnpm@12.6.0
-      - run: rustup toolchain install stable --profile minimal -c clippy -t x86_64-pc-windows-msvc
+      - run: rustup toolchain install stable --profile minimal -c clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Core tests on NTFS
-        run: cargo test --release -p folderai-core -- --nocapture --test-threads=1
-      - name: Move to another volume
-        shell: pwsh
-        run: |
-          $vhd = "$env:RUNNER_TEMP\other.vhdx"
-          $mount = "$env:RUNNER_TEMP\other volume"
-          New-Item -ItemType Directory $mount | Out-Null
-          @"
-          create vdisk file="$vhd" maximum=256 type=expandable
-          select vdisk file="$vhd"
-          attach vdisk
-          create partition primary
-          format fs=ntfs quick label=FolderaiTest
-          assign mount="$mount"
-          "@ | Set-Content "$env:RUNNER_TEMP\vhd.txt" -Encoding ascii
-          diskpart /s "$env:RUNNER_TEMP\vhd.txt"
-          if ($LASTEXITCODE -ne 0) { throw 'diskpart failed' }
-          $env:FOLDERAI_OTHER_VOLUME = $mount
-          cargo test --release -p folderai-core --test windows -- --ignored --exact --nocapture move_across_volumes_recycles_the_source
-          exit $LASTEXITCODE
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      # Also creates dist/, which the Tauri crate needs to compile.
+      - run: pnpm build
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test -p folderai-core -- --test-threads=1
+      # Quick, and guards against permanent data loss.
       - name: Disabled Recycle Bin must not delete
         shell: pwsh
         run: |
           $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer'
           New-Item $key -Force | Out-Null
           Set-ItemProperty $key NoRecycleFiles 1 -Type DWord
-          cargo test --release -p folderai-core --test windows -- --ignored --exact --nocapture disabled_recycle_bin_never_deletes
-          $code = $LASTEXITCODE
-          Remove-ItemProperty $key NoRecycleFiles
-          exit $code
-      - run: cargo clippy -p folderai-core --all-targets -- -D warnings
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm test
-      - run: pnpm tauri build --target x86_64-pc-windows-msvc
-      - uses: actions/upload-artifact@v7
-        with:
-          name: folderai-windows-x64
-          path: target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
-          if-no-files-found: error
+          cargo test -p folderai-core --test windows -- --ignored --exact disabled_recycle_bin_never_deletes
+          exit $LASTEXITCODE
 
-  installed-app:
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2025, windows-11-arm]
-    runs-on: ${{ matrix.os }}
+  installer:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-2025
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - run: npm install -g pnpm@12.6.0
+      - run: rustup toolchain install stable --profile minimal
       - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v8
-        with: { name: folderai-windows-x64, path: installer }
-      # Elevated WebView2 hosts ignore the environment variable and the HKCU
-      # policy. This machine policy lets the test attach to the shipped build.
-      - name: Allow the test to attach to WebView2
-        shell: pwsh
-        run: |
-          $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
-          New-Item $key -Force | Out-Null
-          Set-ItemProperty $key 'folderai.exe' '--remote-debugging-port=9333'
-      - name: Install silently
-        shell: pwsh
-        run: |
-          $setup = (Get-ChildItem installer/*.exe)[0]
-          "installer bytes: $($setup.Length)"
-          $p = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "installer exit $($p.ExitCode)" }
-          $exe = "$env:LOCALAPPDATA\Folderai\folderai.exe"
-          if (-not (Test-Path $exe)) { throw "missing $exe" }
-          "EXE=$exe" >> $env:GITHUB_ENV
-      - name: End-to-end flow
-        run: node e2e/app.mjs "$env:EXE"
-      - name: Large synthetic folder
-        run: node e2e/perf.mjs "$env:EXE"
+      - run: pnpm tauri build
       - uses: actions/upload-artifact@v7
-        if: always()
         with:
-          name: e2e-${{ matrix.os }}
-          path: e2e/out
+          name: folderai-windows-x64
+          path: target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 14

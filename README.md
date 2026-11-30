@@ -8,7 +8,7 @@ Folderai는 Windows 11 x64용 오픈소스 파일 탐색기입니다. 탭과 즐
 
 ![용량 트리와 차트, AI 답변에서 같은 항목을 선택한 화면](docs/images/ai-ko.png)
 
-[시연 영상 보기](docs/demo.mp4)(24초, AI 답변은 테스트용 고정 응답) · [검증 결과](docs/verification/README.md) · [UI 기술 선택 기록](docs/decisions/0001-ui-tauri.md)
+[검증 결과](docs/verification/README.md) · [UI 기술 선택 기록](docs/decisions/0001-ui-tauri.md)
 
 ## 주요 기능
 
@@ -22,7 +22,7 @@ Folderai는 Windows 11 x64용 오픈소스 파일 탐색기입니다. 탭과 즐
 
 Windows 11 x64와 WebView2 Runtime이 필요합니다. WebView2는 Windows 11에 기본으로 들어 있습니다. WebView2가 없으면 설치 프로그램이 내려받으므로 이때만 인터넷 연결이 필요합니다.
 
-아직 정식 릴리스는 없습니다. GitHub에 로그인한 뒤 [Actions의 Windows 워크플로](https://github.com/geniuskey/folderai/actions/workflows/windows.yml)에서 성공한 실행을 열고 `folderai-windows-x64`를 내려받으세요. 압축을 풀고 `Folderai_0.1.0_x64-setup.exe`를 실행하면 현재 사용자에게 설치됩니다. 코드 서명이 없어 SmartScreen 경고가 나타날 수 있습니다.
+아직 정식 릴리스는 없습니다. 저장소 관리자가 [Actions의 Windows 워크플로](https://github.com/geniuskey/folderai/actions/workflows/windows.yml)에서 **Run workflow**를 누르면 설치 파일을 빌드합니다. GitHub에 로그인한 뒤 성공한 수동 실행에서 `folderai-windows-x64`를 내려받으세요(14일 동안 보관). 직접 빌드해도 됩니다. 압축을 풀고 `Folderai_0.1.0_x64-setup.exe`를 실행하면 현재 사용자에게 설치됩니다. 코드 서명이 없어 SmartScreen 경고가 나타날 수 있습니다.
 
 ## 소스에서 빌드
 
@@ -44,7 +44,21 @@ cargo test -p folderai-core    # Windows에서는 junction, 권한, 휴지통 �
 pnpm test                      # UI 단위 테스트
 ```
 
-설치된 앱의 E2E(`e2e/app.mjs`)와 대량 폴더 측정(`e2e/perf.mjs`)에 필요한 환경은 [워크플로](.github/workflows/windows.yml)에 있습니다. 이 E2E는 파일을 휴지통으로 보내고 앱 설정을 바꾸므로 테스트용 PC에서만 실행하세요. macOS와 Linux 빌드는 개발용이며 지원 대상이 아닙니다.
+푸시와 PR에서는 빠른 테스트와 lint만 자동으로 실행합니다. 설치된 앱의 E2E와 대량 폴더 측정은 필요할 때 테스트용 Windows PC에서 직접 실행하세요. E2E는 파일을 휴지통으로 보내고 앱 설정을 바꿉니다.
+
+```powershell
+$exe = "$env:LOCALAPPDATA\Folderai\folderai.exe"
+node e2e/app.mjs $exe     # E2E
+node e2e/perf.mjs $exe    # 파일 12만 개로 성능 측정
+```
+
+관리자 권한으로 실행하면 WebView2가 테스트용 환경 변수를 무시합니다. 이때는 먼저 레지스트리의 `HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`에 이름이 `folderai.exe`, 값이 `--remote-debugging-port=9333`인 문자열을 추가하고, 테스트가 끝나면 지우세요. 다른 볼륨으로 이동하는 테스트는 `FOLDERAI_OTHER_VOLUME`에 다른 볼륨의 빈 폴더를 지정하고 실행합니다.
+
+```powershell
+cargo test -p folderai-core --test windows -- --ignored --exact move_across_volumes_recycles_the_source
+```
+
+macOS와 Linux 빌드는 개발용이며 지원 대상이 아닙니다.
 
 의존성을 바꿨다면 `pnpm licenses:update`를 실행해 [외부 라이선스 목록](THIRD_PARTY_LICENSES.md)을 갱신하세요.
 

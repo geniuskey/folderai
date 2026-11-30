@@ -10,7 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { launch } from "./harness.mjs";
 
 const OUT = path.resolve("e2e/out");
-fs.mkdirSync(path.join(OUT, "frames"), { recursive: true });
+fs.mkdirSync(OUT, { recursive: true });
 const root = path.join(fs.realpathSync.native(os.tmpdir()), `폴더라이 테스트 🧪 ${process.pid}`);
 const MB = 1024 * 1024;
 const at = (...p) => path.join(root, ...p);
@@ -121,18 +121,6 @@ async function clickArc(locator) {
   await page.mouse.click(p.x, p.y);
 }
 
-// Records the window while the main flow runs.
-const cdp = await page.context().newCDPSession(page);
-let frame = 0;
-const frames = [];
-cdp.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
-  const file = `${String(frame++).padStart(5, "0")}.jpg`;
-  fs.writeFileSync(path.join(OUT, "frames", file), Buffer.from(data, "base64"));
-  frames.push({ file, time: metadata.timestamp });
-  cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
-});
-const beat = () => sleep(900);
-
 let failed = false;
 try {
   await step("starts offline with AI off, and switches language", async () => {
@@ -151,14 +139,11 @@ try {
     return { firstLabel: first };
   });
 
-  await cdp.send("Page.startScreencast", { format: "jpeg", quality: 70, maxWidth: 1280, maxHeight: 800 });
-
   await step("opens a pasted path with Korean, spaces and emoji", async () => {
     // Explorer's "Copy as path" adds quotes; the address bar removes them.
     await go(`"${root}"`, root);
     await row("영상 모음").waitFor();
     assert.equal(await page.title(), `${path.basename(root)} - Folderai`);
-    await beat();
   });
 
   await step("keeps not calculated and zero bytes apart", async () => {
@@ -226,7 +211,6 @@ try {
     assert.deepEqual(issues, ["denied", "link"]);
     await page.keyboard.press("Escape");
     await page.locator("dialog").waitFor({ state: "detached" });
-    await beat();
     await shot("analysis-ko");
     return { bytes: EXPECTED, arcs: arcs.length };
   });
@@ -244,14 +228,12 @@ try {
     await row("큰 영상 🎬.bin").waitFor();
     await page.waitForFunction((n) => document.querySelector("#chart")?.dataset.bytes === String(n), 10 * MB);
     assert.equal(await scanId(), scan, "entering a scanned folder must reuse its result");
-    await beat();
     await clickArc(arc("큰 영상 🎬.bin"));
     await page.waitForSelector('.row.selected[data-name="큰 영상 🎬.bin"]');
     await page.waitForSelector('.node.selected[data-name="큰 영상 🎬.bin"]');
     await page.waitForSelector('.arc.selected[data-name="큰 영상 🎬.bin"]');
     const details = await page.locator("#details").innerText();
     assert.ok(details.includes("6 MB") && details.includes("60%"), details);
-    await beat();
     await page.click("#chart-center");
     await waitAt(root);
     assert.equal(await scanId(), scan);
@@ -311,7 +293,6 @@ try {
     await page.focus("#list");
     await page.keyboard.press("Delete");
     await page.locator("dialog .targets", { hasText: "발표 자료.pptx" }).waitFor();
-    await beat();
     await shot("confirm-recycle");
     await page.keyboard.press("Escape");
     await page.locator("dialog").waitFor({ state: "detached" });
@@ -321,13 +302,11 @@ try {
     await page.click("#confirm");
     await row("발표 자료.pptx").waitFor({ state: "detached" });
     assert.ok(!fs.existsSync(at("문서", "발표 자료.pptx")));
-    await beat();
 
     await rescan();
     await page.waitForFunction(() => document.querySelector("#chart")?.dataset.bytes === "5");
     assert.equal(await page.locator(".scanbar").getAttribute("data-stale"), "false");
     assert.equal(Number(await page.locator('.node[data-id="0"]').getAttribute("data-bytes")), EXPECTED - 2 * MB);
-    await beat();
   });
 
   await step("paste never replaces a file without confirmation", async () => {
@@ -396,7 +375,6 @@ try {
     await page.evaluate(() => document.querySelector("#rescan").dispatchEvent(new MouseEvent("click", { bubbles: true })));
     await page.waitForFunction((o) => document.querySelector(".scanbar")?.dataset.scan !== o, typingScan);
     await scanDone();
-    await beat();
     assert.equal(await page.evaluate(() => document.activeElement?.id), "question");
     await page.keyboard.press("Enter");
     await page.locator("#answer .chip").waitFor();
@@ -405,12 +383,10 @@ try {
     const answer = await page.locator("#answer").innerText();
     assert.ok(!answer.includes("지어낸 항목") && answer.includes("2개를 제외"), answer);
     const id = await page.locator("#answer .chip").getAttribute("data-id");
-    await beat();
     await page.click("#answer .chip");
     await page.waitForSelector(`.node.selected[data-id="${id}"]`);
     await page.waitForSelector(`.arc.selected[data-id="${id}"]`);
     await page.waitForSelector('.row.selected[data-name="영상 모음"]');
-    await beat();
     await shot("ai-ko");
     const sent = requests.at(-1);
     assert.ok(sent.includes("영상 모음") && !sent.includes(path.basename(root)) && !sent.includes('"tools"'));
@@ -440,8 +416,6 @@ try {
     await rescan();
     await page.waitForFunction(() => document.querySelector("#chart")?.dataset.bytes === String(60 * 1024));
   });
-
-  await cdp.send("Page.stopScreencast");
 
   await step("a busy scan allows tab switches, and a cancelled scan stays frozen", async () => {
     await page.keyboard.press("Control+Shift+U");
@@ -499,6 +473,5 @@ try {
     memoryGiB: Math.round(os.totalmem() / 2 ** 30), ai: "stub server, not a real model",
   };
   fs.writeFileSync(path.join(OUT, "app.json"), JSON.stringify({ environment, failed, results, errors }, null, 2));
-  fs.writeFileSync(path.join(OUT, "frames.json"), JSON.stringify(frames));
 }
 process.exit(failed ? 1 : 0);
