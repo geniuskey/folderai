@@ -19,6 +19,9 @@ jobs:
       - run: npm install -g pnpm@12.6.0
       - run: rustup toolchain install stable --profile minimal -c clippy -t x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
+      - name: Core tests on NTFS
+        run: cargo test --release -p folderai-core -- --nocapture --test-threads=1
+      - run: cargo clippy -p folderai-core --all-targets -- -D warnings
       - run: pnpm install --frozen-lockfile
       - run: pnpm tauri build --target x86_64-pc-windows-msvc
       - uses: actions/upload-artifact@v7
