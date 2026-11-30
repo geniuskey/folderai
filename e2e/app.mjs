@@ -68,6 +68,15 @@ page.setDefaultTimeout(20000);
 async function step(name, run) {
   try {
     const detail = await run();
+    // Content must never push the window's layout out of place.
+    const box = await page.locator(".toolbar").evaluate((el) => {
+      const { left, width } = el.getBoundingClientRect();
+      const inside = [...document.querySelectorAll(".scanbar, .details, .ai, .tree, .chart")].every(
+        (e) => e.getBoundingClientRect().right <= innerWidth + 1,
+      );
+      return { left, width, window: innerWidth, inside };
+    });
+    assert.deepEqual(box, { left: 0, width: box.window, window: box.window, inside: true }, "layout moved");
     results.push({ name, ok: true, ...(detail ? { detail } : {}) });
     console.log(`ok   ${name}${detail ? ` ${JSON.stringify(detail)}` : ""}`);
   } catch (e) {

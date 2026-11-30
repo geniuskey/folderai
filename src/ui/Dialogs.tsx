@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import type { Failure, Issue, PlanItem, Settings } from "../api";
 import { bytes, number } from "../format";
@@ -33,7 +33,9 @@ export function Dialogs() {
 /** Native modal: keeps focus inside, and Escape always means cancel. */
 function Modal(props: { title: string; onCancel: () => void; children: ComponentChildren; actions: ComponentChildren }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  // Layout effects run with the update itself. A late focus change could take
+  // focus from whatever the user did right after closing the dialog.
+  useLayoutEffect(() => {
     const el = ref.current!;
     el.showModal();
     return () => {

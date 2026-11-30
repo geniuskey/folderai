@@ -6,9 +6,21 @@ import { t } from "../i18n";
 import { cancelScan, chartMatches, dialog, enterNode, navigate, selectNode, startScan, tick } from "../store";
 import type { Tab } from "../store";
 import { AiPanel } from "./AiPanel";
-import { arcPath, colorSlots } from "./sunburst";
+import { arcPath, CENTER, colorSlots, RING } from "./sunburst";
 
 const STEP = 100;
+
+/** Like `scrollIntoView`, but never scrolls anything around the tree. */
+function reveal(key: string): boolean {
+  const el = document.getElementById(`tree-${key}`);
+  const box = document.getElementById("tree");
+  if (!el || !box) return false;
+  const row = el.getBoundingClientRect();
+  const view = box.getBoundingClientRect();
+  if (row.top < view.top) box.scrollTop -= view.top - row.top;
+  else if (row.bottom > view.bottom) box.scrollTop += row.bottom - view.bottom;
+  return true;
+}
 
 function coverageText(c: Coverage): string {
   return c === "complete" ? "" : t(c);
@@ -123,7 +135,6 @@ function Tree({ tab, slots, expandOther }: TreeProps) {
   const [data, setData] = useState<{ root: NodeView; pages: Map<number, TreePage>; pins: NodeView[] } | null>(null);
   const [cursor, setCursor] = useState("0");
   const scrollTo = useRef<string | null>(null);
-  const box = useRef<HTMLDivElement>(null);
   const live = tick.value;
 
   useEffect(() => {
@@ -226,10 +237,7 @@ function Tree({ tab, slots, expandOther }: TreeProps) {
       key = String(child.id);
       setCursor(key);
     }
-    const el = key && document.getElementById(`tree-${key}`);
-    if (!el) return;
-    el.scrollIntoView({ block: "nearest" });
-    scrollTo.current = null;
+    if (key && reveal(key)) scrollTo.current = null;
   }, [rows]);
 
   const toggle = (id: number, show: boolean) =>
@@ -246,7 +254,7 @@ function Tree({ tab, slots, expandOther }: TreeProps) {
     const key = keyOf(row);
     setCursor(key);
     scrollTo.current = null;
-    document.getElementById(`tree-${key}`)?.scrollIntoView({ block: "nearest" });
+    reveal(key);
     if (row.type === "node") void selectNode(tab.id, row.view.id);
   }
 
@@ -278,7 +286,6 @@ function Tree({ tab, slots, expandOther }: TreeProps) {
   return (
     <div
       id="tree"
-      ref={box}
       class="tree"
       role="tree"
       tabIndex={0}
@@ -371,12 +378,15 @@ function Sunburst({ tab, chart, slots, onOther }: SunburstProps) {
       ? [selected.id, ...[...selected.ancestors].reverse()].find((id) => visible.has(id))
       : undefined;
   const upTo = tab.focus?.parent ?? null;
+  // Fill the space even when the folders are not deep.
+  const edge = CENTER + Math.max(2, ...arcs.map((a) => a.depth)) * RING + 4;
+  const letters = Array.from(focus.name);
 
   return (
     <figure class="chart">
       <svg
         id="chart"
-        viewBox="-250 -250 500 500"
+        viewBox={`${-edge} ${-edge} ${edge * 2} ${edge * 2}`}
         role="group"
         aria-label={`${t("chart")}: ${focus.name}, ${nodeSize(focus)}. ${t("chartHelp")}`}
         data-scan={chart.scan}
@@ -419,7 +429,7 @@ function Sunburst({ tab, chart, slots, onOther }: SunburstProps) {
         >
           <title>{upTo === null ? focus.name : t("chartUp")}</title>
           <circle r="58" />
-          <text y="-6" class="name">{focus.name.length > 12 ? `${focus.name.slice(0, 11)}…` : focus.name}</text>
+          <text y="-6" class="name">{letters.length > 8 ? `${letters.slice(0, 7).join("")}…` : focus.name}</text>
           <text y="14" class="value">{nodeSize(focus)}</text>
           {upTo !== null && <text y="34" class="name">↑</text>}
         </g>
