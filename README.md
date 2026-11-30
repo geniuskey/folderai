@@ -8,7 +8,7 @@ Folderai는 Windows 11 x64용 오픈소스 파일 탐색기입니다. 탭과 즐
 
 ![용량 트리와 차트, AI 답변에서 같은 항목을 선택한 화면](docs/images/ai-ko.png)
 
-[검증 결과](docs/verification/README.md) · [UI 기술 선택 기록](docs/decisions/0001-ui-tauri.md)
+[소개 페이지(영어)](https://pages.euiyun.com/folderai/) · [검증 결과](docs/verification/README.md) · [UI 기술 선택 기록](docs/decisions/0001-ui-tauri.md)
 
 ## 주요 기능
 
@@ -133,6 +133,7 @@ macOS와 Linux 빌드는 개발용이며 지원 대상이 아닙니다.
 | `src-tauri` | UI가 호출하는 명령과 앱 창. 파일을 바꾸는 작업은 모두 여기를 거칩니다. |
 | `src` | TypeScript와 Preact로 만든 화면과 탭 상태 |
 | `e2e` | 설치된 Windows 앱의 E2E와 성능 측정 |
+| `docs/index.html`, `docs/site` | 빌드 없이 GitHub Pages에 올리는 영어 소개 페이지 |
 
 스캔 결과는 Rust가 보관하고, 화면에 필요한 만큼만 전달합니다. 화면은 작업마다 부여된 ID를 확인해 취소됐거나 교체된 스캔의 결과를 무시합니다. 유니코드로 표현할 수 없는 경로도 손실 없이 주고받습니다.
 
