@@ -28,14 +28,14 @@ function List() {
   for (let i = first; i < last; i++) {
     const r = pages.current.get(Math.floor(i / PAGE))?.[i % PAGE];
     rows.push(
-      <div class="row" key={i} data-loaded={r ? "1" : "0"} style={{ position: "absolute", top: i * ROW, height: ROW }}>
+      <div class="row" key={i} data-loaded={r ? "1" : "0"} style={{ position: "absolute", top: `${i * ROW}px`, height: `${ROW}px` }}>
         {r ? `${r.name} — ${r.size}` : "…"}
       </div>,
     );
   }
   return (
-    <div id="list" style={{ height: 600, width: 480, overflow: "auto" }} onScroll={(e) => setTop(e.currentTarget.scrollTop)}>
-      <div style={{ height: total * ROW, position: "relative" }}>{rows}</div>
+    <div id="list" style={{ height: "600px", width: "480px", overflow: "auto" }} onScroll={(e) => setTop(e.currentTarget.scrollTop)}>
+      <div style={{ height: `${total * ROW}px`, position: "relative" }}>{rows}</div>
     </div>
   );
 }

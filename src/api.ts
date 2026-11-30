@@ -1,0 +1,160 @@
+import { invoke } from "@tauri-apps/api/core";
+
+/** Opaque native path. Never split or join it here; ask the core instead. */
+export type PathKey = string;
+export type Kind = "dir" | "file" | "link";
+export type Issue = "denied" | "vanished" | "link" | "cloud" | "other";
+export type Coverage = "computing" | "complete" | "partial" | "denied" | "skipped";
+export type SortBy = "name" | "modified" | "type" | "size";
+export type Mode = "copy" | "move";
+export type OnConflict = "skip" | "keepBoth" | "replace";
+
+export type AppError = { code: string; detail: string };
+export type Drive = { path: PathKey; label: string; total: number | null; free: number | null };
+export type AiSettings = { enabled: boolean; endpoint: string; model: string };
+export type Settings = {
+  language: "system" | "ko" | "en";
+  showHidden: boolean;
+  favorites: PathKey[] | null;
+  ai: AiSettings;
+};
+export type Place = {
+  path: PathKey;
+  display: string;
+  name: string;
+  parent: PathKey | null;
+  crumbs: { name: string; path: PathKey }[];
+};
+export type SizeCell =
+  | { state: "known" | "partial" | "computing"; bytes: number }
+  | { state: "uncomputed" | "denied" | "skipped" };
+export type Row = {
+  index: number;
+  path: PathKey;
+  name: string;
+  ext: string;
+  kind: Kind;
+  folder: boolean;
+  size: SizeCell;
+  modified: number | null;
+};
+export type Summary = {
+  scan: number;
+  root: PathKey;
+  status: "running" | "done" | "cancelled";
+  stale: boolean;
+  size: number;
+  files: number;
+  dirs: number;
+  partial: boolean;
+  rootIssue: Issue | null;
+  issues: Partial<Record<Issue, number>>;
+  firstMs: number | null;
+  elapsedMs: number;
+};
+export type NodeView = {
+  id: number;
+  parent: number | null;
+  name: string;
+  kind: Kind;
+  size: number;
+  share: number;
+  files: number;
+  children: number;
+  coverage: Coverage;
+  issue: Issue | null;
+  modified: number | null;
+};
+export type Located = NodeView & {
+  scan: number;
+  path: PathKey;
+  folder: PathKey | null;
+  ancestors: number[];
+  ranks: number[];
+};
+export type TreePage = { scan: number; node: number; offset: number; total: number; rows: NodeView[] };
+export type ArcData = {
+  id: number | null;
+  parent: number;
+  depth: number;
+  start: number;
+  end: number;
+  size: number;
+  name: string;
+  kind: Kind;
+  count: number;
+  offset: number;
+};
+export type ChartData = { scan: number; focus: NodeView; arcs: ArcData[] };
+export type Failure = { path: string; error: AppError };
+export type PlanItem = {
+  path: PathKey;
+  name: string;
+  kind: Kind;
+  size: number | null;
+  conflict: boolean;
+  replaceable: boolean;
+};
+export type PastePlan = {
+  mode: Mode;
+  dest: PathKey;
+  items: PlanItem[];
+  rejected: Failure[];
+  recyclesSources: boolean;
+};
+export type TrashPlan = { items: PlanItem[]; rejected: Failure[] };
+export type Report = { done: number; skipped: number; failures: Failure[]; created: PathKey[] };
+export type Pick = { item: Located; relative: string; reason: string | null };
+export type Answer = {
+  scan: number;
+  focus: number;
+  text: ({ type: "text"; text: string } | { type: "item"; id: number })[] | null;
+  picks: Pick[];
+  candidates: Pick[];
+  pickedBytes: number;
+  targetBytes: number | null;
+  rejected: number;
+  partial: boolean;
+  stale: boolean;
+};
+
+export const api = {
+  boot: () => invoke<{ settings: Settings; drives: Drive[]; koreanSystem: boolean | null; home: PathKey }>("boot"),
+  drives: () => invoke<Drive[]>("drives"),
+  saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
+  places: (paths: PathKey[]) => invoke<Place[]>("places", { paths }),
+  resolve: (text: string) => invoke<{ folder: PathKey; select: PathKey | null }>("resolve", { text }),
+  openFile: (path: PathKey) => invoke<void>("open_file", { path }),
+  listOpen: (path: PathKey, sort: SortBy, desc: boolean, scan: number | null) =>
+    invoke<{ listing: number; total: number }>("list_open", { path, sort, desc, scan }),
+  listPage: (listing: number, offset: number, limit: number, scan: number | null) =>
+    invoke<Row[]>("list_page", { listing, offset, limit, scan }),
+  listPaths: (listing: number, indices: number[]) => invoke<PathKey[]>("list_paths", { listing, indices }),
+  listFind: (listing: number, paths: PathKey[]) => invoke<number[]>("list_find", { listing, paths }),
+  typeAhead: (listing: number, prefix: string, from: number) =>
+    invoke<number | null>("list_type_ahead", { listing, prefix, from }),
+  listClose: (listing: number) => invoke<void>("list_close", { listing }),
+  scanStart: (path: PathKey) => invoke<Summary>("scan_start", { path }),
+  scanCancel: (scan: number) => invoke<Summary>("scan_cancel", { scan }),
+  scanRelease: (scan: number) => invoke<void>("scan_release", { scan }),
+  scanSummary: (scan: number) => invoke<Summary>("scan_summary", { scan }),
+  scanChildren: (scan: number, node: number, offset: number, limit: number) =>
+    invoke<TreePage>("scan_children", { scan, node, offset, limit }),
+  scanChart: (scan: number, node: number) => invoke<ChartData>("scan_chart", { scan, node }),
+  scanNode: (scan: number, node: number) => invoke<Located>("scan_node", { scan, node }),
+  scanLocate: (scan: number, path: PathKey) => invoke<Located | null>("scan_locate", { scan, path }),
+  scanIssues: (scan: number, offset: number, limit: number) =>
+    invoke<{ issue: Issue; path: string }[]>("scan_issues", { scan, offset, limit }),
+  scanPresence: (scan: number, node: number) =>
+    invoke<"present" | "changed" | "missing">("scan_presence", { scan, node }),
+  createFolder: (parent: PathKey, name: string) => invoke<Report>("create_folder", { parent, name }),
+  rename: (path: PathKey, name: string) => invoke<Report>("rename", { path, name }),
+  planPaste: (sources: PathKey[], dest: PathKey, mode: Mode) =>
+    invoke<{ token: number; plan: PastePlan }>("plan_paste", { sources, dest, mode }),
+  planTrash: (targets: PathKey[]) => invoke<{ token: number; plan: TrashPlan }>("plan_trash", { targets }),
+  runPlan: (token: number, onConflict: OnConflict) => invoke<Report>("run_plan", { token, onConflict }),
+  discardPlan: (token: number) => invoke<void>("discard_plan", { token }),
+  aiModels: (endpoint: string) => invoke<string[]>("ai_models", { endpoint }),
+  aiAsk: (scan: number, node: number, question: string, korean: boolean) =>
+    invoke<Answer>("ai_ask", { scan, node, question, korean }),
+};

@@ -18,6 +18,7 @@ try {
       times.push(now - prev);
       prev = now;
     }
+    if (el.scrollTop < 200000) throw new Error(`list did not scroll: ${el.scrollTop}`);
     times.sort((a, b) => a - b);
     el.scrollTop = el.scrollHeight;
     const t = performance.now();
