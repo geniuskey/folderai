@@ -124,9 +124,11 @@ fn shortcuts_point_to_their_target_and_replace_nothing() {
         assert_eq!(report.created, [key(&tmp.path().join(name))], "{report:?}");
     }
     assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 3, "a temporary file was left behind");
+    // WScript.Shell would be simpler, but it cannot read Korean names everywhere.
     let script = format!(
-        "(New-Object -ComObject WScript.Shell).CreateShortcut('{}').TargetPath",
-        tmp.path().join("문서.txt - 바로 가기.lnk").display(),
+        "(New-Object -ComObject Shell.Application).Namespace('{}').ParseName('{}').GetLink.Path",
+        tmp.path().display(),
+        "문서.txt - 바로 가기.lnk",
     );
     let utf8 = format!("[Console]::OutputEncoding = [Text.Encoding]::UTF8; {script}");
     let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &utf8]).output().unwrap();
