@@ -6,7 +6,7 @@ use folderai_core::transfer::{self, Action, DropZone, Event, Items, Labels};
 use folderai_core::{paths, PathKey};
 use std::cell::RefCell;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use windows::core::{w, Interface};
@@ -20,6 +20,11 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 fn key(p: &Path) -> PathKey {
     PathKey(p.to_path_buf())
+}
+
+/// Other programs may turn a short name such as `RUNNER~1` into this.
+fn long(p: &Path) -> PathBuf {
+    paths::parse_user_path(p.canonicalize().unwrap().to_str().unwrap()).unwrap()
 }
 
 unsafe fn window(parent: Option<HWND>) -> HWND {
@@ -52,8 +57,7 @@ unsafe fn description(data: &IDataObject) -> DROPDESCRIPTION {
 #[test]
 fn a_drop_from_explorer_is_described_and_never_asks_it_to_delete() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().canonicalize().unwrap();
-    let dir = paths::parse_user_path(dir.to_str().unwrap()).unwrap();
+    let dir = long(tmp.path());
     let (file, dest) = (dir.join("원본 📄.txt"), dir.join("받는 곳"));
     fs::write(&file, "x").unwrap();
     fs::create_dir(&dest).unwrap();
@@ -157,7 +161,7 @@ fn the_clipboard_is_shared_with_explorer() {
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     };
     let tmp = tempfile::tempdir().unwrap();
-    let file = tmp.path().join("문서 📄.txt");
+    let file = long(tmp.path()).join("문서 📄.txt");
     fs::write(&file, "x").unwrap();
     let files = [key(&file)];
     let owner = unsafe { window(None) };
