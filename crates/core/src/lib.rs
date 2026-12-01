@@ -1,4 +1,4 @@
-//! Folderai core: paths, listings, scans, file operations and the read-only
+//! FolderAI core: paths, listings, scans, file operations and the read-only
 //! data handed to the local model. Nothing here depends on the UI.
 
 pub mod ai;

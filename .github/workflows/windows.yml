@@ -112,4 +112,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.exe --verify-tag --title "Folderai $GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/*.exe --verify-tag --title "FolderAI $GITHUB_REF_NAME" --generate-notes

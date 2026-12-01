@@ -832,7 +832,7 @@ fn main() {
             ai_ask,
         ])
         .build(tauri::generate_context!())
-        .expect("failed to start Folderai")
+        .expect("failed to start FolderAI")
         .run(|app, event| match event {
             RunEvent::WindowEvent { label, event, .. } => windows::on_event(app, &label, &event),
             RunEvent::Exit => {

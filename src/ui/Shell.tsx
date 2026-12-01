@@ -39,7 +39,7 @@ export function Shell() {
     };
   }, []);
 
-  const title = tab?.place ? `${tabTitle(tab)} - Folderai` : "Folderai";
+  const title = tab?.place ? `${tabTitle(tab)} - FolderAI` : "FolderAI";
   useEffect(() => {
     document.title = title;
     getCurrentWindow().setTitle(title).catch(() => {});

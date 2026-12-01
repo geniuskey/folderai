@@ -169,7 +169,7 @@ try {
     // Explorer's "Copy as path" adds quotes; the address bar removes them.
     await go(`"${root}"`, root);
     await row("영상 모음").waitFor();
-    assert.equal(await page.title(), `${path.basename(root)} - Folderai`);
+    assert.equal(await page.title(), `${path.basename(root)} - FolderAI`);
   });
 
   await step("keeps not calculated and zero bytes apart", async () => {
@@ -490,7 +490,7 @@ try {
       () => page.check("#option-checkboxes"),
     );
     assert.equal(await page.locator(".status").count(), 0);
-    assert.equal(await page.title(), `${root} - Folderai`);
+    assert.equal(await page.title(), `${root} - FolderAI`);
     assert.equal(await page.locator("#drives .place", { hasText: "(C:)" }).count(), 0);
     await page.locator(".list.checkable").waitFor();
     await page.focus("#list");
@@ -508,12 +508,18 @@ try {
     );
     await page.locator(".status").waitFor();
     assert.equal(await page.locator(".list.checkable").count(), 0);
-    assert.equal(await page.title(), "영상 모음 - Folderai");
+    assert.equal(await page.title(), "영상 모음 - FolderAI");
     await go(root);
   });
 
   await step("tabs move within the window, close together and come back", async () => {
-    const names = () => page.locator(".tab [role=tab]").evaluateAll((all) => all.map((el) => el.innerText.trim()));
+    const names = async () => {
+      const read = () => [...document.querySelectorAll(".tab [role=tab]")].map((el) => el.innerText.trim());
+      // A new tab has no name until its folder is known.
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll(".tab [role=tab]")].every((el) => el.innerText.trim() !== "…"));
+      return page.evaluate(read);
+    };
     const item = (name) => page.getByRole("menuitem", { name });
     const tab = (name) => page.locator(".tab", { hasText: name });
     for (const name of ["문서", "영상 모음"]) {
