@@ -59,7 +59,8 @@ let explorer;
 
 /** The middle of an element, in screen pixels. */
 async function spot(locator) {
-  const box = await locator.boundingBox();
+  // There is none while the list puts in its new rows.
+  const box = await until(() => locator.boundingBox(), "a place on the screen");
   const scale = await page.evaluate(() => devicePixelRatio);
   return {
     x: Math.round(origin.x + (box.x + box.width / 2) * scale),
@@ -231,9 +232,10 @@ try {
   await step("Alt+Enter opens the Properties window", async () => {
     await row("g.txt").click();
     await page.keyboard.press("Alt+Enter");
-    await until(() => ask({ do: "dialog", title: "g.txt" }), "Properties window");
+    // Windows may hide the extension.
+    await until(() => ask({ do: "dialog", title: "g" }), "Properties window");
     await ask({ do: "shot", file: path.join(OUT, "properties.png") });
-    await until(async () => !(await ask({ do: "dialog", title: "g.txt", close: true })), "it closes");
+    await until(async () => !(await ask({ do: "dialog", title: "g", close: true })), "it closes");
   });
 
   await step("a tab can be dragged out of the window, and back into it", async () => {
