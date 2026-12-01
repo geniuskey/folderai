@@ -6,7 +6,7 @@ import type { Layout } from "../layout";
 const MIN = 80;
 
 /** Drag handle on the right edge of its parent, which must be positioned. */
-export function Splitter({ size }: { size: Exclude<keyof Layout, "view"> }) {
+export function Splitter({ size }: { size: Exclude<keyof Layout, "view" | "chart"> }) {
   const drag = useRef<{ x: number; width: number } | null>(null);
   // CSS may be limiting the saved width, so always start from the real one.
   const width = (el: HTMLElement) => el.parentElement!.getBoundingClientRect().width;

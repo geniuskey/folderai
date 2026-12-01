@@ -1,4 +1,6 @@
 import type { ArcData, ChartData } from "../api";
+import { fitText, FONT } from "./label";
+import type { Measure } from "./label";
 
 export const CENTER = 60;
 export const RING = 37;
@@ -26,6 +28,44 @@ function circle(r: number): string {
 
 function point(r: number, angle: number): string {
   return `${(r * Math.sin(angle)).toFixed(3)} ${(-r * Math.cos(angle)).toFixed(3)}`;
+}
+
+export type ArcLabel = { text: string } & ({ curve: string } | { transform: string });
+
+/**
+ * Where a slice's name fits: along the ring, or outward if only that has room
+ * for all of it. `scale` is the number of screen pixels per chart unit.
+ */
+export function arcLabel(
+  arc: Pick<ArcData, "start" | "end" | "depth">, name: string, scale: number, measure: Measure,
+): ArcLabel | null {
+  const line = (FONT + 3) / scale;
+  const thick = RING - 2;
+  if (thick < line) return null;
+  const radius = CENTER + (arc.depth - 1) * RING + RING / 2;
+  // Long names stay on one side of the ring instead of wrapping around it.
+  const sweep = Math.min(arc.end - arc.start, 0.4);
+  const middle = arc.end - arc.start > 0.99999 ? 0 : (arc.start + arc.end) / 2;
+  const room = sweep * 2 * Math.PI * radius * scale - 10;
+  const width = measure(name);
+
+  const narrow = sweep * 2 * Math.PI * (radius - thick / 2);
+  if (width > room && narrow >= line && width <= thick * scale - 6) {
+    const turn = (middle * 360 - 90).toFixed(3);
+    return { text: name, transform: `rotate(${turn})translate(${radius})${middle > 0.5 ? "rotate(180)" : ""}` };
+  }
+  const text = fitText(name, room, measure);
+  if (!text) return null;
+  // Names in the lower half run the other way, so none is upside down.
+  const flip = middle > 0.25 && middle < 0.75;
+  // Moves the baseline so that the letters are centered in the ring.
+  const r = radius + ((flip ? 1 : -1) * FONT * 0.35) / scale;
+  const a = (middle - sweep / 2) * 2 * Math.PI;
+  const b = (middle + sweep / 2) * 2 * Math.PI;
+  return {
+    text,
+    curve: flip ? `M${point(r, b)}A${r} ${r} 0 0 0 ${point(r, a)}` : `M${point(r, a)}A${r} ${r} 0 0 1 ${point(r, b)}`,
+  };
 }
 
 /**

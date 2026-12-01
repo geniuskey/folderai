@@ -3,7 +3,9 @@ import type { ArcData, ChartData } from "./api";
 import { bytes, percent, sizeCell } from "./format";
 import { errorText, locale, messages } from "./i18n";
 import { touched } from "./ui/band";
-import { arcPath, colorSlots } from "./ui/sunburst";
+import { fitText } from "./ui/label";
+import { arcLabel, arcPath, colorSlots } from "./ui/sunburst";
+import { treemap } from "./ui/treemap";
 
 afterEach(() => {
   locale.value = "en";
@@ -68,11 +70,71 @@ describe("selection rectangle", () => {
   });
 });
 
-describe("sunburst", () => {
-  const arc = (id: number | null, parent: number, depth: number, start: number, end: number): ArcData => ({
-    id, parent, depth, start, end, size: 1, name: "", kind: "dir", count: 1, offset: 0,
+const arc = (id: number | null, parent: number, depth: number, start: number, end: number): ArcData => ({
+  id, parent, depth, start, end, size: 1, name: "", kind: "dir", count: 1, offset: 0,
+});
+const measure = (text: string) => Array.from(text).length * 10;
+
+describe("chart labels", () => {
+  it("are shortened by whole characters, or left out", () => {
+    expect(fitText("folder", 60, measure)).toBe("folder");
+    expect(fitText("folder", 59, measure)).toBe("fold…");
+    expect(fitText("🎬🎬🎬🎬", 30, measure)).toBe("🎬🎬…");
+    expect(fitText("folder", 29, measure)).toBe("");
+    expect(fitText("folder", -5, measure)).toBe("");
+    expect(fitText("abc", 25, measure)).toBe("");
   });
 
+  it("follow the ring, turn outward when only that fits, or stay hidden", () => {
+    const at = (start: number, end: number, name: string, scale = 1) =>
+      arcLabel({ start, end, depth: 1 }, name, scale, measure);
+    expect(at(0, 0.25, "folder")).toMatchObject({ text: "folder", curve: expect.stringContaining(" 0 0 1 ") });
+    expect(at(0.4, 0.6, "fold")).toMatchObject({ text: "fold", curve: expect.stringContaining(" 0 0 0 ") });
+    expect(at(0, 0.05, "ab")).toMatchObject({ text: "ab", transform: expect.not.stringContaining("180") });
+    expect(at(0.9, 0.95, "ab")).toMatchObject({ transform: expect.stringContaining("rotate(180)") });
+    expect(at(0, 0.01, "ab")).toBeNull();
+    expect(at(0, 1, "folder", 0.3)).toBeNull();
+    expect(at(0, 1, "folder")).toMatchObject({ text: "folder", curve: expect.not.stringContaining("NaN") });
+  });
+});
+
+describe("treemap", () => {
+  const sized = (id: number | null, parent: number, size: number) => ({ ...arc(id, parent, 1, 0, 0), size });
+
+  it("fills the space in proportion to size, without overlaps", () => {
+    const cells = treemap([6, 6, 4, 3, 2, 2, 1].map((n, i) => sized(i + 1, 0, n)), 0, 600, 400);
+    expect(cells).toHaveLength(7);
+    for (const c of cells) {
+      expect(c.width * c.height).toBeCloseTo((c.arc.size / 24) * 240000, 3);
+      expect(Math.max(c.width / c.height, c.height / c.width)).toBeLessThan(3);
+      expect(c.x + c.width).toBeLessThan(600.001);
+      expect(c.y + c.height).toBeLessThan(400.001);
+      for (const d of cells) {
+        if (c === d) continue;
+        const x = Math.min(c.x + c.width, d.x + d.width) - Math.max(c.x, d.x);
+        const y = Math.min(c.y + c.height, d.y + d.height) - Math.max(c.y, d.y);
+        expect(Math.min(x, y)).toBeLessThan(0.001);
+      }
+    }
+  });
+
+  it("puts items inside their folder, and only when there is room", () => {
+    const arcs = [sized(10, 1, 6), sized(null, 1, 3), sized(1, 0, 9), sized(2, 0, 1)];
+    const cells = treemap(arcs, 0, 300, 200);
+    const [folder, ...items] = cells;
+    expect(cells.map((c) => c.arc.id)).toEqual([1, 10, null, 2]);
+    for (const c of items.slice(0, 2)) {
+      expect(c.x).toBeGreaterThan(folder.x);
+      expect(c.y).toBeGreaterThan(folder.y);
+      expect(c.x + c.width).toBeLessThan(folder.x + folder.width);
+      expect(c.y + c.height).toBeLessThan(folder.y + folder.height);
+    }
+    expect(treemap(arcs, 0, 30, 40).map((c) => c.arc.id)).toEqual([1, 2]);
+    expect(treemap([sized(1, 0, 0)], 0, 300, 200)).toEqual([]);
+  });
+});
+
+describe("sunburst", () => {
   it("draws quarter, large and full slices", () => {
     expect(arcPath({ start: 0, end: 0.25, depth: 1 })).toMatch(/A96 96 0 0 1 96\.000 -?0\.000/);
     expect(arcPath({ start: 0, end: 0.75, depth: 1 })).toContain("A96 96 0 1 1");

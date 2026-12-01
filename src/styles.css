@@ -272,9 +272,20 @@ small { font-size: 12px; }
 .s1 { --slot: var(--s1); } .s2 { --slot: var(--s2); } .s3 { --slot: var(--s3); } .s4 { --slot: var(--s4); }
 .s5 { --slot: var(--s5); } .s6 { --slot: var(--s6); } .s7 { --slot: var(--s7); } .s8 { --slot: var(--s8); }
 .chart { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; margin: 0; padding: 12px; }
-.chart svg { width: 100%; height: 100%; max-height: 560px; min-height: 0; }
+.plot { position: absolute; inset: 12px; margin: auto; }
+.plot.sunburst { max-height: 560px; }
+.plot.treemap { top: 44px; }
+.plot svg { display: block; width: 100%; height: 100%; }
+.chart-views { position: absolute; top: 10px; right: 12px; display: flex; gap: 2px; }
+.chart-views .view-button { margin: 0; }
+.map-head { position: absolute; top: 6px; left: 12px; right: 78px; display: flex; align-items: center; gap: 8px; height: 32px; }
+.map-head strong { flex: none; }
 .chart figcaption { position: absolute; bottom: 12px; color: var(--muted); }
 .arc { fill: var(--slot, var(--other)); stroke: var(--surface); stroke-width: 1; }
+.treemap .arc, .label { --cell: color-mix(in srgb, var(--slot, var(--other)) var(--tone), var(--surface)); }
+.treemap .arc { fill: var(--cell); }
+/* Black or white, whichever has more contrast with the color behind it. */
+.label { fill: lab(from var(--cell) clamp(0, (49.4 - l) * 1000, 100) 0 0); pointer-events: none; }
 .arc:hover { filter: brightness(1.1); }
 .arc.selected { stroke: var(--ink); stroke-width: 3; }
 .center circle { fill: var(--surface); stroke: var(--line); }
@@ -383,5 +394,5 @@ dialog .scope p { margin: 4px 0 0; }
   .row.selected, .pick.selected, .entry.on, .drive:focus {
     forced-color-adjust: none; background: Highlight; color: HighlightText;
   }
-  .arc, .bar, .usage, .file-icon { forced-color-adjust: none; }
+  .arc, .label, .bar, .usage, .file-icon { forced-color-adjust: none; }
 }

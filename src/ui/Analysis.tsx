@@ -1,15 +1,20 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import type { ArcData, ChartData, NodeView } from "../api";
 import { bytes, dateTime, number, percent } from "../format";
-import { t } from "../i18n";
+import { locale, t } from "../i18n";
+import { layout, setLayout } from "../layout";
+import type { ChartView } from "../layout";
 import {
   cancelScan, chart as chartData, chartMatches, dialog, enterNode, navigate, selectNode, showOther, startScan, tick,
 } from "../store";
 import type { Tab } from "../store";
 import { AiPanel } from "./AiPanel";
 import { Glyph } from "./Icon";
-import { arcPath, CENTER, colorSlots, RING } from "./sunburst";
+import type { GlyphName } from "./Icon";
+import { fitText, FONT, measurer } from "./label";
+import { arcLabel, arcPath, CENTER, colorSlots, RING } from "./sunburst";
+import { HEADER, treemap } from "./treemap";
 
 /** Size text that never shows an unreadable or skipped item as zero. */
 function nodeSize(n: NodeView): string {
@@ -41,7 +46,7 @@ export function Analysis({ tab }: { tab: Tab }) {
       <ScanBar tab={tab} />
       {tab.scan && tab.focus ? (
         <>
-          <Sunburst tab={tab} chart={shown} slots={slots} />
+          <Chart tab={tab} chart={shown} slots={slots} />
           <Details tab={tab} />
         </>
       ) : tab.scan ? (
@@ -110,85 +115,90 @@ function ScanBar({ tab }: { tab: Tab }) {
   );
 }
 
-type SunburstProps = {
+type ChartProps = {
   tab: Tab;
   chart: ChartData | null;
   slots: ReadonlyMap<number, number>;
 };
 
-function Sunburst({ tab, chart, slots }: SunburstProps) {
-  const [tip, setTip] = useState<{ arc: ArcData; x: number; y: number } | null>(null);
-  useEffect(() => setTip(null), [chart?.scan, chart?.focus.id]);
-  if (!chart) return <div class="chart" />;
+const arcName = (a: ArcData) => (a.id === null ? t("otherItems", number(a.count)) : a.name);
+const arcKey = (a: ArcData) => a.id ?? `other-${a.parent}`;
+/** How strong an item's color is, in percent. Deeper items are paler. */
+const tone = (a: ArcData) => (a.id === null ? 70 : 100 - (a.depth - 1) * 15);
 
-  const { focus, arcs } = chart;
-  const label = (a: ArcData) => (a.id === null ? t("otherItems", number(a.count)) : a.name);
-  const share = (a: ArcData) => percent(a.end - a.start);
-  const selected = tab.node?.scan === chart.scan ? tab.node : null;
-  // An item too small for its own slice lights up its nearest visible parent.
-  const visible = new Set(arcs.map((a) => a.id));
-  const lit =
-    selected && selected.id !== focus.id
-      ? [selected.id, ...[...selected.ancestors].reverse()].find((id) => visible.has(id))
-      : undefined;
+function Chart({ tab, chart, slots }: ChartProps) {
+  const plot = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [tip, setTip] = useState<{ arc: ArcData; x: number; y: number } | null>(null);
+  const view = layout.value.chart;
+  useEffect(() => setTip(null), [chart?.scan, chart?.focus.id, view]);
+  useLayoutEffect(() => {
+    const el = plot.current!;
+    const update = () => setSize({ width: el.clientWidth, height: el.clientHeight });
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [view]);
+
   const upTo = tab.focus?.parent ?? null;
-  // Fill the space even when the folders are not deep.
-  const edge = CENTER + Math.max(2, ...arcs.map((a) => a.depth)) * RING + 4;
-  const letters = Array.from(focus.name);
+  const goUp = () => {
+    if (upTo !== null) void enterNode(tab.id, upTo);
+  };
+  const selected = chart && tab.node?.scan === chart.scan ? tab.node : null;
+  const color = (a: ArcData) => {
+    const slot = slots.get(a.id ?? a.parent);
+    return a.id === null || slot === undefined ? "other" : `s${slot}`;
+  };
+  const marks = (drawn: readonly ArcData[]) => {
+    // An item too small to be drawn lights up its nearest visible parent.
+    const visible = new Set(drawn.map((a) => a.id));
+    const lit =
+      selected && selected.id !== chart?.focus.id
+        ? [selected.id, ...[...selected.ancestors].reverse()].find((id) => visible.has(id))
+        : undefined;
+    return (a: ArcData) => ({
+      class: `arc ${color(a)}${a.id !== null && a.id === lit ? " selected" : ""}`,
+      "data-id": a.id ?? "other",
+      "data-parent": a.parent,
+      "data-depth": a.depth,
+      "data-bytes": a.size,
+      "data-name": a.name,
+      onMouseMove: (e: MouseEvent) => setTip({ arc: a, x: e.clientX, y: e.clientY }),
+      onClick: () => {
+        setTip(null);
+        if (a.id === null) void showOther(tab.id, a);
+        else if (a.kind === "dir") void enterNode(tab.id, a.id);
+        else void selectNode(tab.id, a.id);
+      },
+    });
+  };
 
   return (
     <figure class="chart">
-      <svg
-        id="chart"
-        viewBox={`${-edge} ${-edge} ${edge * 2} ${edge * 2}`}
-        role="group"
-        aria-label={`${t("chart")}: ${focus.name}, ${nodeSize(focus)}. ${t("chartHelp")}`}
-        data-scan={chart.scan}
-        data-focus={focus.id}
-        data-bytes={focus.size}
-        onMouseLeave={() => setTip(null)}
-      >
-        {arcs.map((a) => {
-          const slot = slots.get(a.id ?? a.parent);
-          return (
-            <path
-              key={a.id ?? `other-${a.parent}`}
-              class={`arc ${a.id === null || slot === undefined ? "other" : `s${slot}`}${
-                a.id !== null && a.id === lit ? " selected" : ""
-              }`}
-              d={arcPath(a)}
-              fill-rule="evenodd"
-              fill-opacity={a.id === null ? 0.7 : 1 - (a.depth - 1) * 0.15}
-              data-id={a.id ?? "other"}
-              data-parent={a.parent}
-              data-depth={a.depth}
-              data-bytes={a.size}
-              data-name={a.name}
-              data-start={a.start}
-              data-end={a.end}
-              onMouseMove={(e) => setTip({ arc: a, x: e.clientX, y: e.clientY })}
-              onClick={() => {
-                setTip(null);
-                if (a.id === null) void showOther(tab.id, a);
-                else if (a.kind === "dir") void enterNode(tab.id, a.id);
-                else void selectNode(tab.id, a.id);
-              }}
-            />
-          );
-        })}
-        <g
-          id="chart-center"
-          class={upTo === null ? "center" : "center up"}
-          onClick={() => upTo !== null && void enterNode(tab.id, upTo)}
-        >
-          <title>{upTo === null ? focus.name : t("chartUp")}</title>
-          <circle r="58" />
-          <text y="-6" class="name">{letters.length > 8 ? `${letters.slice(0, 7).join("")}…` : focus.name}</text>
-          <text y="14" class="value">{nodeSize(focus)}</text>
-          {upTo !== null && <text y="34" class="name">↑</text>}
-        </g>
-      </svg>
-      {focus.size === 0 && <figcaption>{t("noSize")}</figcaption>}
+      {chart && view === "treemap" && (
+        <div class="map-head">
+          {upTo !== null && (
+            <button id="chart-up" class="icon" aria-label={t("chartUp")} title={t("chartUp")} onClick={goUp}>
+              <Glyph name="up" />
+            </button>
+          )}
+          <span class="text" title={chart.focus.name}>{chart.focus.name}</span>
+          <strong>{nodeSize(chart.focus)}</strong>
+        </div>
+      )}
+      <div class={`plot ${view}`} ref={plot} onMouseLeave={() => setTip(null)}>
+        {chart && size.width > 0 && size.height > 0 && (view === "treemap" ? (
+          <Treemap chart={chart} size={size} color={color} marks={marks} />
+        ) : (
+          <Sunburst chart={chart} size={size} color={color} marks={marks} goUp={upTo === null ? null : goUp} />
+        ))}
+      </div>
+      <div class="chart-views">
+        <ChartButton view="sunburst" icon="pie" label={t("chart")} />
+        <ChartButton view="treemap" icon="tiles" label={t("treemap")} />
+      </div>
+      {chart?.focus.size === 0 && <figcaption>{t("noSize")}</figcaption>}
       {tip && (
         <div
           class="tip"
@@ -198,11 +208,129 @@ function Sunburst({ tab, chart, slots }: SunburstProps) {
             top: `${Math.min(tip.y + 14, innerHeight - 70)}px`,
           }}
         >
-          <strong>{label(tip.arc)}</strong>
-          <span>{bytes(tip.arc.size)} · {share(tip.arc)}</span>
+          <strong>{arcName(tip.arc)}</strong>
+          <span>{bytes(tip.arc.size)} · {percent(tip.arc.end - tip.arc.start)}</span>
         </div>
       )}
     </figure>
+  );
+}
+
+function ChartButton({ view, icon, label }: { view: ChartView; icon: GlyphName; label: string }) {
+  return (
+    <button
+      class="view-button" data-view={view} aria-label={label} title={label}
+      aria-pressed={layout.value.chart === view} onClick={() => setLayout({ chart: view })}
+    >
+      <Glyph name={icon} />
+    </button>
+  );
+}
+
+type DrawProps = {
+  chart: ChartData;
+  size: { width: number; height: number };
+  color: (a: ArcData) => string;
+  /** Properties that every drawn item shares, given all the items that are drawn. */
+  marks: (drawn: readonly ArcData[]) => (a: ArcData) => {
+    class: string;
+    onMouseMove: (e: MouseEvent) => void;
+    onClick: () => void;
+  };
+};
+
+const svgProps = ({ scan, focus }: ChartData, name: string) => ({
+  id: "chart",
+  role: "group" as const,
+  "aria-label": `${name}: ${focus.name}, ${nodeSize(focus)}. ${t("chartHelp")}`,
+  "data-scan": scan,
+  "data-focus": focus.id,
+  "data-bytes": focus.size,
+});
+
+function Sunburst({ chart, size, color, marks, goUp }: DrawProps & { goUp: (() => void) | null }) {
+  const { focus, arcs } = chart;
+  // Fill the space even when the folders are not deep.
+  const edge = CENTER + Math.max(2, ...arcs.map((a) => a.depth)) * RING + 4;
+  const scale = Math.min(size.width, size.height) / (edge * 2);
+  const labels = useMemo(() => {
+    const measure = measurer();
+    return arcs.flatMap((arc) => {
+      const label = arcLabel(arc, arcName(arc), scale, measure);
+      return label ? [{ arc, label }] : [];
+    });
+  }, [arcs, scale, locale.value]);
+  const mark = marks(arcs);
+  const letters = Array.from(focus.name);
+
+  return (
+    <svg {...svgProps(chart, t("chart"))} viewBox={`${-edge} ${-edge} ${edge * 2} ${edge * 2}`}>
+      {arcs.map((a) => (
+        <path
+          key={arcKey(a)}
+          {...mark(a)}
+          d={arcPath(a)}
+          fill-rule="evenodd"
+          fill-opacity={tone(a) / 100}
+          data-start={a.start}
+          data-end={a.end}
+        />
+      ))}
+      <g aria-hidden="true" font-size={FONT / scale} text-anchor="middle">
+        {labels.map(({ arc, label }) => {
+          const key = arcKey(arc);
+          const look = { class: `label ${color(arc)}`, style: { "--tone": `${tone(arc)}%` } };
+          return "curve" in label ? (
+            <text key={key} {...look}>
+              <defs><path id={`curve-${key}`} d={label.curve} /></defs>
+              <textPath href={`#curve-${key}`} startOffset="50%">{label.text}</textPath>
+            </text>
+          ) : (
+            <text key={key} {...look} transform={label.transform} dy=".35em">{label.text}</text>
+          );
+        })}
+      </g>
+      <g id="chart-center" class={goUp ? "center up" : "center"} onClick={() => goUp?.()}>
+        <title>{goUp ? t("chartUp") : focus.name}</title>
+        <circle r="58" />
+        <text y="-6" class="name">{letters.length > 8 ? `${letters.slice(0, 7).join("")}…` : focus.name}</text>
+        <text y="14" class="value">{nodeSize(focus)}</text>
+        {goUp && <text y="34" class="name">↑</text>}
+      </g>
+    </svg>
+  );
+}
+
+function Treemap({ chart, size: { width, height }, color, marks }: DrawProps) {
+  const { focus, arcs } = chart;
+  const cells = useMemo(() => {
+    const measure = measurer();
+    return treemap(arcs, focus.id, width, height).map((cell) => ({
+      ...cell,
+      text: cell.height >= HEADER ? fitText(arcName(cell.arc), cell.width - 12, measure) : "",
+    }));
+  }, [arcs, width, height, locale.value]);
+  const mark = marks(cells.map((c) => c.arc));
+
+  return (
+    <svg {...svgProps(chart, t("treemap"))} viewBox={`0 0 ${width} ${height}`} font-size={FONT}>
+      {cells.map(({ arc, text, ...box }) => {
+        const style = { "--tone": `${tone(arc)}%` };
+        return (
+          <g key={arcKey(arc)}>
+            <rect
+              {...mark(arc)} style={style} rx="2"
+              x={box.x + 1} y={box.y + 1} width={box.width - 2} height={box.height - 2}
+            />
+            {text && (
+              <text class={`label ${color(arc)}`} style={style} aria-hidden="true" x={box.x + 6} y={box.y + 13}>
+                {text}
+              </text>
+            )}
+          </g>
+        );
+      })}
+    </svg>
   );
 }
 

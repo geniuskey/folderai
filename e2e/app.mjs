@@ -322,6 +322,29 @@ try {
     assert.equal(await scanId(), scan);
   });
 
+  await step("the treemap shows the same items, with names, and stays on", async () => {
+    await page.waitForFunction((n) => document.querySelector("#chart")?.dataset.bytes === String(n), EXPECTED);
+    await page.locator(".label", { hasText: "영상 모음" }).waitFor();
+    await page.click('[data-view="treemap"]');
+    await page.waitForSelector('.treemap rect[data-name="영상 모음"]');
+    await page.locator(".treemap .label", { hasText: "영상 모음" }).waitFor();
+    await shot("treemap-ko");
+    // Its name is the part of a folder that its items do not cover.
+    await arc("영상 모음").click({ position: { x: 20, y: 8 } });
+    await waitAt(at("영상 모음"));
+    await arc("큰 영상 🎬.bin").click();
+    await page.waitForSelector('.row.selected[data-name="큰 영상 🎬.bin"]');
+    await page.waitForSelector('rect.selected[data-name="큰 영상 🎬.bin"]');
+    await page.click("#chart-up");
+    await waitAt(root);
+    await page.keyboard.press("Control+Shift+U");
+    await page.locator("#chart").waitFor({ state: "detached" });
+    await page.keyboard.press("Control+Shift+U");
+    await page.waitForSelector('[data-view="treemap"][aria-pressed="true"]');
+    await page.click('[data-view="sunburst"]');
+    await page.waitForSelector(".sunburst #chart-center");
+  });
+
   await step("the keyboard reaches the same place through the list", async () => {
     await row("영상 모음").waitFor();
     await page.focus("#list");
