@@ -251,7 +251,7 @@ mod imp {
     use std::rc::Rc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
-    use windows::core::{implement, Ref, BOOL, PCWSTR};
+    use windows::core::{implement, w, Ref, BOOL, PCWSTR};
     use windows::Win32::Foundation::{
         GlobalFree, DRAGDROP_E_INVALIDHWND, HANDLE, HGLOBAL, HWND, LPARAM, POINT, POINTL, WPARAM,
     };
@@ -344,11 +344,20 @@ mod imp {
             text.r#type = DROPIMAGE_NOIMAGE;
         }
         let bytes = unsafe { std::slice::from_raw_parts((&raw const text).cast::<u8>(), size_of_val(&text)) };
+        attach_data(data, CFSTR_DROPDESCRIPTION, bytes);
+        if spot.is_some() {
+            // Explorer hides the text over the folder where a drag starts, and
+            // it stays hidden elsewhere until someone turns this off.
+            attach_data(data, w!("DisableDragText"), &0u32.to_ne_bytes());
+        }
+    }
+
+    fn attach_data(data: &IDataObject, name: PCWSTR, bytes: &[u8]) {
         let Ok(memory) = shareable(bytes) else { return };
         let mut medium = STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, ..Default::default() };
         medium.u.hGlobal = memory;
         unsafe {
-            if data.SetData(&format(named(CFSTR_DROPDESCRIPTION)), &medium, true).is_err() {
+            if data.SetData(&format(named(name)), &medium, true).is_err() {
                 ReleaseStgMedium(&mut medium);
             }
         }
