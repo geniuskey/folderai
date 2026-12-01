@@ -49,7 +49,7 @@ pub fn holds_icons(path: &Path) -> bool {
 type Ansi = fn(&[u8]) -> Option<String>;
 
 fn utf16(bytes: &[u8]) -> Option<String> {
-    String::from_utf16(&bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>()).ok()
+    String::from_utf16(&bytes.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>()).ok()
 }
 
 /// Icon locations in a desktop.ini, most important first.
@@ -101,7 +101,7 @@ fn ansi_until_nul(b: &[u8], ansi: Ansi) -> Option<String> {
 }
 
 fn utf16_until_nul(b: &[u8]) -> Option<String> {
-    utf16(&b[..b.chunks_exact(2).position(|c| c == [0, 0])? * 2])
+    utf16(&b[..b.as_chunks::<2>().0.iter().position(|c| *c == [0, 0])? * 2])
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -200,7 +200,7 @@ pub fn read_image<R: Read + Seek>(file: &mut R, index: i32, size: u32) -> Option
         return None;
     }
     let entries = read_at(file, 6, count * 16)?;
-    let entry = best_image(entries.chunks_exact(16), size)?;
+    let entry = best_image(entries.as_chunks::<16>().0.iter().map(|e| &e[..]), size)?;
     read_at(file, u64::from(u32_at(entry, 12)?), u32_at(entry, 8)? as usize)
 }
 
@@ -242,7 +242,7 @@ fn read_pe_image<R: Read + Seek>(file: &mut R, index: i32, size: u32) -> Option<
     let root_rva = u32_at(&read_at(file, pe + 24 + directories + 16, 4)?, 0)?;
     let sections = read_at(file, pe + 24 + u16_at(&head, 20)? as u64, u16_at(&head, 6)? * 40)?;
     let offset = |rva: u32| {
-        sections.chunks_exact(40).find_map(|s| {
+        sections.as_chunks::<40>().0.iter().find_map(|s| {
             let within = rva.checked_sub(u32_at(s, 12)?)?;
             (within < u32_at(s, 16)?).then_some(u64::from(u32_at(s, 20)?) + u64::from(within))
         })
@@ -253,7 +253,7 @@ fn read_pe_image<R: Read + Seek>(file: &mut R, index: i32, size: u32) -> Option<
         let at = root + u64::from(at & !SUBDIRECTORY);
         let head = read_at(file, at, 16)?;
         let entries = read_at(file, at + 16, (u16_at(&head, 12)? + u16_at(&head, 14)?) * 8)?;
-        entries.chunks_exact(8).map(|e| Some((u32_at(e, 0)?, u32_at(e, 4)?))).collect()
+        entries.as_chunks::<8>().0.iter().map(|e| Some((u32_at(e, 0)?, u32_at(e, 4)?))).collect()
     };
     let data = |file: &mut R, languages: u32| {
         let at = list(file, languages)?.first()?.1;
@@ -268,7 +268,7 @@ fn read_pe_image<R: Read + Seek>(file: &mut R, index: i32, size: u32) -> Option<
         n => groups.get(n as usize)?.1,
     };
     let group = data(file, group)?;
-    let entry = best_image(group.get(6..)?.chunks_exact(14), size)?;
+    let entry = best_image(group.get(6..)?.as_chunks::<14>().0.iter().map(|e| &e[..]), size)?;
     let icons = list(file, by_id(&types, ICON)?)?;
     data(file, by_id(&icons, u16_at(entry, 12)? as u32)?)
 }

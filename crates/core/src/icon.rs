@@ -71,16 +71,16 @@ impl Pixels {
     /// without an alpha channel leave it zeroed.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn fill_missing_alpha(&mut self) {
-        if self.bgra.chunks_exact(4).all(|p| p[3] == 0) {
-            self.bgra.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+        if self.bgra.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
+            self.bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
         }
     }
 
     /// Older icons have a mask, white where transparent, and no alpha.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn apply_mask(&mut self, mask: &Self) {
-        if self.bgra.chunks_exact(4).all(|p| p[3] == 0) && self.bgra.len() == mask.bgra.len() {
-            for (p, m) in self.bgra.chunks_exact_mut(4).zip(mask.bgra.chunks_exact(4)) {
+        if self.bgra.as_chunks::<4>().0.iter().all(|p| p[3] == 0) && self.bgra.len() == mask.bgra.len() {
+            for (p, m) in self.bgra.as_chunks_mut::<4>().0.iter_mut().zip(mask.bgra.as_chunks::<4>().0.iter()) {
                 p[3] = 255 - m[0];
             }
         }

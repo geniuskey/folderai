@@ -188,7 +188,7 @@ fn pixels(icon: &Icon, size: u32) -> Vec<[u8; 4]> {
     assert_eq!((at(2) as usize, at(10), at(14)), (bmp.len(), 122, 108));
     assert_eq!((at(18), at(22), at(26)), (size, size, 1 | 32 << 16), "{icon:?}");
     assert_eq!(at(66), 0xff00_0000, "alpha mask");
-    let all: Vec<[u8; 4]> = bmp[122..].chunks_exact(4).map(|p| p.try_into().unwrap()).collect();
+    let all: Vec<[u8; 4]> = bmp[122..].as_chunks::<4>().0.to_vec();
     assert_eq!(all.len(), (size * size) as usize);
     all.chunks_exact(size as usize).rev().flatten().copied().collect()
 }

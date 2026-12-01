@@ -249,10 +249,11 @@ mod imp {
     use std::cell::{Cell, RefCell};
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::rc::Rc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     use windows::core::{implement, Ref, BOOL, PCWSTR};
     use windows::Win32::Foundation::{
-        GlobalFree, DRAGDROP_E_INVALIDHWND, HANDLE, HGLOBAL, HWND, LPARAM, POINT, POINTL,
+        GlobalFree, DRAGDROP_E_INVALIDHWND, HANDLE, HGLOBAL, HWND, LPARAM, POINT, POINTL, WPARAM,
     };
     use windows::Win32::Graphics::Gdi::ScreenToClient;
     use windows::Win32::System::Com::*;
@@ -260,10 +261,12 @@ mod imp {
     use windows::Win32::System::Memory::*;
     use windows::Win32::System::Ole::*;
     use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON,
+    };
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::*;
-    use windows::Win32::UI::WindowsAndMessaging::EnumChildWindows;
+    use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, PostMessageW, WM_KEYDOWN};
 
     fn failed(e: windows::core::Error) -> Error {
         Error::new(Code::Io, e.to_string())
@@ -558,8 +561,30 @@ mod imp {
             let allowed = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
             // A target that answers "move" without moving the files expects
             // us to delete them. They are kept.
-            let effect = SHDoDragDrop(Some(HWND(window as _)), &data, None, allowed).map_err(failed)?;
-            Ok(effect != DROPEFFECT_NONE)
+            let done = AtomicBool::new(false);
+            let effect = std::thread::scope(|s| {
+                s.spawn(|| pass_on_escape(window, &done));
+                let effect = SHDoDragDrop(Some(HWND(window as _)), &data, None, allowed);
+                done.store(true, Ordering::Relaxed);
+                effect
+            });
+            Ok(effect.map_err(failed)? != DROPEFFECT_NONE)
+        }
+    }
+
+    /// Dragging looks for Escape among this thread's messages, but the browser
+    /// process has the keyboard focus and gets the key instead.
+    fn pass_on_escape(window: isize, done: &AtomicBool) {
+        let key = i32::from(VK_ESCAPE.0);
+        unsafe {
+            // Forgets an earlier press. Later ones count even if they are brief.
+            GetAsyncKeyState(key);
+            while !done.load(Ordering::Relaxed) {
+                if GetAsyncKeyState(key) != 0 {
+                    let _ = PostMessageW(Some(HWND(window as _)), WM_KEYDOWN, WPARAM(key as usize), LPARAM(0));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
         }
     }
 

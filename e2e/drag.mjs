@@ -102,12 +102,20 @@ async function drag(from, to, { window = origin.window, button = "left", key, sh
   }
 }
 
+let failed = false;
+/** Each step uses its own files, so the others still say something if one fails. */
 async function step(title, run) {
-  await run();
-  console.log(`ok   ${title}`);
+  try {
+    await run();
+    console.log(`ok   ${title}`);
+  } catch (e) {
+    failed = true;
+    console.error(`FAIL ${title}`, e);
+    await ask({ do: "shot", file: path.join(OUT, `failure-${title.replace(/\W+/g, "-")}.png`) });
+    await page.keyboard.press("Escape");
+  }
 }
 
-let failed = false;
 try {
   origin = await until(() => ask({ do: "place", process: app.child.pid, x: 0, y: 0, width: 1000, height: 800 }), "app");
   await page.keyboard.press("Control+l");
@@ -132,9 +140,9 @@ try {
   });
 
   await step("Escape cancels, and the app still responds", async () => {
-    await drag(await name("c.txt"), await name("받는 곳"), { cancel: true });
+    await drag(await name("g.txt"), await name("받는 곳"), { cancel: true });
     await sleep(500);
-    assert.ok(fs.existsSync(at("app", "c.txt")) && !fs.existsSync(at("app", "받는 곳", "c.txt")));
+    assert.ok(fs.existsSync(at("app", "g.txt")) && !fs.existsSync(at("app", "받는 곳", "g.txt")));
     await row("d.txt").click();
     await page.waitForSelector('.row.selected[data-name="d.txt"]');
   });
@@ -201,7 +209,7 @@ try {
   failed = true;
   console.error(e);
   console.error("page errors:", errors);
-  await ask({ do: "shot", file: path.join(OUT, "drag-failure.png") }).catch(() => {});
+  await ask({ do: "shot", file: path.join(OUT, "failure.png") }).catch(() => {});
 } finally {
   helper.stdin.end();
   await app.close();
