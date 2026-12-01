@@ -5,7 +5,7 @@ import type { Failure, Issue, PlanItem, Settings } from "../api";
 import { bytes, number } from "../format";
 import { errorText, t } from "../i18n";
 import type { Key } from "../i18n";
-import { asError, confirmPlan, dialog, discardPlan, saveSettings, settings } from "../store";
+import { asError, confirmPlan, confirmUndo, dialog, discardPlan, saveSettings, settings } from "../store";
 import type { Dialog } from "../store";
 
 type Of<T extends Dialog["type"]> = Extract<Dialog, { type: T }>;
@@ -21,6 +21,8 @@ export function Dialogs() {
       return <TrashDialog d={d} />;
     case "paste":
       return <PasteDialog d={d} />;
+    case "undo":
+      return <UndoDialog d={d} />;
     case "report":
       return <ReportDialog d={d} />;
     case "issues":
@@ -96,6 +98,40 @@ function Failures({ list }: { list: Failure[] }) {
       ))}
       {list.length > 500 && <li>+{number(list.length - 500)}</li>}
     </ul>
+  );
+}
+
+/** Undoing a copy, or redoing a deletion, sends items to the Recycle Bin. */
+function UndoDialog({ d }: { d: Of<"undo"> }) {
+  const { recycles, kind } = d.preview;
+  const [limit, setLimit] = useState(200);
+  return (
+    <Modal
+      title={t(d.redo ? "redoOf" : "undoOf", t(`change_${kind}`))}
+      onCancel={close}
+      actions={
+        <>
+          <button class="standard" autofocus onClick={close}>{t("cancel")}</button>
+          <button id="confirm" class="danger" onClick={() => void confirmUndo(d.preview, d.redo)}>
+            {t("trashConfirm")}
+          </button>
+        </>
+      }
+    >
+      <p>{t("trashText", number(recycles.length))}</p>
+      <ul class="targets">
+        {recycles.slice(0, limit).map((path) => (
+          <li key={path}><span class="path" title={shown(path)}>{shown(path)}</span></li>
+        ))}
+        {recycles.length > limit && (
+          <li>
+            <button class="link" onClick={() => setLimit(limit + 1000)}>
+              {t("showMore", number(recycles.length - limit))}
+            </button>
+          </li>
+        )}
+      </ul>
+    </Modal>
   );
 }
 

@@ -55,3 +55,10 @@ export function typeName(row: Pick<Row, "kind" | "folder" | "ext" | "typeName">)
   if (row.folder) return t("fileFolder");
   return row.typeName ?? (row.ext ? t("fileType", row.ext.toUpperCase()) : t("file"));
 }
+
+/** Rounded up, so it never says that nothing is left. */
+export function timeLeft(seconds: number): string {
+  if (seconds < 60) return t("secondsLeft", Math.max(5, Math.ceil(seconds / 5) * 5));
+  if (seconds < 3600) return t("minutesLeft", Math.ceil(seconds / 60));
+  return t("hoursLeft", Math.ceil(seconds / 3600));
+}

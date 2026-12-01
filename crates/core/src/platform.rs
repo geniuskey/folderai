@@ -2,6 +2,7 @@
 //! exists so the app can be developed elsewhere.
 
 use crate::icon::{Icon, Pixels};
+use crate::progress::Progress;
 use crate::{Code, Error, Result};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -35,11 +36,13 @@ mod imp {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     use std::os::windows::io::AsRawHandle;
     use windows::core::{implement, ComObject, Interface, Ref, HRESULT, PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{ERROR_NOT_SAME_DEVICE, E_ABORT, HANDLE, SIZE};
+    use windows::Win32::Foundation::{LocalFree, ERROR_NOT_SAME_DEVICE, E_ABORT, HANDLE, HLOCAL, SIZE};
     use windows::Win32::Globalization::{
         GetUserDefaultUILanguage, MultiByteToWideChar, CP_ACP, MB_ERR_INVALID_CHARS,
     };
     use windows::Win32::Graphics::Gdi::*;
+    use windows::Win32::Security::Authorization::{GetSecurityInfo, SetSecurityInfo, SE_FILE_OBJECT};
+    use windows::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
     use windows::Win32::Storage::FileSystem::*;
     use windows::Win32::System::Com::*;
     use windows::Win32::UI::Shell::*;
@@ -56,6 +59,23 @@ mod imp {
 
     fn wide(path: &Path) -> Vec<u16> {
         path.as_os_str().encode_wide().chain([0]).collect()
+    }
+
+    /// Frees a path that the shell allocated.
+    fn take_path(raw: PWSTR) -> PathBuf {
+        unsafe {
+            let path = std::ffi::OsString::from_wide(raw.as_wide());
+            CoTaskMemFree(Some(raw.0 as *const _));
+            path.into()
+        }
+    }
+
+    /// Opens the item itself, even if it is a link.
+    fn open_item(path: &Path, access: FILE_ACCESS_RIGHTS) -> std::io::Result<File> {
+        OpenOptions::new()
+            .access_mode(access.0)
+            .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
+            .open(crate::paths::io(path))
     }
 
     fn os_error(e: &windows::core::Error) -> std::io::Error {
@@ -95,6 +115,33 @@ mod imp {
     pub fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
         let (from, to) = (wide(from), wide(to));
         unsafe { MoveFileExW(PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr()), MOVE_FILE_FLAGS(0)) }
+            .map_err(|e| os_error(&e))
+    }
+
+    unsafe extern "system" fn copy_progress(
+        _size: i64,
+        copied: i64,
+        _stream_size: i64,
+        _stream_copied: i64,
+        _stream: u32,
+        _reason: LPPROGRESS_ROUTINE_CALLBACK_REASON,
+        _from: HANDLE,
+        _to: HANDLE,
+        data: *const core::ffi::c_void,
+    ) -> COPYPROGRESSROUTINE_PROGRESS {
+        let (progress, seen) = &*data.cast::<(&Progress, Cell<u64>)>();
+        let copied = copied as u64;
+        progress.copied(copied.saturating_sub(seen.replace(copied)));
+        if progress.is_cancelled() { PROGRESS_CANCEL } else { PROGRESS_CONTINUE }
+    }
+
+    /// Copies a file to a new name. Both paths must be in I/O form.
+    pub(crate) fn copy_file(from: &Path, to: &Path, progress: &Progress) -> std::io::Result<()> {
+        let (from, to) = (wide(from), wide(to));
+        let data = (progress, Cell::new(0u64));
+        let data = (&raw const data).cast();
+        let (from, to) = (PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr()));
+        unsafe { CopyFileExW(from, to, Some(copy_progress), Some(data), None, COPY_FILE_FAIL_IF_EXISTS) }
             .map_err(|e| os_error(&e))
     }
 
@@ -154,6 +201,7 @@ mod imp {
     struct Outcome {
         refused: bool,
         recycled: bool,
+        content: Option<PathBuf>,
         failure: Option<HRESULT>,
     }
 
@@ -179,9 +227,10 @@ mod imp {
             let mut out = self.0.borrow_mut();
             if result.is_err() {
                 out.failure = Some(result);
-            } else if created.is_some() {
+            } else if let Some(created) = created.as_ref() {
                 // The new item is the entry inside the Recycle Bin.
                 out.recycled = true;
+                out.content = unsafe { created.GetDisplayName(SIGDN_FILESYSPATH) }.ok().map(take_path);
             }
             Ok(())
         }
@@ -273,10 +322,129 @@ mod imp {
         }
     }
 
+    /// Where a recycled item is now. `None` if it is in a bin laid out in a way
+    /// this does not know, as on some network folders.
+    #[derive(Clone, Debug)]
+    pub struct Recycled(Option<Entry>);
+
+    /// An item in a bin: a `$R…` file or folder, and a `$I…` file describing it.
+    #[derive(Clone, Debug)]
+    struct Entry {
+        content: PathBuf,
+        id: [u32; 3],
+        /// All of the `$I…` file. Its path and time of deletion tell this
+        /// entry from others, even if one is ever given the same name.
+        record: Vec<u8>,
+        before: FILE_BASIC_INFO,
+    }
+
+    /// The `$I…` file for a `$R…` item directly inside a user's bin.
+    fn record_path(content: &Path) -> Option<PathBuf> {
+        let mut name: Vec<u16> = content.file_name()?.encode_wide().collect();
+        if !name.starts_with(&[b'$' as u16, b'R' as u16]) {
+            return None;
+        }
+        name[1] = b'I' as u16;
+        let user = content.parent()?;
+        let bin = user.parent()?;
+        // Not always a drive: a volume can also be mounted in a folder.
+        let root = PathBuf::from(std::ffi::OsString::from_wide(&volume(bin)?));
+        let valid = user.file_name()?.to_str()?.starts_with("S-1-")
+            && bin.file_name()?.eq_ignore_ascii_case("$Recycle.Bin")
+            && crate::paths::io(bin.parent()?) == root
+            // False for links.
+            && [bin, user].iter().all(|p| std::fs::symlink_metadata(crate::paths::io(p)).is_ok_and(|m| m.is_dir()));
+        valid.then(|| user.join(std::ffi::OsString::from_wide(&name)))
+    }
+
+    fn read_record(file: &mut File) -> std::io::Result<Vec<u8>> {
+        // Version 2: a 28-byte header ending in the length of the path, which
+        // is at most 32767 characters long, then the path.
+        const HEADER: usize = 28;
+        let mut out = Vec::new();
+        file.take(1 << 17).read_to_end(&mut out)?;
+        let valid = out.len() > HEADER && out[..8] == 2u64.to_le_bytes() && {
+            let len = u32::from_le_bytes([out[24], out[25], out[26], out[27]]);
+            out.len() as u64 == HEADER as u64 + u64::from(len) * 2
+        };
+        if valid { Ok(out) } else { Err(std::io::ErrorKind::InvalidData.into()) }
+    }
+
+    fn file_id(item: &File) -> std::io::Result<[u32; 3]> {
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        unsafe { GetFileInformationByHandle(HANDLE(item.as_raw_handle()), &mut info) }.map_err(|e| os_error(&e))?;
+        Ok([info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow])
+    }
+
+    fn find_entry(content: PathBuf, before: FILE_BASIC_INFO) -> Option<Entry> {
+        let record = read_record(&mut open_item(&record_path(&content)?, FILE_GENERIC_READ).ok()?).ok()?;
+        let id = file_id(&open_item(&content, FILE_ACCESS_RIGHTS(0)).ok()?).ok()?;
+        Some(Entry { content, id, record, before })
+    }
+
+    fn set_info<T>(file: &File, class: FILE_INFO_BY_HANDLE_CLASS, info: &T) -> windows::core::Result<()> {
+        let handle = HANDLE(file.as_raw_handle());
+        unsafe { SetFileInformationByHandle(handle, class, (&raw const *info).cast(), size_of::<T>() as u32) }
+    }
+
+    /// Puts the item back at exactly `original`. Never replaces or merges with
+    /// anything, never shows UI. If this fails, the item is still in the bin.
+    ///
+    /// The shell is not used: without UI it replaces what is there, and it
+    /// leaves the `$I…` file behind.
+    pub fn restore(item: &Recycled, original: &Path) -> Result<()> {
+        let entry = item.0.as_ref().ok_or(Code::RecycleUnavailable)?;
+        let gone = || Error::new(Code::NotFound, entry.content.display().to_string());
+        // Opened first, so that nothing has moved if it cannot be deleted.
+        let mut record = open_item(&record_path(&entry.content).ok_or_else(gone)?, FILE_GENERIC_READ | DELETE)?;
+        let content = open_item(&entry.content, FILE_ACCESS_RIGHTS(0))?;
+        if read_record(&mut record)? != entry.record || file_id(&content)? != entry.id {
+            return Err(gone());
+        }
+        let access = FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | READ_CONTROL | WRITE_DAC;
+        let content = open_item(&entry.content, access).unwrap_or(content);
+        rename_noreplace(&crate::paths::io(&entry.content), &crate::paths::io(original))?;
+
+        // The item is back, so nothing below may fail the whole operation.
+        let now = FILE_DISPOSITION_FLAG_DELETE.0 | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS.0;
+        let now = FILE_DISPOSITION_INFO_EX { Flags: FILE_DISPOSITION_INFO_EX_FLAGS(now) };
+        if set_info(&record, FileDispositionInfoEx, &now).is_err() {
+            let _ = set_info(&record, FileDispositionInfo, &FILE_DISPOSITION_INFO { DeleteFile: true });
+        }
+        inherit_permissions(&content);
+        let _ = set_info(&content, FileBasicInfo, &entry.before);
+        Ok(())
+    }
+
+    /// The shell replaces inherited permissions with those of the bin. This
+    /// takes them from the item's folder again; its own are kept.
+    fn inherit_permissions(item: &File) {
+        let handle = HANDLE(item.as_raw_handle());
+        let (mut dacl, mut descriptor) = (std::ptr::null_mut(), PSECURITY_DESCRIPTOR::default());
+        unsafe {
+            let (kind, part) = (SE_FILE_OBJECT, DACL_SECURITY_INFORMATION);
+            let _ = GetSecurityInfo(handle, kind, part, None, None, Some(&mut dacl), None, Some(&mut descriptor));
+            // A missing list, unlike an empty one, lets everyone in.
+            if !dacl.is_null() {
+                let _ = SetSecurityInfo(handle, kind, part, None, None, Some(dacl), None);
+            }
+            LocalFree(Some(HLOCAL(descriptor.0)));
+        }
+    }
+
     /// Moves one item to the Recycle Bin, or fails leaving it in place.
-    pub fn recycle(path: &Path) -> Result<()> {
+    pub fn recycle(path: &Path) -> Result<Recycled> {
         check_shell_name(path, Code::RecycleUnavailable)?;
         let shown = path.display().to_string();
+        // Moving a file sets its archive attribute. Moving it back may also
+        // change its creation time: for a while, Windows gives a file that of
+        // the last one with the same path.
+        let meta = std::fs::symlink_metadata(crate::paths::io(path))?;
+        let before = FILE_BASIC_INFO {
+            CreationTime: meta.creation_time() as i64,
+            FileAttributes: meta.file_attributes(),
+            ..Default::default()
+        };
         let path = wide(path);
         on_sta(move || {
             let shell = |e: windows::core::Error| Error::new(Code::RecycleUnavailable, format!("{shown}: {e}"));
@@ -291,7 +459,7 @@ mod imp {
                 op.DeleteItem(&item, &events).map_err(shell)?;
                 let performed = op.PerformOperations();
                 let aborted = op.GetAnyOperationsAborted().map(|b| b.as_bool()).unwrap_or(true);
-                let out = sink.0.borrow();
+                let mut out = sink.0.borrow_mut();
                 if out.refused {
                     return Err(Error::new(Code::RecycleUnavailable, shown.clone()));
                 }
@@ -302,7 +470,7 @@ mod imp {
                 if aborted || !out.recycled {
                     return Err(Error::new(Code::RecycleUnavailable, shown.clone()));
                 }
-                Ok(())
+                Ok(Recycled(out.content.take().and_then(|content| find_entry(content, before))))
             }
         })
     }
@@ -464,11 +632,7 @@ mod imp {
         steps.reverse();
         let mut attributes = 0;
         for step in steps {
-            let item = OpenOptions::new()
-                .access_mode(0)
-                .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
-                .open(crate::paths::io(step))
-                .ok()?;
+            let item = open_item(step, FILE_ACCESS_RIGHTS(0)).ok()?;
             let mut info = FILE_ATTRIBUTE_TAG_INFO::default();
             let len = size_of_val(&info) as u32;
             let handle = HANDLE(item.as_raw_handle());
@@ -655,12 +819,7 @@ mod imp {
     }
 
     fn known(id: &windows::core::GUID, flags: KNOWN_FOLDER_FLAG) -> Option<PathBuf> {
-        unsafe {
-            let raw = SHGetKnownFolderPath(id, flags, None).ok()?;
-            let path = std::ffi::OsString::from_wide(raw.as_wide());
-            CoTaskMemFree(Some(raw.0 as *const _));
-            Some(path.into())
-        }
+        unsafe { SHGetKnownFolderPath(id, flags, None) }.ok().map(take_path)
     }
 
     pub fn home() -> Option<PathBuf> {
@@ -682,6 +841,35 @@ mod imp {
         .iter()
         .filter_map(|(name, id)| Some((*name, known(id, KF_FLAG_DONT_VERIFY)?)))
         .collect()
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn records_are_only_looked_for_in_a_bin() {
+            let tmp = tempfile::tempdir().unwrap();
+            let drive = tmp.path().ancestors().last().unwrap();
+            let users = std::fs::read_dir(drive.join("$Recycle.Bin")).unwrap();
+            let user = users.map(|e| e.unwrap().path()).find(|p| p.is_dir()).unwrap();
+            assert_eq!(record_path(&user.join("$R1.txt")), Some(user.join("$I1.txt")));
+            let fake = tmp.path().join("$Recycle.Bin").join("S-1-5-18");
+            std::fs::create_dir_all(&fake).unwrap();
+            for wrong in [
+                user.join("$I1.txt"),
+                user.join("R1.txt"),
+                user.join("$R1").join("$R1.txt"),
+                user.join("..").join("$R1.txt"),
+                user.clone(),
+                user.with_file_name("$R1.txt"),
+                user.with_file_name("S-1-0").join("$R1.txt"),
+                fake.join("$R1.txt"),
+                drive.join("$R1.txt"),
+            ] {
+                assert_eq!(record_path(&wrong), None, "{wrong:?}");
+            }
+        }
     }
 }
 
@@ -735,6 +923,11 @@ mod imp {
         if rc == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
     }
 
+    pub(crate) fn copy_file(from: &Path, to: &Path, progress: &Progress) -> std::io::Result<()> {
+        progress.copied(std::fs::copy(from, to)?);
+        Ok(())
+    }
+
     pub fn is_cross_device(e: &std::io::Error) -> bool {
         e.raw_os_error() == Some(libc::EXDEV)
     }
@@ -746,8 +939,16 @@ mod imp {
         }
     }
 
-    pub fn recycle(path: &Path) -> Result<()> {
-        trash::delete(path).map_err(|e| Error::new(Code::RecycleUnavailable, e.to_string()))
+    #[derive(Clone, Debug)]
+    pub struct Recycled;
+
+    pub fn recycle(path: &Path) -> Result<Recycled> {
+        trash::delete(path).map_err(|e| Error::new(Code::RecycleUnavailable, e.to_string()))?;
+        Ok(Recycled)
+    }
+
+    pub fn restore(_item: &Recycled, _original: &Path) -> Result<()> {
+        Err(Code::RecycleUnavailable.into())
     }
 
     pub fn open_default(path: &Path) -> Result<()> {

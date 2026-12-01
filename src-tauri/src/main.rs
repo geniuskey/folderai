@@ -3,27 +3,35 @@
 //! Command boundary between the UI and the core. Every command runs on the
 //! blocking pool, so slow disks or a slow model never stall the window.
 
+mod shell_host;
+
 use folderai_core::ai::{self, Answer};
+use folderai_core::history::{self, Available, History, Preview};
 use folderai_core::icon::{self, Icon};
 use folderai_core::listing::{Listing, Row, SortBy};
 use folderai_core::ops::{self, Mode, OnConflict, PastePlan, Report, TrashPlan};
 use folderai_core::platform::{self, Accent, Drive};
+use folderai_core::progress::{Progress, Status};
 use folderai_core::scan::{Chart, IssueRow, Located, NodeId, Page, Presence, Scan, Summary};
 use folderai_core::settings::Settings;
-use folderai_core::transfer::{self, Clip, DropZone, Dropped, Labels};
+use folderai_core::shell_menu::Target as MenuTarget;
+use folderai_core::transfer::{self, Clip, DropZone, Dropped, Labels, Staging};
 use folderai_core::watch::Watcher;
 use folderai_core::{lock, paths, Code, Error, PathKey, Result};
 use serde::Serialize;
+use serde_json::Value;
+use shell_host::{At, ShellHost};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::http::{header, HeaderValue, Request, Response, StatusCode};
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow};
 
 enum Plan {
-    Paste(PastePlan),
+    /// Keeps the saved contents that the plan copies.
+    Paste(PastePlan, Vec<Arc<Staging>>),
     Trash(TrashPlan),
 }
 
@@ -33,6 +41,10 @@ struct App {
     scans: Mutex<HashMap<u64, Arc<Scan>>>,
     listings: Mutex<HashMap<u64, Arc<Listing>>>,
     plans: Mutex<HashMap<u64, Plan>>,
+    /// Running operations, by the id they were started with.
+    jobs: Mutex<HashMap<u64, Arc<Progress>>>,
+    history: Mutex<History>,
+    shell: ShellHost,
     drops: Arc<DropZone>,
     watcher: Watcher,
     next: AtomicU64,
@@ -64,6 +76,19 @@ impl App {
             scan.invalidate(&report.changed);
         }
         report
+    }
+
+    fn recorded(&self, kind: history::Kind, mut report: Report) -> Report {
+        lock(&self.history).record(self.id(), kind, &mut report);
+        self.finished(report)
+    }
+
+    fn job<T>(&self, id: u64, run: impl FnOnce(&Progress) -> T) -> T {
+        let progress = Arc::new(Progress::default());
+        lock(&self.jobs).insert(id, Arc::clone(&progress));
+        let result = run(&progress);
+        lock(&self.jobs).remove(&id);
+        result
     }
 }
 
@@ -356,12 +381,12 @@ async fn scan_presence(app: State<'_, Shared>, scan: u64, node: NodeId) -> Resul
 
 #[tauri::command]
 async fn create_folder(app: State<'_, Shared>, parent: PathKey, name: String) -> Result<Report> {
-    pool(app, move |app| Ok(app.finished(ops::create_folder(&parent.0, &name)?))).await
+    pool(app, move |app| Ok(app.recorded(history::Kind::Create, ops::create_folder(&parent.0, &name)?))).await
 }
 
 #[tauri::command]
 async fn rename(app: State<'_, Shared>, path: PathKey, name: String) -> Result<Report> {
-    pool(app, move |app| Ok(app.finished(ops::rename(&path.0, &name)?))).await
+    pool(app, move |app| Ok(app.recorded(history::Kind::Rename, ops::rename(&path.0, &name)?))).await
 }
 
 #[tauri::command]
@@ -371,7 +396,10 @@ async fn create_shortcuts(
     dest: PathKey,
     label: String,
 ) -> Result<Report> {
-    pool(app, move |app| Ok(app.finished(ops::create_shortcuts(&targets, &dest.0, &label)))).await
+    pool(app, move |app| {
+        Ok(app.recorded(history::Kind::Link, ops::create_shortcuts(&targets, &dest.0, &label)))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -382,9 +410,11 @@ async fn plan_paste(
     mode: Mode,
 ) -> Result<Planned<PastePlan>> {
     pool(app, move |app| {
-        let plan = ops::plan_paste(&sources, &dest.0, mode)?;
+        let staged = app.drops.staged(&sources);
+        let mut plan = ops::plan_paste(&sources, &dest.0, mode)?;
+        plan.rejected.extend(staged.iter().flat_map(|s| s.failures.iter().cloned()));
         let token = app.id();
-        lock(&app.plans).insert(token, Plan::Paste(plan.clone()));
+        lock(&app.plans).insert(token, Plan::Paste(plan.clone(), staged));
         Ok(Planned { token, plan })
     })
     .await
@@ -406,10 +436,53 @@ async fn plan_trash(app: State<'_, Shared>, targets: Vec<PathKey>) -> Result<Pla
 async fn run_plan(app: State<'_, Shared>, token: u64, on_conflict: OnConflict) -> Result<Report> {
     pool(app, move |app| {
         let plan = lock(&app.plans).remove(&token);
-        let report = match plan.ok_or_else(|| Error::from(Code::Expired))? {
-            Plan::Paste(plan) => ops::run_paste(plan, on_conflict),
-            Plan::Trash(plan) => ops::run_trash(plan),
-        };
+        let plan = plan.ok_or_else(|| Error::from(Code::Expired))?;
+        let (kind, report) = app.job(token, |progress| match plan {
+            Plan::Paste(plan, _staged) => {
+                let kind = if plan.mode == Mode::Copy { history::Kind::Copy } else { history::Kind::Move };
+                (kind, ops::run_paste(plan, on_conflict, progress))
+            }
+            Plan::Trash(plan) => (history::Kind::Trash, ops::run_trash(plan, progress)),
+        });
+        Ok(app.recorded(kind, report))
+    })
+    .await
+}
+
+/// Nothing once the operation has ended.
+#[tauri::command]
+async fn job_status(app: State<'_, Shared>, job: u64) -> Result<Option<Status>> {
+    pool(app, move |app| Ok(lock(&app.jobs).get(&job).map(|progress| progress.status()))).await
+}
+
+#[tauri::command]
+async fn job_cancel(app: State<'_, Shared>, job: u64) -> Result<()> {
+    pool(app, move |app| {
+        if let Some(progress) = lock(&app.jobs).get(&job) {
+            progress.cancel();
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn history_available(app: State<'_, Shared>) -> Result<Available> {
+    pool(app, |app| Ok(lock(&app.history).available())).await
+}
+
+#[tauri::command]
+async fn history_preview(app: State<'_, Shared>, redo: bool) -> Result<Option<Preview>> {
+    pool(app, move |app| Ok(lock(&app.history).preview(redo))).await
+}
+
+/// Undoes or redoes exactly what `history_preview` described.
+#[tauri::command]
+async fn history_run(app: State<'_, Shared>, id: u64, redo: bool) -> Result<Report> {
+    pool(app, move |app| {
+        let entry = lock(&app.history).take(id, redo)?;
+        let (report, outcome) = app.job(id, |progress| history::reverse(entry, progress));
+        lock(&app.history).put(redo, outcome, || app.id());
         Ok(app.finished(report))
     })
     .await
@@ -465,6 +538,16 @@ async fn drag_take(app: State<'_, Shared>, session: u64, dest: PathKey) -> Resul
     pool(app, move |app| app.drops.take(session, &dest.0)).await
 }
 
+/// Plans that use the dropped files keep them until they are done.
+#[tauri::command]
+async fn drag_release(app: State<'_, Shared>, session: u64) -> Result<()> {
+    pool(app, move |app| {
+        app.drops.release(session);
+        Ok(())
+    })
+    .await
+}
+
 /// Reports later changes directly inside these folders as `changed` events.
 #[tauri::command]
 async fn watch(app: State<'_, Shared>, folders: Vec<PathKey>) -> Result<()> {
@@ -473,6 +556,38 @@ async fn watch(app: State<'_, Shared>, folders: Vec<PathKey>) -> Result<()> {
         Ok(())
     })
     .await
+}
+
+/// Shows Explorer's own menu at a position in the page, in physical pixels.
+#[tauri::command]
+async fn shell_menu(
+    app: State<'_, Shared>,
+    window: WebviewWindow,
+    target: MenuTarget,
+    at: At,
+) -> std::result::Result<Value, Value> {
+    let origin = window.inner_position().unwrap_or_default();
+    let at = At { x: at.x + origin.x, y: at.y + origin.y, ..at };
+    ask_shell(app, window, target, Some(at)).await
+}
+
+#[tauri::command]
+async fn properties(
+    app: State<'_, Shared>,
+    window: WebviewWindow,
+    target: MenuTarget,
+) -> std::result::Result<Value, Value> {
+    ask_shell(app, window, target, None).await
+}
+
+async fn ask_shell(
+    app: State<'_, Shared>,
+    window: WebviewWindow,
+    target: MenuTarget,
+    menu: Option<At>,
+) -> std::result::Result<Value, Value> {
+    let answer = pool(app, move |app| Ok(app.shell.ask(app.id(), handle(&window), target, menu))).await;
+    answer.unwrap_or_else(|e| Err(serde_json::to_value(e).unwrap_or_default()))
 }
 
 #[tauri::command]
@@ -560,12 +675,16 @@ fn icon_response(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some(shell_host::FLAG) {
+        return shell_host::serve();
+    }
     tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("icon", |_, request, responder| {
             tauri::async_runtime::spawn_blocking(move || responder.respond(icon_response(&request)));
         })
         .setup(|app| {
             let settings_file = app.path().app_config_dir()?.join("settings.json");
+            std::thread::spawn(|| transfer::sweep(&std::env::temp_dir()));
             let drops = Arc::new(DropZone::default());
             receive_drops(app.handle(), &drops);
             let page = app.handle().clone();
@@ -579,6 +698,9 @@ fn main() {
                 scans: Mutex::default(),
                 listings: Mutex::default(),
                 plans: Mutex::default(),
+                jobs: Mutex::default(),
+                history: Mutex::default(),
+                shell: ShellHost::default(),
                 drops,
                 watcher,
                 next: AtomicU64::new(1),
@@ -615,16 +737,32 @@ fn main() {
             plan_trash,
             run_plan,
             discard_plan,
+            job_status,
+            job_cancel,
+            history_available,
+            history_preview,
+            history_run,
             drag_start,
             drag_hover,
             drag_take,
+            drag_release,
             watch,
+            shell_menu,
+            properties,
             clipboard_read,
             clipboard_write,
             clipboard_clear,
             ai_models,
             ai_ask,
         ])
-        .run(tauri::generate_context!())
-        .expect("failed to start Folderai");
+        .build(tauri::generate_context!())
+        .expect("failed to start Folderai")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                // A plan that is still running keeps its files.
+                let app = app.state::<Shared>();
+                lock(&app.plans).clear();
+                app.drops.release_all();
+            }
+        });
 }

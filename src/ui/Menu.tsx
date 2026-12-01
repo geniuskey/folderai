@@ -3,14 +3,15 @@ import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { Row } from "../api";
 import { t } from "../i18n";
 import {
-  askTrash, clipboard, createFolder, favorites, getTab, newTab, openRow, paste, reload, startRename, toClipboard,
-  toggleFavorite,
+  askTrash, clipboard, createFolder, favorites, getTab, history, newTab, openRow, paste, reload, shellMenu, showProperties,
+  startRename, toClipboard,
+  toggleFavorite, undo,
 } from "../store";
 import { sortItems, viewItems } from "./commands";
 import type { Item } from "./commands";
 import { Glyph } from "./Icon";
 
-type Open = { x: number; y: number; items: Item[]; strip?: Item[]; anchor?: HTMLElement };
+type Open = { x: number; y: number; items: Item[]; strip?: Item[]; anchor?: HTMLElement; closed?: () => void };
 const menu = signal<Open | null>(null);
 
 /** Opens a menu below its button, or closes it if it is already open. */
@@ -20,20 +21,37 @@ export function dropDown(anchor: HTMLElement, items: Item[]) {
   menu.value = { x: left, y: bottom + 4, items, anchor };
 }
 
-export function openAt(x: number, y: number, items: Item[]) {
-  menu.value = { x, y, items };
+/** `closed` runs last, whether or not an item was chosen. */
+export function openAt(x: number, y: number, items: Item[], closed: () => void) {
+  menu.value = { x, y, items, closed };
+}
+
+function historyItems(): Item[] {
+  const { undo: last, redo: next } = history.peek();
+  const items: Item[] = [];
+  if (last) items.push({ label: t("undoOf", t(`change_${last}`)), icon: "undo", keys: "Ctrl+Z", run: () => undo(false) });
+  if (next) items.push({ label: t("redoOf", t(`change_${next}`)), icon: "redo", keys: "Ctrl+Y", run: () => undo(true) });
+  return items;
 }
 
 export function openMenu(e: MouseEvent, id: number, row: Row | null) {
   e.preventDefault();
   const at = { x: e.clientX, y: e.clientY };
+  // As in Explorer, Shift goes straight to the full menu.
+  if (e.shiftKey) return void shellMenu(id, at.x, at.y, true);
+  const last: Item[] = [
+    { label: t("properties"), icon: "wrench", keys: "Alt+Enter", run: () => showProperties(id), line: true },
+    { label: t("moreOptions"), icon: "more", keys: "Shift+F10", run: () => shellMenu(id, at.x, at.y), line: true },
+  ];
   if (!row) {
     menu.value = {
       ...at,
       items: [
         { label: t("newFolder"), icon: "add", keys: "Ctrl+Shift+N", run: () => createFolder(id) },
         { label: t("paste"), icon: "paste", keys: "Ctrl+V", run: () => paste(id), disabled: !clipboard.peek() },
+        ...historyItems(),
         { label: t("refresh"), icon: "refresh", keys: "F5", run: () => reload(id), line: true },
+        ...last,
       ],
     };
     return;
@@ -58,6 +76,7 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
     items: [
       { label: t("open"), icon: "open", keys: "Enter", run: () => openRow(id, row) },
       ...(row.folder ? forFolder : []),
+      ...last,
     ],
   };
 }
@@ -83,6 +102,8 @@ export function Menu() {
     // Never start on the strip: Enter must not cut or delete by accident.
     el.querySelector<HTMLButtonElement>(".items button:not(:disabled)")?.focus();
   }, [open]);
+
+  useLayoutEffect(() => open?.closed, [open]);
 
   useEffect(() => {
     if (!open) return;

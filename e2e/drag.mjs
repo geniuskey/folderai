@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
-import { launch } from "./harness.mjs";
+import { killShellHelper, launch } from "./harness.mjs";
 
 if (process.env.FOLDERAI_REAL_MOUSE !== "1") {
   console.error("This test moves the real mouse. Set FOLDERAI_REAL_MOUSE=1 on a test PC that nobody is using.");
@@ -172,6 +172,68 @@ try {
     await page.locator("dialog #keep-both").click();
     await exists("app", "받는 곳", "e (2).txt");
     assert.equal(fs.readFileSync(at("app", "받는 곳", "e.txt"), "utf8"), "original");
+  });
+
+  const menuShown = (shown) =>
+    until(async () => (await ask({ do: "menus" })) > 0 === shown, shown ? "a menu" : "no menu");
+  /** Focus is back if the page itself gets the next key. */
+  const keysWork = async () => {
+    await ask({ do: "tap", key: "f2" });
+    await page.locator("#name-input").waitFor();
+    await ask({ do: "tap", key: "escape" });
+    await page.locator("#name-input").waitFor({ state: "detached" });
+  };
+
+  await step("Explorer's menu opens from the keyboard, and gives the focus back", async () => {
+    const g = await name("g.txt");
+    await ask({ do: "move", ...g });
+    await ask({ do: "down", button: "left" });
+    await ask({ do: "up", button: "left" });
+    await page.waitForSelector('.row.selected[data-name="g.txt"]');
+    await ask({ do: "press", key: "shift" });
+    await ask({ do: "tap", key: "f10" });
+    await ask({ do: "release", key: "shift" });
+    await menuShown(true);
+    await sleep(500);
+    await ask({ do: "shot", file: path.join(OUT, "menu.png") });
+    await ask({ do: "tap", key: "escape" });
+    await menuShown(false);
+    await sleep(300);
+    await keysWork();
+  });
+
+  await step("a click outside closes the menu", async () => {
+    await page.keyboard.press("Shift+F10");
+    await menuShown(true);
+    await sleep(300);
+    const away = { x: origin.x + 700, y: origin.y + 650 };
+    await ask({ do: "move", ...away });
+    await ask({ do: "down", button: "left" });
+    await ask({ do: "up", button: "left" });
+    await menuShown(false);
+    assert.ok(fs.existsSync(at("app", "g.txt")));
+  });
+
+  await step("a crash while the menu is open is reported, and the next menu works", async () => {
+    await row("g.txt").click();
+    await page.keyboard.press("Shift+F10");
+    await menuShown(true);
+    assert.match(killShellHelper(app), /^\d+$/);
+    await page.locator(".toast").waitFor();
+    await menuShown(false);
+    await page.keyboard.press("Shift+F10");
+    await menuShown(true);
+    await sleep(300);
+    await ask({ do: "tap", key: "escape" });
+    await menuShown(false);
+  });
+
+  await step("Alt+Enter opens the Properties window", async () => {
+    await row("g.txt").click();
+    await page.keyboard.press("Alt+Enter");
+    await until(() => ask({ do: "dialog", title: "g.txt" }), "Properties window");
+    await ask({ do: "shot", file: path.join(OUT, "properties.png") });
+    await until(async () => !(await ask({ do: "dialog", title: "g.txt", close: true })), "it closes");
   });
 
   spawn("explorer.exe", [at("explorer")], { detached: true, stdio: "ignore" });

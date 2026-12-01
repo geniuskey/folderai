@@ -61,8 +61,7 @@ try {
       const t = performance.now();
       const watch = () => {
         const bar = document.querySelector(".scanbar");
-        const root = document.querySelector('.node[data-id="0"]');
-        if (bar && bar.dataset.scan !== again && Number(root?.dataset.bytes) > 0) window.seen = performance.now() - t;
+        if (bar && bar.dataset.scan !== again && Number(bar.dataset.bytes) > 0) window.seen = performance.now() - t;
         else requestAnimationFrame(watch);
       };
       document.getElementById(again ? "rescan" : "analyze").click();

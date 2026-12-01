@@ -3,6 +3,7 @@
 
 pub mod ai;
 pub mod error;
+pub mod history;
 pub mod icon;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod icon_source;
@@ -10,9 +11,13 @@ pub mod listing;
 pub mod ops;
 pub mod paths;
 pub mod platform;
+pub mod progress;
 pub mod scan;
 pub mod settings;
+pub mod shell_menu;
 pub mod transfer;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod virtual_files;
 pub mod watch;
 
 pub use error::{Code, Error, Result};

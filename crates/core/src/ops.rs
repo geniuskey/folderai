@@ -6,6 +6,8 @@
 //! user data is never deleted permanently except the content of a file whose
 //! replacement the user confirmed.
 
+use crate::history::{Chain, Change};
+use crate::progress::Progress;
 use crate::scan::{kind_of, modified_ms, Kind};
 use crate::{paths, platform, Code, Error, PathKey, Result};
 use serde::{Deserialize, Serialize};
@@ -31,13 +33,20 @@ pub enum OnConflict {
 
 /// Identity of an item when the user saw it, to detect later changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Stamp {
+pub struct Stamp {
     kind: Kind,
     size: u64,
     modified: i64,
 }
 
-fn stamp(path: &Path) -> Result<Stamp> {
+impl Stamp {
+    /// A folder's own time changes whenever its contents do.
+    pub(crate) fn is_still(&self, seen: &Self) -> bool {
+        if self.kind == Kind::Dir { seen.kind == Kind::Dir } else { self == seen }
+    }
+}
+
+pub(crate) fn stamp(path: &Path) -> Result<Stamp> {
     let m = fs::symlink_metadata(paths::io(path))?;
     let kind = kind_of(m.file_type());
     Ok(Stamp { kind, size: if kind == Kind::File { m.len() } else { 0 }, modified: modified_ms(&m) })
@@ -91,12 +100,17 @@ pub struct Failure {
 pub struct Report {
     pub done: usize,
     pub skipped: usize,
+    /// The user stopped it before every item was handled.
+    pub cancelled: bool,
     pub failures: Vec<Failure>,
     /// Created or renamed items, to select in the list.
     pub created: Vec<PathKey>,
     /// Resolved folders whose contents changed, for invalidating scans.
     #[serde(skip)]
     pub changed: Vec<PathBuf>,
+    /// What was done, for undoing it.
+    #[serde(skip)]
+    pub chains: Vec<Chain>,
 }
 
 impl Report {
@@ -104,14 +118,22 @@ impl Report {
         self.failures.push(failure(path, error));
     }
 
+    fn added(&mut self, path: &Path) {
+        self.chains.extend(added(path).map(|change| vec![change]));
+    }
+
     /// Records that the folder containing `path` changed.
-    fn touch(&mut self, path: &Path) {
+    pub(crate) fn touch(&mut self, path: &Path) {
         let Some(parent) = path.parent() else { return };
         let parent = fs::canonicalize(paths::io(parent)).unwrap_or_else(|_| parent.to_path_buf());
         if !self.changed.contains(&parent) {
             self.changed.push(parent);
         }
     }
+}
+
+fn added(path: &Path) -> Option<Change> {
+    Some(Change::Added { path: path.to_path_buf(), stamp: stamp(path).ok()? })
 }
 
 fn failure(path: &Path, error: Error) -> Failure {
@@ -148,6 +170,7 @@ pub fn create_folder(parent: &Path, name: &str) -> Result<Report> {
     }
     let mut report = Report { done: 1, ..Report::default() };
     report.touch(&path);
+    report.added(&path);
     report.created.push(PathKey(path));
     Ok(report)
 }
@@ -158,10 +181,11 @@ pub fn rename(path: &Path, name: &str) -> Result<Report> {
         return Err(Error::new(Code::InvalidPath, path.display().to_string()));
     };
     let target = parent.join(name);
+    let mut report = Report { done: 1, ..Report::default() };
     if target != path {
         platform::rename_noreplace(&paths::io(path), &paths::io(&target))?;
+        report.chains.push(vec![Change::Moved { from: path.into(), to: target.clone() }]);
     }
-    let mut report = Report { done: 1, ..Report::default() };
     report.touch(path);
     report.created.push(PathKey(target));
     Ok(report)
@@ -182,6 +206,7 @@ pub fn create_shortcuts(targets: &[PathKey], dest: &Path, label: &str) -> Report
             Ok(path) => {
                 report.done += 1;
                 report.touch(&path);
+                report.added(&path);
                 report.created.push(PathKey(path));
             }
             Err(e) => report.fail(target, e),
@@ -300,11 +325,24 @@ fn free_name(path: &Path) -> Result<PathBuf> {
 
 /// Runs a confirmed plan. `on_conflict` applies to the conflicts listed in it;
 /// a conflict that appeared since then is reported, not resolved.
-pub fn run_paste(plan: PastePlan, on_conflict: OnConflict) -> Report {
+pub fn run_paste(plan: PastePlan, on_conflict: OnConflict, progress: &Progress) -> Report {
     let mut report = Report { failures: plan.rejected.clone(), ..Report::default() };
+    progress.start(plan.items.len());
+    if plan.mode == Mode::Copy || plan.recycles_sources {
+        let mut total = 0;
+        for item in plan.items.iter().filter(|item| will_copy(item, &plan, on_conflict)) {
+            progress.working_on(&item.path.0);
+            total += size_of_tree(&item.path.0, progress);
+        }
+        progress.expect(total);
+    }
     for item in &plan.items {
         let before = report.failures.len();
-        match paste_one(item, plan.mode, plan.recycles_sources, on_conflict, &mut report) {
+        progress.working_on(&item.path.0);
+        let pasted = progress
+            .check()
+            .and_then(|()| paste_one(item, plan.mode, plan.recycles_sources, on_conflict, &mut report, progress));
+        match pasted {
             Ok(Some(created)) => {
                 report.touch(&created);
                 report.created.push(PathKey(created));
@@ -313,10 +351,38 @@ pub fn run_paste(plan: PastePlan, on_conflict: OnConflict) -> Report {
                 }
             }
             Ok(None) => report.skipped += 1,
+            Err(e) if e.code == Code::Cancelled => {
+                report.cancelled = true;
+                break;
+            }
             Err(e) => report.fail(&item.path.0, e),
         }
+        progress.item_done();
     }
     report
+}
+
+fn will_copy(item: &PlanItem, plan: &PastePlan, on_conflict: OnConflict) -> bool {
+    let pasted = !item.conflict
+        || match on_conflict {
+            OnConflict::Skip => false,
+            OnConflict::KeepBoth => true,
+            OnConflict::Replace => item.replaceable,
+        };
+    pasted && (plan.mode == Mode::Copy || !platform::same_volume(&item.path.0, &plan.dest.0))
+}
+
+/// Errors are left for the copy itself to report.
+fn size_of_tree(path: &Path, progress: &Progress) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(paths::io(path)) else { return 0 };
+    match kind_of(meta.file_type()) {
+        Kind::File => meta.len(),
+        Kind::Dir if !progress.is_cancelled() => {
+            let entries = fs::read_dir(paths::io(path)).into_iter().flatten().flatten();
+            entries.map(|entry| size_of_tree(&path.join(entry.file_name()), progress)).sum()
+        }
+        _ => 0,
+    }
 }
 
 fn paste_one(
@@ -325,6 +391,7 @@ fn paste_one(
     may_recycle: bool,
     on_conflict: OnConflict,
     report: &mut Report,
+    progress: &Progress,
 ) -> Result<Option<PathBuf>> {
     let source = &item.path.0;
     let (target, existing) = item.target.as_ref().ok_or(Code::Expired)?;
@@ -360,6 +427,9 @@ fn paste_one(
         match put(source) {
             Ok(()) => {
                 report.touch(source);
+                if !replace {
+                    report.chains.push(vec![Change::Moved { from: source.clone(), to: target.clone() }]);
+                }
                 return Ok(Some(target));
             }
             Err(e) if platform::is_cross_device(&e) && may_recycle => {}
@@ -371,7 +441,7 @@ fn paste_one(
     // only ever appears with finished content and nothing is half-replaced.
     let temp = temp_name(&target);
     let before = report.failures.len();
-    if let Err(e) = copy_tree(source, &temp, report) {
+    if let Err(e) = copy_tree(source, &temp, report, progress) {
         discard_temp(&temp);
         return Err(e);
     }
@@ -379,18 +449,33 @@ fn paste_one(
         discard_temp(&temp);
         return Err(e.into());
     }
+    let mut chain: Chain = added(&target).into_iter().collect();
     if mode == Mode::Move {
         // Keep the original unless every part of it arrived.
         let complete = report.failures.len() == before;
         if !complete {
             report.fail(source, Code::SourceKept.into());
-        } else if let Err(e) = platform::recycle(source) {
-            report.fail(source, Error::new(Code::SourceKept, e.detail));
         } else {
-            report.touch(source);
+            match platform::recycle(source) {
+                Ok(item) => {
+                    report.touch(source);
+                    chain.push(Change::Recycled { original: source.clone(), item });
+                }
+                Err(e) => report.fail(source, Error::new(Code::SourceKept, e.detail)),
+            }
         }
     }
+    if !replace && !chain.is_empty() {
+        report.chains.push(chain);
+    }
     Ok(Some(target))
+}
+
+/// Whether this is an unfinished copy of this very process. What an earlier
+/// one left behind stays visible, so that the user can remove it.
+pub(crate) fn is_own_temp(name: &OsStr) -> bool {
+    let prefix = format!(".folderai-{}-", std::process::id());
+    name.to_str().is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".partial"))
 }
 
 fn temp_name(target: &Path) -> PathBuf {
@@ -412,12 +497,16 @@ fn discard_temp(temp: &Path) {
 }
 
 /// Copies one item. Problems below the top level are reported and skipped.
-fn copy_tree(from: &Path, to: &Path, report: &mut Report) -> Result<()> {
+fn copy_tree(from: &Path, to: &Path, report: &mut Report, progress: &Progress) -> Result<()> {
+    progress.check()?;
     match stamp(from)?.kind {
         Kind::Link => Err(Error::new(Code::LinkUnsupported, from.display().to_string())),
         Kind::File => {
-            fs::copy(paths::io(from), paths::io(to))?;
-            Ok(())
+            progress.working_on(from);
+            let copied = platform::copy_file(&paths::io(from), &paths::io(to), progress);
+            // Being stopped is also an error, but not one to report.
+            progress.check()?;
+            Ok(copied?)
         }
         Kind::Dir => {
             let entries = fs::read_dir(paths::io(from))?;
@@ -426,8 +515,10 @@ fn copy_tree(from: &Path, to: &Path, report: &mut Report) -> Result<()> {
                 match entry {
                     Ok(entry) => {
                         let (from, to) = (from.join(entry.file_name()), to.join(entry.file_name()));
-                        if let Err(e) = copy_tree(&from, &to, report) {
-                            report.fail(&from, e);
+                        match copy_tree(&from, &to, report, progress) {
+                            Err(e) if e.code == Code::Cancelled => return Err(e),
+                            Err(e) => report.fail(&from, e),
+                            Ok(()) => {}
                         }
                     }
                     Err(e) => {
@@ -452,22 +543,29 @@ pub fn plan_trash(targets: &[PathKey]) -> TrashPlan {
     plan
 }
 
-pub fn run_trash(plan: TrashPlan) -> Report {
+pub fn run_trash(plan: TrashPlan, progress: &Progress) -> Report {
     let mut report = Report { failures: plan.rejected, ..Report::default() };
+    progress.start(plan.items.len());
     for item in &plan.items {
+        if progress.is_cancelled() {
+            report.cancelled = true;
+            break;
+        }
         let path = &item.path.0;
+        progress.working_on(path);
         let result = stamp(path).and_then(|now| {
-            // A folder's own timestamp moves whenever its contents do.
-            let same = if now.kind == Kind::Dir { item.kind == Kind::Dir } else { now == item.stamp };
+            let same = now.is_still(&item.stamp);
             if same { platform::recycle(path) } else { Err(Error::new(Code::Changed, path.display().to_string())) }
         });
         match result {
-            Ok(()) => {
+            Ok(recycled) => {
                 report.done += 1;
                 report.touch(path);
+                report.chains.push(vec![Change::Recycled { original: path.clone(), item: recycled }]);
             }
             Err(e) => report.fail(path, e),
         }
+        progress.item_done();
     }
     report
 }
@@ -524,18 +622,18 @@ mod tests {
             let plan = || plan_paste(&[key(&f.a.join("문서.txt"))], &f.b, mode).unwrap();
             assert!(plan().items[0].conflict && plan().items[0].replaceable);
 
-            let r = run_paste(plan(), OnConflict::Skip);
+            let r = run_paste(plan(), OnConflict::Skip, &Progress::default());
             assert_eq!((r.done, r.skipped), (0, 1));
             assert_eq!(read(&f.b.join("문서.txt")), "old content");
 
-            let r = run_paste(plan(), OnConflict::KeepBoth);
+            let r = run_paste(plan(), OnConflict::KeepBoth, &Progress::default());
             assert_eq!(r.done, 1, "{r:?}");
             assert_eq!(read(&f.b.join("문서 (2).txt")), "new");
             assert_eq!(read(&f.b.join("문서.txt")), "old content");
             assert_eq!(f.a.join("문서.txt").exists(), mode == Mode::Copy);
 
             fs::write(f.a.join("문서.txt"), "newer").unwrap();
-            let r = run_paste(plan(), OnConflict::Replace);
+            let r = run_paste(plan(), OnConflict::Replace, &Progress::default());
             assert_eq!(r.done, 1, "{r:?}");
             assert_eq!(read(&f.b.join("문서.txt")), "newer");
             assert!(!fs::read_dir(&f.b).unwrap().any(|e| {
@@ -551,13 +649,13 @@ mod tests {
         let plan = plan_paste(&[key(&f.a.join("문서.txt"))], &f.b, Mode::Copy).unwrap();
         assert!(!plan.items[0].conflict);
         fs::write(f.b.join("문서.txt"), "appeared later").unwrap();
-        let r = run_paste(plan, OnConflict::Replace);
+        let r = run_paste(plan, OnConflict::Replace, &Progress::default());
         assert_eq!(r.failures[0].error.code, Code::AlreadyExists);
         assert_eq!(read(&f.b.join("문서.txt")), "appeared later");
 
         let plan = plan_paste(&[key(&f.a.join("문서.txt"))], &f.b, Mode::Move).unwrap();
         fs::write(f.b.join("문서.txt"), "edited after the user looked").unwrap();
-        let r = run_paste(plan, OnConflict::Replace);
+        let r = run_paste(plan, OnConflict::Replace, &Progress::default());
         assert_eq!(r.failures[0].error.code, Code::Changed);
         assert_eq!(read(&f.b.join("문서.txt")), "edited after the user looked");
         assert!(f.a.join("문서.txt").exists());
@@ -573,7 +671,7 @@ mod tests {
         let before = read(&f.b.join("dir").join("x"));
         let plan = plan_paste(&[key(&f.a.join("dir"))], &f.b, Mode::Copy).unwrap();
         assert!(plan.items[0].conflict && !plan.items[0].replaceable);
-        let r = run_paste(plan, OnConflict::Replace);
+        let r = run_paste(plan, OnConflict::Replace, &Progress::default());
         assert_eq!(r.failures[0].error.code, Code::AlreadyExists);
         assert_eq!(read(&f.b.join("dir").join("x")), before);
 
@@ -588,7 +686,7 @@ mod tests {
     fn same_folder_paste_duplicates_on_copy_and_does_nothing_on_move() {
         let f = fixture();
         let src = [key(&f.a.join("문서.txt"))];
-        let r = run_paste(plan_paste(&src, &f.a, Mode::Copy).unwrap(), OnConflict::Skip);
+        let r = run_paste(plan_paste(&src, &f.a, Mode::Copy).unwrap(), OnConflict::Skip, &Progress::default());
         assert_eq!(r.done, 1);
         assert_eq!(read(&f.a.join("문서 (2).txt")), "new");
         assert!(plan_paste(&src, &f.a, Mode::Move).unwrap().items.is_empty());
@@ -599,7 +697,7 @@ mod tests {
         let f = fixture();
         fs::write(f.a.join("ok.txt"), "ok").unwrap();
         let sources = [key(&f.a.join("ok.txt")), key(&f.a.join("missing.txt"))];
-        let r = run_paste(plan_paste(&sources, &f.b, Mode::Copy).unwrap(), OnConflict::Skip);
+        let r = run_paste(plan_paste(&sources, &f.b, Mode::Copy).unwrap(), OnConflict::Skip, &Progress::default());
         assert_eq!(r.done, 1);
         assert_eq!(r.failures.len(), 1);
         assert_eq!(r.failures[0].error.code, Code::NotFound);
@@ -612,9 +710,59 @@ mod tests {
         let plan = plan_trash(&[key(&file), key(&f.a.join("missing"))]);
         assert_eq!((plan.items.len(), plan.rejected.len()), (1, 1));
         fs::write(&file, "rewritten since").unwrap();
-        let r = run_trash(plan);
+        let r = run_trash(plan, &Progress::default());
         assert_eq!(r.done, 0);
         assert!(r.failures.iter().any(|x| x.error.code == Code::Changed));
         assert!(file.exists());
+    }
+
+    #[test]
+    fn copies_report_progress_and_stop_cleanly() {
+        let f = fixture();
+        let big = f.a.join("folder");
+        fs::create_dir_all(big.join("inner")).unwrap();
+        fs::write(big.join("inner").join("x"), vec![1; 3 << 20]).unwrap();
+        let plan = || plan_paste(&[key(&big), key(&f.a.join("문서.txt"))], &f.b, Mode::Copy).unwrap();
+
+        let progress = Progress::default();
+        let r = run_paste(plan(), OnConflict::Skip, &progress);
+        let status = progress.status();
+        assert_eq!((r.done, r.skipped, r.cancelled), (1, 1, false));
+        // The skipped file does not count.
+        assert_eq!((status.done, status.items, status.copied, status.bytes), (2, 2, 3 << 20, Some(3 << 20)));
+
+        let before = fs::read_dir(&f.b).unwrap().count();
+        let progress = Progress::default();
+        progress.cancel();
+        let r = run_paste(plan(), OnConflict::KeepBoth, &progress);
+        assert!(r.cancelled && r.done == 0 && r.failures.is_empty() && r.chains.is_empty());
+        assert!(is_own_temp(temp_name(&big).file_name().unwrap()));
+        assert!(!is_own_temp(OsStr::new(".folderai-0-1-0.partial")));
+        assert!(copy_tree(&big, &f.b.join("part"), &mut Report::default(), &progress).is_err());
+        assert_eq!(fs::read_dir(&f.b).unwrap().count(), before, "something was left behind");
+    }
+
+    #[test]
+    fn stopping_in_the_middle_of_a_file_keeps_what_is_finished() {
+        let f = fixture();
+        fs::write(f.a.join("first"), "done").unwrap();
+        fs::write(f.a.join("second"), vec![7; 256 << 20]).unwrap();
+        let sources = [key(&f.a.join("first")), key(&f.a.join("second"))];
+        let plan = plan_paste(&sources, &f.b, Mode::Copy).unwrap();
+        let progress = Progress::default();
+        let r = std::thread::scope(|s| {
+            s.spawn(|| {
+                while progress.status().copied < 1 << 20 {
+                    std::thread::yield_now();
+                }
+                progress.cancel();
+            });
+            run_paste(plan, OnConflict::Skip, &progress)
+        });
+        assert_eq!((r.done, r.cancelled, r.failures.len()), (1, true, 0), "{r:?}");
+        let mut names: Vec<_> = fs::read_dir(&f.b).unwrap().map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        assert_eq!(names, ["first", "문서.txt"]);
+        assert!(f.a.join("second").exists());
     }
 }

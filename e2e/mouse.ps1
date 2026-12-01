@@ -15,12 +15,31 @@ public static class Native {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
   [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point point);
   [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint flags);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint message, IntPtr a, IntPtr b);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  public static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int size);
+  public static string Title(IntPtr window) {
+    var text = new System.Text.StringBuilder(512);
+    GetWindowText(window, text, text.Capacity);
+    return text.ToString();
+  }
 }
 '@
 [void][Native]::SetProcessDPIAware()
 [Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $buttons = @{ left = 2, 4; right = 8, 16 }
-$keys = @{ ctrl = 0x11; shift = 0x10; escape = 0x1B }
+$keys = @{ ctrl = 0x11; shift = 0x10; escape = 0x1B; f2 = 0x71; f10 = 0x79 }
+
+# Visible top-level windows of one class. Menus have the class #32768.
+function Find-Windows($class) {
+  $window = [IntPtr]::Zero
+  while (($window = [Native]::FindWindowEx([IntPtr]::Zero, $window, $class, [NullString]::Value)) -ne [IntPtr]::Zero) {
+    if ([Native]::IsWindowVisible($window)) { $window }
+  }
+}
 
 function Find-Explorer($folder) {
   foreach ($window in (New-Object -ComObject Shell.Application).Windows()) {
@@ -72,6 +91,18 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'up' { [Native]::mouse_event($buttons[$a.button][1], 0, 0, 0, [UIntPtr]::Zero); $true }
       'press' { [Native]::keybd_event($keys[$a.key], 0, 0, [UIntPtr]::Zero); $true }
       'release' { [Native]::keybd_event($keys[$a.key], 0, 2, [UIntPtr]::Zero); $true }
+      'tap' {
+        [Native]::keybd_event($keys[$a.key], 0, 0, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 50
+        [Native]::keybd_event($keys[$a.key], 0, 2, [UIntPtr]::Zero)
+        $true
+      }
+      'menus' { @(Find-Windows '#32768').Count }
+      'dialog' {
+        $found = @(Find-Windows '#32770' | Where-Object { [Native]::Title($_).StartsWith($a.title) })
+        if ($a.close) { $found | ForEach-Object { [void][Native]::PostMessage($_, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) } }
+        $found.Count -gt 0
+      }
       'shot' {
         $bitmap = New-Object Drawing.Bitmap 1920, 1080
         $graphics = [Drawing.Graphics]::FromImage($bitmap)

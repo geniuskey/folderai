@@ -34,6 +34,8 @@ mod imp {
     /// Changes this close together are reported as one.
     const PAUSE: Duration = Duration::from_millis(300);
     const POLL: Duration = Duration::from_secs(1);
+    /// Servers are asked less often, and their folders are never kept open.
+    const NETWORK_POLL: Duration = Duration::from_secs(5);
     /// Polling a large folder takes about one part in this many of the time.
     const POLL_SHARE: u32 = 20;
 
@@ -94,7 +96,7 @@ mod imp {
         }
 
         /// Replaces the set of watched folders, without waiting until they are
-        /// being watched. Network drives and shares are left out.
+        /// being watched.
         pub fn set(&self, paths: Vec<PathBuf>) {
             let mut folders = lock(&self.folders);
             folders.retain(|folder| {
@@ -125,9 +127,7 @@ mod imp {
     }
 
     fn watch(folder: &Arc<Folder>, changes: &Sender<Arc<Folder>>) {
-        if !on_local_drive(&folder.path) {
-            return;
-        }
+        let Some(network) = on_network(&folder.path) else { return };
         let path = paths::io(&folder.path);
         let report = || drop(changes.send(folder.clone()));
         let mut changed = false;
@@ -135,7 +135,8 @@ mod imp {
         let mut polled: Option<Option<u64>> = None;
         while !folder.stopped_within(Duration::ZERO) {
             let mut pause = PAUSE;
-            let held = open(&path).filter(is_fixed).is_some_and(|dir| {
+            let dir = if network { None } else { open(&path).filter(is_fixed) };
+            let held = dir.is_some_and(|dir| {
                 hold(&dir, &folder.stop, || {
                     // Only now, so that no later change can go unnoticed.
                     if changed || polled.take().is_some() {
@@ -152,7 +153,7 @@ mod imp {
                     report();
                 }
                 (changed, polled) = (false, Some(found));
-                pause = POLL.max(start.elapsed() * POLL_SHARE);
+                pause = if network { NETWORK_POLL } else { POLL }.max(start.elapsed() * POLL_SHARE);
             }
             if folder.stopped_within(pause) {
                 return;
@@ -160,11 +161,17 @@ mod imp {
         }
     }
 
-    fn on_local_drive(path: &Path) -> bool {
+    /// `None` for anything but drives and shares.
+    fn on_network(path: &Path) -> Option<bool> {
         const REMOTE: u32 = 4;
-        let Some(Component::Prefix(prefix)) = path.components().next() else { return false };
-        let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else { return false };
-        unsafe { GetDriveTypeW(&HSTRING::from(format!(r"{}:\", letter as char))) != REMOTE }
+        let Some(Component::Prefix(prefix)) = path.components().next() else { return None };
+        match prefix.kind() {
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+                Some(unsafe { GetDriveTypeW(&HSTRING::from(format!(r"{}:\", letter as char))) } == REMOTE)
+            }
+            Prefix::UNC(..) | Prefix::VerbatimUNC(..) => Some(true),
+            _ => None,
+        }
     }
 
     fn open(path: &Path) -> Option<File> {

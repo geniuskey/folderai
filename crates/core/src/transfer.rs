@@ -4,11 +4,14 @@
 //! replaces anything, and no other program deletes the originals for us.
 
 use crate::ops::Mode;
+use crate::virtual_files::Batch;
 use crate::{lock, paths, platform, Code, Error, PathKey, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
+pub use crate::virtual_files::{sweep, Staging};
 pub use imp::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -90,7 +93,7 @@ fn compare(sources: &[PathBuf], dest: &Path, name: String, labels: Labels) -> Op
         name,
         labels,
         // Explorer also goes by the first item.
-        same_volume: platform::same_volume(sources.first()?, dest),
+        same_volume: sources.first().is_some_and(|first| platform::same_volume(first, dest)),
         same_folder: sources.iter().all(|s| s.parent().is_some_and(|p| same(p, dest))),
     })
 }
@@ -124,6 +127,7 @@ enum Target {
 #[derive(Debug)]
 struct Drag {
     session: u64,
+    /// Empty if there are only contents, which can only be copied.
     sources: Vec<PathBuf>,
     allowed: u32,
     keys: u32,
@@ -133,13 +137,20 @@ struct Drag {
 }
 
 impl Drag {
+    fn action(&self, same_volume: bool) -> Option<Action> {
+        if self.sources.is_empty() {
+            return (self.allowed & bit(Action::Copy) != 0).then_some(Action::Copy);
+        }
+        choose(self.keys, self.allowed, same_volume)
+    }
+
     /// What dropping here would do, and the folder to name next to the pointer.
     fn outcome(&self) -> (Option<Action>, Option<&Spot>) {
         match &self.target {
             Target::Unknown => (permitted(self.allowed).first().copied(), None),
             Target::Nothing => (None, None),
             Target::Folder(spot) => {
-                let action = choose(self.keys, self.allowed, spot.same_volume);
+                let action = self.action(spot.same_volume);
                 // Moving within one folder changes nothing.
                 let idle = spot.same_folder && action == Some(Action::Move);
                 (action, (!idle).then_some(spot))
@@ -154,6 +165,8 @@ struct Zone {
     drops: u64,
     drag: Option<Drag>,
     dropped: Option<Drag>,
+    /// Dropped contents by session, until they are released.
+    batches: HashMap<u64, Arc<Batch>>,
 }
 
 /// The window as a drop target. OLE wants its answers at once on the UI
@@ -186,18 +199,51 @@ impl DropZone {
 
     /// Takes over what was dropped, once. The page finds `dest` at the exact
     /// place of the drop, so an earlier answer never decides where files go.
+    /// This waits for contents to be saved, which may need the UI thread, so
+    /// it must run on another one. `release` the session afterwards.
     pub fn take(&self, session: u64, dest: &Path) -> Result<Option<Dropped>> {
         let drag = lock(&self.0).dropped.take_if(|d| d.session == session);
         let drag = drag.ok_or_else(|| Error::from(Code::Expired))?;
         let Some(spot) = compare(&drag.sources, dest, String::new(), Labels::default()) else {
             return Ok(None);
         };
-        Ok(choose(drag.keys, drag.allowed, spot.same_volume).map(|action| Dropped {
-            sources: drag.sources.into_iter().map(PathKey).collect(),
-            action,
-            ask: drag.keys & RIGHT != 0,
-            actions: permitted(drag.allowed),
-        }))
+        let Some(action) = drag.action(spot.same_volume) else { return Ok(None) };
+        let sources = if drag.sources.is_empty() {
+            match self.batch(session).and_then(|batch| batch.wait()) {
+                Some(staging) => staging?.files.clone(),
+                None => return Ok(None),
+            }
+        } else {
+            drag.sources.into_iter().map(PathKey).collect()
+        };
+        Ok(Some(Dropped { sources, action, ask: drag.keys & RIGHT != 0, actions: permitted(drag.allowed) }))
+    }
+
+    fn batch(&self, session: u64) -> Option<Arc<Batch>> {
+        lock(&self.0).batches.get(&session).cloned()
+    }
+
+    /// The saved contents that hold any of these files. As long as this is
+    /// kept, they are not deleted, even after they are released.
+    pub fn staged(&self, files: &[PathKey]) -> Vec<Arc<Staging>> {
+        let batches: Vec<_> = lock(&self.0).batches.values().cloned().collect();
+        let staged = batches.iter().filter_map(|batch| batch.staging());
+        staged.filter(|staging| files.iter().any(|file| staging.contains(&file.0))).collect()
+    }
+
+    /// Ends a drop, whether it was taken or not. Contents are no longer saved,
+    /// and what was saved is deleted once nothing uses it.
+    pub fn release(&self, session: u64) {
+        let batch = lock(&self.0).batches.remove(&session);
+        if let Some(batch) = batch {
+            batch.release();
+        }
+    }
+
+    /// Releases all drops when the app exits.
+    pub fn release_all(&self) {
+        let batches = std::mem::take(&mut lock(&self.0).batches);
+        batches.values().for_each(|batch| batch.release());
     }
 }
 
@@ -223,14 +269,23 @@ impl DropZone {
     }
 
     /// Returns the session, and the allowed effects if anything was dropped.
+    /// If that has a `batch` now, its contents must be saved.
     fn finish(&self, keys: u32) -> Option<(u64, Option<u32>)> {
         let mut zone = lock(&self.0);
         let mut drag = zone.drag.take()?;
         // The button is already up, but which one it was still matters.
         drag.keys = keys | (drag.keys & RIGHT);
         let out = (drag.session, drag.outcome().0.map(|_| drag.allowed));
+        if drag.sources.is_empty() && out.1.is_some() {
+            zone.batches.insert(drag.session, Arc::default());
+        }
         zone.drops += 1;
-        zone.dropped = Some(drag);
+        let missed = zone.dropped.replace(drag);
+        drop(zone);
+        if let Some(missed) = missed {
+            // It can no longer be taken.
+            self.release(missed.session);
+        }
         Some(out)
     }
 }
@@ -246,11 +301,11 @@ pub fn clear_clipboard(window: isize, moved: &[PathKey]) -> Result<()> {
 #[cfg(windows)]
 mod imp {
     use super::*;
+    use crate::virtual_files;
     use std::cell::{Cell, RefCell};
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::rc::Rc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
     use windows::core::{implement, w, Ref, BOOL, PCWSTR};
     use windows::Win32::Foundation::{
         GlobalFree, DRAGDROP_E_INVALIDHWND, HANDLE, HGLOBAL, HWND, LPARAM, POINT, POINTL, WPARAM,
@@ -268,11 +323,11 @@ mod imp {
     use windows::Win32::UI::Shell::*;
     use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, PostMessageW, WM_KEYDOWN};
 
-    fn failed(e: windows::core::Error) -> Error {
+    pub(crate) fn failed(e: windows::core::Error) -> Error {
         Error::new(Code::Io, e.to_string())
     }
 
-    fn format(id: u16) -> FORMATETC {
+    pub(crate) fn format(id: u16) -> FORMATETC {
         FORMATETC {
             cfFormat: id,
             ptd: std::ptr::null_mut(),
@@ -282,7 +337,7 @@ mod imp {
         }
     }
 
-    fn named(name: PCWSTR) -> u16 {
+    pub(crate) fn named(name: PCWSTR) -> u16 {
         unsafe { RegisterClipboardFormatW(name) as u16 }
     }
 
@@ -421,11 +476,13 @@ mod imp {
             let (screen, page) = self.points(pt);
             let files = dragged_files(data);
             unsafe {
-                if files.is_empty() {
+                let contents = files.is_empty() && virtual_files::offered(data);
+                if files.is_empty() && !contents {
                     *effect = DROPEFFECT_NONE;
                 } else {
                     self.data.replace(Some(data.clone()));
-                    self.zone.enter(files, (*effect).0, keys.0);
+                    let allowed = if contents { *effect & DROPEFFECT_COPY } else { *effect };
+                    self.zone.enter(files, allowed.0, keys.0);
                     *effect = self.update(keys.0, page);
                 }
                 if let Some(image) = &self.image {
@@ -469,23 +526,25 @@ mod imp {
             pt: &POINTL,
             effect: *mut DROPEFFECT,
         ) -> windows::core::Result<()> {
+            let data = data.ok()?;
             let (screen, page) = self.points(pt);
             let dropped = self.zone.finish(keys.0);
             // Never "move": the source would then delete its files itself,
             // before the user has confirmed anything.
             let allowed = dropped.and_then(|(_, allowed)| allowed).unwrap_or(0);
             let harmless = [DROPEFFECT_COPY, DROPEFFECT_LINK].into_iter().find(|e| allowed & e.0 != 0);
-            let result = harmless.unwrap_or(DROPEFFECT_NONE);
-            unsafe {
-                if let (Some(image), Ok(data)) = (&self.image, data.ok()) {
-                    let _ = image.Drop(data, &screen, result);
-                }
-                *effect = result;
+            let mut result = harmless.unwrap_or(DROPEFFECT_NONE);
+            if let Some(image) = &self.image {
+                let _ = unsafe { image.Drop(data, &screen, result) };
             }
             self.end();
             if let Some((session, _)) = dropped {
                 (self.notify)(Event::Drop { session, x: page.x, y: page.y });
+                if self.zone.batch(session).is_some_and(|batch| !virtual_files::receive(data, &batch)) {
+                    result = DROPEFFECT_NONE;
+                }
             }
+            unsafe { *effect = result };
             Ok(())
         }
     }
@@ -543,6 +602,11 @@ mod imp {
                 Ok(items)
             })
         }
+
+        /// Only valid while these items are kept.
+        pub(crate) fn ids(&self) -> Vec<*const ITEMIDLIST> {
+            self.0.iter().map(|item| item.cast_const()).collect()
+        }
     }
 
     impl Drop for Items {
@@ -563,8 +627,7 @@ mod imp {
             if !held || items.0.is_empty() {
                 return Ok(false);
             }
-            let list: Vec<*const ITEMIDLIST> = items.0.iter().map(|item| item.cast_const()).collect();
-            let data: IDataObject = SHCreateShellItemArrayFromIDLists(&list)
+            let data: IDataObject = SHCreateShellItemArrayFromIDLists(&items.ids())
                 .and_then(|items| items.BindToHandler(None, &BHID_DataObject))
                 .map_err(failed)?;
             let allowed = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
@@ -677,7 +740,6 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use super::*;
-    use std::sync::Arc;
 
     static CLIPBOARD: Mutex<Option<(Vec<PathKey>, Mode)>> = Mutex::new(None);
 

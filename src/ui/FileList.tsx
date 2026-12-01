@@ -1,13 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import type { Row, SortBy } from "../api";
-import { dateTime, sizeCell, typeName } from "../format";
+import { dateTime, percent, sizeCell, typeName } from "../format";
 import { dragFiles, follow, scrollNear } from "../drag";
 import { errorText, t } from "../i18n";
 import { layout } from "../layout";
 import {
-  activeId, clearSelection, clipboard, endRename, getTab, goBack, held, openRow, placeName, renaming, select,
+  activeId, chart, chartMatches, clearSelection, clipboard, endRename, getTab, goBack, held, openRow, placeName, renaming, select,
   selectedPaths, selectWithin, setSort, startRename, tick,
+  topRow,
 } from "../store";
 import type { Tab } from "../store";
 import { touched } from "./band";
@@ -15,6 +16,7 @@ import type { Band } from "./band";
 import { dropOn, FileIcon, Glyph, rowIcon } from "./Icon";
 import { openMenu } from "./Menu";
 import { Splitter } from "./Splitter";
+import { colorSlots } from "./sunburst";
 
 const ROW = 28;
 const TILE = { width: 124, height: 154, icon: 96 };
@@ -35,7 +37,8 @@ export function FileList({ tab }: { tab: Tab }) {
   const renameTimer = useRef(0);
   const { listing, total } = tab;
   const scan = tab.scan?.scan ?? null;
-  const tiles = layout.value.view === "icons";
+  // Tiles have no room for sizes, which an analysis is all about.
+  const tiles = layout.value.view === "icons" && !tab.analysis;
   const rowHeight = tiles ? TILE.height : ROW;
   const columns = tiles ? Math.max(1, Math.floor(width / TILE.width)) : 1;
   const spare = tiles ? 2 : 6;
@@ -84,6 +87,21 @@ export function FileList({ tab }: { tab: Tab }) {
     if (y < el.scrollTop) el.scrollTop = y;
     else if (y + rowHeight > el.scrollTop + el.clientHeight) el.scrollTop = y + rowHeight - el.clientHeight;
   }, [tab.id, listing, tab.cursor, columns, rowHeight]);
+
+  const jump = topRow.value;
+  useLayoutEffect(() => {
+    if (jump?.tab !== tab.id) return;
+    box.current!.scrollTop = Math.floor(jump.row / columns) * rowHeight;
+    topRow.value = null;
+  }, [jump]);
+
+  // The chart's colors, so that the list also serves as its legend.
+  const shown = chartMatches(tab, chart.value) ? chart.value : null;
+  const slots = useMemo(() => {
+    const byId = colorSlots(shown);
+    return new Map(shown?.arcs.filter((a) => a.depth === 1 && a.id !== null).map((a) => [a.name, byId.get(a.id!)]));
+  }, [shown]);
+  const whole = tab.analysis && tab.focus?.scan === scan ? tab.focus.size : null;
 
   const rowAt = (i: number) => pages.get(Math.floor(i / PAGE))?.[i % PAGE];
 
@@ -249,6 +267,9 @@ export function FileList({ tab }: { tab: Tab }) {
     const row = rowAt(i);
     const selected = tab.selected.has(i);
     const size = row ? sizeCell(row.size) : "";
+    const known = row && "bytes" in row.size ? row.size.bytes : null;
+    const share = known === null || !whole ? null : Math.min(1, known / whole);
+    const slot = row && slots.get(row.name);
     // Without an analysis every folder is uncomputed. Explorer leaves those
     // cells empty, so only screen readers and the tooltip say it.
     const quiet = scan === null && row?.size.state === "uncomputed";
@@ -268,6 +289,7 @@ export function FileList({ tab }: { tab: Tab }) {
         aria-selected={selected}
         data-name={row?.name}
         data-size={row?.size.state}
+        data-bytes={known ?? undefined}
         class={`row${selected ? " selected" : ""}${i === tab.cursor ? " cursor" : ""}${
           i === tab.contains ? " contains" : ""
         }${row && cut.includes(row.path) ? " cut" : ""}`}
@@ -292,6 +314,16 @@ export function FileList({ tab }: { tab: Tab }) {
         </span>
         <span class="cell modified" role="gridcell">{row && dateTime(row.modified)}</span>
         <span class="cell type" role="gridcell">{row && typeName(row)}</span>
+        {tab.analysis && (
+          <span class={`cell share${slot ? ` s${slot}` : ""}`} role="gridcell">
+            {share !== null && (
+              <>
+                <span class="bar" aria-hidden="true"><i style={{ width: `${share * 100}%` }} /></span>
+                <span class="pct">{percent(share)}</span>
+              </>
+            )}
+          </span>
+        )}
         <span class={`cell size ${row?.size.state ?? ""}`} role="gridcell" title={size}>
           <span class={quiet ? "sr-only" : ""}>{size}</span>
         </span>
@@ -305,6 +337,7 @@ export function FileList({ tab }: { tab: Tab }) {
         {header("name", t("name"))}
         {header("modified", t("modified"))}
         {header("type", t("type"))}
+        {tab.analysis && <div class="cell share" role="columnheader"><span>{t("shareColumn")}</span></div>}
         {header("size", t("size"))}
       </div>
       <div
@@ -344,7 +377,7 @@ export function FileList({ tab }: { tab: Tab }) {
           </div>
         )}
       </div>
-      {tab.analysis && <Splitter size="list" />}
+      {tab.analysis && <Splitter size="files" />}
     </section>
   );
 }

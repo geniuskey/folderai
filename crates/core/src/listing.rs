@@ -1,7 +1,7 @@
 //! One folder's contents, kept here and handed to the UI a page at a time.
 
 use crate::scan::{kind_of, modified_ms, Coverage, Kind, Scan, MAX_PAGE};
-use crate::{lock, paths, platform, PathKey, Result};
+use crate::{lock, ops, paths, platform, PathKey, Result};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -74,6 +74,9 @@ impl Listing {
         for entry in std::fs::read_dir(paths::io(dir))? {
             let entry = entry?;
             let name = entry.file_name();
+            if ops::is_own_temp(&name) {
+                continue;
+            }
             // An item can vanish mid-listing; keep it visible as unreadable.
             let meta = entry.metadata().ok();
             if !show_hidden && meta.as_ref().is_some_and(|m| platform::is_hidden(&name, m)) {
@@ -112,6 +115,8 @@ impl Listing {
             (SortBy::Size, Some(s)) => s.child_totals(&self.dir),
             _ => Totals::new(),
         };
+        // With folder sizes known, the largest items come first of either kind.
+        let mixed = !totals.is_empty();
         let size = |e: &Entry| if e.kind == Kind::Dir { totals.get(&*e.name).map_or(0, |t| t.0) } else { e.size };
         self.entries.sort_by(|a, b| {
             let name = || natural(&a.sort_name, &b.sort_name).then_with(|| a.name.cmp(&b.name));
@@ -122,7 +127,8 @@ impl Listing {
                 SortBy::Size => size(a).cmp(&size(b)),
             };
             let key = if desc { key.reverse() } else { key };
-            b.folder.cmp(&a.folder).then(key).then_with(name)
+            let kind = if mixed { Ordering::Equal } else { b.folder.cmp(&a.folder) };
+            kind.then(key).then_with(name)
         });
     }
 
@@ -299,6 +305,22 @@ mod tests {
         assert_eq!(l.page(0, 10, Some(&scan))[0].size, SizeCell::Uncomputed);
         scan.run(&|_| {});
         assert_eq!(l.page(0, 10, Some(&scan))[0].size, SizeCell::Known { bytes: 0 });
+    }
+
+    #[test]
+    fn analyzed_folders_are_ranked_among_files() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, size) in [("small", 1), ("big", 10)] {
+            fs::create_dir(dir.path().join(name)).unwrap();
+            fs::write(dir.path().join(name).join("x"), vec![0; size]).unwrap();
+        }
+        fs::write(dir.path().join("medium"), "12345").unwrap();
+        let open = |by, scan| names(&Listing::open(dir.path(), true, by, true, scan).unwrap());
+        assert_eq!(open(SortBy::Size, None), ["big", "small", "medium"]);
+        let scan = Scan::create(1, dir.path().to_path_buf()).unwrap();
+        scan.run(&|_| {});
+        assert_eq!(open(SortBy::Size, Some(&scan)), ["big", "medium", "small"]);
+        assert_eq!(open(SortBy::Name, Some(&scan)), ["small", "big", "medium"]);
     }
 
     #[test]

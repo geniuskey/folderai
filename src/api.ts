@@ -121,7 +121,14 @@ export type PastePlan = {
   recyclesSources: boolean;
 };
 export type TrashPlan = { items: PlanItem[]; rejected: Failure[] };
-export type Report = { done: number; skipped: number; failures: Failure[]; created: PathKey[] };
+export type Change = Action | "rename" | "create" | "trash";
+export type History = { undo: Change | null; redo: Change | null };
+export type Preview = { id: number; kind: Change; recycles: PathKey[] };
+export type Status = { done: number; items: number; copied: number; bytes: number | null; current: string };
+export type MenuTarget = { items: PathKey[] } | { background: PathKey };
+export type MenuCommand = "open" | "cut" | "copy" | "paste" | "link" | "delete" | "rename" | "newFolder";
+export type Chosen = "nothing" | "done" | { created: PathKey } | { own: MenuCommand };
+export type Report = { done: number; skipped: number; cancelled: boolean; failures: Failure[]; created: PathKey[] };
 export type Pick = { item: Located; relative: string; reason: string | null };
 export type Answer = {
   scan: number;
@@ -174,10 +181,19 @@ export const api = {
   planTrash: (targets: PathKey[]) => invoke<{ token: number; plan: TrashPlan }>("plan_trash", { targets }),
   runPlan: (token: number, onConflict: OnConflict) => invoke<Report>("run_plan", { token, onConflict }),
   discardPlan: (token: number) => invoke<void>("discard_plan", { token }),
+  jobStatus: (job: number) => invoke<Status | null>("job_status", { job }),
+  jobCancel: (job: number) => invoke<void>("job_cancel", { job }),
+  historyAvailable: () => invoke<History>("history_available"),
+  historyPreview: (redo: boolean) => invoke<Preview | null>("history_preview", { redo }),
+  historyRun: (id: number, redo: boolean) => invoke<Report>("history_run", { id, redo }),
   dragStart: (paths: PathKey[]) => invoke<void>("drag_start", { paths }),
   dragHover: (session: number, answer: number, folder: PathKey | null, name: string, labels: Labels) =>
     invoke<void>("drag_hover", { session, answer, folder, name, labels }),
   dragTake: (session: number, dest: PathKey) => invoke<Dropped | null>("drag_take", { session, dest }),
+  dragRelease: (session: number) => invoke<void>("drag_release", { session }),
+  shellMenu: (target: MenuTarget, at: { x: number; y: number; extended: boolean }) =>
+    invoke<Chosen>("shell_menu", { target, at }),
+  properties: (target: MenuTarget) => invoke<null>("properties", { target }),
   clipboardRead: () => invoke<Clip | null>("clipboard_read"),
   clipboardWrite: (paths: PathKey[], mode: Mode) => invoke<void>("clipboard_write", { paths, mode }),
   clipboardClear: (moved: PathKey[]) => invoke<void>("clipboard_clear", { moved }),

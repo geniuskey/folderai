@@ -8,7 +8,8 @@ import type { View } from "../layout";
 import {
   active, activeId, address, askTrash, asError, busy, clipboard, closeTab, createFolder, cycleTab, dialog, drives,
   editAddress, favorites, goBack, goForward, goToText, goUp, navigate, newTab, paste, placeName, reload, selectAll,
-  startRename, tabs, THIS_PC, toast, toClipboard, toggleAnalysis, toggleFavorite,
+  startRename, tabs, THIS_PC, toast, toClipboard, toggleAnalysis, toggleFavorite, undo,
+  shellMenu, showProperties,
 } from "../store";
 import type { Tab } from "../store";
 import { Analysis } from "./Analysis";
@@ -16,6 +17,7 @@ import { Dialogs } from "./Dialogs";
 import { FileList } from "./FileList";
 import { dropOn, FileIcon, Glyph, placeIcon } from "./Icon";
 import type { GlyphName } from "./Icon";
+import { JobPanel } from "./JobPanel";
 import { dropDown, Menu, openSort, openView } from "./Menu";
 import { Drives, Sidebar } from "./Places";
 
@@ -42,12 +44,12 @@ export function Shell() {
 
   if (!tab) return null;
   const pc = tab.path === THIS_PC;
-  const { side, list, name, modified, type } = layout.value;
+  const { side, files, name, modified, type } = layout.value;
   return (
     <div
       class="shell"
       style={{
-        "--side": `${side}px`, "--list": `${list}px`,
+        "--side": `${side}px`, "--files": `${files}px`,
         "--name": `${name}px`, "--modified": `${modified}px`, "--type": `${type}px`,
       }}
     >
@@ -63,7 +65,7 @@ export function Shell() {
         {tab.selected.size > 0 && <span>{t("selectedCount", number(tab.selected.size))}</span>}
         {busy.value && <span role="status">{t("working")}</span>}
         <span class="grow" />
-        {!pc && (
+        {!pc && !tab.analysis && (
           <>
             <ViewButton view="details" label={t("viewDetails")} />
             <ViewButton view="icons" label={t("viewIcons")} />
@@ -71,6 +73,7 @@ export function Shell() {
         )}
       </footer>
       {toast.value && <div class="toast" role="alert">{toast.value}</div>}
+      <JobPanel />
       <Menu />
       <Dialogs />
     </div>
@@ -373,6 +376,15 @@ function shortcuts(e: KeyboardEvent) {
     "C-x": () => toClipboard(id, "move"),
     "C-v": () => paste(id),
     "C-a": () => selectAll(id),
+    "A-Enter": () => showProperties(id),
+    "S-F10": () => {
+      const { left, bottom } = (document.querySelector(".row.cursor.selected") ?? document.getElementById("list")!)
+        .getBoundingClientRect();
+      return shellMenu(id, left + 40, Math.min(bottom, innerHeight));
+    },
+    "C-z": () => undo(false),
+    "C-y": () => undo(true),
+    "C-S-z": () => undo(true),
   };
   // A tree item can differ from the list selection, so only the list itself
   // (or no specific control) may start an operation on files.

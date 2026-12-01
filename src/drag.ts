@@ -123,19 +123,35 @@ function leave() {
 async function drop(session: number, x: number, y: number) {
   const dest = find(x, y).target?.dataset.drop;
   leave();
-  if (dest === undefined) return;
+  try {
+    if (dest !== undefined) await accept(session, x, y, dest);
+  } finally {
+    await api.dragRelease(session);
+  }
+}
+
+async function accept(session: number, x: number, y: number, dest: PathKey) {
   const id = activeId.peek();
-  const dropped = await api.dragTake(session, dest);
+  // Contents from another program may take a while to arrive.
+  busy.value = true;
+  const dropped = await api.dragTake(session, dest).finally(() => (busy.value = false));
   if (!dropped) return;
   const { sources, action, ask, actions } = dropped;
-  const run = (chosen: Action) =>
-    chosen === "link" ? createShortcuts(id, sources, dest) : transfer(id, sources, dest, chosen);
-  if (!ask) return run(action);
+  const chosen = ask ? await choose(x, y, action, actions) : action;
+  if (chosen === "link") await createShortcuts(id, sources, dest);
+  else if (chosen) await transfer(id, sources, dest, chosen);
+}
+
+/** Resolves to `null` if the menu closes without a choice. */
+function choose(x: number, y: number, main: Action, actions: Action[]) {
   const labels = { copy: t("copyHere"), move: t("moveHere"), link: t("linkHere") };
-  openAt(x / devicePixelRatio, y / devicePixelRatio, [
-    ...actions.map((a) => ({ label: labels[a], main: a === action, run: () => run(a) })),
-    { label: t("cancel"), line: true, run: () => {} },
-  ]);
+  return new Promise<Action | null>((resolve) => {
+    const items = [
+      ...actions.map((a) => ({ label: labels[a], main: a === main, run: () => resolve(a) })),
+      { label: t("cancel"), line: true, run: () => resolve(null) },
+    ];
+    openAt(x / devicePixelRatio, y / devicePixelRatio, items, () => resolve(null));
+  });
 }
 
 export async function receiveDrops() {

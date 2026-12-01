@@ -1,7 +1,7 @@
 import type { SortBy } from "../api";
 import { t } from "../i18n";
 import { layout, setLayout } from "../layout";
-import { fail, getTab, saveSettings, settings, sortBy } from "../store";
+import { active, fail, getTab, saveSettings, settings, sortBy } from "../store";
 import type { GlyphName } from "./Icon";
 
 export type Item = {
@@ -32,9 +32,10 @@ export function sortItems(id: number): Item[] {
 export function viewItems(): Item[] {
   const { view } = layout.peek();
   const now = settings.peek();
+  const fixed = active()?.analysis;
   return [
-    { label: t("viewIcons"), icon: "icons", checked: view === "icons", run: () => setLayout({ view: "icons" }) },
-    { label: t("viewDetails"), icon: "details", checked: view === "details", run: () => setLayout({ view: "details" }) },
+    { label: t("viewIcons"), icon: "icons", checked: view === "icons" && !fixed, disabled: fixed, run: () => setLayout({ view: "icons" }) },
+    { label: t("viewDetails"), icon: "details", checked: view === "details" || fixed, run: () => setLayout({ view: "details" }) },
     {
       label: t("showHidden"), checked: now?.showHidden ?? false, line: true,
       run: () => now && saveSettings({ ...now, showHidden: !now.showHidden }).catch(fail),

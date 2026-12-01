@@ -1,12 +1,15 @@
 //! Behavior that only real NTFS and the real Recycle Bin can confirm.
 #![cfg(windows)]
 
+use folderai_core::history::{self, History};
 use folderai_core::icon::{self, Icon};
 use folderai_core::listing::{Listing, SizeCell, SortBy};
 use folderai_core::ops::{self, Mode, OnConflict};
+use folderai_core::progress::Progress;
 use folderai_core::scan::{Coverage, Issue, Kind, Scan, ROOT};
 use folderai_core::{paths, platform, Code, PathKey};
 use std::fs;
+use std::os::windows::fs::{FileTimesExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -48,7 +51,7 @@ fn junction_cycle_is_skipped() {
     // Copying reports the junction and does not follow it.
     let out = tmp.path().join("out");
     fs::create_dir(&out).unwrap();
-    let r = ops::run_paste(ops::plan_paste(&[key(&dir)], &out, Mode::Copy).unwrap(), OnConflict::Skip);
+    let r = ops::run_paste(ops::plan_paste(&[key(&dir)], &out, Mode::Copy).unwrap(), OnConflict::Skip, &Progress::default());
     assert_eq!(r.failures.len(), 1);
     assert_eq!(r.failures[0].error.code, Code::LinkUnsupported);
     assert!(out.join("하위").join("x").exists() && !out.join("하위").join("loop").exists());
@@ -61,7 +64,7 @@ fn recycling_a_junction_leaves_its_target() {
     fs::create_dir(&target).unwrap();
     fs::write(target.join("precious"), "data").unwrap();
     run("cmd", &["/c", "mklink", "/J", link.to_str().unwrap(), target.to_str().unwrap()]);
-    let r = ops::run_trash(ops::plan_trash(&[key(&link)]));
+    let r = ops::run_trash(ops::plan_trash(&[key(&link)]), &Progress::default());
     println!("recycling a junction: {r:?}");
     assert_eq!(fs::read_to_string(target.join("precious")).unwrap(), "data");
 }
@@ -108,7 +111,7 @@ fn long_paths_work_everywhere() {
     let moved = dir.join("이름 변경.bin");
     let dest = dir.join("새 폴더");
     for (mode, on) in [(Mode::Copy, OnConflict::Skip), (Mode::Move, OnConflict::Replace)] {
-        let r = ops::run_paste(ops::plan_paste(&[key(&moved)], &dest, mode).unwrap(), on);
+        let r = ops::run_paste(ops::plan_paste(&[key(&moved)], &dest, mode).unwrap(), on, &Progress::default());
         assert_eq!((r.done, r.failures.len()), (1, 0), "{r:?}");
     }
     assert!(!paths::io(&moved).exists());
@@ -116,7 +119,7 @@ fn long_paths_work_everywhere() {
 
     // The Recycle Bin may refuse paths this long, but must not lose data.
     let target = dest.join("이름 변경.bin");
-    let r = ops::run_trash(ops::plan_trash(&[key(&target)]));
+    let r = ops::run_trash(ops::plan_trash(&[key(&target)]), &Progress::default());
     println!("recycling a long path: {r:?}");
     assert_eq!(r.done == 1, !paths::io(&target).exists());
     fs::remove_dir_all(paths::io(tmp.path())).unwrap();
@@ -135,7 +138,7 @@ fn trailing_dot_names_survive() {
     assert_eq!(Listing::open(&path.0, true, SortBy::Name, false, None).unwrap().len(), 1);
     // The shell would resolve this name to a different item: "끝점".
     fs::create_dir(tmp.path().join("끝점")).unwrap();
-    let r = ops::run_trash(ops::plan_trash(&[path]));
+    let r = ops::run_trash(ops::plan_trash(&[path]), &Progress::default());
     println!("recycling a trailing-dot name: {r:?}");
     assert!(tmp.path().join("끝점").exists(), "a similarly named folder was recycled");
     fs::remove_dir_all(paths::io(tmp.path())).unwrap();
@@ -155,7 +158,7 @@ fn recycled_items_are_in_the_recycle_bin() {
     let name = format!("휴지통 테스트 {}.txt", std::process::id());
     let file = tmp.path().join(&name);
     fs::write(&file, "recoverable").unwrap();
-    let r = ops::run_trash(ops::plan_trash(&[key(&file)]));
+    let r = ops::run_trash(ops::plan_trash(&[key(&file)]), &Progress::default());
     assert_eq!((r.done, r.failures.len()), (1, 0), "{r:?}");
     assert!(!file.exists());
     let script = "[Console]::OutputEncoding=[Text.Encoding]::UTF8;\
@@ -166,14 +169,280 @@ fn recycled_items_are_in_the_recycle_bin() {
     assert!(listed.contains(stem), "not in the Recycle Bin: {listed}");
 }
 
+/// The `$I…` files of recycled items that were somewhere inside `tmp`. Also
+/// checks that the Recycle Bin lists exactly those items.
+fn in_bin(tmp: &Path) -> Vec<PathBuf> {
+    let name = tmp.file_name().unwrap().to_str().unwrap();
+    let wide: Vec<u8> = format!("\\{name}\\").encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let bin = tmp.ancestors().last().unwrap().join("$Recycle.Bin");
+    let mut records = vec![];
+    // Other users' folders cannot be read.
+    for user in fs::read_dir(bin).unwrap().filter_map(|user| fs::read_dir(user.unwrap().path()).ok()) {
+        for path in user.map(|e| e.unwrap().path()) {
+            let ours = || fs::read(&path).is_ok_and(|data| data.windows(wide.len()).any(|w| w == wide));
+            if path.file_name().unwrap().to_string_lossy().starts_with("$I") && ours() {
+                records.push(path);
+            }
+        }
+    }
+    let script = "(New-Object -ComObject Shell.Application).NameSpace(10).Items()|\
+        %{[Uri]::EscapeDataString($_.Path+'|'+$_.ExtendedProperty('System.Recycle.DeletedFrom')+'\\')}";
+    let out = Command::new("powershell").args(["-NoProfile", "-Command", script]).output().unwrap();
+    let out = String::from_utf8(out.stdout).unwrap();
+    let mut listed: Vec<&str> = out.lines().filter(|l| l.contains(&format!("%5C{name}%5C"))).collect();
+    for record in &records {
+        let content = content_of(record).file_name().unwrap().to_str().unwrap().replace('$', "%24");
+        let len = listed.len();
+        listed.retain(|l| !l.contains(&format!("%5C{content}%7C")));
+        assert_eq!(listed.len() + 1, len, "{record:?} must be listed once: {listed:?}");
+    }
+    assert!(listed.is_empty(), "ghosts in the Recycle Bin: {listed:?}");
+    records
+}
+
+fn content_of(record: &Path) -> PathBuf {
+    record.with_file_name(record.file_name().unwrap().to_str().unwrap().replacen("$I", "$R", 1))
+}
+
+/// Attributes, and times of creation and last change.
+fn state(path: &Path) -> (u32, u64, u64) {
+    let m = fs::symlink_metadata(paths::io(path)).unwrap();
+    (m.file_attributes(), m.creation_time(), m.last_write_time())
+}
+
+/// Gives the item itself, not what it links to, recognizable times.
+fn age(path: &Path, days: u64) {
+    let time = |days| std::time::UNIX_EPOCH + std::time::Duration::from_secs(days * 86400);
+    let item = fs::OpenOptions::new()
+        .access_mode(0x100) // FILE_WRITE_ATTRIBUTES
+        .custom_flags(0x0220_0000) // backup semantics, open reparse point
+        .open(paths::io(path))
+        .unwrap();
+    item.set_times(fs::FileTimes::new().set_created(time(days)).set_modified(time(days + 1))).unwrap();
+}
+
+#[test]
+fn restoring_brings_everything_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let at = |name: &str| tmp.path().join(name);
+    let target = at("target");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("precious"), "data").unwrap();
+
+    let long = format!("{}.txt", "긴".repeat(120));
+    let files = ["한글 🏁👨‍👩‍👧.txt", "no extension", ".dot", "a.b.c", "$R.txt", &long];
+    for name in files {
+        fs::write(at(name), name).unwrap();
+    }
+    fs::write(at("a.b.c:stream"), "alternate").unwrap();
+    for (i, name) in files.iter().enumerate() {
+        age(&at(name), 1000 + i as u64);
+    }
+    // Moving a file would set its archive attribute.
+    run("attrib", &["-a", at("a.b.c").to_str().unwrap()]);
+    run("attrib", &["-a", "+r", "+h", "+s", at(".dot").to_str().unwrap()]);
+
+    let (dir, link) = (at("폴더 📁.d"), at("링크"));
+    let (sub, inner, inner_link) = (dir.join("하위"), dir.join("하위").join("x"), dir.join("링크"));
+    fs::create_dir_all(&sub).unwrap();
+    fs::create_dir(at("빈 폴더")).unwrap();
+    fs::write(&inner, "inner").unwrap();
+    for link in [&link, &inner_link] {
+        run("cmd", &["/c", "mklink", "/J", link.to_str().unwrap(), target.to_str().unwrap()]);
+    }
+    for (i, path) in [&link, &inner_link, &inner, &sub, &dir, &target].into_iter().enumerate() {
+        age(path, 2000 + i as u64);
+    }
+    run("attrib", &["+r", dir.to_str().unwrap()]);
+    let others = || [&inner_link, &inner, &sub, &target].map(|path| state(path));
+    let others_before = others();
+    let targets = || [&link, &inner_link].map(|link| fs::read_link(link).unwrap());
+    let targets_before = targets();
+
+    for name in files.iter().copied().chain(["빈 폴더", "폴더 📁.d", "링크"]) {
+        let path = at(name);
+        let before = state(&path);
+        let item = platform::recycle(&path).unwrap();
+        assert!(fs::symlink_metadata(&path).is_err());
+        assert_eq!(in_bin(tmp.path()).len(), 1, "{name}");
+        platform::restore(&item, &path).unwrap();
+        assert_eq!(state(&path), before, "{name}");
+        assert!(in_bin(tmp.path()).is_empty(), "{name}");
+        assert_eq!(platform::restore(&item, &at("again")).unwrap_err().code, Code::NotFound);
+    }
+    assert_eq!(others(), others_before);
+    for name in files {
+        assert_eq!(fs::read_to_string(at(name)).unwrap(), name);
+    }
+    assert_eq!(fs::read_to_string(at("a.b.c:stream")).unwrap(), "alternate");
+    assert_eq!(fs::read_to_string(&inner).unwrap(), "inner");
+    assert_eq!(targets(), targets_before);
+    assert_eq!(fs::read_to_string(target.join("precious")).unwrap(), "data");
+    for name in [".dot", "폴더 📁.d"] {
+        run("attrib", &["-r", "-h", "-s", at(name).to_str().unwrap()]);
+    }
+}
+
+#[test]
+fn restoring_brings_permissions_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let at = |name: &str| tmp.path().join(name);
+    let icacls = |path: &Path, args: &[&str]| run("icacls", &[&[path.to_str().unwrap()], args].concat());
+    // S-1-5-32-546 is Guests, S-1-5-32-545 Users and S-1-3-4 the owner.
+    icacls(tmp.path(), &["/grant", "*S-1-5-32-546:(OI)(CI)(RX)"]);
+    for dir in ["dir", "target"] {
+        fs::create_dir_all(at(dir).join("sub")).unwrap();
+        fs::write(at(dir).join("sub").join("x"), "x").unwrap();
+    }
+    for name in ["inherited", "own", "protected"] {
+        fs::write(at(name), name).unwrap();
+    }
+    icacls(&at("own"), &["/grant", "*S-1-5-32-545:(R)"]);
+    icacls(&at("protected"), &["/inheritance:r", "/grant", "*S-1-3-4:(F)"]);
+    icacls(&at("dir").join("sub"), &["/grant", "*S-1-5-32-545:(OI)(CI)(R)"]);
+    icacls(&at("target"), &["/inheritance:d", "/grant", "*S-1-5-32-545:(OI)(CI)(R)"]);
+    for link in ["link", r"dir\link"] {
+        run("cmd", &["/c", "mklink", "/J", at(link).to_str().unwrap(), at("target").to_str().unwrap()]);
+    }
+    let permissions = || {
+        let list = |name, about_link: &[&str]| {
+            let out = Command::new("icacls").arg(at(name)).args(about_link).output().unwrap();
+            assert!(out.status.success());
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let items = ["inherited", "own", "protected", "dir", r"dir\sub", r"dir\sub\x"].map(|name| list(name, &[]));
+        let links = ["link", r"dir\link"].map(|name| list(name, &["/L"]));
+        (items, links, ["target", r"target\sub", r"target\sub\x"].map(|name| list(name, &[])))
+    };
+    let before = permissions();
+    for name in ["inherited", "own", "protected", "dir", "link"] {
+        let item = platform::recycle(&at(name)).unwrap();
+        platform::restore(&item, &at(name)).unwrap();
+        assert_eq!(permissions(), before, "{name}");
+    }
+    assert!(in_bin(tmp.path()).is_empty());
+}
+
+#[test]
+fn items_with_the_same_path_are_told_apart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("같은 이름.txt");
+    let recycle = |text, days| {
+        fs::write(&path, text).unwrap();
+        age(&path, days);
+        let before = state(&path);
+        (platform::recycle(&path).unwrap(), text, before)
+    };
+    let all = [recycle("same size 1", 1000), recycle("same size 2", 2000), recycle("same size 3", 3000)];
+    fs::create_dir(&path).unwrap();
+    let folder = platform::recycle(&path).unwrap();
+    for (i, (item, text, before)) in all.iter().enumerate() {
+        assert_eq!(in_bin(tmp.path()).len(), 4 - i);
+        platform::restore(item, &path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), *text);
+        // Windows would give it the creation time of the last file here.
+        assert_eq!(state(&path), *before);
+        fs::rename(&path, tmp.path().join(text)).unwrap();
+    }
+    platform::restore(&folder, &path).unwrap();
+    assert!(path.is_dir() && in_bin(tmp.path()).is_empty());
+}
+
+#[test]
+fn a_failed_restore_changes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let at = |name: &str| tmp.path().join(name);
+    fs::create_dir(at("target")).unwrap();
+    fs::write(at("target").join("precious"), "data").unwrap();
+    let parent = at("부모");
+    fs::create_dir(&parent).unwrap();
+    for dir in [false, true] {
+        let path = parent.join("항목");
+        if dir {
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("x"), "recycled").unwrap();
+        } else {
+            fs::write(&path, "recycled").unwrap();
+        }
+        let item = platform::recycle(&path).unwrap();
+        let record = in_bin(tmp.path()).remove(0);
+        let content = content_of(&record);
+        let data = if dir { content.join("x") } else { content.clone() };
+        let error = || platform::restore(&item, &path).unwrap_err().code;
+        let check = || {
+            assert_eq!(fs::read_to_string(&data).unwrap(), "recycled");
+            assert_eq!(in_bin(tmp.path()), std::slice::from_ref(&record));
+        };
+        let fails = |code| {
+            assert_eq!(error(), code);
+            check();
+        };
+
+        fs::write(&path, "newer").unwrap();
+        fails(Code::AlreadyExists);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "newer");
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        fails(Code::AlreadyExists);
+        assert_eq!(fs::read_dir(&path).unwrap().count(), 0);
+        fs::remove_dir(&path).unwrap();
+        run("cmd", &["/c", "mklink", "/J", path.to_str().unwrap(), at("target").to_str().unwrap()]);
+        fails(Code::AlreadyExists);
+        assert!(fs::read_link(&path).is_ok());
+        assert_eq!(fs::read_dir(at("target")).unwrap().count(), 1);
+        fs::remove_dir(&path).unwrap();
+
+        fs::rename(&parent, at("다른 부모")).unwrap();
+        fails(Code::NotFound);
+        assert!(!parent.exists());
+        fs::rename(at("다른 부모"), &parent).unwrap();
+
+        let hold = |path: &Path| fs::OpenOptions::new().read(true).share_mode(1).open(path).unwrap();
+        for (used, code) in [(&record, Code::InUse), (&data, if dir { Code::AccessDenied } else { Code::InUse })] {
+            let held = hold(used);
+            assert_eq!(error(), code);
+            // The shell cannot list an entry that is in use.
+            drop(held);
+            check();
+        }
+
+        // Parts of the entry are missing, or belong to another one.
+        let gone = || assert_eq!(error(), Code::NotFound);
+        fs::rename(&content, at("content")).unwrap();
+        gone();
+        fs::write(&content, "other").unwrap();
+        gone();
+        assert_eq!(fs::read_to_string(&content).unwrap(), "other");
+        fs::remove_file(&content).unwrap();
+        fs::rename(&record, at("record")).unwrap();
+        gone();
+        fs::rename(at("content"), &content).unwrap();
+        gone();
+        let mut other = fs::read(at("record")).unwrap();
+        other[16] ^= 1; // the time of deletion
+        fs::write(&record, &other).unwrap();
+        gone();
+        assert_eq!(fs::read(&record).unwrap(), other);
+        fs::remove_file(&record).unwrap();
+        fs::rename(at("record"), &record).unwrap();
+
+        // It may also go where the shell could not put it.
+        let mut far = at("깊은 곳");
+        (0..10).for_each(|_| far.push("깊은 폴더".repeat(8)));
+        fs::create_dir_all(paths::io(&far)).unwrap();
+        platform::restore(&item, &far.join("끝.")).unwrap();
+        assert!(paths::io(&far.join("끝.")).exists() && in_bin(tmp.path()).is_empty());
+        fs::remove_dir_all(paths::io(&at("깊은 곳"))).unwrap();
+    }
+}
+
 #[test]
 fn file_in_use_is_reported_and_kept() {
-    use std::os::windows::fs::OpenOptionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("열린 파일.txt");
     fs::write(&file, "busy").unwrap();
     let held = fs::OpenOptions::new().read(true).share_mode(1).open(&file).unwrap();
-    let r = ops::run_trash(ops::plan_trash(&[key(&file)]));
+    let r = ops::run_trash(ops::plan_trash(&[key(&file)]), &Progress::default());
     assert_eq!((r.done, r.failures.len()), (0, 1), "{r:?}");
     assert_eq!(ops::rename(&file, "x.txt").unwrap_err().code, Code::InUse);
     drop(held);
@@ -490,7 +759,7 @@ fn disabled_recycle_bin_never_deletes() {
     fs::write(&file, "keep me").unwrap();
     fs::create_dir(&dir).unwrap();
     fs::write(dir.join("inner"), "keep me too").unwrap();
-    let r = ops::run_trash(ops::plan_trash(&[key(&file), key(&dir)]));
+    let r = ops::run_trash(ops::plan_trash(&[key(&file), key(&dir)]), &Progress::default());
     println!("{r:?}");
     assert_eq!(r.done, 0);
     assert!(r.failures.iter().all(|f| f.error.code == Code::RecycleUnavailable));
@@ -509,8 +778,48 @@ fn move_across_volumes_recycles_the_source() {
     fs::write(src.join("x"), "payload").unwrap();
     let plan = ops::plan_paste(&[key(&src)], &other, Mode::Move).unwrap();
     assert!(plan.recycles_sources, "the user must be told first");
-    let r = ops::run_paste(plan, OnConflict::Skip);
+    let r = ops::run_paste(plan, OnConflict::Skip, &Progress::default());
     assert_eq!((r.done, r.failures.len()), (1, 0), "{r:?}");
     assert_eq!(fs::read_to_string(other.join("옮길 폴더").join("x")).unwrap(), "payload");
     assert!(!src.exists());
+}
+
+#[test]
+fn deletions_copies_and_new_folders_can_be_undone_and_redone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (file, dest) = (tmp.path().join("실행 취소 📄.txt"), tmp.path().join("dest"));
+    fs::write(&file, "content").unwrap();
+    fs::create_dir(&dest).unwrap();
+    let copy = dest.join("실행 취소 📄.txt");
+    let mut history = History::default();
+    let mut ids = 1..;
+    let mut step = |history: &mut History, redo: bool, recycles: &[&Path]| {
+        let preview = history.preview(redo).unwrap();
+        assert_eq!(preview.recycles, recycles.iter().map(|p| key(p)).collect::<Vec<_>>());
+        let (report, outcome) = history::reverse(history.take(preview.id, redo).unwrap(), &Progress::default());
+        assert!(report.failures.is_empty() && report.done == 1, "{report:?}");
+        history.put(redo, outcome, || 100 + ids.next().unwrap());
+    };
+
+    let plan = ops::plan_trash(&[key(&file)]);
+    history.record(1, history::Kind::Trash, &mut ops::run_trash(plan, &Progress::default()));
+    assert!(!file.exists());
+    step(&mut history, false, &[]);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "content");
+    step(&mut history, true, &[&file]);
+    assert!(!file.exists());
+    step(&mut history, false, &[]);
+
+    let plan = ops::plan_paste(&[key(&file)], &dest, Mode::Copy).unwrap();
+    let mut report = ops::run_paste(plan, OnConflict::Skip, &Progress::default());
+    history.record(2, history::Kind::Copy, &mut report);
+    step(&mut history, false, &[&copy]);
+    assert!(!copy.exists() && file.exists());
+    step(&mut history, true, &[]);
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "content");
+
+    history.record(3, history::Kind::Create, &mut ops::create_folder(&dest, "새 폴더").unwrap());
+    step(&mut history, false, &[&dest.join("새 폴더")]);
+    step(&mut history, true, &[]);
+    assert!(dest.join("새 폴더").is_dir());
 }

@@ -1,7 +1,14 @@
 // Starts the packaged app and attaches Playwright to its WebView2 over CDP.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright-core";
+
+/** Ends the process that runs shell extensions, like one that crashes. */
+export function killShellHelper(app) {
+  const filter = `ParentProcessId=${app.child.pid} AND CommandLine LIKE '%--shell-host%'`;
+  const script = `@(Get-CimInstance Win32_Process -Filter "${filter}") | ForEach-Object { Stop-Process -Id $_.ProcessId -Force; $_.ProcessId }`;
+  return execFileSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8" }).trim();
+}
 
 export async function launch(exe, { port = 9333, env = {} } = {}) {
   const started = performance.now();

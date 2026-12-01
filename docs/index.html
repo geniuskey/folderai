@@ -83,7 +83,7 @@
   <section class="wrap">
     <div class="intro">
       <h2>Your folders and their sizes, side by side</h2>
-      <p class="lead">Use tabs, favorites and the keyboard shortcuts you know from Windows. When a folder looks suspiciously large, press <span class="mono">Ctrl+Shift+U</span>. A size tree and a sunburst open next to your files.</p>
+      <p class="lead">Use tabs, favorites and the keyboard shortcuts you know from Windows. When a folder looks suspiciously large, press <span class="mono">Ctrl+Shift+U</span>. Your list sorts by size and shows each item&rsquo;s share, and a sunburst opens next to it.</p>
       <p class="lead">Select something in one view and Folderai finds it in the others. Open a subfolder and it reuses the scan you already have.</p>
     </div>
     <figure class="shot">
@@ -125,7 +125,7 @@
           <li class="step"><div><h3>Folderai finds the candidates</h3><p>It sorts your scan results and picks up to 20 items that fit your question.</p></div></li>
           <li class="step"><div><h3>The model chooses from that list</h3><p>It gets details such as names and sizes, but never file contents. It refers to items by short IDs such as <code>c1</code>.</p></div></li>
           <li class="step"><div><h3>Folderai checks the answer</h3><p>IDs that aren&rsquo;t on the list are removed. If the text seems to name a file or path, or gives a size that wasn&rsquo;t in your question, Folderai hides it. It calculates every total itself.</p></div></li>
-          <li class="step"><div><h3>You click to see the item</h3><p>Folderai first checks that it&rsquo;s still there, then selects it in the tree and chart. If it has moved, you&rsquo;re told to scan again.</p></div></li>
+          <li class="step"><div><h3>You click to see the item</h3><p>Folderai first checks that it&rsquo;s still there, then shows it in the list and chart. If it has moved, you&rsquo;re told to scan again.</p></div></li>
         </ol>
         <div class="payload">
           <h3>What the model sees for one file</h3>
@@ -186,7 +186,7 @@ pnpm install --frozen-lockfile
 pnpm tauri build</code></pre>
       <dl class="status">
         <div><dt>What you need</dt><dd>Windows 11 x64, Rust, Visual Studio Build Tools with C++, Node.js 22.12 or later, and pnpm 12. The <a href="https://github.com/geniuskey/folderai#readme">README</a> has the details (in Korean).</dd></div>
-        <div><dt>Not here yet</dt><dd>Finding files by describing them, and undo. The installer isn&rsquo;t signed, so Windows may show a SmartScreen warning.</dd></div>
+        <div><dt>Not here yet</dt><dd>Finding files by describing them. The installer isn&rsquo;t signed, so Windows may show a SmartScreen warning.</dd></div>
         <div><dt>How sizes are counted</dt><dd>Totals add up file sizes, not the space used on disk. Deleting an item may free a different amount.</dd></div>
       </dl>
     </div>
