@@ -68,6 +68,27 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - run: pnpm install --frozen-lockfile
       - run: pnpm tauri build
+      # Nothing but a real mouse can show that Windows drags files as it should.
+      - name: Drag files with the real mouse
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          FOLDERAI_REAL_MOUSE: 1
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          # Run as an administrator, WebView2 only takes its arguments from here.
+          $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key folderai.exe '--remote-debugging-port=9333'
+          node e2e/drag.mjs target/release/folderai.exe
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: drag-screenshots
+          path: e2e/out/*.png
+          if-no-files-found: ignore
+          retention-days: 14
       - uses: actions/upload-artifact@v7
         with:
           name: folderai-windows-x64
