@@ -83,15 +83,45 @@
   <section class="wrap">
     <div class="intro">
       <h2>Your folders and their sizes, side by side</h2>
-      <p class="lead">Use tabs, favorites and the keyboard shortcuts you know from Windows. When a folder looks suspiciously large, press <span class="mono">Ctrl+Shift+U</span>. Your list sorts by size and shows each item&rsquo;s share, and a sunburst opens next to it.</p>
+      <p class="lead">Use tabs, favorites and the keyboard shortcuts you know from Windows. When a folder looks suspiciously large, press <span class="mono">Ctrl+Shift+U</span>. Your list sorts by size and shows each item&rsquo;s share, and a chart opens next to it. Choose between a sunburst and a treemap.</p>
       <p class="lead">Select something in one view and Folderai finds it in the others. Open a subfolder and it reuses the scan you already have.</p>
     </div>
     <figure class="shot">
       <picture>
-        <source srcset="site/app-dark.png" media="(prefers-color-scheme: dark)">
-        <img src="site/app-light.png" width="2560" height="1600" loading="lazy" alt="Folderai with a file list on the left, a size tree and sunburst on the right, and an AI answer below. The same file is selected in the tree and the chart.">
+        <source srcset="site/analysis-dark.png" media="(prefers-color-scheme: dark)">
+        <img src="site/analysis-light.png" width="2560" height="1600" loading="lazy" alt="Folderai with a file list that shows each folder&rsquo;s share, a sunburst chart beside it, and an AI answer below. The file picked from the answer is outlined in the chart, and the folder that holds it is outlined in the list.">
       </picture>
-      <figcaption>Folderai&rsquo;s real interface, shown in a browser with sample files and a scripted AI answer.</figcaption>
+      <figcaption>Folderai&rsquo;s real interface, with made-up files, folders and drives. The AI answer is scripted.</figcaption>
+    </figure>
+  </section>
+
+  <section class="wrap">
+    <figure class="shot">
+      <picture>
+        <source srcset="site/treemap-dark.png" media="(prefers-color-scheme: dark)">
+        <img src="site/treemap-light.png" width="2560" height="1600" loading="lazy" alt="The same folder as a treemap. Colored blocks stand for folders, with smaller blocks for the files inside. The Photos folder is selected in both the list and the treemap.">
+      </picture>
+      <figcaption>The same scan as a treemap. Blocks show names where they fit.</figcaption>
+    </figure>
+  </section>
+
+  <section class="wrap">
+    <div class="intro">
+      <h2>It works the way you already do</h2>
+      <p class="lead">Folderai looks and behaves like the File Explorer you know, down to its eight views, its shortcuts and its folder options.</p>
+      <ul class="rules">
+        <li><h3>Move tabs between windows</h3><p>Drag a tab to reorder it, out of the window to give it a new one, or into another window. Its size analysis goes with it. <span class="mono">Ctrl+Shift+T</span> reopens a closed tab.</p></li>
+        <li><h3>Search a folder or every drive</h3><p>Press <span class="mono">Ctrl+F</span> and type part of a name, or a pattern such as <span class="mono">*.mp4</span>. You can also choose to search inside text files.</p></li>
+        <li><h3>Run commands from the address bar</h3><p>Type <span class="mono">cmd</span> to open a command prompt in the current folder. A fake <span class="mono">cmd.exe</span> in your Downloads can&rsquo;t take its place, because programs in the open folder only run if you type <span class="mono">.\</span> first.</p></li>
+        <li><h3>Right-click, drag and undo</h3><p>The Windows menu, including entries from your other programs, is one click away. Drag files to and from other apps, and undo copies, moves, renames and recycling.</p></li>
+      </ul>
+    </div>
+    <figure class="shot">
+      <picture>
+        <source srcset="site/search-dark.png" media="(prefers-color-scheme: dark)">
+        <img src="site/search-light.png" width="2560" height="1600" loading="lazy" alt="Three tabs, the last one showing search results for *.mp4. Each result shows its folder path, date, type and size.">
+      </picture>
+      <figcaption>Folderai&rsquo;s real interface, with made-up files, folders and drives.</figcaption>
     </figure>
   </section>
 
@@ -149,7 +179,7 @@
     <div class="intro">
       <h2>It shows you the list before anything gets replaced or recycled</h2>
       <ul class="rules">
-        <li><h3>Only what you confirmed</h3><p>You see every item before it goes to the Recycle Bin or gets replaced. If a file changes after the list appears, Folderai leaves it alone.</p></li>
+        <li><h3>Only what you confirmed</h3><p>You see every item before it goes to the Recycle Bin or gets replaced. You can turn off the Recycle Bin question in settings, but never the one about replacing files. If a file changes after the list appears, Folderai leaves it alone.</p></li>
         <li><h3>No delete-forever command</h3><p>If an item can&rsquo;t go to the Recycle Bin, it stays where it is and you see an error. <span class="mono">Shift+Delete</span> uses the Recycle Bin too.</p></li>
         <li><h3>Folders are never merged</h3><p>You can replace a file with another file if you confirm it. The old contents don&rsquo;t go to the Recycle Bin, and Folderai tells you so first.</p></li>
       </ul>
@@ -174,7 +204,7 @@
 
   <section class="wrap start" id="start">
     <div class="intro">
-      <h2>Try the first version</h2>
+      <h2>Try it on your PC</h2>
       <p class="lead">Folderai 0.2 is an early version, so expect rough edges. <a href="https://github.com/geniuskey/folderai/releases/latest">Download the Windows installer</a> or build it from source.</p>
       <a class="cta" href="https://github.com/geniuskey/folderai">Get the source code</a>
       <p>Found a problem? <a href="https://github.com/geniuskey/folderai/issues">Open an issue</a>.</p>
