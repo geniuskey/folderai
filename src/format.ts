@@ -1,4 +1,5 @@
 import { locale, t } from "./i18n";
+import { layout } from "./layout";
 import type { Row, SizeCell } from "./api";
 
 const UNITS = ["KB", "MB", "GB", "TB", "PB"];
@@ -48,6 +49,12 @@ export function sizeCell(s: SizeCell): string {
     default:
       return t(s.state);
   }
+}
+
+/** The name to show, and the extension that is hidden from it. */
+export function splitName({ name, folder }: Pick<Row, "name" | "folder">): [shown: string, hidden: string] {
+  const dot = folder || layout.value.extensions ? -1 : name.lastIndexOf(".");
+  return dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
 }
 
 export function typeName(row: Pick<Row, "kind" | "folder" | "ext" | "typeName">): string {

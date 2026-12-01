@@ -1,12 +1,12 @@
 import { useRef } from "preact/hooks";
 import { t } from "../i18n";
 import { layout, setLayout } from "../layout";
-import type { Layout } from "../layout";
+import type { Widths } from "../layout";
 
 const MIN = 80;
 
 /** Drag handle on the right edge of its parent, which must be positioned. */
-export function Splitter({ size }: { size: Exclude<keyof Layout, "view" | "chart"> }) {
+export function Splitter({ size }: { size: keyof Widths }) {
   const drag = useRef<{ x: number; width: number } | null>(null);
   // CSS may be limiting the saved width, so always start from the real one.
   const width = (el: HTMLElement) => el.parentElement!.getBoundingClientRect().width;

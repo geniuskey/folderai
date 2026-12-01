@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { ArcData, ChartData } from "./api";
-import { bytes, percent, sizeCell } from "./format";
+import { bytes, percent, sizeCell, splitName } from "./format";
 import { errorText, locale, messages } from "./i18n";
+import { COLUMNS, moveColumn, setLayout } from "./layout";
 import { touched } from "./ui/band";
 import { fitText } from "./ui/label";
 import { arcLabel, arcPath, colorSlots } from "./ui/sunburst";
@@ -53,6 +54,33 @@ describe("sizes", () => {
   });
 });
 
+describe("hidden extensions", () => {
+  it("are left out of file names only, and never leave a name empty", () => {
+    const split = (name: string, folder = false) => splitName({ name, folder });
+    expect(split("a.tar.gz")).toEqual(["a.tar.gz", ""]);
+    setLayout({ extensions: false });
+    expect(split("a.tar.gz")).toEqual(["a.tar", ".gz"]);
+    expect(split("README")).toEqual(["README", ""]);
+    expect(split(".gitignore")).toEqual([".gitignore", ""]);
+    expect(split("v1.2", true)).toEqual(["v1.2", ""]);
+    setLayout({ extensions: true });
+  });
+});
+
+describe("columns", () => {
+  it("move before another column or to the end", () => {
+    expect(moveColumn(COLUMNS, "size", "name", "size")).toEqual(["size", "name", "location", "modified", "type"]);
+    expect(moveColumn(COLUMNS, "name", null, "size")).toEqual(["location", "modified", "type", "size", "name"]);
+    expect(moveColumn(COLUMNS, "type", "type", "size")).toEqual([...COLUMNS]);
+    expect(moveColumn(COLUMNS, "size", null, "size")).toEqual([...COLUMNS]);
+  });
+
+  it("keep a hidden column where it is", () => {
+    const order = ["name", "size", "modified", "type", "location"] as const;
+    expect(moveColumn(order, "name", null, "type")).toEqual(["size", "modified", "type", "name", "location"]);
+  });
+});
+
 describe("selection rectangle", () => {
   const cell = { width: 100, height: 20 };
 
@@ -67,6 +95,11 @@ describe("selection rectangle", () => {
     expect(touched({ x: 110, y: 5, toX: 250, toY: 25 }, cell, 3, 5)).toEqual([1, 2, 4]);
     expect(touched({ x: 310, y: 0, toX: 390, toY: 99 }, cell, 3, 5)).toEqual([]);
     expect(touched({ x: -8, y: 0, toX: -2, toY: 99 }, cell, 1, 5)).toEqual([]);
+  });
+
+  it("selects items that run down the columns", () => {
+    expect(touched({ x: 10, y: 25, toX: 150, toY: 55 }, cell, 3, 5, true)).toEqual([1, 2, 4]);
+    expect(touched({ x: 210, y: 0, toX: 290, toY: 59 }, cell, 3, 5, true)).toEqual([]);
   });
 });
 

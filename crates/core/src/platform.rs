@@ -2,6 +2,7 @@
 //! exists so the app can be developed elsewhere.
 
 use crate::icon::{Icon, Pixels};
+use crate::listing::Mark;
 use crate::progress::Progress;
 use crate::{Code, Error, Result};
 use serde::Serialize;
@@ -14,6 +15,8 @@ pub struct Drive {
     pub label: String,
     pub total: Option<u64>,
     pub free: Option<u64>,
+    /// It takes disks or cards, and has none.
+    pub empty: bool,
 }
 
 /// The system accent color as `#rrggbb`, in the shades used on each theme.
@@ -35,8 +38,12 @@ mod imp {
     use std::io::Read;
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     use std::os::windows::io::AsRawHandle;
+    use std::path::{Component, Prefix};
     use windows::core::{implement, ComObject, Interface, Ref, HRESULT, PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{LocalFree, ERROR_NOT_SAME_DEVICE, E_ABORT, HANDLE, HLOCAL, SIZE};
+    use windows::Win32::Foundation::{
+        LocalFree, ERROR_CANCELLED, ERROR_NOT_READY, ERROR_NOT_SAME_DEVICE, ERROR_NO_MEDIA_IN_DRIVE, ERROR_SUCCESS,
+        E_ABORT, HANDLE, HLOCAL, SIZE,
+    };
     use windows::Win32::Globalization::{
         GetUserDefaultUILanguage, MultiByteToWideChar, CP_ACP, MB_ERR_INVALID_CHARS,
     };
@@ -45,15 +52,24 @@ mod imp {
     use windows::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
     use windows::Win32::Storage::FileSystem::*;
     use windows::Win32::System::Com::*;
+    use windows::Win32::System::Diagnostics::Debug::{SetThreadErrorMode, SEM_FAILCRITICALERRORS};
+    use windows::Win32::System::Ioctl::IOCTL_STORAGE_CHECK_VERIFY2;
+    use windows::Win32::System::Registry::{
+        RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+    };
+    use windows::Win32::System::IO::DeviceIoControl;
     use windows::Win32::UI::Shell::*;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateIconFromResourceEx, DestroyIcon, GetIconInfo, ICONINFO, LR_DEFAULTCOLOR, SW_SHOWNORMAL,
+        CreateIconFromResourceEx, DestroyIcon, GetIconInfo, ICONINFO, LR_DEFAULTCOLOR, SHOW_WINDOW_CMD, SW_SHOWNORMAL,
     };
     use windows::UI::ViewManagement::{UIColorType, UISettings};
 
     const ATTR_READONLY: u32 = 0x1;
     const ATTR_HIDDEN: u32 = 0x2;
     const ATTR_SYSTEM: u32 = 0x4;
+    const ATTR_COMPRESSED: u32 = 0x800;
+    const ATTR_OFFLINE: u32 = 0x1000;
+    const ATTR_ENCRYPTED: u32 = 0x4000;
     const ATTR_RECALL_ON_OPEN: u32 = 0x0004_0000;
     const ATTR_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
 
@@ -86,6 +102,23 @@ mod imp {
 
     pub fn is_hidden(_name: &std::ffi::OsStr, meta: &std::fs::Metadata) -> bool {
         meta.file_attributes() & ATTR_HIDDEN != 0
+    }
+
+    /// Windows' own protected files are also hidden.
+    pub fn is_system(meta: &std::fs::Metadata) -> bool {
+        meta.file_attributes() & ATTR_SYSTEM != 0
+    }
+
+    pub fn mark(meta: &std::fs::Metadata) -> Option<Mark> {
+        mark_of(meta.file_attributes())
+    }
+
+    fn mark_of(attributes: u32) -> Option<Mark> {
+        match attributes {
+            a if a & ATTR_ENCRYPTED != 0 => Some(Mark::Encrypted),
+            a if a & ATTR_COMPRESSED != 0 => Some(Mark::Compressed),
+            _ => None,
+        }
     }
 
     /// Opening or listing such an item makes a sync provider fetch it.
@@ -166,6 +199,8 @@ mod imp {
             _ => false,
         }
     }
+
+    pub(crate) const THIS_PC: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
 
     /// The shell drops trailing dots and spaces, so `a.` would act on `a`.
     pub(crate) fn check_shell_name(path: &Path, code: Code) -> Result<()> {
@@ -498,6 +533,45 @@ mod imp {
         })
     }
 
+    /// Starts a program, or opens a URI. `file` must be absolute: otherwise
+    /// the shell would look for it, also in the folder it is started in.
+    pub(crate) fn start(file: &Path, args: &str, dir: Option<&Path>, show: SHOW_WINDOW_CMD) -> Result<()> {
+        let shown = file.display().to_string();
+        let (file, args) = (wide(file), wide(Path::new(args)));
+        let dir = dir.map(wide);
+        on_sta(move || {
+            let mut info = SHELLEXECUTEINFOW {
+                cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+                fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+                lpFile: PCWSTR(file.as_ptr()),
+                lpParameters: PCWSTR(args.as_ptr()),
+                lpDirectory: dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+                nShow: show.0,
+                ..Default::default()
+            };
+            unsafe { ShellExecuteExW(&mut info) }.map_err(|e| {
+                let cancelled = e.code() == ERROR_CANCELLED.to_hresult();
+                Error::new(if cancelled { Code::Cancelled } else { Code::OpenFailed }, format!("{shown}: {e}"))
+            })
+        })
+    }
+
+    /// Where programs have registered that they are, the user's own first.
+    pub(crate) fn app_paths(name: &str) -> Vec<String> {
+        let key = wide(Path::new(&format!(r"Software\Microsoft\Windows\CurrentVersion\App Paths\{name}")));
+        let read = |root| {
+            let mut buf = [0u16; 2048];
+            let mut len = size_of_val(&buf) as u32;
+            let (types, data) = (RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, buf.as_mut_ptr().cast());
+            let found = unsafe {
+                RegGetValueW(root, PCWSTR(key.as_ptr()), PCWSTR::null(), types, None, Some(data), Some(&mut len))
+            };
+            let len = buf.iter().position(|c| *c == 0)?;
+            (found == ERROR_SUCCESS).then(|| String::from_utf16(&buf[..len]).ok())?
+        };
+        [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().filter_map(read).collect()
+    }
+
     /// Writes a shortcut file, replacing whatever `link` is.
     pub fn create_shortcut(target: &Path, link: &Path) -> Result<()> {
         check_shell_name(target, Code::InvalidPath)?;
@@ -515,23 +589,58 @@ mod imp {
         })
     }
 
+    /// Whether this is a local device, not a network or substituted drive.
+    /// Reads only what the letter stands for.
+    fn is_local_drive(letter: char) -> bool {
+        let drive = wide(Path::new(&format!("{letter}:")));
+        let mut target = [0u16; 1024];
+        unsafe { QueryDosDeviceW(PCWSTR(drive.as_ptr()), Some(&mut target)) };
+        let len = target.iter().position(|c| *c == 0).unwrap_or(0);
+        source::is_local_device(&String::from_utf16_lossy(&target[..len]))
+    }
+
+    /// Keeps Windows from asking this thread's user to insert a disk.
+    pub(crate) fn no_disk_prompts() {
+        unsafe {
+            let _ = SetThreadErrorMode(SEM_FAILCRITICALERRORS, None);
+        }
+    }
+
+    /// Asks the device itself: a file system would first have to be mounted.
+    fn has_no_medium(letter: char) -> bool {
+        let device = OpenOptions::new().access_mode(FILE_READ_ATTRIBUTES.0).open(format!(r"\\.\{letter}:"));
+        let ready = device.and_then(|device| {
+            let handle = HANDLE(device.as_raw_handle());
+            unsafe { DeviceIoControl(handle, IOCTL_STORAGE_CHECK_VERIFY2, None, 0, None, 0, None, None) }
+                .map_err(|e| os_error(&e))
+        });
+        let code = ready.err().and_then(|e| e.raw_os_error());
+        [ERROR_NOT_READY, ERROR_NO_MEDIA_IN_DRIVE].iter().any(|e| code == Some(e.0 as i32))
+    }
+
     pub fn drives() -> Vec<Drive> {
-        const FIXED_OR_REMOVABLE: [u32; 2] = [3, 2];
+        const REMOVABLE: u32 = 2;
+        const FIXED: u32 = 3;
+        const OPTICAL: u32 = 5;
+        no_disk_prompts();
         let mask = unsafe { GetLogicalDrives() };
         (0..26u8)
             .filter(|i| mask >> i & 1 == 1)
             .map(|i| {
-                let root = format!("{}:\\", (b'A' + i) as char);
+                let letter = (b'A' + i) as char;
+                let root = format!("{letter}:\\");
                 let w = wide(Path::new(&root));
                 let p = PCWSTR(w.as_ptr());
+                let kind = unsafe { GetDriveTypeW(p) };
                 let mut drive = Drive {
                     path: crate::PathKey(root.into()),
                     label: String::new(),
                     total: None,
                     free: None,
+                    empty: [REMOVABLE, OPTICAL].contains(&kind) && is_local_drive(letter) && has_no_medium(letter),
                 };
                 // Asking a disconnected network drive for its size can hang.
-                if FIXED_OR_REMOVABLE.contains(&unsafe { GetDriveTypeW(p) }) {
+                if [FIXED, REMOVABLE].contains(&kind) && !drive.empty {
                     let mut name = [0u16; 261];
                     if unsafe { GetVolumeInformationW(p, Some(&mut name), None, None, None, None) }.is_ok() {
                         let len = name.iter().position(|c| *c == 0).unwrap_or(0);
@@ -620,12 +729,9 @@ mod imp {
         // Cloud placeholders are reparse points too, but not links.
         const CLOUD_TAG: u32 = 0x9000_001a;
         const CLOUD_MASK: u32 = 0xffff_0fff;
-        let path = source::local_path(path.to_str()?)?;
-        let drive: Vec<u16> = path.to_str()?[..2].encode_utf16().chain([0]).collect();
-        let mut target = [0u16; 1024];
-        unsafe { QueryDosDeviceW(PCWSTR(drive.as_ptr()), Some(&mut target)) };
-        let len = target.iter().position(|c| *c == 0)?;
-        if !source::is_local_device(&String::from_utf16_lossy(&target[..len])) {
+        let Component::Prefix(prefix) = path.components().next()? else { return None };
+        let Prefix::Disk(letter) = prefix.kind() else { return None };
+        if !is_local_drive(letter as char) {
             return None;
         }
         let mut steps: Vec<&Path> = path.ancestors().collect();
@@ -648,12 +754,34 @@ mod imp {
         Some(attributes)
     }
 
+    /// As `local_attributes`, for a path that may come from within a file.
+    fn strict_attributes(path: &Path) -> Option<u32> {
+        local_attributes(&source::local_path(path.to_str()?)?)
+    }
+
     pub fn is_local(path: &Path) -> bool {
+        strict_attributes(path).is_some()
+    }
+
+    /// Unlike `is_local`, this accepts any name and length.
+    pub(crate) fn is_on_local_disk(path: &Path) -> bool {
         local_attributes(path).is_some()
     }
 
+    /// Whether all of a file's contents are on the disk.
+    pub(crate) fn is_present(meta: &std::fs::Metadata) -> bool {
+        !needs_recall(meta) && meta.file_attributes() & ATTR_OFFLINE == 0
+    }
+
+    /// Opens a file for reading once. Even if its contents have just been
+    /// moved to the cloud, reading it does not bring them back.
+    pub(crate) fn open_present(path: &Path) -> std::io::Result<File> {
+        let flags = FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_SEQUENTIAL_SCAN;
+        OpenOptions::new().read(true).custom_flags(flags.0).open(crate::paths::io(path))
+    }
+
     fn open_local(path: &Path) -> Option<File> {
-        let file = local_attributes(path)? & FILE_ATTRIBUTE_DIRECTORY.0 == 0;
+        let file = strict_attributes(path)? & FILE_ATTRIBUTE_DIRECTORY.0 == 0;
         file.then(|| File::open(crate::paths::io(path)).ok())?
     }
 
@@ -676,7 +804,7 @@ mod imp {
     /// The icon of a real item. Its path never reaches the shell, which would
     /// follow whatever the item refers to. See `icon_source`.
     fn item_icon(path: &Path, size: u32) -> Option<Pixels> {
-        let attributes = local_attributes(path)?;
+        let attributes = strict_attributes(path)?;
         if attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
             if !customizable(attributes) {
                 return None;
@@ -762,7 +890,7 @@ mod imp {
         let (path, attributes) = match icon {
             Icon::File(ext) => (format!("{}.{ext}", unreachable_path()?).into(), Some(FILE_ATTRIBUTE_NORMAL)),
             Icon::Folder => (unreachable_path()?.into(), Some(FILE_ATTRIBUTE_DIRECTORY)),
-            Icon::Pc => ("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}".into(), None),
+            Icon::Pc => (THIS_PC.into(), None),
             Icon::Path(key) if key.0.parent().is_some() => return item_icon(&key.0, size),
             Icon::Path(key) if is_plain_local_drive(&key.0) => (key.0.clone().into_os_string(), None),
             Icon::Path(_) => return None,
@@ -847,6 +975,14 @@ mod imp {
     mod tests {
         use super::*;
 
+        /// Really encrypting a file would give the user a new certificate.
+        #[test]
+        fn encryption_is_marked_before_compression() {
+            assert_eq!(mark_of(ATTR_HIDDEN), None);
+            assert_eq!(mark_of(ATTR_COMPRESSED), Some(Mark::Compressed));
+            assert_eq!(mark_of(ATTR_ENCRYPTED | ATTR_COMPRESSED), Some(Mark::Encrypted));
+        }
+
         #[test]
         fn records_are_only_looked_for_in_a_bin() {
             let tmp = tempfile::tempdir().unwrap();
@@ -883,6 +1019,14 @@ mod imp {
         name.as_bytes().starts_with(b".")
     }
 
+    pub fn is_system(_meta: &std::fs::Metadata) -> bool {
+        false
+    }
+
+    pub fn mark(_meta: &std::fs::Metadata) -> Option<Mark> {
+        None
+    }
+
     pub fn needs_recall(_meta: &std::fs::Metadata) -> bool {
         false
     }
@@ -890,6 +1034,20 @@ mod imp {
     pub fn is_local(_path: &Path) -> bool {
         false
     }
+
+    pub(crate) fn is_on_local_disk(_path: &Path) -> bool {
+        false
+    }
+
+    pub(crate) fn is_present(_meta: &std::fs::Metadata) -> bool {
+        true
+    }
+
+    pub(crate) fn open_present(path: &Path) -> std::io::Result<std::fs::File> {
+        std::fs::File::open(path)
+    }
+
+    pub(crate) fn no_disk_prompts() {}
 
     pub fn may_be_customized(_meta: &std::fs::Metadata) -> bool {
         false
@@ -964,7 +1122,8 @@ mod imp {
     }
 
     pub fn drives() -> Vec<Drive> {
-        vec![Drive { path: crate::PathKey("/".into()), label: String::new(), total: None, free: None }]
+        let path = crate::PathKey("/".into());
+        vec![Drive { path, label: String::new(), total: None, free: None, empty: false }]
     }
 
     pub fn home() -> Option<PathBuf> {

@@ -155,6 +155,25 @@ fn drives_cannot_be_formatted() {
     assert!(entries.windows(2).all(|pair| pair[0].is_some() || pair[1].is_some()), "two separators in a row");
 }
 
+/// Their "link" is the shell's, so it must never be chosen here.
+#[test]
+fn drives_and_this_pc_open_in_the_app_and_are_not_changed() {
+    let _alone = alone();
+    for target in [system_drive(), Target::Computer] {
+        for extended in [false, true] {
+            let menu = open(target.clone(), extended);
+            let id = find(&menu, "open").unwrap_or_else(|| panic!("no open for {target:?}"));
+            assert_eq!(menu.choose(id, 0, 0).unwrap(), Chosen::Own(Command::Open));
+            for verb in ["link", "properties"] {
+                assert!(find(&menu, verb).is_some(), "no {verb} for {target:?}");
+            }
+            for verb in ["cut", "delete", "rename", "format"] {
+                assert_eq!(find(&menu, verb), None, "{verb} for {target:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn the_background_makes_new_items_and_replaces_none() {
     let _alone = alone();
@@ -355,8 +374,16 @@ fn menus_are_shown_one_at_a_time_and_windows_stay_open() {
     let second = show(items(&[&s.folder]));
     assert_eq!(first.recv_timeout(seconds).unwrap().unwrap(), Chosen::Nothing);
     wait_for("the second menu", one);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(one().is_some(), "the second menu closed on its own");
     press(&[VK_ESCAPE]);
     assert_eq!(second.recv_timeout(seconds).unwrap().unwrap(), Chosen::Nothing);
+    wait_for("the menu to close", || shown().is_empty().then_some(()));
+
+    let computer = show(Target::Computer);
+    wait_for("the menu of This PC", one);
+    press(&[VK_ESCAPE]);
+    assert_eq!(computer.recv_timeout(seconds).unwrap().unwrap(), Chosen::Nothing);
     wait_for("the menu to close", || shown().is_empty().then_some(()));
 
     let to_delete = keys_to(file(), "delete");
@@ -399,9 +426,12 @@ fn the_app_pastes() {
     }
     let s = sample();
     transfer::write_clipboard(0, &[key(&s.file)], Mode::Copy).unwrap();
-    let menu = open(items(&[&s.folder]), true);
-    let paste = find(&menu, "paste").unwrap();
-    assert_eq!(menu.choose(paste, 0, 0).unwrap(), Chosen::Own(Command::Paste));
-    assert_eq!(find(&menu, "pastelink"), None);
+    for target in [items(&[&s.folder]), system_drive()] {
+        let menu = open(target, true);
+        let paste = find(&menu, "paste").unwrap();
+        assert_eq!(menu.choose(paste, 0, 0).unwrap(), Chosen::Own(Command::Paste));
+        assert_eq!(find(&menu, "pastelink"), None);
+    }
+    assert_eq!(find(&open(Target::Computer, true), "paste"), None);
     assert_eq!(fs::read_dir(&s.folder).unwrap().count(), 0);
 }

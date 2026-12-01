@@ -236,6 +236,40 @@ try {
     await until(async () => !(await ask({ do: "dialog", title: "g.txt", close: true })), "it closes");
   });
 
+  await step("a tab can be dragged out of the window, and back into it", async () => {
+    const tabs = (count) =>
+      page.waitForFunction((n) => document.querySelectorAll(".tab").length === n, count);
+    await page.keyboard.press("Control+t");
+    await tabs(2);
+    const out = { x: 1300, y: 300 };
+    const opened = page.context().waitForEvent("page");
+    await drag(await spot(page.locator(".tab.on .text")), out, {
+      shot: "tab-out",
+      hovering: () => page.locator(".tab.out").waitFor(),
+    });
+    const other = await opened;
+    other.on("pageerror", (e) => errors.push(e.message));
+    await other.waitForSelector(".tab");
+    await tabs(1);
+    const window = await until(async () => {
+      const found = await ask({ do: "at", ...out });
+      return found !== origin.window && found;
+    }, "the new window");
+    await sleep(1000);
+    await ask({ do: "shot", file: path.join(OUT, "tab-window.png") });
+    // It was dropped by its tab, so that is still where the pointer is.
+    const closed = other.waitForEvent("close");
+    await drag(out, { x: origin.x + 600, y: origin.y + 15 }, {
+      window,
+      shot: "tab-back",
+      hovering: () => page.locator(".tab.after").waitFor(),
+    });
+    await closed;
+    await tabs(2);
+    await page.keyboard.press("Control+w");
+    await tabs(1);
+  });
+
   spawn("explorer.exe", [at("explorer")], { detached: true, stdio: "ignore" });
   explorer = await until(
     () => ask({ do: "place", folder: at("explorer"), x: 1050, y: 0, width: 800, height: 800 }), "Explorer window",

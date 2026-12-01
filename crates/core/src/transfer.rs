@@ -169,9 +169,10 @@ struct Zone {
     batches: HashMap<u64, Arc<Batch>>,
 }
 
-/// The window as a drop target. OLE wants its answers at once on the UI
+/// The app's windows as drop targets. OLE wants its answers at once on the UI
 /// thread, but only the page knows what is under the pointer. So the page is
-/// told where the pointer is, and its latest answer is used.
+/// told where the pointer is, and its latest answer is used. There is only one
+/// pointer, so the windows share this.
 #[derive(Default)]
 pub struct DropZone(Mutex<Zone>);
 
@@ -192,7 +193,7 @@ impl DropZone {
         }
     }
 
-    /// How many drops this window has received.
+    /// How many drops any of our windows has received.
     pub fn drops(&self) -> u64 {
         lock(&self.0).drops
     }
@@ -593,20 +594,28 @@ mod imp {
                 let mut items = Self(Vec::with_capacity(files.len()));
                 for PathKey(path) in files {
                     platform::check_shell_name(path, Code::InvalidPath)?;
-                    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-                    let mut item = std::ptr::null_mut();
-                    unsafe { SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut item, 0, None) }
-                        .map_err(|e| Error::new(Code::NotFound, format!("{}: {e}", path.display())))?;
-                    items.0.push(item);
+                    items.0.push(parse(path)?);
                 }
                 Ok(items)
             })
+        }
+
+        pub(crate) fn computer() -> Result<Self> {
+            platform::on_sta(|| Ok(Self(vec![parse(Path::new(platform::THIS_PC))?])))
         }
 
         /// Only valid while these items are kept.
         pub(crate) fn ids(&self) -> Vec<*const ITEMIDLIST> {
             self.0.iter().map(|item| item.cast_const()).collect()
         }
+    }
+
+    fn parse(name: &Path) -> Result<*mut ITEMIDLIST> {
+        let wide: Vec<u16> = name.as_os_str().encode_wide().chain([0]).collect();
+        let mut item = std::ptr::null_mut();
+        unsafe { SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut item, 0, None) }
+            .map_err(|e| Error::new(Code::NotFound, format!("{}: {e}", name.display())))?;
+        Ok(item)
     }
 
     impl Drop for Items {

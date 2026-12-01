@@ -1,17 +1,28 @@
 import { signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
-import type { Row } from "../api";
+import type { PathKey, Row } from "../api";
 import { t } from "../i18n";
 import {
-  askTrash, clipboard, createFolder, favorites, getTab, history, newTab, openRow, paste, reload, shellMenu, showProperties,
-  startRename, toClipboard,
-  toggleFavorite, undo,
+  askTrash, clipboard, copyPath, createFolder, createFolderIn, fail, favorites, getTab, history, inFolder, isFixed,
+  navigate, newTab, newWindow, openLocation, openRow, paste, placeAt, placeProperties, placeShellMenu, reload, shellMenu, showProperties, startRename,
+  startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo,
 } from "../store";
+import type { Section } from "../store";
 import { sortItems, viewItems } from "./commands";
 import type { Item } from "./commands";
 import { Glyph } from "./Icon";
 
-type Open = { x: number; y: number; items: Item[]; strip?: Item[]; anchor?: HTMLElement; closed?: () => void };
+type Open = {
+  x: number;
+  y: number;
+  items: Item[];
+  strip?: Item[];
+  /** The button that toggles the menu. */
+  anchor?: HTMLElement;
+  /** What was clicked. It is marked, and gets the focus back. */
+  on?: HTMLElement;
+  closed?: () => void;
+};
 const menu = signal<Open | null>(null);
 
 /** Opens a menu below its button, or closes it if it is already open. */
@@ -22,7 +33,7 @@ export function dropDown(anchor: HTMLElement, items: Item[]) {
 }
 
 /** `closed` runs last, whether or not an item was chosen. */
-export function openAt(x: number, y: number, items: Item[], closed: () => void) {
+export function openAt(x: number, y: number, items: Item[], closed?: () => void) {
   menu.value = { x, y, items, closed };
 }
 
@@ -34,6 +45,70 @@ function historyItems(): Item[] {
   return items;
 }
 
+function folderItems(path: PathKey): Item[] {
+  const starred = favorites.peek().some((f) => f.path === path);
+  return [
+    { label: t("openNewTab"), icon: "newTab", run: () => newTab(path) },
+    { label: t("openNewWindow"), icon: "newWindow", run: () => newWindow(path) },
+    {
+      label: t(starred ? "removeFavorite" : "addFavorite"), icon: starred ? "unpin" : "pin",
+      run: () => toggleFavorite(path), line: true,
+    },
+  ];
+}
+
+/**
+ * For a folder in the navigation pane. No keys are shown: those are for the
+ * selection in the list.
+ */
+export async function openPlaceMenu(
+  e: MouseEvent, id: number, path: PathKey, section: Section, branch?: { open: boolean; toggle: () => void },
+) {
+  if (e.target instanceof HTMLInputElement) return;
+  e.preventDefault();
+  const { clientX: x, clientY: y, shiftKey } = e;
+  const on = (e.currentTarget as HTMLElement).querySelector<HTMLElement>(".place") ?? undefined;
+  const place = await placeAt(path).catch(fail);
+  if (!place) return;
+  if (shiftKey) return placeShellMenu(id, place, section, x, y, true);
+  const last: Item[] = [
+    { label: t("properties"), icon: "wrench", run: () => placeProperties(place), line: true },
+    { label: t("moreOptions"), icon: "more", run: () => placeShellMenu(id, place, section, x, y), line: true },
+  ];
+  const first: Item[] = [{ label: t("open"), icon: "open", run: () => navigate(id, path) }];
+  if (branch) {
+    first.unshift({
+      label: t(branch.open ? "collapse" : "expand"), icon: branch.open ? "up" : "down", run: branch.toggle,
+    });
+  }
+  if (path === THIS_PC) {
+    first.push(
+      { label: t("openNewTab"), icon: "newTab", run: () => newTab(path) },
+      { label: t("openNewWindow"), icon: "newWindow", run: () => newWindow(path) },
+    );
+    menu.value = { x, y, on, items: [...first, ...last] };
+    return;
+  }
+  const fixed = isFixed(place);
+  menu.value = {
+    x, y, on,
+    strip: [
+      { label: t("cut"), icon: "cut", run: () => toClipboard(id, "move", [path]), disabled: fixed },
+      { label: t("copy"), icon: "copy", run: () => toClipboard(id, "copy", [path]), disabled: place.parent === null },
+      { label: t("paste"), icon: "paste", run: () => paste(id, path), disabled: !clipboard.peek() },
+      { label: t("rename"), icon: "rename", run: () => startRenamePlace(place, section), disabled: fixed },
+      { label: t("trash"), icon: "trash", run: () => askTrash(id, [path]), disabled: fixed },
+    ],
+    items: [
+      ...first,
+      ...folderItems(path),
+      { label: t("newFolder"), icon: "add", run: () => createFolderIn(id, path), line: true },
+      { label: t("copyPath"), icon: "path", run: () => copyPath(place) },
+      ...last,
+    ],
+  };
+}
+
 export function openMenu(e: MouseEvent, id: number, row: Row | null) {
   e.preventDefault();
   const at = { x: e.clientX, y: e.clientY };
@@ -43,28 +118,25 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
     { label: t("properties"), icon: "wrench", keys: "Alt+Enter", run: () => showProperties(id), line: true },
     { label: t("moreOptions"), icon: "more", keys: "Shift+F10", run: () => shellMenu(id, at.x, at.y), line: true },
   ];
+  const tab = getTab(id);
   if (!row) {
+    const folder = tab !== undefined && inFolder(tab);
     menu.value = {
       ...at,
       items: [
-        { label: t("newFolder"), icon: "add", keys: "Ctrl+Shift+N", run: () => createFolder(id) },
-        { label: t("paste"), icon: "paste", keys: "Ctrl+V", run: () => paste(id), disabled: !clipboard.peek() },
+        { label: t("newFolder"), icon: "add", keys: "Ctrl+Shift+N", run: () => createFolder(id), disabled: !folder },
+        {
+          label: t("paste"), icon: "paste", keys: "Ctrl+V", run: () => paste(id),
+          disabled: !folder || !clipboard.peek(),
+        },
         ...historyItems(),
-        { label: t("refresh"), icon: "refresh", keys: "F5", run: () => reload(id), line: true },
-        ...last,
+        { label: t("refresh"), icon: "refresh", keys: "F5", run: () => reload(id, undefined, true), line: true },
+        ...(folder ? last : []),
       ],
     };
     return;
   }
-  const one = getTab(id)?.selected.size === 1;
-  const starred = favorites.peek().some((f) => f.path === row.path);
-  const forFolder: Item[] = [
-    { label: t("openNewTab"), icon: "newTab", run: () => newTab(row.path) },
-    {
-      label: t(starred ? "removeFavorite" : "addFavorite"), icon: starred ? "unpin" : "pin",
-      run: () => toggleFavorite(row.path), line: true,
-    },
-  ];
+  const one = tab?.selected.size === 1;
   menu.value = {
     ...at,
     strip: [
@@ -75,7 +147,10 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
     ],
     items: [
       { label: t("open"), icon: "open", keys: "Enter", run: () => openRow(id, row) },
-      ...(row.folder ? forFolder : []),
+      ...(tab?.query && one
+        ? [{ label: t("openLocation"), icon: "location" as const, run: () => openLocation(id, row.path).catch(fail) }]
+        : []),
+      ...(row.folder ? folderItems(row.path) : []),
       ...last,
     ],
   };
@@ -85,9 +160,9 @@ export const openSort = (anchor: HTMLElement, id: number) => dropDown(anchor, so
 export const openView = (anchor: HTMLElement) => dropDown(anchor, viewItems());
 
 function close() {
-  const anchor = menu.peek()?.anchor;
+  const { anchor, on } = menu.peek() ?? {};
   menu.value = null;
-  (anchor ?? document.getElementById("list"))?.focus();
+  (anchor ?? on ?? document.getElementById("list"))?.focus();
 }
 
 export function Menu() {
@@ -104,6 +179,11 @@ export function Menu() {
   }, [open]);
 
   useLayoutEffect(() => open?.closed, [open]);
+
+  useLayoutEffect(() => {
+    open?.on?.setAttribute("data-menu", "");
+    return () => open?.on?.removeAttribute("data-menu");
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -152,7 +232,7 @@ export function Menu() {
           {open.strip.map((item) => (
             <button
               key={item.label} class="icon" role="menuitem" aria-label={item.label}
-              title={`${item.label} (${item.keys})`} disabled={item.disabled} onClick={() => choose(item)}
+              title={item.keys ? `${item.label} (${item.keys})` : item.label} disabled={item.disabled} onClick={() => choose(item)}
             >
               <Glyph name={item.icon!} />
             </button>

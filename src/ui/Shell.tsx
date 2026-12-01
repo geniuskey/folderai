@@ -3,23 +3,26 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Crumb } from "../api";
 import { number } from "../format";
 import { errorText, t } from "../i18n";
-import { layout, setLayout } from "../layout";
+import { layout, VIEWS } from "../layout";
 import type { View } from "../layout";
 import {
-  active, activeId, address, askTrash, asError, busy, clipboard, closeTab, createFolder, cycleTab, dialog, drives,
-  editAddress, favorites, goBack, goForward, goToText, goUp, navigate, newTab, paste, placeName, reload, selectAll,
-  startRename, tabs, THIS_PC, toast, toClipboard, toggleAnalysis, toggleFavorite, undo,
-  shellMenu, showProperties,
+  active, activeId, address, analyzing, askTrash, asError, busy, clipboard, closeTab, createFolder, cycleTab, dialog,
+  editAddress, favorites, goBack, goForward, goToText, goUp, inFolder, navigate, newTab, newWindow, onDrives, paste,
+  placeName, reload, reopenTab, selectAll, settings, shellMenu, shownDrives, showProperties, startRename, tabs,
+  tabTitle, THIS_PC, toast, toClipboard, toggleAnalysis, toggleFavorite, undo,
 } from "../store";
 import type { Tab } from "../store";
 import { Analysis } from "./Analysis";
+import { setView } from "./commands";
 import { Dialogs } from "./Dialogs";
 import { FileList } from "./FileList";
-import { dropOn, FileIcon, Glyph, placeIcon } from "./Icon";
+import { dropOn, Glyph } from "./Icon";
 import type { GlyphName } from "./Icon";
 import { JobPanel } from "./JobPanel";
 import { dropDown, Menu, openSort, openView } from "./Menu";
 import { Drives, Sidebar } from "./Places";
+import { SearchBox } from "./SearchBox";
+import { TabBar } from "./Tabs";
 
 export function Shell() {
   const tab = active();
@@ -36,42 +39,34 @@ export function Shell() {
     };
   }, []);
 
-  const title = tab?.place ? `${placeName(tab.place)} - Folderai` : "Folderai";
+  const title = tab?.place ? `${tabTitle(tab)} - Folderai` : "Folderai";
   useEffect(() => {
     document.title = title;
     getCurrentWindow().setTitle(title).catch(() => {});
   }, [title]);
 
   if (!tab) return null;
-  const pc = tab.path === THIS_PC;
-  const { side, files, name, modified, type } = layout.value;
+  const pc = onDrives(tab);
+  const analysis = analyzing(tab);
+  const { side, files, name, location, modified, type, size, sidebar, compact } = layout.value;
+  const status = settings.value?.statusBar !== false;
   return (
     <div
-      class="shell"
+      class={`shell${sidebar ? "" : " wide"}${compact ? " compact" : ""}${status ? "" : " bare"}`}
       style={{
         "--side": `${side}px`, "--files": `${files}px`,
-        "--name": `${name}px`, "--modified": `${modified}px`, "--type": `${type}px`,
+        "--name": `${name}px`, "--location": `${location}px`, "--modified": `${modified}px`,
+        "--type": `${type}px`, "--size": `${size}px`,
       }}
     >
       <TabBar />
       <Toolbar tab={tab} />
-      <Sidebar tab={tab} />
-      <main class={tab.analysis && !pc ? "main split" : "main"}>
+      {sidebar && <Sidebar tab={tab} />}
+      <main class={analysis ? "main split" : "main"}>
         {pc ? <Drives tab={tab} /> : <FileList key={`list-${tab.id}`} tab={tab} />}
-        {tab.analysis && !pc && <Analysis key={`analysis-${tab.id}`} tab={tab} />}
+        {analysis && <Analysis key={`analysis-${tab.id}`} tab={tab} />}
       </main>
-      <footer class="status">
-        <span>{t("itemCount", number(pc ? drives.value.length : tab.total))}</span>
-        {tab.selected.size > 0 && <span>{t("selectedCount", number(tab.selected.size))}</span>}
-        {busy.value && <span role="status">{t("working")}</span>}
-        <span class="grow" />
-        {!pc && !tab.analysis && (
-          <>
-            <ViewButton view="details" label={t("viewDetails")} />
-            <ViewButton view="icons" label={t("viewIcons")} />
-          </>
-        )}
-      </footer>
+      {status && <StatusBar tab={tab} />}
       {toast.value && <div class="toast" role="alert">{toast.value}</div>}
       <JobPanel />
       <Menu />
@@ -80,82 +75,43 @@ export function Shell() {
   );
 }
 
-function ViewButton({ view, label }: { view: View; label: string }) {
+function StatusBar({ tab }: { tab: Tab }) {
+  const pc = onDrives(tab);
+  const { search } = tab;
+  return (
+    <footer class="status">
+      <span>{t("itemCount", number(pc ? shownDrives().length : tab.total))}</span>
+      {tab.selected.size > 0 && <span>{t("selectedCount", number(tab.selected.size))}</span>}
+      {busy.value && <span role="status">{t("working")}</span>}
+      {search?.running && <span role="status">{t("searching")}</span>}
+      {search?.truncated && <span>{t("searchTruncated", number(search.found))}</span>}
+      {search && search.denied > 0 && <span class="muted">{t("searchDenied", number(search.denied))}</span>}
+      <span class="grow" />
+      {!pc && !analyzing(tab) && (
+        <>
+          <ViewButton view="details" />
+          <ViewButton view="large" />
+        </>
+      )}
+    </footer>
+  );
+}
+
+function ViewButton({ view }: { view: View }) {
+  const label = t(`view_${view}`);
   return (
     <button
       class="view-button" aria-label={label} title={label} aria-pressed={layout.value.view === view}
-      onClick={() => setLayout({ view })}
+      onClick={() => setView(view)}
     >
       <Glyph name={view} />
     </button>
   );
 }
 
-function TabBar() {
-  return (
-    <div class="tabs">
-      <div class="tablist" role="tablist">
-        {tabs.value.map((x) => {
-          const name = x.place ? placeName(x.place) : "…";
-          return (
-            <div key={x.id} class={x.id === activeId.value ? "tab on" : "tab"}>
-              <button
-                role="tab"
-                aria-selected={x.id === activeId.value}
-                data-tab={x.id}
-                title={x.place?.display || name}
-                onClick={() => (activeId.value = x.id)}
-                onAuxClick={(e) => e.button === 1 && void closeTab(x.id)}
-              >
-                {x.scan?.status === "running" ? (
-                  <span class="spinner" role="img" aria-label={t("scanning")} />
-                ) : (
-                  <FileIcon icon={x.place ? placeIcon(x.place) : { kind: "folder" }} />
-                )}
-                <span class="text">{name}</span>
-              </button>
-              <button class="close" aria-label={t("closeTab")} title={`${t("closeTab")} (Ctrl+W)`} onClick={() => void closeTab(x.id)}>
-                <Glyph name="close" />
-              </button>
-            </div>
-          );
-        })}
-      </div>
-      <button id="new-tab" class="icon" aria-label={t("newTab")} title={`${t("newTab")} (Ctrl+T)`} onClick={() => void newTab()}>
-        <Glyph name="add" />
-      </button>
-      <div class="drag" data-tauri-drag-region />
-      <WindowButtons />
-    </div>
-  );
-}
-
-function WindowButtons() {
-  const [maximized, setMaximized] = useState(false);
-  useEffect(() => {
-    const update = () => void getCurrentWindow().isMaximized().then(setMaximized, () => {});
-    update();
-    window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
-  }, []);
-  const button = (icon: GlyphName, label: string, run: () => Promise<void>) => (
-    <button class={`window-button ${icon}`} tabIndex={-1} aria-label={label} title={label} onClick={() => void run()}>
-      <Glyph name={icon} />
-    </button>
-  );
-  return (
-    <div class="window-buttons">
-      {button("minimize", t("minimize"), () => getCurrentWindow().minimize())}
-      {button(maximized ? "restore" : "maximize", t(maximized ? "restore" : "maximize"), () =>
-        getCurrentWindow().toggleMaximize(),
-      )}
-      {button("chromeClose", t("close"), () => getCurrentWindow().close())}
-    </div>
-  );
-}
-
 function Toolbar({ tab }: { tab: Tab }) {
-  const pc = tab.path === THIS_PC;
+  const pc = onDrives(tab);
+  const folder = inFolder(tab);
   const none = tab.selected.size === 0;
   const icon = (id: string, glyph: GlyphName, label: string, keys: string, run: () => unknown, disabled = false) => (
     <button
@@ -171,18 +127,19 @@ function Toolbar({ tab }: { tab: Tab }) {
         {icon("back", "back", t("back"), "Alt+←", () => goBack(tab.id), tab.back.length === 0)}
         {icon("forward", "forward", t("forward"), "Alt+→", () => goForward(tab.id), tab.forward.length === 0)}
         {icon("up", "up", t("up"), "Alt+↑", () => goUp(tab.id), !tab.place || pc)}
-        {icon("refresh", "refresh", t("refresh"), "F5", () => reload(tab.id))}
+        {icon("refresh", "refresh", t("refresh"), "F5", () => reload(tab.id, undefined, true))}
         <Address key={tab.id} tab={tab} />
+        <SearchBox key={`search-${tab.id}`} tab={tab} />
       </div>
       <div class="line commands">
-        <button id="new-folder" class="command" title="Ctrl+Shift+N" disabled={pc} onClick={() => createFolder(tab.id)}>
+        <button id="new-folder" class="command" title="Ctrl+Shift+N" disabled={!folder} onClick={() => createFolder(tab.id)}>
           <Glyph name="add" />
           <span>{t("newFolder")}</span>
         </button>
         <span class="divider" />
         {icon("cut", "cut", t("cut"), "Ctrl+X", () => toClipboard(tab.id, "move"), none)}
         {icon("copy", "copy", t("copy"), "Ctrl+C", () => toClipboard(tab.id, "copy"), none)}
-        {icon("paste", "paste", t("paste"), "Ctrl+V", () => paste(tab.id), pc || !clipboard.value || busy.value)}
+        {icon("paste", "paste", t("paste"), "Ctrl+V", () => paste(tab.id), !folder || !clipboard.value || busy.value)}
         {icon("rename", "rename", t("rename"), "F2", () => startRename(tab.id), tab.selected.size !== 1)}
         {icon("trash", "trash", t("trash"), "Delete", () => askTrash(tab.id), none || busy.value)}
         <span class="divider" />
@@ -194,7 +151,7 @@ function Toolbar({ tab }: { tab: Tab }) {
           <span>{t("sort")}</span>
           <Glyph name="down" />
         </button>
-        <button id="view" class="command" aria-haspopup="menu" disabled={pc} onClick={(e) => openView(e.currentTarget)}>
+        <button id="view" class="command" aria-haspopup="menu" onClick={(e) => openView(e.currentTarget)}>
           <Glyph name="details" />
           <span>{t("view")}</span>
           <Glyph name="down" />
@@ -203,7 +160,7 @@ function Toolbar({ tab }: { tab: Tab }) {
         {icon("settings", "settings", t("settings"), "", () => (dialog.value = { type: "settings" }))}
         <span class="grow" />
         <button
-          id="analyze" class="command" aria-pressed={tab.analysis && !pc} title="Ctrl+Shift+U" disabled={pc}
+          id="analyze" class="command" aria-pressed={analyzing(tab)} title="Ctrl+Shift+U" disabled={!folder}
           onClick={() => void toggleAnalysis(tab.id)}
         >
           <Glyph name="pie" />
@@ -237,12 +194,15 @@ function Address({ tab }: { tab: Tab }) {
       onSubmit={(e) => {
         e.preventDefault();
         setError("");
+        // The address may be edited again before the folder has opened.
+        const again = () => address.peek() !== null && address.peek() !== edit;
         goToText(tab.id, edit.text).then(
           () => {
+            if (again()) return;
             stop();
             document.getElementById("list")?.focus();
           },
-          (err) => setError(errorText(asError(err).code)),
+          (err) => !again() && setError(errorText(asError(err).code)),
         );
       }}
     >
@@ -250,6 +210,7 @@ function Address({ tab }: { tab: Tab }) {
         id="address-input"
         ref={input}
         aria-label={t("address")}
+        title={t("addressHint")}
         aria-invalid={error !== ""}
         value={edit.text}
         spellcheck={false}
@@ -275,7 +236,8 @@ function Crumbs({ tab }: { tab: Tab }) {
   const pc = tab.path === THIS_PC;
   const root: Crumb = { name: "", path: THIS_PC, known: null };
   const crumbs = tab.place ? [root, ...tab.place.crumbs] : [];
-  const key = `${tab.path}|${width}|${crumbs.map(placeName).join("|")}`;
+  const last = tab.query ? tabTitle(tab) : null;
+  const key = `${tab.path}|${tab.query}|${width}|${crumbs.map(placeName).join("|")}`;
   const hidden = fit.key === key ? fit.hidden : 0;
 
   useLayoutEffect(() => {
@@ -324,6 +286,7 @@ function Crumbs({ tab }: { tab: Tab }) {
             <button {...dropOn(c.path, placeName(c))} onClick={() => void navigate(tab.id, c.path)}>{placeName(c)}</button>
           </span>
         ))}
+        {last && <span class="crumb results"><Glyph name="right" /><span class="text">{last}</span></span>}
       </div>
       <button
         id="favorite" class="icon" disabled={pc} aria-pressed={starred}
@@ -336,35 +299,54 @@ function Crumbs({ tab }: { tab: Tab }) {
   );
 }
 
+function focusSearch() {
+  const input = document.getElementById("search") as HTMLInputElement | null;
+  input?.focus();
+  input?.select();
+}
+
 /** Windows Explorer's shortcuts. Text fields and dialogs keep their own. */
 function shortcuts(e: KeyboardEvent) {
   const tab = active();
   if (!tab) return;
   const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
   const ctrl = e.ctrlKey || e.metaKey;
-  const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  // What Shift makes of a digit depends on the keyboard layout.
+  const digit = e.shiftKey && /^Digit\d$/.test(e.code) ? e.code.slice(-1) : null;
+  const key = digit ?? (e.key.length === 1 ? e.key.toLowerCase() : e.key);
   const combo = `${ctrl ? "C-" : ""}${e.altKey ? "A-" : ""}${e.shiftKey ? "S-" : ""}${key}`;
   const id = tab.id;
   const anywhere: Record<string, () => unknown> = {
     "C-t": () => newTab(),
+    "C-S-t": () => reopenTab(),
+    "C-n": () => newWindow(),
     "C-w": () => closeTab(id),
+    ...Object.fromEntries(
+      Array.from({ length: 9 }, (_, i) => [`C-${i + 1}`, () => {
+        // As in browsers, 9 is always the last one.
+        const tab = i === 8 ? tabs.peek().at(-1) : tabs.peek()[i];
+        if (tab) activeId.value = tab.id;
+      }]),
+    ),
     "C-Tab": () => cycleTab(1),
     "C-S-Tab": () => cycleTab(-1),
     "C-l": () => editAddress(id),
     "A-d": () => editAddress(id),
     F4: () => editAddress(id),
-    F5: () => reload(id),
-    "C-r": () => reload(id),
+    F5: () => reload(id, undefined, true),
+    "C-r": () => reload(id, undefined, true),
     "A-ArrowLeft": () => goBack(id),
     "A-ArrowRight": () => goForward(id),
     "A-ArrowUp": () => goUp(id),
     "C-S-u": () => toggleAnalysis(id),
     "C-S-n": () => createFolder(id),
+    ...Object.fromEntries(VIEWS.map((view, i) => [`C-S-${i + 1}`, () => setView(view)])),
+    "C-f": focusSearch,
+    "C-e": focusSearch,
+    F3: focusSearch,
     // WebView shortcuts that make no sense in a file manager.
     "C-p": () => {},
-    "C-f": () => {},
     "C-g": () => {},
-    F3: () => {},
     F7: () => {},
   };
   const onFiles: Record<string, () => unknown> = {

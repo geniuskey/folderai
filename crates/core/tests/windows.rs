@@ -3,10 +3,11 @@
 
 use folderai_core::history::{self, History};
 use folderai_core::icon::{self, Icon};
-use folderai_core::listing::{Listing, SizeCell, SortBy};
+use folderai_core::listing::{Listing, Mark, Shown, SizeCell, SortBy};
 use folderai_core::ops::{self, Mode, OnConflict};
 use folderai_core::progress::Progress;
 use folderai_core::scan::{Coverage, Issue, Kind, Scan, ROOT};
+use folderai_core::search::{Options, Search, SearchSummary};
 use folderai_core::{paths, platform, Code, PathKey};
 use std::fs;
 use std::os::windows::fs::{FileTimesExt, MetadataExt, OpenOptionsExt};
@@ -24,6 +25,8 @@ fn scan(root: &Path) -> Arc<Scan> {
     s.run(&|_| {});
     s
 }
+
+const PLAIN: Shown = Shown { hidden: false, system: false };
 
 fn key(p: &Path) -> PathKey {
     PathKey(p.to_path_buf())
@@ -80,7 +83,7 @@ fn denied_folder_is_not_shown_as_zero() {
     // S-1-1-0 is Everyone in any display language; RD is "list folder".
     run("icacls", &[path, "/deny", "*S-1-1-0:(RD)"]);
     let s = scan(tmp.path());
-    let l = Listing::open(tmp.path(), true, SortBy::Name, false, None).unwrap();
+    let l = Listing::open(tmp.path(), Shown::ALL, SortBy::Name, false, None).unwrap();
     let row = l.page(0, 1, Some(&s)).remove(0);
     run("icacls", &[path, "/remove:d", "*S-1-1-0"]);
     let sum = s.summary();
@@ -102,7 +105,7 @@ fn long_paths_work_everywhere() {
 
     let s = scan(tmp.path());
     assert_eq!((s.summary().size, s.summary().dirs, s.summary().partial), (1234, 12, false));
-    let l = Listing::open(&dir, false, SortBy::Name, false, None).unwrap();
+    let l = Listing::open(&dir, PLAIN, SortBy::Name, false, None).unwrap();
     let row = l.page(0, 10, None).remove(0);
     assert_eq!(row.path.0, dir.join("끝 🏁.bin"));
 
@@ -132,10 +135,10 @@ fn trailing_dot_names_survive() {
     fs::create_dir(paths::io(&odd)).unwrap();
     fs::write(paths::io(&odd.join("x")), [0; 7]).unwrap();
     assert_eq!(scan(tmp.path()).summary().size, 7);
-    let l = Listing::open(tmp.path(), true, SortBy::Name, false, None).unwrap();
+    let l = Listing::open(tmp.path(), Shown::ALL, SortBy::Name, false, None).unwrap();
     let path = l.page(0, 1, None).remove(0).path;
     assert_eq!(PathKey::decode(&path.encode()).unwrap().0, odd);
-    assert_eq!(Listing::open(&path.0, true, SortBy::Name, false, None).unwrap().len(), 1);
+    assert_eq!(Listing::open(&path.0, Shown::ALL, SortBy::Name, false, None).unwrap().len(), 1);
     // The shell would resolve this name to a different item: "끝점".
     fs::create_dir(tmp.path().join("끝점")).unwrap();
     let r = ops::run_trash(ops::plan_trash(&[path]), &Progress::default());
@@ -697,7 +700,7 @@ fn folder_icons_never_lead_off_this_computer() {
     let link = tmp.path().join("link");
     run("cmd", &["/c", "mklink", "/J", link.to_str().unwrap(), tmp.path().to_str().unwrap()]);
     assert!(is_red(&dir) && no_icon(&link.join("폴더")) && no_icon(&link.join("폴더").join("a.ico")));
-    let l = Listing::open(&link.join("폴더"), true, SortBy::Name, false, None).unwrap();
+    let l = Listing::open(&link.join("폴더"), Shown::ALL, SortBy::Name, false, None).unwrap();
     assert!(l.page(0, 10, None).iter().all(|r| !r.own_icon));
 
     // Creating a symbolic link does not look for its target, but it needs a
@@ -732,7 +735,7 @@ fn only_marked_folders_may_have_their_own_icon() {
     }
     let link = tmp.path().join("d");
     run("cmd", &["/c", "mklink", "/J", link.to_str().unwrap(), tmp.path().join("b").to_str().unwrap()]);
-    let l = Listing::open(tmp.path(), true, SortBy::Name, false, None).unwrap();
+    let l = Listing::open(tmp.path(), Shown::ALL, SortBy::Name, false, None).unwrap();
     let own: Vec<bool> = l.page(0, 10, None).iter().map(|r| r.own_icon).collect();
     run("attrib", &["-r", tmp.path().join("b").to_str().unwrap()]);
     assert_eq!(own, [false, true, true, false]);
@@ -822,4 +825,104 @@ fn deletions_copies_and_new_folders_can_be_undone_and_redone() {
     step(&mut history, false, &[&dest.join("새 폴더")]);
     step(&mut history, true, &[]);
     assert!(dest.join("새 폴더").is_dir());
+}
+
+#[test]
+fn protected_files_need_both_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (name, flags) in [("h", &["+h"][..]), ("hs", &["+h", "+s"]), ("plain", &[]), ("s", &["+s"])] {
+        let file = tmp.path().join(name);
+        fs::write(&file, "").unwrap();
+        run("attrib", &[flags, &[file.to_str().unwrap()]].concat());
+    }
+    let names = |hidden, system| {
+        let l = Listing::open(tmp.path(), Shown { hidden, system }, SortBy::Name, false, None).unwrap();
+        l.page(0, 10, None).into_iter().map(|r| r.name).collect::<Vec<_>>()
+    };
+    assert_eq!(names(false, false), ["plain", "s"]);
+    assert_eq!(names(false, true), ["plain", "s"]);
+    assert_eq!(names(true, false), ["h", "plain", "s"]);
+    assert_eq!(names(true, true), ["h", "hs", "plain", "s"]);
+}
+
+#[test]
+fn compressed_items_are_marked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = |name: &str| tmp.path().join(name).to_str().unwrap().to_owned();
+    for name in ["a", "b"] {
+        fs::write(path(name), "x").unwrap();
+    }
+    run("compact", &["/c", &path("b")]);
+    let l = Listing::open(tmp.path(), PLAIN, SortBy::Name, false, None).unwrap();
+    let rows = l.page(0, 10, None);
+    let marks: Vec<_> = rows.iter().map(|r| r.mark).collect();
+    assert_eq!(marks, [None, Some(Mark::Compressed)]);
+    assert_eq!(serde_json::to_value(&rows[1]).unwrap()["mark"], "compressed");
+    assert!(rows.iter().all(|r| r.location.is_none()));
+}
+
+#[test]
+fn only_drives_without_a_medium_are_empty() {
+    for drive in platform::drives() {
+        println!("{drive:?}");
+        assert!(!drive.empty || (drive.total.is_none() && fs::read_dir(&drive.path.0).is_err()));
+    }
+    let system = std::env::var("SystemDrive").unwrap() + r"\";
+    let drives = platform::drives();
+    assert!(drives.iter().any(|d| d.path.0 == Path::new(&system) && !d.empty && d.total.is_some()));
+}
+
+fn search(root: &Path, text: &str, options: Options) -> (SearchSummary, Vec<PathBuf>) {
+    let s = Search::start(1, &[key(root)], text, options).unwrap();
+    while s.summary().running {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let l = s.listing(SortBy::Name, false);
+    (s.summary(), l.page(0, 100, None).into_iter().map(|r| r.path.0).collect())
+}
+
+#[test]
+fn searches_stay_in_visible_readable_folders() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = |name: &str| tmp.path().join(name);
+    for name in ["a", "denied", "hidden", "system"] {
+        fs::create_dir(dir(name)).unwrap();
+        fs::write(dir(name).join(format!("x {name}")), "").unwrap();
+    }
+    let link = dir("a").join("x link");
+    run("cmd", &["/c", "mklink", "/J", link.to_str().unwrap(), tmp.path().to_str().unwrap()]);
+    run("attrib", &["+h", dir("hidden").to_str().unwrap()]);
+    run("attrib", &["+h", "+s", dir("system").to_str().unwrap()]);
+    run("icacls", &[dir("denied").to_str().unwrap(), "/deny", "*S-1-1-0:(RD)"]);
+    let found = |hidden, system| {
+        let options = Options { shown: Shown { hidden, system }, subfolders: true, contents: true };
+        let (sum, found) = search(tmp.path(), "x", options);
+        assert_eq!((sum.found, sum.denied), (found.len(), 1));
+        found
+    };
+    let results = [found(false, false), found(true, false), found(true, true)];
+    let through_link = search(&link, "x a", Options { shown: PLAIN, subfolders: true, contents: false });
+    run("icacls", &[dir("denied").to_str().unwrap(), "/remove:d", "*S-1-1-0"]);
+    let file = |name: &str| dir(name).join(format!("x {name}"));
+    // A link to a folder is listed as a folder.
+    assert_eq!(results[0], [link.clone(), file("a")]);
+    assert_eq!(results[1], [link.clone(), file("a"), file("hidden")]);
+    assert_eq!(results[2], [link.clone(), file("a"), file("hidden"), file("system")]);
+    assert_eq!(through_link.1, [link.join("a").join("x a")]);
+}
+
+#[test]
+fn searches_handle_long_and_odd_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("100%").join("끝점.").join("가".repeat(150)).join("나".repeat(150));
+    fs::create_dir_all(paths::io(&dir)).unwrap();
+    fs::write(paths::io(&dir.join("note.")), "내용").unwrap();
+    let options = Options { shown: PLAIN, subfolders: true, contents: true };
+    let below = search(tmp.path(), "내용 note", options).1;
+    let direct = search(&dir, "내용", Options { subfolders: false, ..options }).1;
+    let by_name = search(&dir, "내용", Options { contents: false, ..options }).1;
+    fs::remove_dir_all(paths::io(tmp.path())).unwrap();
+    assert_eq!(below, [dir.join("note.")]);
+    assert_eq!(direct, below);
+    assert!(by_name.is_empty());
 }

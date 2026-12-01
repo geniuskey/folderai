@@ -13,6 +13,8 @@ pub enum Target {
     Items(Vec<PathKey>),
     /// The empty space in a folder.
     Background(PathKey),
+    /// "This PC", which has no path.
+    Computer,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -51,13 +53,17 @@ enum Handling {
 }
 
 /// Goes by the language-independent name, which some entries do not have.
-/// The ones that matter here are the shell's own, and they all do.
+/// The ones that matter here are the shell's own, and they all do. `fixed` is
+/// for drives and "This PC", which the app can open but not change.
 #[cfg(any(windows, test))]
-fn handling(verb: Option<&str>, folders: bool) -> Handling {
+fn handling(verb: Option<&str>, folders: bool, fixed: bool) -> Handling {
     let verb = verb.unwrap_or_default().to_ascii_lowercase();
     // Explorer's own commands have this prefix when added to the registry.
     let own = match verb.strip_prefix("windows.").unwrap_or(&verb) {
-        "open" if folders => Command::Open,
+        "open" if folders || fixed => Command::Open,
+        "cut" | "delete" | "rename" if fixed => return Handling::Never,
+        // Explorer offers to put the shortcut on the desktop instead.
+        "link" if fixed => return Handling::Shell,
         "cut" => Command::Cut,
         "copy" => Command::Copy,
         "paste" => Command::Paste,
@@ -111,6 +117,15 @@ mod imp {
             match self {
                 Self::Items(paths) => paths,
                 Self::Background(path) => std::slice::from_ref(path),
+                Self::Computer => &[],
+            }
+        }
+
+        fn is_fixed(&self) -> bool {
+            match self {
+                Self::Items(paths) => paths.iter().any(|p| p.0.parent().is_none()),
+                Self::Background(_) => false,
+                Self::Computer => true,
             }
         }
     }
@@ -118,6 +133,9 @@ mod imp {
     /// Items of other folders would be taken for ones with the same names in
     /// the first folder.
     fn find(target: &Target) -> Result<Items> {
+        if matches!(target, Target::Computer) {
+            return Items::computer();
+        }
         let paths = target.paths();
         let parent = paths.first().ok_or_else(|| Error::from(Code::InvalidPath))?.0.parent();
         if let Some(other) = paths.iter().find(|p| p.0.parent() != parent) {
@@ -181,7 +199,7 @@ mod imp {
                 let menu = Self { window, target, folders, commands, popup, _items: items };
                 // Without SYNCCASCADEMENU, "Send to" starts out almost empty.
                 let mut flags = CMF_CANRENAME | CMF_SYNCCASCADEMENU;
-                if matches!(menu.target, Target::Items(_)) {
+                if !matches!(menu.target, Target::Background(_)) {
                     flags |= CMF_ITEMMENU;
                 }
                 if extended {
@@ -211,7 +229,7 @@ mod imp {
         }
 
         fn handling(&self, id: u32) -> Handling {
-            handling(self.verb(id).as_deref(), self.folders)
+            handling(self.verb(id).as_deref(), self.folders, self.target.is_fixed())
         }
 
         unsafe fn prune(&self, popup: HMENU) {
@@ -305,6 +323,7 @@ mod imp {
         let dir = match target {
             Target::Items(paths) => paths.first().and_then(|p| p.0.parent()),
             Target::Background(dir) => Some(dir.0.as_path()),
+            Target::Computer => None,
         };
         let dir: Option<Vec<u16>> = dir.map(|d| d.as_os_str().encode_wide().chain([0]).collect());
         // Shift is not passed on: it turns copying into moving and recycling
@@ -350,8 +369,9 @@ mod imp {
 
     thread_local! {
         static JOBS: OnceCell<Receiver<Slot>> = const { OnceCell::new() };
-        /// A menu is being prepared or shown, so other jobs have to wait.
-        static BUSY: Cell<bool> = const { Cell::new(false) };
+        /// The request whose menu is being prepared or shown. Other jobs have
+        /// to wait.
+        static BUSY: Cell<Option<u64>> = const { Cell::new(None) };
         static SHOWN: RefCell<Option<Rc<Menu>>> = const { RefCell::new(None) };
     }
 
@@ -397,10 +417,12 @@ mod imp {
     unsafe extern "system" fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         match message {
             WAKE => {
-                if BUSY.get() {
+                // The message may be left from an earlier menu, for which this
+                // one did not wait. Only a later request closes this one.
+                if BUSY.get().is_some_and(|request| request != REQUESTS.load(Ordering::SeqCst)) {
                     let _ = EndMenu();
                 }
-                while !BUSY.get() {
+                while BUSY.get().is_none() {
                     let Some(slot) = JOBS.with(|jobs| jobs.get()?.try_recv().ok()) else { break };
                     let job = lock(&slot).take();
                     if let Some(job) = job {
@@ -451,15 +473,15 @@ mod imp {
     struct Busy(HWND);
 
     impl Busy {
-        fn new(host: HWND) -> Self {
-            BUSY.set(true);
+        fn new(host: HWND, request: u64) -> Self {
+            BUSY.set(Some(request));
             Self(host)
         }
     }
 
     impl Drop for Busy {
         fn drop(&mut self) {
-            BUSY.set(false);
+            BUSY.set(None);
             let _ = unsafe { PostMessageW(Some(self.0), WAKE, WPARAM(0), LPARAM(0)) };
         }
     }
@@ -498,7 +520,7 @@ mod imp {
     pub fn show(window: isize, target: Target, x: i32, y: i32, extended: bool) -> Result<Chosen> {
         let items = find(&target)?;
         run(Duration::MAX, move |host, request| {
-            let busy = Busy::new(host);
+            let busy = Busy::new(host, request);
             let menu = Rc::new(Menu::with_items(window, target, items, extended)?);
             let id = unsafe { track(&menu, host, request, x, y) };
             // Extensions may open dialogs, where other menus are possible.
@@ -517,7 +539,10 @@ mod imp {
     pub fn properties(window: isize, target: &Target) -> Result<()> {
         let items = find(target)?;
         // The background's menu only knows this command once it is filled.
-        let target = Target::Items(target.paths().to_vec());
+        let target = match target {
+            Target::Background(dir) => Target::Items(vec![dir.clone()]),
+            other => other.clone(),
+        };
         run(PROPERTIES_LIMIT, move |_, _| unsafe {
             let (commands, _) = commands(window, &target, &items).map_err(failed)?;
             invoke(&commands, window, &target, (s!("properties"), w!("properties")), None).map_err(failed)
@@ -581,14 +606,26 @@ mod tests {
             ("rename", Command::Rename),
             ("NewFolder", Command::NewFolder),
         ] {
-            assert_eq!(handling(Some(verb), false), Handling::App(command), "{verb}");
+            assert_eq!(handling(Some(verb), false, false), Handling::App(command), "{verb}");
         }
         for verb in ["Windows.PermanentDelete", "Windows.RecycleBin.Empty", "moveto", "copyto", "pastelink", "format", "undo"] {
-            assert_eq!(handling(Some(verb), false), Handling::Never, "{verb}");
+            assert_eq!(handling(Some(verb), false, false), Handling::Never, "{verb}");
         }
         for verb in [None, Some(""), Some("copyaspath"), Some("properties"), Some(".txt"), Some("open")] {
-            assert_eq!(handling(verb, false), Handling::Shell, "{verb:?}");
+            assert_eq!(handling(verb, false, false), Handling::Shell, "{verb:?}");
         }
-        assert_eq!(handling(Some("open"), true), Handling::App(Command::Open));
+        assert_eq!(handling(Some("open"), true, false), Handling::App(Command::Open));
+    }
+
+    #[test]
+    fn drives_and_this_pc_are_not_changed() {
+        for verb in ["cut", "Delete", "Windows.delete", "rename", "format"] {
+            assert_eq!(handling(Some(verb), true, true), Handling::Never, "{verb}");
+        }
+        assert_eq!(handling(Some("link"), true, true), Handling::Shell);
+        assert_eq!(handling(Some("paste"), true, true), Handling::App(Command::Paste));
+        for folders in [false, true] {
+            assert_eq!(handling(Some("open"), folders, true), Handling::App(Command::Open));
+        }
     }
 }

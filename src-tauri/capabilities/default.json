@@ -1,11 +1,14 @@
 {
   "identifier": "default",
-  "description": "Main window: app commands only, no plugin access",
-  "windows": ["main"],
+  "description": "Every window: app commands, events between windows, and its own title bar; no plugin access",
+  "windows": ["*"],
   "permissions": [
-    "core:default",
+    "core:event:default",
     "core:window:allow-set-title",
+    "core:window:allow-set-focus",
     "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-is-maximized",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-close"

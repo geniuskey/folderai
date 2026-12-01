@@ -3,16 +3,20 @@
 //! Command boundary between the UI and the core. Every command runs on the
 //! blocking pool, so slow disks or a slow model never stall the window.
 
+mod preview;
 mod shell_host;
+mod windows;
 
 use folderai_core::ai::{self, Answer};
 use folderai_core::history::{self, Available, History, Preview};
 use folderai_core::icon::{self, Icon};
+use folderai_core::launch::{self, Target};
 use folderai_core::listing::{Listing, Row, SortBy};
 use folderai_core::ops::{self, Mode, OnConflict, PastePlan, Report, TrashPlan};
 use folderai_core::platform::{self, Accent, Drive};
 use folderai_core::progress::{Progress, Status};
 use folderai_core::scan::{Chart, IssueRow, Located, NodeId, Page, Presence, Scan, Summary};
+use folderai_core::search::{Options, Search, SearchSummary};
 use folderai_core::settings::Settings;
 use folderai_core::shell_menu::Target as MenuTarget;
 use folderai_core::transfer::{self, Clip, DropZone, Dropped, Labels, Staging};
@@ -27,7 +31,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::http::{header, HeaderValue, Request, Response, StatusCode};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow};
+use tauri::webview::PageLoadEvent;
+use tauri::{Emitter, Manager, RunEvent, State, WebviewWindow};
+use windows::Windows;
 
 enum Plan {
     /// Keeps the saved contents that the plan copies.
@@ -39,7 +45,11 @@ struct App {
     settings_file: PathBuf,
     settings: Mutex<Settings>,
     scans: Mutex<HashMap<u64, Arc<Scan>>>,
+    searches: Mutex<HashMap<u64, Arc<Search>>>,
     listings: Mutex<HashMap<u64, Arc<Listing>>>,
+    /// The window that each scan, search or list closes with, by its label.
+    owners: Mutex<HashMap<u64, String>>,
+    windows: Mutex<Windows>,
     plans: Mutex<HashMap<u64, Plan>>,
     /// Running operations, by the id they were started with.
     jobs: Mutex<HashMap<u64, Arc<Progress>>>,
@@ -67,8 +77,26 @@ impl App {
         id.and_then(|id| self.scan(id).ok())
     }
 
+    fn search(&self, id: u64) -> Result<Arc<Search>> {
+        lock(&self.searches).get(&id).cloned().ok_or_else(|| Code::Expired.into())
+    }
+
     fn listing(&self, id: u64) -> Result<Arc<Listing>> {
         lock(&self.listings).get(&id).cloned().ok_or_else(|| Code::Expired.into())
+    }
+
+    /// Frees a scan, search or list, and stops it if needed.
+    fn close(&self, id: u64) {
+        lock(&self.owners).remove(&id);
+        lock(&self.listings).remove(&id);
+        let scan = lock(&self.scans).remove(&id);
+        if let Some(scan) = scan {
+            scan.cancel();
+        }
+        let search = lock(&self.searches).remove(&id);
+        if let Some(search) = search {
+            search.cancel();
+        }
     }
 
     fn finished(&self, report: Report) -> Report {
@@ -102,6 +130,10 @@ async fn pool<T: Send + 'static>(
         .unwrap_or_else(|e| Err(Error::new(Code::Io, e.to_string())))
 }
 
+fn failed(e: tauri::Error) -> Error {
+    Error::new(Code::Io, e.to_string())
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Boot {
@@ -110,6 +142,8 @@ struct Boot {
     korean_system: Option<bool>,
     home: PathKey,
     accent: Option<Accent>,
+    /// From the page that opened this window. Only its first page gets it.
+    handoff: Option<Value>,
 }
 
 #[derive(Serialize)]
@@ -150,13 +184,6 @@ fn place(path: &Path, folders: &[(&'static str, PathBuf)]) -> Place {
 }
 
 #[derive(Serialize)]
-struct Target {
-    folder: PathKey,
-    /// Set when the typed path was a file.
-    select: Option<PathKey>,
-}
-
-#[derive(Serialize)]
 struct Opened {
     listing: u64,
     total: usize,
@@ -169,8 +196,9 @@ struct Planned<T: Serialize> {
 }
 
 #[tauri::command]
-async fn boot(app: State<'_, Shared>) -> Result<Boot> {
-    pool(app, |app| {
+async fn boot(app: State<'_, Shared>, window: WebviewWindow) -> Result<Boot> {
+    windows::prepare(&window).await?;
+    pool(app, move |app| {
         let mut settings = lock(&app.settings).clone();
         if settings.favorites.is_none() {
             let folders = platform::known_folders().into_iter().map(|(_, path)| path);
@@ -183,7 +211,9 @@ async fn boot(app: State<'_, Shared>) -> Result<Boot> {
         let home = platform::home().map(PathKey).or_else(|| drives.first().map(|d| d.path.clone()));
         let home = home.ok_or_else(|| Error::from(Code::NotFound))?;
         let (korean_system, accent) = (platform::is_korean_system(), platform::accent());
-        Ok(Boot { settings, drives, korean_system, home, accent })
+        // Last, so that it is not lost if anything above fails.
+        let handoff = app.start(&window);
+        Ok(Boot { settings, drives, korean_system, home, accent, handoff })
     })
     .await
 }
@@ -194,7 +224,7 @@ async fn drives(app: State<'_, Shared>) -> Result<Vec<Drive>> {
 }
 
 #[tauri::command]
-async fn save_settings(app: State<'_, Shared>, settings: Settings) -> Result<()> {
+async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, settings: Settings) -> Result<()> {
     pool(app, move |app| {
         if settings.ai.enabled {
             ai::loopback_base(&settings.ai.endpoint)?;
@@ -202,6 +232,8 @@ async fn save_settings(app: State<'_, Shared>, settings: Settings) -> Result<()>
         let mut current = lock(&app.settings);
         settings.save(&app.settings_file)?;
         *current = settings;
+        // Still locked, so that the latest settings also arrive last.
+        let _ = window.emit("settings", &*current);
         Ok(())
     })
     .await
@@ -217,16 +249,8 @@ async fn places(app: State<'_, Shared>, paths: Vec<PathKey>) -> Result<Vec<Place
 }
 
 #[tauri::command]
-async fn resolve(app: State<'_, Shared>, text: String) -> Result<Target> {
-    pool(app, move |_| {
-        let path = paths::parse_user_path(&text)?;
-        if std::fs::metadata(paths::io(&path))?.is_dir() {
-            return Ok(Target { folder: PathKey(path), select: None });
-        }
-        let folder = path.parent().ok_or_else(|| Error::from(Code::InvalidPath))?;
-        Ok(Target { folder: PathKey(folder.into()), select: Some(PathKey(path)) })
-    })
-    .await
+async fn resolve(app: State<'_, Shared>, text: String, dir: Option<PathKey>) -> Result<Option<Target>> {
+    pool(app, move |_| launch::resolve(&text, dir.as_ref().map(|d| &*d.0), launch::run)).await
 }
 
 #[tauri::command]
@@ -241,17 +265,24 @@ async fn open_file(app: State<'_, Shared>, path: PathKey) -> Result<()> {
 #[tauri::command]
 async fn list_open(
     app: State<'_, Shared>,
+    window: WebviewWindow,
     path: PathKey,
     sort: SortBy,
     desc: bool,
     scan: Option<u64>,
+    search: Option<u64>,
 ) -> Result<Opened> {
     pool(app, move |app| {
-        let hidden = lock(&app.settings).show_hidden;
-        let scan = app.scan_if(scan);
-        let listing = Listing::open(&path.0, hidden, sort, desc, scan.as_deref())?;
+        let listing = match search {
+            Some(search) => app.search(search)?.listing(sort, desc),
+            None => {
+                let shown = lock(&app.settings).shown();
+                Listing::open(&path.0, shown, sort, desc, app.scan_if(scan).as_deref())?
+            }
+        };
         let opened = Opened { listing: app.id(), total: listing.len() };
         lock(&app.listings).insert(opened.listing, Arc::new(listing));
+        app.own(opened.listing, &window);
         Ok(opened)
     })
     .await
@@ -291,14 +322,14 @@ async fn list_type_ahead(
 #[tauri::command]
 async fn list_close(app: State<'_, Shared>, listing: u64) -> Result<()> {
     pool(app, move |app| {
-        lock(&app.listings).remove(&listing);
+        app.close(listing);
         Ok(())
     })
     .await
 }
 
 #[tauri::command]
-async fn scan_start(app: State<'_, Shared>, path: PathKey) -> Result<Summary> {
+async fn scan_start(app: State<'_, Shared>, window: WebviewWindow, path: PathKey) -> Result<Summary> {
     pool(app, move |app| {
         let scan = Scan::create(app.id(), path.0)?;
         lock(&app.scans).insert(scan.id, Arc::clone(&scan));
@@ -306,6 +337,7 @@ async fn scan_start(app: State<'_, Shared>, path: PathKey) -> Result<Summary> {
             lock(&app.scans).remove(&scan.id);
             return Err(e.into());
         }
+        app.own(scan.id, &window);
         Ok(scan.summary())
     })
     .await
@@ -325,10 +357,7 @@ async fn scan_cancel(app: State<'_, Shared>, scan: u64) -> Result<Summary> {
 #[tauri::command]
 async fn scan_release(app: State<'_, Shared>, scan: u64) -> Result<()> {
     pool(app, move |app| {
-        let removed = lock(&app.scans).remove(&scan);
-        if let Some(scan) = removed {
-            scan.cancel();
-        }
+        app.close(scan);
         Ok(())
     })
     .await
@@ -380,13 +409,58 @@ async fn scan_presence(app: State<'_, Shared>, scan: u64, node: NodeId) -> Resul
 }
 
 #[tauri::command]
+async fn search_start(
+    app: State<'_, Shared>,
+    window: WebviewWindow,
+    roots: Vec<PathKey>,
+    text: String,
+) -> Result<SearchSummary> {
+    pool(app, move |app| {
+        let options = Options::from(&*lock(&app.settings));
+        let search = Search::start(app.id(), &roots, &text, options)?;
+        let summary = search.summary();
+        lock(&app.searches).insert(summary.search, Arc::new(search));
+        app.own(summary.search, &window);
+        Ok(summary)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn search_summary(app: State<'_, Shared>, search: u64) -> Result<SearchSummary> {
+    pool(app, move |app| Ok(app.search(search)?.summary())).await
+}
+
+#[tauri::command]
+async fn search_release(app: State<'_, Shared>, search: u64) -> Result<()> {
+    pool(app, move |app| {
+        app.close(search);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
 async fn create_folder(app: State<'_, Shared>, parent: PathKey, name: String) -> Result<Report> {
     pool(app, move |app| Ok(app.recorded(history::Kind::Create, ops::create_folder(&parent.0, &name)?))).await
 }
 
 #[tauri::command]
 async fn rename(app: State<'_, Shared>, path: PathKey, name: String) -> Result<Report> {
-    pool(app, move |app| Ok(app.recorded(history::Kind::Rename, ops::rename(&path.0, &name)?))).await
+    pool(app, move |app| {
+        let report = ops::rename(&path.0, &name)?;
+        for to in &report.created {
+            lock(&app.searches).values().for_each(|search| search.rebase(&path.0, &to.0));
+        }
+        Ok(app.recorded(history::Kind::Rename, report))
+    })
+    .await
+}
+
+/// Updates the paths of a renamed folder and what is inside it.
+#[tauri::command]
+async fn rebase(app: State<'_, Shared>, paths: Vec<PathKey>, from: PathKey, to: PathKey) -> Result<Vec<PathKey>> {
+    pool(app, move |_| Ok(paths.iter().map(|p| PathKey(paths::rebase(&p.0, &from.0, &to.0))).collect())).await
 }
 
 #[tauri::command]
@@ -507,7 +581,7 @@ async fn drag_start(app: State<'_, Shared>, window: WebviewWindow, paths: Vec<Pa
         let handle = handle(&window);
         // Not from a WebView2 callback, where dragging would block the page.
         let drag = move || drop(done.send(transfer::drag(handle, &items)));
-        window.run_on_main_thread(drag).map_err(|e| Error::new(Code::Io, e.to_string()))?;
+        window.run_on_main_thread(drag).map_err(failed)?;
         let accepted = result.recv().unwrap_or(Ok(false))?;
         if accepted && app.drops.drops() == drops {
             app.finished(ops::handed_over(&paths));
@@ -548,11 +622,12 @@ async fn drag_release(app: State<'_, Shared>, session: u64) -> Result<()> {
     .await
 }
 
-/// Reports later changes directly inside these folders as `changed` events.
+/// Reports later changes directly inside these folders as `changed` events,
+/// until the window closes or asks for others.
 #[tauri::command]
-async fn watch(app: State<'_, Shared>, folders: Vec<PathKey>) -> Result<()> {
+async fn watch(app: State<'_, Shared>, window: WebviewWindow, folders: Vec<PathKey>) -> Result<()> {
     pool(app, move |app| {
-        app.watcher.set(folders.into_iter().map(|f| f.0).collect());
+        app.watch(&window, folders);
         Ok(())
     })
     .await
@@ -642,20 +717,6 @@ fn handle(_: &WebviewWindow) -> isize {
     0
 }
 
-/// Tauri's own drop handler cannot tell a move from a copy, so this replaces
-/// it. It must stay enabled: that also turns off the browser's handling.
-fn receive_drops(app: &AppHandle, drops: &Arc<DropZone>) {
-    let Some(window) = app.get_webview_window("main") else { return };
-    let page = window.clone();
-    transfer::attach(handle(&window), Arc::clone(drops), move |event| {
-        if matches!(event, transfer::Event::Drop { .. }) {
-            // The user may have to confirm something.
-            let _ = page.set_focus();
-        }
-        let _ = page.emit("drag", event);
-    });
-}
-
 fn icon_response(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let image = request.uri().query().and_then(Icon::from_query).and_then(|(icon, size)| {
         let cache = if icon.is_generic() { "max-age=86400" } else { "max-age=60" };
@@ -679,14 +740,18 @@ fn main() {
         return shell_host::serve();
     }
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| windows::on_launch(app)))
+        .on_page_load(|page, load| {
+            if load.event() == PageLoadEvent::Started {
+                windows::on_load(page.app_handle(), page.label());
+            }
+        })
         .register_asynchronous_uri_scheme_protocol("icon", |_, request, responder| {
             tauri::async_runtime::spawn_blocking(move || responder.respond(icon_response(&request)));
         })
         .setup(|app| {
             let settings_file = app.path().app_config_dir()?.join("settings.json");
             std::thread::spawn(|| transfer::sweep(&std::env::temp_dir()));
-            let drops = Arc::new(DropZone::default());
-            receive_drops(app.handle(), &drops);
             let page = app.handle().clone();
             let watcher = Watcher::new(move |folders| {
                 let folders: Vec<_> = folders.into_iter().map(PathKey).collect();
@@ -696,12 +761,15 @@ fn main() {
                 settings: Mutex::new(Settings::load(&settings_file)),
                 settings_file,
                 scans: Mutex::default(),
+                searches: Mutex::default(),
                 listings: Mutex::default(),
+                owners: Mutex::default(),
+                windows: Mutex::default(),
                 plans: Mutex::default(),
                 jobs: Mutex::default(),
                 history: Mutex::default(),
                 shell: ShellHost::default(),
-                drops,
+                drops: Arc::default(),
                 watcher,
                 next: AtomicU64::new(1),
             }));
@@ -730,8 +798,12 @@ fn main() {
             scan_locate,
             scan_issues,
             scan_presence,
+            search_start,
+            search_summary,
+            search_release,
             create_folder,
             rename,
+            rebase,
             create_shortcuts,
             plan_paste,
             plan_trash,
@@ -747,6 +819,10 @@ fn main() {
             drag_take,
             drag_release,
             watch,
+            windows::window_open,
+            windows::tab_hover,
+            windows::tab_drop,
+            windows::tab_cancel,
             shell_menu,
             properties,
             clipboard_read,
@@ -757,12 +833,14 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Folderai")
-        .run(|app, event| {
-            if let RunEvent::Exit = event {
+        .run(|app, event| match event {
+            RunEvent::WindowEvent { label, event, .. } => windows::on_event(app, &label, &event),
+            RunEvent::Exit => {
                 // A plan that is still running keeps its files.
                 let app = app.state::<Shared>();
                 lock(&app.plans).clear();
                 app.drops.release_all();
             }
+            _ => {}
         });
 }

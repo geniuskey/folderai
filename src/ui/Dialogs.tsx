@@ -5,6 +5,8 @@ import type { Failure, Issue, PlanItem, Settings } from "../api";
 import { bytes, number } from "../format";
 import { errorText, t } from "../i18n";
 import type { Key } from "../i18n";
+import { DEFAULTS, layout, setLayout } from "../layout";
+import type { Layout } from "../layout";
 import { asError, confirmPlan, confirmUndo, dialog, discardPlan, saveSettings, settings } from "../store";
 import type { Dialog } from "../store";
 
@@ -16,7 +18,7 @@ export function Dialogs() {
   if (!d) return null;
   switch (d.type) {
     case "settings":
-      return <SettingsDialog />;
+      return <SettingsDialog d={d} />;
     case "trash":
       return <TrashDialog d={d} />;
     case "paste":
@@ -249,15 +251,43 @@ function IssuesDialog({ d }: { d: Of<"issues"> }) {
   );
 }
 
-function SettingsDialog() {
+/** What "Restore defaults" sets on each page, as in the core. */
+const PAGES = {
+  general: {
+    saved: { language: "system", start: "home", singleClick: false, confirmTrash: true },
+    view: {},
+  },
+  view: {
+    saved: {
+      showHidden: false, showSystem: false, fullPathTitle: false, expandToFolder: false, driveLetters: true,
+      hideEmptyDrives: true, colorSpecial: false, tooltips: true, statusBar: true, typeToSearch: false,
+    },
+    view: {
+      compact: DEFAULTS.compact, sidebar: DEFAULTS.sidebar, checkboxes: DEFAULTS.checkboxes,
+      extensions: DEFAULTS.extensions, columns: DEFAULTS.columns,
+    },
+  },
+  search: { saved: { searchSubfolders: true, searchContents: false }, view: {} },
+  ai: null,
+} satisfies Record<string, { saved: Partial<Settings>; view: Partial<Layout> } | null>;
+type Page = keyof typeof PAGES;
+const PAGE_NAMES: Record<Page, Key> = { general: "pageGeneral", view: "pageView", search: "pageSearch", ai: "pageAi" };
+
+type Flags<T> = { [K in keyof T]-?: T[K] extends boolean ? K : never }[keyof T];
+
+function SettingsDialog({ d }: { d: Of<"settings"> }) {
+  const [page, setPage] = useState<Page>(d.page ?? "general");
   const [draft, setDraft] = useState<Settings>(settings.peek()!);
+  const [view, setView] = useState<Partial<Layout>>({});
   const [models, setModels] = useState<string[]>([]);
   const [message, setMessage] = useState("");
   const ai = (change: Partial<Settings["ai"]>) => setDraft((s) => ({ ...s, ai: { ...s.ai, ...change } }));
   const problem = (e: unknown) => {
     const { code, detail } = asError(e);
+    setPage("ai");
     setMessage(`${errorText(code)} ${detail}`);
   };
+  const defaults = PAGES[page];
 
   async function loadModels() {
     setMessage(t("loading"));
@@ -271,19 +301,63 @@ function SettingsDialog() {
     }
   }
 
+  const box = (id: string, label: Key, checked: boolean, change: (on: boolean) => void, disabled = false) => (
+    <label class="check">
+      <input
+        id={id} type="checkbox" checked={checked} disabled={disabled}
+        onChange={(e) => change(e.currentTarget.checked)}
+      />
+      {t(label)}
+    </label>
+  );
+  const option = (key: Flags<Settings> & Key, label: Key = key, disabled = false) =>
+    box(`option-${key}`, label, draft[key], (on) => setDraft((s) => ({ ...s, [key]: on })), disabled);
+  const viewOption = (key: Flags<Layout>, label: Key) =>
+    box(`option-${key}`, label, view[key] ?? layout.peek()[key], (on) => setView((v) => ({ ...v, [key]: on })));
+  const choice = (key: "singleClick" | "typeToSearch", label: Key, off: Key, on: Key) => (
+    <fieldset>
+      <legend>{t(label)}</legend>
+      {[false, true].map((value) => (
+        <label key={String(value)} class="check">
+          <input
+            type="radio" name={key} value={String(value)} checked={draft[key] === value}
+            onChange={() => setDraft((s) => ({ ...s, [key]: value }))}
+          />
+          {t(value ? on : off)}
+        </label>
+      ))}
+    </fieldset>
+  );
+
   return (
     <Modal
       title={t("settings")}
       onCancel={close}
       actions={
         <>
+          {defaults && (
+            <button
+              id="restore-defaults"
+              class="standard"
+              onClick={() => {
+                setDraft((s) => ({ ...s, ...defaults.saved }) as Settings);
+                setView((v) => ({ ...v, ...defaults.view }));
+              }}
+            >
+              {t("restoreDefaults")}
+            </button>
+          )}
+          <span class="grow" />
           <button class="standard" onClick={close}>{t("cancel")}</button>
           <button
             id="save-settings"
             class="primary"
             onClick={() => {
               // Favorites may have changed while this was open.
-              void saveSettings({ ...draft, favorites: settings.peek()!.favorites }).then(close, problem);
+              void saveSettings({ ...draft, favorites: settings.peek()!.favorites }).then(() => {
+                setLayout(view);
+                close();
+              }, problem);
             }}
           >
             {t("save")}
@@ -291,52 +365,112 @@ function SettingsDialog() {
         </>
       }
     >
-      <div class="form">
-        <label for="language">{t("language")}</label>
-        <select
-          id="language"
-          value={draft.language}
-          onChange={(e) => setDraft({ ...draft, language: e.currentTarget.value as Settings["language"] })}
-        >
-          <option value="system">{t("langSystem")}</option>
-          <option value="ko">한국어</option>
-          <option value="en">English</option>
-        </select>
-        <label class="check">
-          <input
-            id="show-hidden" type="checkbox" checked={draft.showHidden}
-            onChange={(e) => setDraft({ ...draft, showHidden: e.currentTarget.checked })}
-          />
-          {t("showHidden")}
-        </label>
-        <hr />
-        <label class="check">
-          <input
-            id="ai-enabled" type="checkbox" checked={draft.ai.enabled}
-            onChange={(e) => ai({ enabled: e.currentTarget.checked })}
-          />
-          {t("aiEnable")}
-        </label>
-        <label for="ai-endpoint">{t("aiEndpoint")}</label>
-        <input
-          id="ai-endpoint" value={draft.ai.endpoint} spellcheck={false}
-          onInput={(e) => ai({ endpoint: e.currentTarget.value })}
-        />
-        <small class="muted">{t("aiEndpointHelp")}</small>
-        <label for="ai-model">{t("aiModel")}</label>
-        <div class="inline">
-          <input
-            id="ai-model" list="models" value={draft.ai.model} spellcheck={false}
-            onInput={(e) => ai({ model: e.currentTarget.value })}
-          />
-          <datalist id="models">{models.map((m) => <option key={m} value={m} />)}</datalist>
-          <button id="load-models" class="standard" onClick={() => void loadModels()}>{t("aiLoadModels")}</button>
-        </div>
-        {message && <p id="settings-message" role="status">{message}</p>}
-        <div class="scope">
-          <strong>{t("aiScope")}</strong>
-          <p>{t("aiScopeText")}</p>
-        </div>
+      <div
+        class="pages"
+        role="tablist"
+        onKeyDown={(e) => {
+          const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+          if (!step) return;
+          e.preventDefault();
+          const all = Object.keys(PAGES) as Page[];
+          const next = all[(all.indexOf(page) + step + all.length) % all.length];
+          setPage(next);
+          document.getElementById(`page-${next}`)?.focus();
+        }}
+      >
+        {(Object.keys(PAGES) as Page[]).map((name) => (
+          <button
+            key={name} id={`page-${name}`} role="tab" aria-selected={name === page} aria-controls="settings-page"
+            tabIndex={name === page ? 0 : -1} onClick={() => setPage(name)}
+          >
+            {t(PAGE_NAMES[name])}
+          </button>
+        ))}
+      </div>
+      <div id="settings-page" class="form" role="tabpanel" aria-labelledby={`page-${page}`}>
+        {page === "general" && (
+          <>
+            <label for="language">{t("language")}</label>
+            <select
+              id="language"
+              value={draft.language}
+              onChange={(e) => setDraft({ ...draft, language: e.currentTarget.value as Settings["language"] })}
+            >
+              <option value="system">{t("langSystem")}</option>
+              <option value="ko">한국어</option>
+              <option value="en">English</option>
+            </select>
+            <label for="start">{t("startWith")}</label>
+            <select
+              id="start"
+              value={draft.start}
+              onChange={(e) => setDraft({ ...draft, start: e.currentTarget.value as Settings["start"] })}
+            >
+              <option value="home">{t("startHome")}</option>
+              <option value="computer">{t("thisPc")}</option>
+              <option value="restore">{t("startRestore")}</option>
+            </select>
+            {choice("singleClick", "clickItems", "doubleClick", "singleClick")}
+            {option("confirmTrash")}
+          </>
+        )}
+        {page === "view" && (
+          <>
+            <fieldset>
+              <legend>{t("groupFiles")}</legend>
+              {viewOption("compact", "compact")}
+              {viewOption("checkboxes", "itemCheckboxes")}
+              {viewOption("extensions", "extensions")}
+              {option("showHidden")}
+              {option("showSystem", "showSystem", !draft.showHidden)}
+              {option("colorSpecial")}
+              {option("tooltips")}
+            </fieldset>
+            <fieldset>
+              <legend>{t("groupWindow")}</legend>
+              {viewOption("sidebar", "navigation")}
+              {option("expandToFolder")}
+              {option("fullPathTitle")}
+              {option("statusBar")}
+              {option("driveLetters")}
+              {option("hideEmptyDrives")}
+            </fieldset>
+            {choice("typeToSearch", "whenTyping", "typeSelects", "typeSearches")}
+          </>
+        )}
+        {page === "search" && (
+          <>
+            {option("searchSubfolders")}
+            {option("searchContents")}
+            <small class="muted">{t("searchContentsHelp")}</small>
+            <small class="muted">{t("searchHelp")}</small>
+          </>
+        )}
+        {page === "ai" && (
+          <>
+            {box("ai-enabled", "aiEnable", draft.ai.enabled, (enabled) => ai({ enabled }))}
+            <label for="ai-endpoint">{t("aiEndpoint")}</label>
+            <input
+              id="ai-endpoint" value={draft.ai.endpoint} spellcheck={false}
+              onInput={(e) => ai({ endpoint: e.currentTarget.value })}
+            />
+            <small class="muted">{t("aiEndpointHelp")}</small>
+            <label for="ai-model">{t("aiModel")}</label>
+            <div class="inline">
+              <input
+                id="ai-model" list="models" value={draft.ai.model} spellcheck={false}
+                onInput={(e) => ai({ model: e.currentTarget.value })}
+              />
+              <datalist id="models">{models.map((m) => <option key={m} value={m} />)}</datalist>
+              <button id="load-models" class="standard" onClick={() => void loadModels()}>{t("aiLoadModels")}</button>
+            </div>
+            <div class="scope">
+              <strong>{t("aiScope")}</strong>
+              <p>{t("aiScopeText")}</p>
+            </div>
+          </>
+        )}
+        {message && page === "ai" && <p id="settings-message" role="status">{message}</p>}
       </div>
     </Modal>
   );

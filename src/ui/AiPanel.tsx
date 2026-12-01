@@ -9,7 +9,7 @@ export function AiPanel({ tab }: { tab: Tab }) {
     return (
       <div class="ai off">
         <span>{t("aiOff")}</span>
-        <button class="link" onClick={() => (dialog.value = { type: "settings" })}>{t("aiOpenSettings")}</button>
+        <button class="link" onClick={() => (dialog.value = { type: "settings", page: "ai" })}>{t("aiOpenSettings")}</button>
       </div>
     );
   }

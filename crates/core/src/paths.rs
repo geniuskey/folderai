@@ -203,6 +203,16 @@ pub fn is_within(path: &Path, base: &Path) -> bool {
     base.components().all(|b| p.next().is_some_and(|c| same_name(c.as_os_str(), b.as_os_str())))
 }
 
+/// Where `path` is once `from` has become `to`.
+pub fn rebase(path: &Path, from: &Path, to: &Path) -> PathBuf {
+    if !is_within(path, from) {
+        return path.to_path_buf();
+    }
+    let mut out = to.to_path_buf();
+    out.extend(path.components().skip(from.components().count()));
+    out
+}
+
 /// Rejects names that cannot be created or would escape the folder.
 pub fn validate_name(name: &str) -> Result<()> {
     let bad = || Err(Error::new(Code::InvalidName, display_text(name)));
@@ -282,6 +292,23 @@ mod tests {
         assert!(is_within(&base, &base));
         assert!(is_within(&base.join("x"), &base));
         assert!(!is_within(&PathBuf::from(root()).join("database"), &base));
+    }
+
+    #[test]
+    fn rebasing_follows_a_renamed_folder() {
+        let root = PathBuf::from(root());
+        let (from, to) = (root.join("data"), root.join("새 폴더 📁"));
+        // Compares the text, as `Path` ignores a trailing separator.
+        let rebased = |path: &Path| rebase(path, &from, &to).into_os_string();
+        assert_eq!(rebased(&from), to.as_os_str());
+        assert_eq!(rebased(&from.join("")), to.as_os_str());
+        assert_eq!(rebased(&from.join("a").join("data")), to.join("a").join("data").as_os_str());
+        for other in [root.clone(), root.join("database"), root.join("x").join("data"), root.join("x").join("")] {
+            assert_eq!(rebased(&other), other.as_os_str());
+        }
+        let cased = root.join("DATA").join("Sub");
+        let moved = if cfg!(windows) { to.join("Sub") } else { cased.clone() };
+        assert_eq!(rebased(&cased), moved.as_os_str());
     }
 
     #[test]

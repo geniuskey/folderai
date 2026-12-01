@@ -5,7 +5,7 @@ export type PathKey = string;
 export type Kind = "dir" | "file" | "link";
 export type Issue = "denied" | "vanished" | "link" | "cloud" | "other";
 export type Coverage = "computing" | "complete" | "partial" | "denied" | "skipped";
-export type SortBy = "name" | "modified" | "type" | "size";
+export type SortBy = "name" | "location" | "modified" | "type" | "size";
 export type Mode = "copy" | "move";
 export type Action = Mode | "link";
 export type Labels = Record<Action, string>;
@@ -14,11 +14,33 @@ export type Dropped = { sources: PathKey[]; action: Action; ask: boolean; action
 export type OnConflict = "skip" | "keepBoth" | "replace";
 
 export type AppError = { code: string; detail: string };
-export type Drive = { path: PathKey; label: string; total: number | null; free: number | null };
+export type Drive = {
+  path: PathKey;
+  label: string;
+  total: number | null;
+  free: number | null;
+  /** It takes disks or cards, and has none. */
+  empty: boolean;
+};
 export type AiSettings = { enabled: boolean; endpoint: string; model: string };
 export type Settings = {
   language: "system" | "ko" | "en";
   showHidden: boolean;
+  /** Protected operating system files, if hidden items are shown at all. */
+  showSystem: boolean;
+  start: "home" | "computer" | "restore";
+  singleClick: boolean;
+  fullPathTitle: boolean;
+  expandToFolder: boolean;
+  driveLetters: boolean;
+  hideEmptyDrives: boolean;
+  colorSpecial: boolean;
+  tooltips: boolean;
+  statusBar: boolean;
+  typeToSearch: boolean;
+  confirmTrash: boolean;
+  searchSubfolders: boolean;
+  searchContents: boolean;
   favorites: PathKey[] | null;
   ai: AiSettings;
 };
@@ -30,6 +52,8 @@ export type Boot = {
   koreanSystem: boolean | null;
   home: PathKey;
   accent: { light: string; dark: string } | null;
+  /** What `windowOpen` was given, if it opened this window. */
+  handoff: unknown;
 };
 export type Place = {
   path: PathKey;
@@ -55,7 +79,14 @@ export type Row = {
   typeName: string | null;
   size: SizeCell;
   modified: number | null;
+  mark: "compressed" | "encrypted" | null;
+  /** The folder it is in. Only search results have this. */
+  location: string | null;
 };
+export type SearchSummary = { search: number; running: boolean; found: number; truncated: boolean; denied: number };
+export type Point = { x: number; y: number };
+/** What became of a dragged tab. A position means that it stays in this window. */
+export type TabOutcome = { own: number } | "moved" | "opened" | "kept";
 export type Summary = {
   scan: number;
   root: PathKey;
@@ -125,7 +156,8 @@ export type Change = Action | "rename" | "create" | "trash";
 export type History = { undo: Change | null; redo: Change | null };
 export type Preview = { id: number; kind: Change; recycles: PathKey[] };
 export type Status = { done: number; items: number; copied: number; bytes: number | null; current: string };
-export type MenuTarget = { items: PathKey[] } | { background: PathKey };
+/** `computer` is This PC. */
+export type MenuTarget = { items: PathKey[] } | { background: PathKey } | "computer";
 export type MenuCommand = "open" | "cut" | "copy" | "paste" | "link" | "delete" | "rename" | "newFolder";
 export type Chosen = "nothing" | "done" | { created: PathKey } | { own: MenuCommand };
 export type Report = { done: number; skipped: number; cancelled: boolean; failures: Failure[]; created: PathKey[] };
@@ -148,10 +180,15 @@ export const api = {
   drives: () => invoke<Drive[]>("drives"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
   places: (paths: PathKey[]) => invoke<Place[]>("places", { paths }),
-  resolve: (text: string) => invoke<{ folder: PathKey; select: PathKey | null }>("resolve", { text }),
+  /** Nothing if the text was a command, which has been started in `dir`. */
+  resolve: (text: string, dir: PathKey | null) =>
+    invoke<{ folder: PathKey; select: PathKey | null } | null>("resolve", { text, dir }),
+  /** Moves paths that are in `from` to the same place in `to`. */
+  rebase: (paths: PathKey[], from: PathKey, to: PathKey) => invoke<PathKey[]>("rebase", { paths, from, to }),
   openFile: (path: PathKey) => invoke<void>("open_file", { path }),
-  listOpen: (path: PathKey, sort: SortBy, desc: boolean, scan: number | null) =>
-    invoke<{ listing: number; total: number }>("list_open", { path, sort, desc, scan }),
+  /** With `search`, lists what that has found so far instead. */
+  listOpen: (path: PathKey, sort: SortBy, desc: boolean, scan: number | null, search: number | null = null) =>
+    invoke<{ listing: number; total: number }>("list_open", { path, sort, desc, scan, search }),
   listPage: (listing: number, offset: number, limit: number, scan: number | null) =>
     invoke<Row[]>("list_page", { listing, offset, limit, scan }),
   listPaths: (listing: number, indices: number[]) => invoke<PathKey[]>("list_paths", { listing, indices }),
@@ -159,6 +196,9 @@ export const api = {
   typeAhead: (listing: number, prefix: string, from: number) =>
     invoke<number | null>("list_type_ahead", { listing, prefix, from }),
   listClose: (listing: number) => invoke<void>("list_close", { listing }),
+  searchStart: (roots: PathKey[], text: string) => invoke<SearchSummary>("search_start", { roots, text }),
+  searchSummary: (search: number) => invoke<SearchSummary>("search_summary", { search }),
+  searchRelease: (search: number) => invoke<void>("search_release", { search }),
   scanStart: (path: PathKey) => invoke<Summary>("scan_start", { path }),
   scanCancel: (scan: number) => invoke<Summary>("scan_cancel", { scan }),
   scanRelease: (scan: number) => invoke<void>("scan_release", { scan }),
@@ -198,6 +238,13 @@ export const api = {
   clipboardWrite: (paths: PathKey[], mode: Mode) => invoke<void>("clipboard_write", { paths, mode }),
   clipboardClear: (moved: PathKey[]) => invoke<void>("clipboard_clear", { moved }),
   watch: (folders: PathKey[]) => invoke<void>("watch", { folders }),
+  windowOpen: (handoff: unknown, scan: number | null, at: Point | null) =>
+    invoke<void>("window_open", { handoff, scan, at }),
+  tabHover: (drag: number, step: number, at: Point, title: string) =>
+    invoke<void>("tab_hover", { drag, step, at, title }),
+  tabDrop: (drag: number, step: number, at: Point, handoff: unknown, scan: number | null, alone: boolean) =>
+    invoke<TabOutcome>("tab_drop", { drag, step, at, handoff, scan, alone }),
+  tabCancel: (drag: number, step: number) => invoke<void>("tab_cancel", { drag, step }),
   aiModels: (endpoint: string) => invoke<string[]>("ai_models", { endpoint }),
   aiAsk: (scan: number, node: number, question: string, korean: boolean) =>
     invoke<Answer>("ai_ask", { scan, node, question, korean }),

@@ -1,4 +1,4 @@
-import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { api } from "./api";
 import type { Action, PathKey } from "./api";
 import { t } from "./i18n";
@@ -61,10 +61,12 @@ export async function dragFiles(paths: PathKey[] | Promise<PathKey[]>) {
 }
 
 /** Scrolls while the mouse is near the edge, faster the closer it gets. */
-export function scrollNear(box: Element, y: number) {
-  const { top, bottom } = box.getBoundingClientRect();
-  const past = Math.max(0, y - (bottom - EDGE)) - Math.max(0, top + EDGE - y);
-  if (past) box.scrollTop += Math.sign(past) * Math.min(40, 4 + Math.abs(past) / 2);
+export function scrollNear(box: Element, x: number, y: number) {
+  const { top, bottom, left, right } = box.getBoundingClientRect();
+  const sideways = box.parentElement?.classList.contains("columns");
+  const [at, start, end] = sideways ? [x, left, right] : [y, top, bottom];
+  const past = Math.max(0, at - (end - EDGE)) - Math.max(0, start + EDGE - at);
+  if (past) box[sideways ? "scrollLeft" : "scrollTop"] += Math.sign(past) * Math.min(40, 4 + Math.abs(past) / 2);
 }
 
 // ---- Dropping
@@ -100,7 +102,7 @@ function update() {
   }
 
   const box = at?.closest(".rows, .sidebar nav, .this-pc");
-  if (box) scrollNear(box, over.y / devicePixelRatio);
+  if (box) scrollNear(box, over.x / devicePixelRatio, over.y / devicePixelRatio);
 
   // Resting on a tab shows it, and resting on a closed folder opens it.
   const on = at?.closest('[data-tab]:not([aria-selected="true"]), .entry:has(> .place[aria-expanded="false"])') ?? null;
@@ -155,7 +157,7 @@ function choose(x: number, y: number, main: Action, actions: Action[]) {
 }
 
 export async function receiveDrops() {
-  await listen<DragEvent>("drag", ({ payload: e }) => {
+  await getCurrentWebviewWindow().listen<DragEvent>("drag", ({ payload: e }) => {
     if (e.type === "leave") return leave();
     if (e.type === "drop") return void drop(e.session, e.x, e.y).catch(fail);
     if (over?.session !== e.session) {

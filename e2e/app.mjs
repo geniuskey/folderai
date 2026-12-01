@@ -145,13 +145,20 @@ try {
   await step("starts offline with AI off, and switches language", async () => {
     const first = await page.locator("#analyze").innerText();
     await page.click("#settings");
+    await page.click("#page-ai");
     assert.equal(await page.locator("#ai-enabled").isChecked(), false);
+    await page.click("#page-general");
     await page.selectOption("#language", "en");
     await page.click("#save-settings");
     await page.getByText("Analyze size").waitFor();
     await page.click("#settings");
+    for (const name of ["general", "view", "search", "ai"]) {
+      await page.click(`#page-${name}`);
+      await shot(`settings-${name}-en`);
+    }
     await page.getByText("Information sent to the model").waitFor();
     await shot("settings-en");
+    await page.click("#page-general");
     await page.selectOption("#language", "ko");
     await page.click("#save-settings");
     await page.getByText("용량 분석").waitFor();
@@ -175,8 +182,8 @@ try {
     const loaded = () => page.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth > 0));
     await loaded();
     await page.click("#view");
-    await page.getByRole("menuitemcheckbox", { name: "큰 아이콘" }).click();
-    await page.waitForSelector('.list.tiles .row.selected[data-name="zero.txt"]');
+    await page.getByRole("menuitemcheckbox", { name: /^큰 아이콘/ }).click();
+    await page.waitForSelector('.list.icons .row.selected[data-name="zero.txt"]');
     await loaded();
     await shot("icons-ko");
     await page.focus("#list");
@@ -184,7 +191,75 @@ try {
     await page.waitForFunction(() => document.querySelector(".row.selected")?.dataset.name !== "zero.txt");
     await page.click("#view");
     await page.getByRole("menuitemcheckbox", { name: "자세히" }).click();
-    await page.waitForSelector(".list:not(.tiles) .row.selected");
+    await page.waitForSelector(".list.table .row.selected");
+  });
+
+  await step("every view shows the items where a click selects them", async () => {
+    await go(at("작은 파일"));
+    const looks = ["icons", "icons", "icons", "names", "names", "table", "cards", "content"];
+    for (const [i, look] of looks.entries()) {
+      await page.keyboard.press(`Control+Shift+Digit${i + 1}`);
+      await page.waitForSelector(`.list.${look}${i === 4 ? ".columns" : ":not(.columns)"} #row-1[data-name]`);
+      await page.locator("#row-1").click();
+      await page.waitForSelector("#row-1.selected");
+      await page.keyboard.press("End");
+      await page.waitForSelector("#row-59.selected[data-name]");
+      const inside = await page.locator("#row-59").evaluate((el) => {
+        const [item, list] = [el, el.closest(".rows")].map((x) => x.getBoundingClientRect());
+        return item.left < list.right && item.right > list.left && item.top < list.bottom && item.bottom > list.top;
+      });
+      assert.equal(inside, true, look);
+      await shot(`view-${i + 1}`);
+      await page.keyboard.press("Home");
+      await page.waitForSelector("#row-0.selected[data-name]");
+    }
+    await page.keyboard.press("Control+Shift+Digit5");
+    await page.waitForSelector(".list.columns");
+    await page.keyboard.press("ArrowDown");
+    await page.waitForSelector("#row-1.selected");
+    await page.locator("#list").hover();
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, 120);
+    await page.keyboard.up("Control");
+    await page.waitForSelector(".list.table");
+  });
+
+  await step("the view menu hides extensions, adds check boxes and hides the navigation pane", async () => {
+    const toggle = async (name) => {
+      await page.click("#view");
+      await page.getByRole("menuitemcheckbox", { name }).click();
+    };
+    await go(root);
+    await toggle("파일 확장명");
+    await row("zero.txt").locator(".text", { hasText: /^zero$/ }).waitFor();
+    await choose("zero.txt");
+    await page.keyboard.press("F2");
+    assert.equal(await page.locator("#name-input").inputValue(), "zero");
+    await page.locator("#name-input").fill("none");
+    await page.keyboard.press("Enter");
+    await row("none.txt").waitFor();
+    assert.equal(fs.existsSync(at("none.txt")), true);
+    await page.keyboard.press("Control+z");
+    await row("zero.txt").waitFor();
+    await toggle("파일 확장명");
+    await row("zero.txt").locator(".text", { hasText: "zero.txt" }).waitFor();
+
+    await toggle("항목 확인란");
+    await choose("문서");
+    await row("zero.txt").hover();
+    await row("zero.txt").locator(".checkbox").click();
+    await page.waitForFunction(() => document.querySelectorAll(".row.selected").length === 2);
+    await shot("check-boxes-ko");
+    await toggle("항목 확인란");
+
+    await toggle("간단히 보기");
+    await page.waitForFunction(() => document.querySelector("#row-0").offsetHeight === 22);
+    await toggle("간단히 보기");
+
+    await toggle("탐색 창");
+    await page.locator(".sidebar").waitFor({ state: "detached" });
+    await toggle("탐색 창");
+    await page.locator(".sidebar").waitFor();
   });
 
   await step("This PC lists drives and accepts no file commands", async () => {
@@ -227,6 +302,327 @@ try {
     await page.keyboard.press("Control+w");
     await page.waitForFunction(() => document.querySelectorAll("[data-tab]").length === 1);
     await waitAt(root);
+  });
+
+  await step("the navigation pane has its own menu, apart from the selection", async () => {
+    const place = (name) => page.locator("#favorites .entry", { hasText: name });
+    const item = (name) => page.getByRole("menuitem", { name, exact: true });
+    const menu = async (locator) => {
+      await locator.click({ button: "right" });
+      await page.locator(".menu").waitFor();
+    };
+    fs.mkdirSync(at("옮길 폴더", "안쪽"), { recursive: true });
+    await go(at("옮길 폴더"));
+    await page.click("#favorite");
+    await place("옮길 폴더").waitFor();
+    await go(root);
+    await choose("zero.txt");
+
+    await menu(place("옮길 폴더"));
+    await shot("place-menu-ko");
+    await item("복사").click();
+    assert.deepEqual(clip, { paths: [at("옮길 폴더")], mode: "copy" });
+    await page.waitForSelector('.row.selected[data-name="zero.txt"]');
+
+    clip = { paths: [at("문서", "메모.txt")], mode: "copy" };
+    await menu(place("옮길 폴더"));
+    await item("붙여넣기").click();
+    for (let i = 0; i < 50 && !fs.existsSync(at("옮길 폴더", "메모.txt")); i++) await sleep(100);
+    assert.equal(fs.readFileSync(at("옮길 폴더", "메모.txt"), "utf8"), "fresh");
+    clip = null;
+
+    // A favorite and an open folder inside it follow the new name.
+    await go(at("옮길 폴더", "안쪽"));
+    await menu(place("옮길 폴더"));
+    await item("이름 바꾸기").click();
+    assert.equal(await page.locator(".sidebar #name-input").inputValue(), "옮길 폴더");
+    await page.locator("#name-input").fill("새 이름");
+    await page.keyboard.press("Enter");
+    await waitAt(at("새 이름", "안쪽"));
+    await place("새 이름").waitFor();
+    assert.equal(fs.existsSync(at("새 이름", "안쪽")), true);
+
+    await menu(place("새 이름"));
+    await item("새 폴더").click();
+    await waitAt(at("새 이름"));
+    await page.locator(".list #name-input").fill("추가");
+    await page.keyboard.press("Enter");
+    await row("추가").waitFor();
+
+    // Once the open folder is gone, its parent takes its place.
+    await go(at("새 이름", "안쪽"));
+    await menu(place("새 이름"));
+    await item("휴지통으로 이동").click();
+    await page.locator("dialog .targets li").waitFor();
+    await page.click("#confirm");
+    await waitAt(root);
+    assert.equal(fs.existsSync(at("새 이름")), false);
+    await menu(place("새 이름"));
+    await item("즐겨찾기에서 제거").click();
+    await place("새 이름").waitFor({ state: "detached" });
+    fs.rmSync(at("옮길 폴더"), { recursive: true, force: true });
+
+    // Drives stay as they are, and This PC has no file commands at all.
+    await menu(page.locator("#drives .entry").nth(1));
+    for (const name of ["잘라내기", "복사", "이름 바꾸기", "휴지통으로 이동"]) {
+      assert.equal(await item(name).isDisabled(), true, name);
+    }
+    await page.keyboard.press("Escape");
+    await menu(page.locator("#drives .entry").first());
+    assert.equal(await page.locator(".menu .strip").count(), 0);
+    await item("접기").click();
+    await page.waitForFunction(() => document.querySelectorAll("#drives .entry").length === 1);
+    await menu(page.locator("#drives .entry").first());
+    await item("펼치기").click();
+    await page.locator("#drives .entry").nth(1).waitFor();
+  });
+
+  await step("columns change places when their headers are dragged", async () => {
+    const order = () => page.locator(".head .cell").evaluateAll((all) => all.map((el) => el.classList[1]));
+    const drag = async (from, to, side) => {
+      const [a, b] = await Promise.all([from, to].map((c) => page.locator(`.head .${c}`).boundingBox()));
+      await page.mouse.move(a.x + 30, a.y + 14);
+      await page.mouse.down();
+      await page.mouse.move(b.x + (side === "before" ? 5 : b.width - 5), b.y + 14, { steps: 5 });
+      await page.locator(".column-mark").waitFor();
+      await shot("column-drag-ko");
+      await page.mouse.up();
+      await page.locator(".column-mark").waitFor({ state: "detached" });
+    };
+    assert.deepEqual(await order(), ["name", "modified", "type", "size"]);
+    await drag("size", "name", "before");
+    assert.deepEqual(await order(), ["size", "name", "modified", "type"]);
+    const cells = await page.locator("#row-0 .cell").evaluateAll((all) => all.map((el) => el.classList[1]));
+    assert.deepEqual(cells, ["size", "name", "modified", "type"]);
+    const [head, cell] = await Promise.all([".head .name", "#row-0 .name"].map((x) => page.locator(x).boundingBox()));
+    assert.ok(Math.abs(head.x - cell.x) < 3, `${head.x} ${cell.x}`);
+    // The drag did not also sort.
+    assert.equal(await page.locator(".head .name").getAttribute("aria-sort"), "ascending");
+    await drag("size", "type", "after");
+    assert.deepEqual(await order(), ["name", "modified", "type", "size"]);
+    await page.locator(".head .name button").click();
+    await page.waitForSelector('.head .name[aria-sort="descending"]');
+    await page.locator(".head .name button").click();
+    await page.waitForSelector('.head .name[aria-sort="ascending"]');
+  });
+
+  await step("search finds items in subfolders, and works like any other list", async () => {
+    await go(root);
+    await page.keyboard.press("Control+f");
+    await page.keyboard.type("clip");
+    await row("clip one.bin").waitFor();
+    await row("clip two.bin").waitFor();
+    await page.waitForFunction(() => !document.querySelector(".tab.on .spinner"));
+    assert.equal(await page.locator(".row").count(), 2);
+    assert.equal(await row("clip one.bin").locator(".location").innerText(), at("영상 모음", "여름 휴가"));
+    for (const id of ["new-folder", "paste", "analyze"]) assert.equal(await page.locator(`#${id}`).isDisabled(), true, id);
+    await shot("search-ko");
+
+    await page.fill("#search", "*.TXT 메모");
+    await row("메모.txt").first().waitFor();
+    await page.waitForFunction(() => document.querySelectorAll(".row").length === 2);
+    await page.fill("#search", "없는 이름 zzz");
+    await page.getByText("검색 결과가 없습니다.").waitFor();
+
+    await page.fill("#search", "clip one");
+    await row("clip one.bin").waitFor();
+    await choose("clip one.bin");
+    await page.keyboard.press("F2");
+    await page.locator("#name-input").fill("clip one renamed.bin");
+    await page.keyboard.press("Enter");
+    await row("clip one renamed.bin").waitFor();
+    await page.keyboard.press("F2");
+    await page.locator("#name-input").fill("clip one.bin");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector('.row.selected[data-name="clip one.bin"]');
+
+    await row("clip one.bin").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "파일 위치 열기" }).click();
+    await waitAt(at("영상 모음", "여름 휴가"));
+    await page.waitForSelector('.row.selected[data-name="clip one.bin"]');
+    assert.equal(await page.inputValue("#search"), "");
+    await page.keyboard.press("Alt+ArrowLeft");
+    await row("clip one.bin").locator(".location").waitFor();
+    assert.equal(await page.inputValue("#search"), "clip one");
+    await page.focus("#search");
+    await page.keyboard.press("Escape");
+    await row("zero.txt").waitFor();
+    assert.equal(await page.locator(".head .location").count(), 0);
+  });
+
+  await step("the address bar runs commands in the open folder", async () => {
+    const run = async (text) => {
+      await page.keyboard.press("Control+l");
+      await page.locator("#address-input").fill(text);
+      await page.keyboard.press("Enter");
+    };
+    // Must never be started instead of the real one.
+    fs.copyFileSync(path.join(process.env.SystemRoot, "System32", "whoami.exe"), at("문서", "cmd.exe"));
+    await go(at("문서"));
+    await run("cmd /c cd> 위치.txt");
+    for (let i = 0; i < 50 && !fs.existsSync(at("문서", "위치.txt")); i++) await sleep(100);
+    assert.equal(fs.existsSync(at("문서", "위치.txt")), true);
+    await page.locator("#address-input").waitFor({ state: "detached" });
+    assert.equal(await location(), at("문서"));
+    await sleep(500);
+    fs.rmSync(at("문서", "cmd.exe"));
+    fs.rmSync(at("문서", "위치.txt"));
+    await run("..\\영상 모음");
+    await waitAt(at("영상 모음"));
+    await run("folderai-no-such-command");
+    await page.locator(".address-error").waitFor();
+    await page.keyboard.press("Escape");
+    await go(root);
+  });
+
+  await step("folder options apply at once, and can be restored", async () => {
+    const save = async (...changes) => {
+      await page.click("#settings");
+      for (const change of changes) await change();
+      await page.click("#save-settings");
+      await page.locator("dialog").waitFor({ state: "detached" });
+    };
+    const show = (name) => () => page.click(`#page-${name}`);
+    await save(
+      () => page.check('input[name="singleClick"][value="true"]'), show("view"),
+      () => page.uncheck("#option-statusBar"), () => page.check("#option-fullPathTitle"),
+      () => page.uncheck("#option-driveLetters"), () => page.check('input[name="typeToSearch"][value="true"]'),
+      () => page.check("#option-checkboxes"),
+    );
+    assert.equal(await page.locator(".status").count(), 0);
+    assert.equal(await page.title(), `${root} - Folderai`);
+    assert.equal(await page.locator("#drives .place", { hasText: "(C:)" }).count(), 0);
+    await page.locator(".list.checkable").waitFor();
+    await page.focus("#list");
+    await page.keyboard.press("z");
+    await page.waitForFunction(() => document.activeElement.id === "search" && document.activeElement.value === "z");
+    await page.keyboard.press("Escape");
+    await row("문서").waitFor();
+    await row("영상 모음").locator(".text").hover();
+    await page.waitForSelector('.row.selected[data-name="영상 모음"]');
+    await row("영상 모음").locator(".text").click();
+    await waitAt(at("영상 모음"));
+    await save(
+      () => page.click("#restore-defaults"), () => page.selectOption("#language", "ko"), show("view"),
+      () => page.click("#restore-defaults"),
+    );
+    await page.locator(".status").waitFor();
+    assert.equal(await page.locator(".list.checkable").count(), 0);
+    assert.equal(await page.title(), "영상 모음 - Folderai");
+    await go(root);
+  });
+
+  await step("tabs move within the window, close together and come back", async () => {
+    const names = () => page.locator(".tab [role=tab]").evaluateAll((all) => all.map((el) => el.innerText.trim()));
+    const item = (name) => page.getByRole("menuitem", { name });
+    const tab = (name) => page.locator(".tab", { hasText: name });
+    for (const name of ["문서", "영상 모음"]) {
+      await page.keyboard.press("Control+t");
+      await go(at(name));
+    }
+    const first = path.basename(root);
+    assert.deepEqual(await names(), [first, "문서", "영상 모음"]);
+    const [from, to] = await Promise.all([tab("영상 모음"), tab(first)].map((x) => x.boundingBox()));
+    await page.mouse.move(from.x + 60, from.y + 16);
+    await page.mouse.down();
+    await page.mouse.move(to.x + 20, to.y + 16, { steps: 12 });
+    await shot("tab-drag-ko");
+    assert.ok((await tab("영상 모음").boundingBox()).x >= 0);
+    await page.mouse.up();
+    assert.deepEqual(await names(), ["영상 모음", first, "문서"]);
+    await page.keyboard.press("Control+2");
+    await waitAt(root);
+    await page.keyboard.press("Control+9");
+    await waitAt(at("문서"));
+    await tab("영상 모음").click({ button: "right" });
+    await shot("tab-menu-ko");
+    await item("오른쪽 탭 닫기").click();
+    await page.waitForFunction(() => document.querySelectorAll(".tab").length === 1);
+    await page.keyboard.press("Control+Shift+T");
+    await page.waitForFunction(() => document.querySelectorAll(".tab").length === 2);
+    await page.keyboard.press("Control+Shift+T");
+    await page.waitForFunction(() => document.querySelectorAll(".tab").length === 3);
+    assert.deepEqual((await names()).sort(), ["문서", "영상 모음", first].sort());
+    await tab(first).click({ button: "right" });
+    await item("다른 탭 닫기").click();
+    await page.waitForFunction(() => document.querySelectorAll(".tab").length === 1);
+    await tab(first).click({ button: "right" });
+    await item("탭 복제").click();
+    await page.waitForFunction(() => document.querySelectorAll(".tab").length === 2);
+    await waitAt(root);
+    await page.keyboard.press("Control+w");
+    await page.waitForFunction(() => document.querySelectorAll(".tab").length === 1);
+  });
+
+  await step("a tab dragged out gets its own window, and can be dragged back", async () => {
+    const context = page.context();
+    const drag = async (source, el, x, y, check) => {
+      const box = await el.boundingBox();
+      await source.mouse.move(box.x + 60, box.y + 16);
+      await source.mouse.down();
+      await source.mouse.move(box.x + 60, 70, { steps: 3 });
+      await source.mouse.move(x, y, { steps: 8 });
+      await check?.();
+      await source.mouse.up();
+    };
+    await page.keyboard.press("Control+t");
+    await go(at("문서"));
+    await choose("메모.txt");
+    await page.keyboard.press("Control+Shift+U");
+    await scanDone();
+    const scan = await scanId();
+    const opened = context.waitForEvent("page");
+    await drag(page, page.locator(".tab.on"), 500, 400, () => page.locator(".tab.out").waitFor());
+    const other = await opened;
+    other.on("pageerror", (e) => errors.push(e.message));
+    await other.waitForSelector(".tab");
+    await page.waitForFunction(() => document.querySelectorAll(".tab").length === 1);
+    await waitAt(root);
+    await other.waitForFunction((want) => document.querySelector("#address")?.title === want, at("문서"));
+    // The analysis moved along, without another scan.
+    await other.waitForSelector(`.scanbar[data-scan="${scan}"][data-status="done"]`);
+    await other.waitForSelector('.row.selected[data-name="메모.txt"]');
+    await other.screenshot({ path: path.join(OUT, "window-2-ko.png") });
+
+    // Settings reach every window.
+    await other.evaluate(() => document.querySelector("#settings").click());
+    await other.click("#page-view");
+    await other.uncheck("#option-statusBar");
+    await other.click("#save-settings");
+    await page.locator(".status").waitFor({ state: "detached" });
+    await other.click("#settings");
+    await other.click("#page-view");
+    await other.check("#option-statusBar");
+    await other.click("#save-settings");
+    await page.locator(".status").waitFor();
+
+    const place = (p) => p.evaluate(() => ({ x: screenX, y: screenY }));
+    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:window|set_focus", {}));
+    const [a, b] = [await place(page), await place(other)];
+    const gone = other.waitForEvent("close");
+    await drag(other, other.locator(".tab"), a.x - b.x + 700, a.y - b.y + 20, async () => {
+      await page.locator(".tab.after").waitFor();
+      const mark = () => getComputedStyle(document.querySelector(".tab.after"), "::after").width;
+      assert.equal(await page.evaluate(mark), "3px");
+      await shot("tab-merge-ko");
+    });
+    await gone;
+    await page.waitForFunction(() => document.querySelectorAll(".tab").length === 2);
+    await waitAt(at("문서"));
+    await page.waitForSelector(`.scanbar[data-scan="${scan}"][data-status="done"]`);
+    await page.keyboard.press("Control+w");
+    await page.waitForFunction(() => document.querySelectorAll(".tab").length === 1);
+    await waitAt(root);
+
+    // Escape leaves everything as it was.
+    await page.keyboard.press("Control+t");
+    await page.waitForFunction(() => document.querySelectorAll(".tab").length === 2);
+    await drag(page, page.locator(".tab.on"), 500, 400, () => page.keyboard.press("Escape"));
+    await sleep(500);
+    assert.equal(context.pages().length, 1);
+    assert.equal(await page.locator(".tab").count(), 2);
+    await page.keyboard.press("Control+w");
+    await page.waitForFunction(() => document.querySelectorAll(".tab").length === 1);
   });
 
   await step("bad addresses report an error and stay put", async () => {
@@ -292,13 +688,13 @@ try {
     await first("문서");
     assert.equal(await page.locator(".row .share").count(), 0);
     await page.locator(".view-button").last().click();
-    await page.locator(".list.tiles").waitFor();
+    await page.locator(".list.icons").waitFor();
     await page.keyboard.press("Control+Shift+U");
     await first("영상 모음");
-    assert.equal(await page.locator(".list.tiles").count(), 0);
+    assert.equal(await page.locator(".list.icons").count(), 0);
     await row("영상 모음").locator(".pct").waitFor();
     await page.keyboard.press("Control+Shift+U");
-    await page.locator(".list.tiles").waitFor();
+    await page.locator(".list.icons").waitFor();
     await page.locator(".view-button").first().click();
     await page.keyboard.press("Control+Shift+U");
     await first("영상 모음");
@@ -451,6 +847,8 @@ try {
     await page.locator("dialog").waitFor({ state: "detached" });
     for (let i = 0; i < 50 && fs.readFileSync(target, "utf8") !== "fresh"; i++) await sleep(100);
     assert.equal(fs.readFileSync(target, "utf8"), "fresh");
+    // The app selects what it has pasted once it is done.
+    await page.waitForSelector('.row.selected[data-name="메모.txt"]');
     await choose("메모 (2).txt");
     await page.focus("#list");
     await page.keyboard.press("Control+x");
@@ -597,6 +995,7 @@ try {
 
   await step("AI settings accept only this computer", async () => {
     await page.click("#settings");
+    await page.click("#page-ai");
     await page.check("#ai-enabled");
     await page.fill("#ai-endpoint", "http://example.com/v1");
     await page.click("#save-settings");

@@ -4,10 +4,12 @@ import { errorText } from "./i18n";
 import { asError, start } from "./store";
 import "./styles.css";
 import { Shell } from "./ui/Shell";
+import { receiveTabs } from "./ui/Tabs";
 
 const root = document.getElementById("app")!;
 
-start().then(
+// Other windows can hand over tabs as soon as this one has started.
+receiveTabs().then(start).then(
   () => {
     render(<Shell />, root);
     void receiveDrops();

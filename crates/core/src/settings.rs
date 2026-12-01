@@ -1,3 +1,4 @@
+use crate::listing::Shown;
 use crate::{paths::PathKey, Result};
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::Path};
@@ -25,18 +26,71 @@ impl Default for AiSettings {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+/// What the app opens with.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Start {
+    #[default]
+    Home,
+    Computer,
+    Restore,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub language: Language,
     pub show_hidden: bool,
+    pub show_system: bool,
+    pub start: Start,
+    pub single_click: bool,
+    pub full_path_title: bool,
+    pub expand_to_folder: bool,
+    pub drive_letters: bool,
+    pub hide_empty_drives: bool,
+    pub color_special: bool,
+    pub tooltips: bool,
+    pub status_bar: bool,
+    pub type_to_search: bool,
+    pub confirm_trash: bool,
+    pub search_subfolders: bool,
+    pub search_contents: bool,
     /// `None` until first run has seeded the known folders, so that removing
     /// every favorite stays removed.
     pub favorites: Option<Vec<PathKey>>,
     pub ai: AiSettings,
 }
 
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            language: Language::default(),
+            show_hidden: false,
+            show_system: false,
+            start: Start::default(),
+            single_click: false,
+            full_path_title: false,
+            expand_to_folder: false,
+            drive_letters: true,
+            hide_empty_drives: true,
+            color_special: false,
+            tooltips: true,
+            status_bar: true,
+            type_to_search: false,
+            confirm_trash: true,
+            search_subfolders: true,
+            search_contents: false,
+            favorites: None,
+            ai: AiSettings::default(),
+        }
+    }
+}
+
 impl Settings {
+    pub fn shown(&self) -> Shown {
+        Shown { hidden: self.show_hidden, system: self.show_system }
+    }
+
     /// Missing settings mean defaults. An unreadable file is kept as `.bad`.
     pub fn load(file: &Path) -> Self {
         let Ok(text) = fs::read(file) else { return Self::default() };
@@ -74,6 +128,31 @@ mod tests {
         s.save(&file).unwrap();
         s.save(&file).unwrap();
         assert_eq!(Settings::load(&file).favorites, s.favorites);
+    }
+
+    #[test]
+    fn settings_of_earlier_versions_get_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let old = r#"{"language":"ko","showHidden":true,"favorites":[],
+            "ai":{"enabled":false,"endpoint":"http://127.0.0.1:1/v1","model":"m"}}"#;
+        fs::write(&file, old).unwrap();
+        let s = serde_json::to_value(Settings::load(&file)).unwrap();
+        assert!(file.exists());
+        assert_eq!(
+            s,
+            serde_json::json!({
+                "language": "ko", "showHidden": true, "showSystem": false, "start": "home",
+                "singleClick": false, "fullPathTitle": false, "expandToFolder": false,
+                "driveLetters": true, "hideEmptyDrives": true, "colorSpecial": false,
+                "tooltips": true, "statusBar": true, "typeToSearch": false, "confirmTrash": true,
+                "searchSubfolders": true, "searchContents": false, "favorites": [],
+                "ai": { "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "model": "m" },
+            })
+        );
+        fs::write(&file, r#"{"start":"computer","tooltips":false}"#).unwrap();
+        let s = Settings::load(&file);
+        assert_eq!((s.start, s.tooltips, s.status_bar), (Start::Computer, false, true));
     }
 
     #[test]

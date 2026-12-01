@@ -7,12 +7,15 @@ pub mod history;
 pub mod icon;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod icon_source;
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod launch;
 pub mod listing;
 pub mod ops;
 pub mod paths;
 pub mod platform;
 pub mod progress;
 pub mod scan;
+pub mod search;
 pub mod settings;
 pub mod shell_menu;
 pub mod transfer;

@@ -136,16 +136,20 @@ impl ShellHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn requests_and_replies_survive_the_trip() {
         let path = if cfg!(windows) { r"C:\한글 📁\a" } else { "/한글 📁/a" };
-        let target: Target = serde_json::from_value(serde_json::json!({ "items": [path] })).unwrap();
-        let request = Request { id: 7, window: -1, target, menu: Some(At { x: -5, y: 9, extended: true }) };
-        let line = json(&request).to_string();
-        assert!(!line.contains('\n'));
-        let back: Request = serde_json::from_str(&line).unwrap();
-        assert_eq!(json(back), json(request));
+        for sent in [json!({ "items": [path] }), json!({ "background": path }), json!("computer")] {
+            let target: Target = serde_json::from_value(sent.clone()).unwrap();
+            let request = Request { id: 7, window: -1, target, menu: Some(At { x: -5, y: 9, extended: true }) };
+            assert_eq!(json(&request)["target"], sent);
+            let line = json(&request).to_string();
+            assert!(!line.contains('\n'));
+            let back: Request = serde_json::from_str(&line).unwrap();
+            assert_eq!(json(back), json(request));
+        }
         for answer in [Ok(json("done")), Ok(Value::Null), Err(json(Error::from(Code::NotFound)))] {
             let line = json(Reply { id: 1, answer: answer.clone() }).to_string();
             assert_eq!(serde_json::from_str::<Reply>(&line).unwrap().answer, answer);

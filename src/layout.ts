@@ -1,25 +1,51 @@
 import { signal } from "@preact/signals";
 
-export type View = "details" | "icons";
+/** In Explorer's order, which its shortcuts and Ctrl with the wheel follow. */
+export const VIEWS = ["huge", "large", "medium", "small", "list", "details", "tiles", "content"] as const;
+export type View = (typeof VIEWS)[number];
 export type ChartView = "sunburst" | "treemap";
-export type Layout = {
-  side: number; files: number; name: number; modified: number; type: number; view: View; chart: ChartView;
+export const COLUMNS = ["name", "location", "modified", "type", "size"] as const;
+export type Column = (typeof COLUMNS)[number];
+export type Widths = Record<Column | "side" | "files", number>;
+export type Layout = Widths & {
+  /** From left to right. The location is only shown in search results. */
+  columns: readonly Column[];
+  view: View; chart: ChartView; compact: boolean; sidebar: boolean; checkboxes: boolean; extensions: boolean;
 };
 
 const KEY = "layout";
-const DEFAULTS: Layout = {
-  side: 250, files: 540, name: 420, modified: 160, type: 170, view: "details", chart: "sunburst",
+export const DEFAULTS: Layout = {
+  side: 250, files: 540, name: 420, location: 300, modified: 160, type: 170, size: 120, columns: COLUMNS, view: "details", chart: "sunburst",
+  compact: false, sidebar: true, checkboxes: false, extensions: true,
 };
 
 function restore(): Layout {
   try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
+    const saved = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
+    const { columns } = saved;
+    if (columns?.length !== COLUMNS.length || !COLUMNS.every((c) => columns.includes(c))) saved.columns = COLUMNS;
+    // Version 0.1 had only one size of icons.
+    return saved.view === "icons" ? { ...saved, view: "large" } : saved;
   } catch {
     return DEFAULTS;
   }
 }
 
 export const layout = signal<Layout>(restore());
+
+// Another window has changed it.
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (e) => {
+    if (e.key === KEY) layout.value = restore();
+  });
+}
+
+/** Puts a column before another one, or after `last`. */
+export function moveColumn(columns: readonly Column[], moved: Column, before: Column | null, last: Column): Column[] {
+  if (moved === (before ?? last)) return [...columns];
+  const rest = columns.filter((c) => c !== moved);
+  return rest.toSpliced(before ? rest.indexOf(before) : rest.indexOf(last) + 1, 0, moved);
+}
 
 export function setLayout(change: Partial<Layout>) {
   layout.value = { ...layout.peek(), ...change };

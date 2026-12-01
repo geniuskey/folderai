@@ -1,4 +1,5 @@
-//! One folder's contents, kept here and handed to the UI a page at a time.
+//! One folder's contents or a search's results, kept here and handed to the
+//! UI a page at a time.
 
 use crate::scan::{kind_of, modified_ms, Coverage, Kind, Scan, MAX_PAGE};
 use crate::{lock, ops, paths, platform, PathKey, Result};
@@ -6,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
+use std::fs::{FileType, Metadata};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -16,9 +19,42 @@ pub enum SortBy {
     Modified,
     Type,
     Size,
+    Location,
+}
+
+/// Which of the hidden items are listed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub hidden: bool,
+    /// Windows' own protected files, which also need `hidden`.
+    pub system: bool,
+}
+
+impl Shown {
+    pub const ALL: Self = Self { hidden: true, system: true };
+
+    pub(crate) fn includes(self, name: &OsStr, meta: &Metadata) -> bool {
+        !platform::is_hidden(name, meta) || (self.hidden && (self.system || !platform::is_system(meta)))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mark {
+    Compressed,
+    Encrypted,
+}
+
+/// An item found by a search.
+#[derive(Clone)]
+pub(crate) struct Hit {
+    pub path: PathBuf,
+    pub kind: Kind,
 }
 
 struct Entry {
+    /// Which of the listing's folders contains it.
+    parent: u32,
     name: OsString,
     sort_name: String,
     ext: String,
@@ -29,10 +65,42 @@ struct Entry {
     modified: Option<i64>,
     readable: bool,
     own_icon: bool,
+    mark: Option<Mark>,
+}
+
+impl Entry {
+    /// `local` is only asked if it matters.
+    fn new(
+        name: OsString,
+        (kind, folder): (Kind, bool),
+        meta: Option<&Metadata>,
+        local: impl FnOnce() -> bool,
+    ) -> Self {
+        let lossy = name.to_string_lossy();
+        let ext = match Path::new(&name).extension() {
+            Some(e) if !folder => e.to_string_lossy().to_lowercase(),
+            _ => String::new(),
+        };
+        Self {
+            parent: 0,
+            own_icon: meta.is_some_and(|m| own_icon(kind, &ext, m)) && local(),
+            mark: meta.and_then(platform::mark),
+            sort_name: lossy.to_lowercase(),
+            ext,
+            kind,
+            folder,
+            size: meta.filter(|_| kind == Kind::File).map_or(0, |m| m.len()),
+            modified: meta.map(modified_ms).filter(|t| *t != i64::MIN),
+            readable: meta.is_some(),
+            name,
+        }
+    }
 }
 
 pub struct Listing {
-    pub dir: PathBuf,
+    /// Only the listed folder, or all those that contain a search's results.
+    folders: Vec<PathBuf>,
+    search: bool,
     entries: Vec<Entry>,
 }
 
@@ -63,12 +131,15 @@ pub struct Row {
     pub type_name: Option<String>,
     /// Whether the item can look different from others of its type.
     pub own_icon: bool,
+    pub mark: Option<Mark>,
+    /// The folder that contains it. Only search results have this.
+    pub location: Option<String>,
 }
 
 type Totals = HashMap<Box<OsStr>, (u64, Coverage)>;
 
 impl Listing {
-    pub fn open(dir: &Path, show_hidden: bool, sort: SortBy, desc: bool, scan: Option<&Scan>) -> Result<Self> {
+    pub fn open(dir: &Path, shown: Shown, sort: SortBy, desc: bool, scan: Option<&Scan>) -> Result<Self> {
         let mut entries = Vec::new();
         let local = platform::is_local(dir);
         for entry in std::fs::read_dir(paths::io(dir))? {
@@ -79,42 +150,61 @@ impl Listing {
             }
             // An item can vanish mid-listing; keep it visible as unreadable.
             let meta = entry.metadata().ok();
-            if !show_hidden && meta.as_ref().is_some_and(|m| platform::is_hidden(&name, m)) {
+            if meta.as_ref().is_some_and(|m| !shown.includes(&name, m)) {
                 continue;
             }
-            let kind = match &meta {
-                Some(m) => kind_of(m.file_type()),
-                None => entry.file_type().map_or(Kind::File, kind_of),
-            };
-            let folder = kind == Kind::Dir || (kind == Kind::Link && link_to_folder(&entry));
-            let lossy = name.to_string_lossy();
-            let ext = match Path::new(&name).extension() {
-                Some(e) if !folder => e.to_string_lossy().to_lowercase(),
-                _ => String::new(),
-            };
-            let own_icon = local && meta.as_ref().is_some_and(|m| own_icon(kind, &ext, m));
-            entries.push(Entry {
-                own_icon,
-                sort_name: lossy.to_lowercase(),
-                ext,
-                kind,
-                folder,
-                size: meta.as_ref().filter(|_| kind == Kind::File).map_or(0, |m| m.len()),
-                modified: meta.as_ref().map(modified_ms).filter(|t| *t != i64::MIN),
-                readable: meta.is_some(),
-                name,
-            });
+            let file_type = meta.as_ref().map(|m| m.file_type()).or_else(|| entry.file_type().ok());
+            let shape = file_type.map_or((Kind::File, false), |t| shape(t, || entry.path()));
+            entries.push(Entry::new(name, shape, meta.as_ref(), || local));
         }
-        let mut listing = Self { dir: dir.to_path_buf(), entries };
+        let mut listing = Self { folders: vec![dir.to_path_buf()], search: false, entries };
         listing.sort(sort, desc, scan);
         Ok(listing)
     }
 
+    /// Lists those hits that still exist, as they are now.
+    pub(crate) fn of_hits(mut hits: Vec<Hit>, shown: Shown, sort: SortBy, desc: bool) -> Self {
+        // An item can be renamed to what another, deleted one was called.
+        hits.sort_unstable_by(|a, b| a.path.as_os_str().cmp(b.path.as_os_str()));
+        hits.dedup_by(|a, b| a.path.as_os_str() == b.path.as_os_str());
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8);
+        let entries: Vec<Option<Entry>> = std::thread::scope(|s| {
+            let parts = hits.chunks(hits.len().div_ceil(threads).max(64));
+            let parts: Vec<_> = parts.map(|part| s.spawn(move || refresh(part, shown))).collect();
+            parts.into_iter().flat_map(|part| part.join().expect("no hit can make this panic")).collect()
+        });
+        let mut listing = Self { folders: vec![], search: true, entries: vec![] };
+        let mut indices = HashMap::new();
+        for (hit, entry) in hits.iter().zip(entries) {
+            let (Some(entry), Some(folder)) = (entry, hit.path.parent()) else { continue };
+            let parent = *indices.entry(folder.as_os_str()).or_insert_with(|| {
+                listing.folders.push(folder.to_path_buf());
+                listing.folders.len() as u32 - 1
+            });
+            listing.entries.push(Entry { parent, ..entry });
+        }
+        listing.sort(sort, desc, None);
+        listing
+    }
+
+    fn path(&self, e: &Entry) -> PathBuf {
+        self.folders[e.parent as usize].join(&e.name)
+    }
+
+    /// Totals go by name, which search results can share.
+    fn totals(&self, scan: Option<&Scan>) -> Totals {
+        scan.filter(|_| !self.search).map(|s| s.child_totals(&self.folders[0])).unwrap_or_default()
+    }
+
     fn sort(&mut self, by: SortBy, desc: bool, scan: Option<&Scan>) {
-        let totals = match (by, scan) {
-            (SortBy::Size, Some(s)) => s.child_totals(&self.dir),
-            _ => Totals::new(),
-        };
+        let totals = self.totals(scan.filter(|_| by == SortBy::Size));
+        let mut folders: Vec<_> = self.folders.iter().map(|f| f.to_string_lossy().to_lowercase()).enumerate().collect();
+        folders.sort_by(|a, b| natural(&a.1, &b.1));
+        let mut ranks = vec![0; folders.len()];
+        for (rank, (folder, _)) in folders.iter().enumerate() {
+            ranks[*folder] = rank;
+        }
+        let rank = |e: &Entry| ranks[e.parent as usize];
         // With folder sizes known, the largest items come first of either kind.
         let mixed = !totals.is_empty();
         let size = |e: &Entry| if e.kind == Kind::Dir { totals.get(&*e.name).map_or(0, |t| t.0) } else { e.size };
@@ -125,10 +215,11 @@ impl Listing {
                 SortBy::Modified => a.modified.cmp(&b.modified),
                 SortBy::Type => a.ext.cmp(&b.ext),
                 SortBy::Size => size(a).cmp(&size(b)),
+                SortBy::Location => rank(a).cmp(&rank(b)),
             };
             let key = if desc { key.reverse() } else { key };
             let kind = if mixed { Ordering::Equal } else { b.folder.cmp(&a.folder) };
-            kind.then(key).then_with(name)
+            kind.then(key).then_with(name).then_with(|| rank(a).cmp(&rank(b)))
         });
     }
 
@@ -157,7 +248,7 @@ impl Listing {
         };
         Row {
             index,
-            path: PathKey(self.dir.join(&e.name)),
+            path: PathKey(self.path(e)),
             name: e.name.to_string_lossy().into_owned(),
             ext: e.ext.clone(),
             kind: e.kind,
@@ -166,29 +257,37 @@ impl Listing {
             modified: e.modified,
             type_name: if e.kind == Kind::File { type_name(&e.ext) } else { None },
             own_icon: e.own_icon,
+            mark: e.mark,
+            location: self.search.then(|| self.folders[e.parent as usize].to_string_lossy().into_owned()),
         }
     }
 
     pub fn page(&self, offset: usize, limit: usize, scan: Option<&Scan>) -> Vec<Row> {
-        let totals = scan.map(|s| s.child_totals(&self.dir)).unwrap_or_default();
+        let totals = self.totals(scan);
         let end = offset.saturating_add(limit.min(MAX_PAGE)).min(self.len());
         (offset.min(end)..end).map(|i| self.row(i, &totals)).collect()
     }
 
     /// Paths for selected rows, so a selection can span unloaded pages.
     pub fn paths(&self, indices: &[usize]) -> Vec<PathKey> {
-        indices.iter().filter_map(|i| self.entries.get(*i)).map(|e| PathKey(self.dir.join(&e.name))).collect()
+        indices.iter().filter_map(|i| self.entries.get(*i)).map(|e| PathKey(self.path(e))).collect()
     }
 
     /// Row positions of the given paths; items inside a listed folder map to
-    /// that folder.
+    /// that folder. Among search results, only the items themselves are found.
     pub fn find(&self, wanted: &[PathKey]) -> Vec<usize> {
+        if self.search {
+            let rows = self.entries.iter().enumerate().map(|(i, e)| (self.path(e).into_os_string(), i));
+            let rows: HashMap<OsString, usize> = rows.collect();
+            return wanted.iter().filter_map(|p| rows.get(p.0.as_os_str()).copied()).collect();
+        }
+        let dir = &self.folders[0];
         let names: HashMap<&OsStr, usize> =
             self.entries.iter().enumerate().map(|(i, e)| (e.name.as_os_str(), i)).collect();
-        let depth = self.dir.components().count();
+        let depth = dir.components().count();
         wanted
             .iter()
-            .filter(|p| paths::is_within(&p.0, &self.dir))
+            .filter(|p| paths::is_within(&p.0, dir))
             .filter_map(|p| p.0.components().nth(depth))
             .filter_map(|c| {
                 let exact = names.get(c.as_os_str()).copied();
@@ -205,19 +304,50 @@ impl Listing {
     }
 }
 
+/// `None` for hits that are gone, or have been hidden.
+fn refresh(hits: &[Hit], shown: Shown) -> Vec<Option<Entry>> {
+    let mut last = None;
+    let entries = hits.iter().map(|Hit { path, kind }| {
+        let (name, folder) = (path.file_name()?, path.parent()?);
+        let meta = match std::fs::symlink_metadata(paths::io(path)) {
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => return None,
+            meta => meta.ok(),
+        };
+        if meta.as_ref().is_some_and(|m| !shown.includes(name, m)) {
+            return None;
+        }
+        let shape = match &meta {
+            Some(m) => shape(m.file_type(), || path.clone()),
+            None => (*kind, *kind == Kind::Dir),
+        };
+        let local = || match last {
+            Some((known, local)) if known == folder => local,
+            _ => last.insert((folder, platform::is_local(folder))).1,
+        };
+        Some(Entry::new(name.to_os_string(), shape, meta.as_ref(), local))
+    });
+    entries.collect()
+}
+
+/// The kind of an item, and whether it can be browsed into.
+fn shape(t: FileType, path: impl FnOnce() -> PathBuf) -> (Kind, bool) {
+    let kind = kind_of(t);
+    (kind, kind == Kind::Dir || (kind == Kind::Link && link_to_folder(t, path)))
+}
+
 #[cfg(windows)]
-fn link_to_folder(entry: &std::fs::DirEntry) -> bool {
+fn link_to_folder(t: FileType, _: impl FnOnce() -> PathBuf) -> bool {
     use std::os::windows::fs::FileTypeExt;
-    entry.file_type().is_ok_and(|t| t.is_symlink_dir())
+    t.is_symlink_dir()
 }
 #[cfg(not(windows))]
-fn link_to_folder(entry: &std::fs::DirEntry) -> bool {
-    std::fs::metadata(entry.path()).is_ok_and(|m| m.is_dir())
+fn link_to_folder(_: FileType, path: impl FnOnce() -> PathBuf) -> bool {
+    std::fs::metadata(path()).is_ok_and(|m| m.is_dir())
 }
 
 /// Finding such an icon means reading the item, so never for one that would
 /// have to be downloaded.
-fn own_icon(kind: Kind, ext: &str, meta: &std::fs::Metadata) -> bool {
+fn own_icon(kind: Kind, ext: &str, meta: &Metadata) -> bool {
     !platform::needs_recall(meta)
         && match kind {
             Kind::File => ["exe", "lnk", "ico", "scr", "cur"].contains(&ext),
@@ -285,9 +415,9 @@ mod tests {
             fs::write(dir.path().join(f), "x").unwrap();
         }
         fs::create_dir(dir.path().join("폴더 📁")).unwrap();
-        let l = Listing::open(dir.path(), true, SortBy::Name, false, None).unwrap();
+        let l = Listing::open(dir.path(), Shown::ALL, SortBy::Name, false, None).unwrap();
         assert_eq!(names(&l), ["폴더 📁", "a.md", "파일2.txt", "파일10.txt"]);
-        let l = Listing::open(dir.path(), true, SortBy::Name, true, None).unwrap();
+        let l = Listing::open(dir.path(), Shown::ALL, SortBy::Name, true, None).unwrap();
         assert_eq!(names(&l), ["폴더 📁", "파일10.txt", "파일2.txt", "a.md"]);
     }
 
@@ -296,7 +426,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("zero"), "").unwrap();
         fs::create_dir(dir.path().join("sub")).unwrap();
-        let l = Listing::open(dir.path(), true, SortBy::Name, false, None).unwrap();
+        let l = Listing::open(dir.path(), Shown::ALL, SortBy::Name, false, None).unwrap();
         let rows = l.page(0, 10, None);
         assert_eq!(rows[0].size, SizeCell::Uncomputed);
         assert_eq!(rows[1].size, SizeCell::Known { bytes: 0 });
@@ -315,7 +445,7 @@ mod tests {
             fs::write(dir.path().join(name).join("x"), vec![0; size]).unwrap();
         }
         fs::write(dir.path().join("medium"), "12345").unwrap();
-        let open = |by, scan| names(&Listing::open(dir.path(), true, by, true, scan).unwrap());
+        let open = |by, scan| names(&Listing::open(dir.path(), Shown::ALL, by, true, scan).unwrap());
         assert_eq!(open(SortBy::Size, None), ["big", "small", "medium"]);
         let scan = Scan::create(1, dir.path().to_path_buf()).unwrap();
         scan.run(&|_| {});
@@ -330,7 +460,7 @@ mod tests {
             fs::write(dir.path().join(f), "x").unwrap();
         }
         fs::create_dir(dir.path().join("sub.exe")).unwrap();
-        let l = Listing::open(dir.path(), true, SortBy::Name, false, None).unwrap();
+        let l = Listing::open(dir.path(), Shown::ALL, SortBy::Name, false, None).unwrap();
         let rows = l.page(0, 10, None);
         let own: Vec<bool> = rows.iter().map(|r| r.own_icon).collect();
         let w = cfg!(windows);
@@ -348,7 +478,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join("sub")).unwrap();
         fs::write(dir.path().join("보고서.txt"), "x").unwrap();
-        let l = Listing::open(dir.path(), true, SortBy::Name, false, None).unwrap();
+        let l = Listing::open(dir.path(), Shown::ALL, SortBy::Name, false, None).unwrap();
         let deep = PathKey(dir.path().join("sub").join("deep").join("x.bin"));
         assert_eq!(l.find(&[deep]), [0]);
         assert_eq!(l.find(&[PathKey(dir.path().join("gone"))]), Vec::<usize>::new());
