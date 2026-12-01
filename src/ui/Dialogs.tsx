@@ -17,8 +17,6 @@ export function Dialogs() {
   switch (d.type) {
     case "settings":
       return <SettingsDialog />;
-    case "name":
-      return <NameDialog d={d} />;
     case "trash":
       return <TrashDialog d={d} />;
     case "paste":
@@ -109,12 +107,12 @@ function TrashDialog({ d }: { d: Of<"trash"> }) {
       onCancel={cancel}
       actions={
         <>
-          <button autofocus onClick={cancel}>{t("cancel")}</button>
+          <button class="standard" autofocus onClick={cancel}>{t("cancel")}</button>
           <button
             id="confirm"
             class="danger"
             disabled={d.plan.items.length === 0}
-            onClick={() => void confirmPlan(d.token, "skip", false)}
+            onClick={() => void confirmPlan(d, "skip")}
           >
             {t("trashConfirm")}
           </button>
@@ -129,10 +127,10 @@ function TrashDialog({ d }: { d: Of<"trash"> }) {
 }
 
 function PasteDialog({ d }: { d: Of<"paste"> }) {
-  const { plan, token } = d;
+  const { plan } = d;
   const conflicts = plan.items.filter((i) => i.conflict);
-  const cancel = () => discardPlan(token);
-  const run = (how: "skip" | "keepBoth" | "replace") => void confirmPlan(token, how, plan.mode === "move");
+  const cancel = () => discardPlan(d.token);
+  const run = (how: "skip" | "keepBoth" | "replace") => void confirmPlan(d, how);
   return (
     <Modal
       title={t("pasteTitle")}
@@ -140,16 +138,16 @@ function PasteDialog({ d }: { d: Of<"paste"> }) {
       actions={
         conflicts.length > 0 ? (
           <>
-            <button autofocus onClick={cancel}>{t("cancel")}</button>
-            <button id="skip" onClick={() => run("skip")}>{t("skipConflicts")}</button>
-            <button id="keep-both" onClick={() => run("keepBoth")}>{t("keepBoth")}</button>
+            <button class="standard" autofocus onClick={cancel}>{t("cancel")}</button>
+            <button id="skip" class="standard" onClick={() => run("skip")}>{t("skipConflicts")}</button>
+            <button id="keep-both" class="standard" onClick={() => run("keepBoth")}>{t("keepBoth")}</button>
             {conflicts.some((i) => i.replaceable) && (
               <button id="replace" class="danger" onClick={() => run("replace")}>{t("replaceFiles")}</button>
             )}
           </>
         ) : (
           <>
-            <button autofocus onClick={cancel}>{t("cancel")}</button>
+            <button class="standard" autofocus onClick={cancel}>{t("cancel")}</button>
             <button id="confirm" class="primary" onClick={() => run("skip")}>{t("continue")}</button>
           </>
         )
@@ -183,50 +181,6 @@ function ReportDialog({ d }: { d: Of<"report"> }) {
     >
       <p id="report">{t("resultDone", number(done), number(skipped), number(failures.length))}</p>
       <Failures list={failures} />
-    </Modal>
-  );
-}
-
-function NameDialog({ d }: { d: Of<"name"> }) {
-  const [name, setName] = useState(d.initial);
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    const el = input.current!;
-    el.focus();
-    // Like Explorer, leave a file's extension out of the selection.
-    const dot = d.stem ? d.initial.lastIndexOf(".") : -1;
-    el.setSelectionRange(0, dot > 0 ? dot : d.initial.length);
-  }, []);
-  async function submit(e: Event) {
-    e.preventDefault();
-    if (saving) return;
-    setSaving(true);
-    try {
-      await d.submit(name);
-      if (dialog.peek() === d) close();
-    } catch (err) {
-      setError(errorText(asError(err).code));
-      setSaving(false);
-    }
-  }
-  return (
-    <Modal
-      title={d.title}
-      onCancel={close}
-      actions={
-        <>
-          <button type="button" onClick={close}>{t("cancel")}</button>
-          <button id="confirm" class="primary" form="name-form" disabled={saving || !name}>{t("ok")}</button>
-        </>
-      }
-    >
-      <form id="name-form" onSubmit={(e) => void submit(e)}>
-        <label for="name-input">{t("nameLabel")}</label>
-        <input id="name-input" ref={input} value={name} onInput={(e) => setName(e.currentTarget.value)} />
-        {error && <p class="warning" role="alert">{error}</p>}
-      </form>
     </Modal>
   );
 }
@@ -287,7 +241,7 @@ function SettingsDialog() {
       onCancel={close}
       actions={
         <>
-          <button onClick={close}>{t("cancel")}</button>
+          <button class="standard" onClick={close}>{t("cancel")}</button>
           <button
             id="save-settings"
             class="primary"
@@ -340,7 +294,7 @@ function SettingsDialog() {
             onInput={(e) => ai({ model: e.currentTarget.value })}
           />
           <datalist id="models">{models.map((m) => <option key={m} value={m} />)}</datalist>
-          <button id="load-models" onClick={() => void loadModels()}>{t("aiLoadModels")}</button>
+          <button id="load-models" class="standard" onClick={() => void loadModels()}>{t("aiLoadModels")}</button>
         </div>
         {message && <p id="settings-message" role="status">{message}</p>}
         <div class="scope">

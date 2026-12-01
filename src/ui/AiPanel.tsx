@@ -34,7 +34,7 @@ export function AiPanel({ tab }: { tab: Tab }) {
       {!tab.answer && !tab.asking && !tab.aiError && (
         <div class="examples">
           {(["example1", "example2", "example3"] as const).map((k) => (
-            <button key={k} disabled={!tab.focus} onClick={() => void ask(tab.id, t(k))}>{t(k)}</button>
+            <button key={k} class="standard" disabled={!tab.focus} onClick={() => void ask(tab.id, t(k))}>{t(k)}</button>
           ))}
         </div>
       )}

@@ -65,6 +65,26 @@ const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 page.setDefaultTimeout(20000);
 
+// The real clipboard is shared with every program. If someone cut files during
+// the test, pasting would move them here, where they are deleted at the end.
+let clip = null;
+const clipboard = {
+  clipboard_read: () => clip,
+  clipboard_write: ({ paths, mode }) => void (clip = { paths, mode }),
+  clipboard_clear: () => void (clip = null),
+};
+await page.route(/\/clipboard_\w+$/, (route) => {
+  const command = route.request().url().split("/").pop();
+  const result = clipboard[command](route.request().postDataJSON() ?? {});
+  return route.fulfill({
+    headers: {
+      "Tauri-Response": "ok", "content-type": "application/json", "access-control-allow-origin": "*",
+      "access-control-allow-headers": "*", "access-control-expose-headers": "Tauri-Response",
+    },
+    body: JSON.stringify(result ?? null),
+  });
+});
+
 async function step(name, run) {
   try {
     const detail = await run();
@@ -149,6 +169,41 @@ try {
   await step("keeps not calculated and zero bytes apart", async () => {
     assert.equal(await row("빈 폴더").locator(".size").innerText(), "미계산");
     assert.equal(await row("zero.txt").locator(".size").innerText(), "0바이트");
+  });
+
+  await step("Windows supplies the icons, and both views keep the selection", async () => {
+    await choose("zero.txt");
+    const loaded = () => page.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth > 0));
+    await loaded();
+    await page.click("#view");
+    await page.getByRole("menuitemcheckbox", { name: "큰 아이콘" }).click();
+    await page.waitForSelector('.list.tiles .row.selected[data-name="zero.txt"]');
+    await loaded();
+    await shot("icons-ko");
+    await page.focus("#list");
+    await page.keyboard.press("ArrowLeft");
+    await page.waitForFunction(() => document.querySelector(".row.selected")?.dataset.name !== "zero.txt");
+    await page.click("#view");
+    await page.getByRole("menuitemcheckbox", { name: "자세히" }).click();
+    await page.waitForSelector(".list:not(.tiles) .row.selected");
+  });
+
+  await step("This PC lists drives and accepts no file commands", async () => {
+    await page.locator("#drives .place").first().click();
+    await page.locator('.drive[data-drive="C:\\\\"]').waitFor();
+    for (const id of ["new-folder", "paste", "analyze", "up", "favorite"]) {
+      assert.equal(await page.locator(`#${id}`).isDisabled(), true, id);
+    }
+    await page.keyboard.press("Control+Shift+U");
+    await page.keyboard.press("Control+Shift+N");
+    await sleep(300);
+    assert.equal(await page.locator("dialog, .analysis").count(), 0);
+    await page.locator('.drive[data-drive="C:\\\\"]').dblclick();
+    await waitAt("C:\\");
+    await page.keyboard.press("Alt+ArrowUp");
+    await page.locator(".this-pc").waitFor();
+    await go(root);
+    await row("zero.txt").waitFor();
   });
 
   await step("favorites and tabs are independent", async () => {
@@ -240,6 +295,8 @@ try {
   });
 
   await step("the keyboard reaches the same place through the tree", async () => {
+    // The panel is drawn again for a new folder, which would lose the focus.
+    await page.locator(`.node.here[data-name="${path.basename(root)}"]`).waitFor();
     await page.focus("#tree");
     await page.keyboard.press("Home");
     await page.keyboard.press("ArrowDown");
@@ -273,8 +330,11 @@ try {
     await node("발표 자료.pptx").click();
     await page.waitForSelector('.row.selected[data-name="발표 자료.pptx"]');
     await page.keyboard.press("Control+Shift+N");
+    // The folder exists before it is named.
+    await page.waitForSelector('.row.selected[data-name="새 폴더"] #name-input');
+    assert.ok(fs.statSync(at("문서", "새 폴더")).isDirectory());
     await page.locator("#name-input").fill("새 폴더 ✨");
-    await page.click("#confirm");
+    await page.keyboard.press("Enter");
     await page.waitForSelector('.row.selected[data-name="새 폴더 ✨"]');
     assert.ok(fs.statSync(at("문서", "새 폴더 ✨")).isDirectory());
     await page.waitForSelector('.scanbar[data-stale="true"]');
@@ -282,11 +342,12 @@ try {
     await page.focus("#list");
     await page.keyboard.press("F2");
     await page.locator("#name-input").fill("메모.txt");
-    await page.click("#confirm");
-    await page.locator("dialog .warning").waitFor();
+    await page.keyboard.press("Enter");
+    await page.locator(".toast").waitFor();
     assert.equal(fs.readFileSync(at("문서", "메모.txt"), "utf8"), "fresh");
+    assert.equal(await page.locator("#name-input").inputValue(), "메모.txt");
     await page.locator("#name-input").fill("정리함");
-    await page.click("#confirm");
+    await page.keyboard.press("Enter");
     await page.waitForSelector('.row.selected[data-name="정리함"]');
 
     await choose("발표 자료.pptx");
@@ -315,7 +376,10 @@ try {
       await go(at("문서"));
       await choose("메모.txt");
       await page.focus("#list");
+      clip = null;
       await page.keyboard.press("Control+c");
+      for (let i = 0; i < 50 && !clip; i++) await sleep(50);
+      assert.deepEqual(clip, { mode: "copy", paths: [at("문서", "메모.txt")] });
       await go(at("받는 곳"));
       await row("메모.txt").waitFor();
       await page.focus("#list");
@@ -343,11 +407,67 @@ try {
     await choose("메모 (2).txt");
     await page.focus("#list");
     await page.keyboard.press("Control+x");
+    await row("메모 (2).txt").and(page.locator(".cut")).waitFor();
+    assert.equal(clip.mode, "move");
     await go(at("빈 폴더"));
     await page.focus("#list");
     await page.keyboard.press("Control+v");
     await row("메모 (2).txt").waitFor();
     assert.ok(!fs.existsSync(at("받는 곳", "메모 (2).txt")));
+    assert.equal(clip, null, "files can only be moved once");
+  });
+
+  await step("the mouse selects and renames like Explorer", async () => {
+    await go(at("작은 파일"));
+    await row("file5.txt").waitFor();
+    const selected = () => page.locator(".row.selected").evaluateAll((els) => els.map((e) => e.dataset.name));
+    const box = (name, cell) => row(name).locator(cell).boundingBox();
+    const from = await box("file1.txt", ".size");
+    const to = await box("file4.txt", ".size");
+    await page.mouse.move(from.x + 30, from.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(to.x + 20, to.y + 5, { steps: 5 });
+    await page.locator(".band").waitFor();
+    await shot("selecting");
+    await page.mouse.up();
+    await page.locator(".band").waitFor({ state: "detached" });
+    assert.deepEqual(await selected(), ["file1.txt", "file2.txt", "file3.txt", "file4.txt"]);
+    // Pressing a selected item keeps the selection until the button is up.
+    await row("file2.txt").locator(".name .text").hover();
+    await page.mouse.down();
+    await sleep(100);
+    assert.equal((await selected()).length, 4);
+    await page.mouse.up();
+    await page.waitForFunction(() => document.querySelectorAll(".row.selected").length === 1);
+    await sleep(600);
+    assert.equal(await page.locator("#name-input").count(), 0);
+    await row("file2.txt").locator(".name .text").click();
+    await page.locator("#name-input").fill("file2 renamed.txt");
+    await row("file5.txt").click();
+    await page.waitForFunction(() => document.querySelector(".row.selected")?.dataset.name === "file5.txt");
+    await row("file2 renamed.txt").waitFor();
+    await page.waitForFunction(() => document.querySelector(".row.selected")?.dataset.name === "file5.txt");
+    assert.ok(fs.existsSync(at("작은 파일", "file2 renamed.txt")));
+    fs.renameSync(at("작은 파일", "file2 renamed.txt"), at("작은 파일", "file2.txt"));
+  });
+
+  await step("changes by other programs appear, and keep the selection and position", async () => {
+    await row("file2.txt").waitFor();
+    await choose("file5.txt");
+    await page.locator("#list").evaluate((el) => (el.scrollTop = 300));
+    write(1024, "작은 파일", "0 new.txt");
+    await page.waitForFunction(() => document.querySelector(".status span").textContent.includes("61"));
+    assert.equal(await page.locator("#list").evaluate((el) => el.scrollTop), 300);
+    await page.locator("#list").evaluate((el) => (el.scrollTop = 0));
+    await row("0 new.txt").waitFor();
+    await page.waitForFunction(() => document.querySelector(".row.selected")?.dataset.name === "file5.txt");
+    fs.rmSync(at("작은 파일", "0 new.txt"));
+    await row("0 new.txt").waitFor({ state: "detached" });
+    // An open folder must not keep other programs from renaming its parent.
+    await go(at("영상 모음", "여름 휴가"));
+    await sleep(500);
+    fs.renameSync(at("영상 모음"), at("옮긴 영상"));
+    fs.renameSync(at("옮긴 영상"), at("영상 모음"));
   });
 
   await step("AI settings accept only this computer", async () => {

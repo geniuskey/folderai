@@ -135,10 +135,17 @@ fn plan_item(path: &Path) -> Result<PlanItem> {
     })
 }
 
+/// Like Explorer, adds a number to the name if it is taken.
 pub fn create_folder(parent: &Path, name: &str) -> Result<Report> {
     paths::validate_name(name)?;
-    let path = parent.join(name);
-    fs::create_dir(paths::io(&path))?;
+    let mut path = parent.join(name);
+    if let Err(e) = fs::create_dir(paths::io(&path)) {
+        if e.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(e.into());
+        }
+        path = free_name(&path)?;
+        fs::create_dir(paths::io(&path))?;
+    }
     let mut report = Report { done: 1, ..Report::default() };
     report.touch(&path);
     report.created.push(PathKey(path));
@@ -158,6 +165,52 @@ pub fn rename(path: &Path, name: &str) -> Result<Report> {
     report.touch(path);
     report.created.push(PathKey(target));
     Ok(report)
+}
+
+/// Another program has taken these items, and may be moving them.
+pub fn handed_over(items: &[PathKey]) -> Report {
+    let mut report = Report::default();
+    items.iter().for_each(|item| report.touch(&item.0));
+    report
+}
+
+/// Creates a shortcut to each item. `label` has `{0}` in place of its name.
+pub fn create_shortcuts(targets: &[PathKey], dest: &Path, label: &str) -> Report {
+    let mut report = Report::default();
+    for PathKey(target) in targets {
+        match create_shortcut(target, dest, label) {
+            Ok(path) => {
+                report.done += 1;
+                report.touch(&path);
+                report.created.push(PathKey(path));
+            }
+            Err(e) => report.fail(target, e),
+        }
+    }
+    report
+}
+
+fn create_shortcut(target: &Path, dest: &Path, label: &str) -> Result<PathBuf> {
+    stamp(target)?;
+    // A drive has no name of its own, only its letter.
+    let name = paths::display_name(target).replace([':', '\\', '/'], "");
+    let name = label.replace("{0}", &name) + ".lnk";
+    paths::validate_name(&name)?;
+    let mut path = dest.join(name);
+    // Windows would replace an existing file, so it only gets a new name.
+    let temp = temp_name(&path);
+    if let Err(e) = platform::create_shortcut(target, &temp) {
+        discard_temp(&temp);
+        return Err(e);
+    }
+    if fs::symlink_metadata(paths::io(&path)).is_ok() {
+        path = free_name(&path)?;
+    }
+    if let Err(e) = platform::rename_noreplace(&paths::io(&temp), &paths::io(&path)) {
+        discard_temp(&temp);
+        return Err(e.into());
+    }
+    Ok(path)
 }
 
 pub fn plan_paste(sources: &[PathKey], dest: &Path, mode: Mode) -> Result<PastePlan> {
@@ -451,8 +504,10 @@ mod tests {
     #[test]
     fn create_and_rename_never_replace() {
         let f = fixture();
-        create_folder(&f.a, "새 폴더").unwrap();
-        assert_eq!(create_folder(&f.a, "새 폴더").unwrap_err().code, Code::AlreadyExists);
+        for name in ["새 폴더", "새 폴더 (2)", "새 폴더 (3)"] {
+            assert_eq!(create_folder(&f.a, "새 폴더").unwrap().created, [key(&f.a.join(name))]);
+        }
+        assert_eq!(create_folder(&f.a, "a/b").unwrap_err().code, Code::InvalidName);
         fs::write(f.a.join("other.txt"), "other").unwrap();
         let err = rename(&f.a.join("other.txt"), "문서.txt").unwrap_err();
         assert_eq!(err.code, Code::AlreadyExists);

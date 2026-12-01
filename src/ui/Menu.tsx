@@ -3,59 +3,92 @@ import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { Row } from "../api";
 import { t } from "../i18n";
 import {
-  askNewFolder, askRename, askTrash, clipboard, favorites, getTab, newTab, openRow, paste, reload, toClipboard,
+  askTrash, clipboard, createFolder, favorites, getTab, newTab, openRow, paste, reload, startRename, toClipboard,
   toggleFavorite,
 } from "../store";
+import { sortItems, viewItems } from "./commands";
+import type { Item } from "./commands";
+import { Glyph } from "./Icon";
 
-type Item = { label: string; keys?: string; run: () => unknown; disabled?: boolean };
-const menu = signal<{ x: number; y: number; items: Item[] } | null>(null);
+type Open = { x: number; y: number; items: Item[]; strip?: Item[]; anchor?: HTMLElement };
+const menu = signal<Open | null>(null);
+
+/** Opens a menu below its button, or closes it if it is already open. */
+export function dropDown(anchor: HTMLElement, items: Item[]) {
+  if (menu.peek()?.anchor === anchor) return close();
+  const { left, bottom } = anchor.getBoundingClientRect();
+  menu.value = { x: left, y: bottom + 4, items, anchor };
+}
+
+export function openAt(x: number, y: number, items: Item[]) {
+  menu.value = { x, y, items };
+}
 
 export function openMenu(e: MouseEvent, id: number, row: Row | null) {
   e.preventDefault();
+  const at = { x: e.clientX, y: e.clientY };
+  if (!row) {
+    menu.value = {
+      ...at,
+      items: [
+        { label: t("newFolder"), icon: "add", keys: "Ctrl+Shift+N", run: () => createFolder(id) },
+        { label: t("paste"), icon: "paste", keys: "Ctrl+V", run: () => paste(id), disabled: !clipboard.peek() },
+        { label: t("refresh"), icon: "refresh", keys: "F5", run: () => reload(id), line: true },
+      ],
+    };
+    return;
+  }
   const one = getTab(id)?.selected.size === 1;
-  const starred = row !== null && favorites.peek().some((f) => f.path === row.path);
-  const items: Item[] = row
-    ? [
-        { label: t("open"), keys: "Enter", run: () => openRow(id, row) },
-        ...(row.folder
-          ? [
-              { label: t("openNewTab"), run: () => newTab(row.path) },
-              { label: t(starred ? "removeFavorite" : "addFavorite"), run: () => toggleFavorite(row.path) },
-            ]
-          : []),
-        { label: t("cut"), keys: "Ctrl+X", run: () => toClipboard(id, "move") },
-        { label: t("copy"), keys: "Ctrl+C", run: () => toClipboard(id, "copy") },
-        { label: t("rename"), keys: "F2", run: () => askRename(id), disabled: !one },
-        { label: t("trash"), keys: "Delete", run: () => askTrash(id) },
-      ]
-    : [
-        { label: t("newFolder"), keys: "Ctrl+Shift+N", run: () => askNewFolder(id) },
-        { label: t("paste"), keys: "Ctrl+V", run: () => paste(id), disabled: !clipboard.peek() },
-        { label: t("refresh"), keys: "F5", run: () => reload(id) },
-      ];
-  menu.value = { x: e.clientX, y: e.clientY, items };
+  const starred = favorites.peek().some((f) => f.path === row.path);
+  const forFolder: Item[] = [
+    { label: t("openNewTab"), icon: "newTab", run: () => newTab(row.path) },
+    {
+      label: t(starred ? "removeFavorite" : "addFavorite"), icon: starred ? "unpin" : "pin",
+      run: () => toggleFavorite(row.path), line: true,
+    },
+  ];
+  menu.value = {
+    ...at,
+    strip: [
+      { label: t("cut"), icon: "cut", keys: "Ctrl+X", run: () => toClipboard(id, "move") },
+      { label: t("copy"), icon: "copy", keys: "Ctrl+C", run: () => toClipboard(id, "copy") },
+      { label: t("rename"), icon: "rename", keys: "F2", run: () => startRename(id), disabled: !one },
+      { label: t("trash"), icon: "trash", keys: "Delete", run: () => askTrash(id) },
+    ],
+    items: [
+      { label: t("open"), icon: "open", keys: "Enter", run: () => openRow(id, row) },
+      ...(row.folder ? forFolder : []),
+    ],
+  };
+}
+
+export const openSort = (anchor: HTMLElement, id: number) => dropDown(anchor, sortItems(id));
+export const openView = (anchor: HTMLElement) => dropDown(anchor, viewItems());
+
+function close() {
+  const anchor = menu.peek()?.anchor;
+  menu.value = null;
+  (anchor ?? document.getElementById("list"))?.focus();
 }
 
 export function Menu() {
   const box = useRef<HTMLDivElement>(null);
   const open = menu.value;
-  const close = () => {
-    menu.value = null;
-    document.getElementById("list")?.focus();
-  };
 
   useLayoutEffect(() => {
     const el = box.current;
     if (!open || !el) return;
     el.style.left = `${Math.max(4, Math.min(open.x, innerWidth - el.offsetWidth - 4))}px`;
     el.style.top = `${Math.max(4, Math.min(open.y, innerHeight - el.offsetHeight - 4))}px`;
-    el.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    // Never start on the strip: Enter must not cut or delete by accident.
+    el.querySelector<HTMLButtonElement>(".items button:not(:disabled)")?.focus();
   }, [open]);
 
   useEffect(() => {
     if (!open) return;
     const outside = (e: Event) => {
-      if (!box.current?.contains(e.target as Node)) menu.value = null;
+      const within = (el?: HTMLElement | null) => e.type !== "blur" && el?.contains(e.target as Node);
+      if (!within(box.current) && !within(open.anchor)) menu.value = null;
     };
     window.addEventListener("mousedown", outside, true);
     window.addEventListener("blur", outside);
@@ -66,6 +99,12 @@ export function Menu() {
   }, [open]);
 
   if (!open) return null;
+  const choose = (item: Item) => {
+    close();
+    void item.run();
+  };
+  const checks = open.items.some((x) => x.checked !== undefined);
+  const icons = open.items.some((x) => x.icon);
   return (
     <div
       ref={box}
@@ -77,28 +116,45 @@ export function Menu() {
         if (e.key === "Escape" || e.key === "Tab") {
           e.preventDefault();
           close();
-        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-          e.preventDefault();
-          const all = [...box.current!.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
-          const at = all.indexOf(document.activeElement as HTMLButtonElement);
-          all[(at + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length]?.focus();
+          return;
         }
+        const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        const all = [...box.current!.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
+        const at = all.indexOf(document.activeElement as HTMLButtonElement);
+        all[(at + step + all.length) % all.length]?.focus();
       }}
     >
-      {open.items.map((item) => (
-        <button
-          key={item.label}
-          role="menuitem"
-          disabled={item.disabled}
-          onClick={() => {
-            close();
-            void item.run();
-          }}
-        >
-          <span>{item.label}</span>
-          <kbd>{item.keys}</kbd>
-        </button>
-      ))}
+      {open.strip && (
+        <div class="strip">
+          {open.strip.map((item) => (
+            <button
+              key={item.label} class="icon" role="menuitem" aria-label={item.label}
+              title={`${item.label} (${item.keys})`} disabled={item.disabled} onClick={() => choose(item)}
+            >
+              <Glyph name={item.icon!} />
+            </button>
+          ))}
+        </div>
+      )}
+      <div class="items">
+        {open.items.map((item) => (
+          <button
+            key={item.label}
+            class={item.line ? "lined" : ""}
+            role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+            aria-checked={item.checked}
+            disabled={item.disabled}
+            onClick={() => choose(item)}
+          >
+            {checks && <span class="mark">{item.checked && <Glyph name="check" />}</span>}
+            {icons && <span class="mark">{item.icon && <Glyph name={item.icon} />}</span>}
+            <span class={item.main ? "grow main-item" : "grow"}>{item.label}</span>
+            <kbd>{item.keys}</kbd>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

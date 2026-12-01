@@ -1,5 +1,5 @@
 import { locale, t } from "./i18n";
-import type { Kind, SizeCell } from "./api";
+import type { Row, SizeCell } from "./api";
 
 const UNITS = ["KB", "MB", "GB", "TB", "PB"];
 
@@ -24,9 +24,16 @@ export function percent(share: number): string {
   return share.toLocaleString(locale.value, { style: "percent", maximumFractionDigits: 1 });
 }
 
+/** Explorer's format: "2026-12-01 오전 9:05" or "12/1/2026 9:05 AM". */
 export function dateTime(ms: number | null): string {
   if (ms === null) return "";
-  return new Date(ms).toLocaleString(locale.value, { dateStyle: "short", timeStyle: "short" });
+  const date = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const day =
+    locale.value === "ko"
+      ? `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+      : date.toLocaleDateString(locale.value);
+  return `${day} ${date.toLocaleTimeString(locale.value, { timeStyle: "short" })}`;
 }
 
 /** Never shows an unknown size as zero. */
@@ -43,8 +50,8 @@ export function sizeCell(s: SizeCell): string {
   }
 }
 
-export function typeName(kind: Kind, folder: boolean, ext: string): string {
-  if (kind === "link") return t("link");
-  if (folder) return t("folder");
-  return ext ? t("fileType", ext.toUpperCase()) : t("file");
+export function typeName(row: Pick<Row, "kind" | "folder" | "ext" | "typeName">): string {
+  if (row.kind === "link") return t("link");
+  if (row.folder) return t("fileFolder");
+  return row.typeName ?? (row.ext ? t("fileType", row.ext.toUpperCase()) : t("file"));
 }

@@ -2,39 +2,62 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import type { Row, SortBy } from "../api";
 import { dateTime, sizeCell, typeName } from "../format";
+import { dragFiles, follow, scrollNear } from "../drag";
 import { errorText, t } from "../i18n";
-import { clipboard, goBack, openRow, select, setSort, tick } from "../store";
+import { layout } from "../layout";
+import {
+  activeId, clearSelection, clipboard, endRename, getTab, goBack, held, openRow, placeName, renaming, select,
+  selectedPaths, selectWithin, setSort, startRename, tick,
+} from "../store";
 import type { Tab } from "../store";
+import { touched } from "./band";
+import type { Band } from "./band";
+import { dropOn, FileIcon, Glyph, rowIcon } from "./Icon";
 import { openMenu } from "./Menu";
+import { Splitter } from "./Splitter";
 
-const ROW = 30;
+const ROW = 28;
+const TILE = { width: 124, height: 154, icon: 96 };
 const PAGE = 100;
+/** Space between the edge of the list and its rows, as in the stylesheet. */
+const MARGIN = { tiles: { x: 0, y: 8 }, rows: { x: 8, y: 0 } };
+/** A second click this long after the first one renames, as in Explorer. */
+const RENAME_DELAY = 500;
 const px = (n: number) => `${n}px`;
 
 export function FileList({ tab }: { tab: Tab }) {
   const box = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState(0);
-  const [height, setHeight] = useState(600);
+  const [{ width, height }, setBox] = useState({ width: 800, height: 600 });
   const [pages, setPages] = useState<ReadonlyMap<number, Row[]>>(new Map());
+  const [band, setBand] = useState<Band | null>(null);
   const typed = useRef({ text: "", at: 0 });
+  const renameTimer = useRef(0);
   const { listing, total } = tab;
   const scan = tab.scan?.scan ?? null;
-  const first = Math.max(0, Math.floor(top / ROW) - 6);
-  const last = Math.min(total, Math.ceil((top + height) / ROW) + 6);
+  const tiles = layout.value.view === "icons";
+  const rowHeight = tiles ? TILE.height : ROW;
+  const columns = tiles ? Math.max(1, Math.floor(width / TILE.width)) : 1;
+  const spare = tiles ? 2 : 6;
+  const first = Math.max(0, Math.floor(top / rowHeight) - spare) * columns;
+  const last = Math.min(total, (Math.ceil((top + height) / rowHeight) + spare) * columns);
   const firstPage = Math.floor(first / PAGE);
   const lastPage = Math.floor(Math.max(first, last - 1) / PAGE);
   const live = tick.value;
 
   useLayoutEffect(() => {
     const el = box.current!;
-    const observer = new ResizeObserver(() => setHeight(el.clientHeight));
+    const observer = new ResizeObserver(() => setBox({ width: el.clientWidth, height: el.clientHeight }));
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
 
+  // A refresh in place keeps the old rows until the new ones are here.
   useLayoutEffect(() => {
-    setPages(new Map());
+    if (!tab.still) setPages(new Map());
   }, [listing]);
+
+  useEffect(() => () => clearTimeout(renameTimer.current), []);
 
   // Only the visible pages are kept, and folder totals follow a running scan.
   useEffect(() => {
@@ -55,20 +78,121 @@ export function FileList({ tab }: { tab: Tab }) {
 
   // Follow the cursor, including after a new listing arrives.
   useLayoutEffect(() => {
+    if (tab.still) return;
     const el = box.current!;
-    const y = tab.cursor * ROW;
+    const y = Math.floor(tab.cursor / columns) * rowHeight;
     if (y < el.scrollTop) el.scrollTop = y;
-    else if (y + ROW > el.scrollTop + el.clientHeight) el.scrollTop = y + ROW - el.clientHeight;
-  }, [tab.id, listing, tab.cursor]);
+    else if (y + rowHeight > el.scrollTop + el.clientHeight) el.scrollTop = y + rowHeight - el.clientHeight;
+  }, [tab.id, listing, tab.cursor, columns, rowHeight]);
 
   const rowAt = (i: number) => pages.get(Math.floor(i / PAGE))?.[i % PAGE];
 
+  /** Draws a selection rectangle until the button is released. */
+  function selectByRectangle(start: MouseEvent, base: ReadonlySet<number>, toggle: boolean) {
+    const el = box.current!;
+    const margin = tiles ? MARGIN.tiles : MARGIN.rows;
+    const bottom = () => Math.max(el.clientHeight, Math.ceil(total / columns) * rowHeight + margin.y);
+    const limit = (n: number, max: number) => Math.max(0, Math.min(max, n));
+    const place = (e: MouseEvent) => {
+      const { left, top } = el.getBoundingClientRect();
+      return {
+        x: limit(e.clientX - left, el.clientWidth) - margin.x,
+        y: limit(e.clientY - top + el.scrollTop, bottom()) - margin.y,
+      };
+    };
+    const origin = place(start);
+    const cell = tiles ? TILE : { width: el.clientWidth - 2 * margin.x, height: ROW };
+    let last = start;
+    const draw = () => {
+      const to = place(last);
+      const next = { ...origin, toX: to.x, toY: to.y };
+      setBand(next);
+      // Another listing may have arrived meanwhile.
+      if (getTab(tab.id)?.listing === listing) selectWithin(tab.id, touched(next, cell, columns, total), base, toggle);
+    };
+    const timer = setInterval(() => {
+      const before = el.scrollTop;
+      scrollNear(el, last.clientY);
+      if (el.scrollTop !== before) draw();
+    }, 30);
+    held.value = true;
+    return {
+      move(e: MouseEvent) {
+        last = e;
+        draw();
+      },
+      end() {
+        clearInterval(timer);
+        held.value = false;
+        setBand(null);
+      },
+    };
+  }
+
+  function onMouseDown(e: MouseEvent) {
+    clearTimeout(renameTimer.current);
+    const el = box.current!;
+    const target = e.target as HTMLElement;
+    const scrollbar = target === el && e.offsetX >= el.clientWidth;
+    if (scrollbar || target.closest("input") || (e.button !== 0 && e.button !== 2)) return;
+    const on = target.closest<HTMLElement>("[data-row]");
+    const i = on ? Number(on.dataset.row) : null;
+    const toggle = e.ctrlKey || e.metaKey;
+    const before = tab.selected;
+    const was = i !== null && before.has(i);
+    const left = e.button === 0;
+    // Pressing a selected item may start a drag of all selected items, so the
+    // selection only changes on release.
+    let onRelease = () => {};
+    if (i === null) {
+      if (!toggle && !e.shiftKey) clearSelection(tab.id);
+    } else if (left && e.shiftKey) {
+      select(tab.id, i, "range");
+    } else if (left && was) {
+      onRelease = () => select(tab.id, i, toggle ? "toggle" : "one");
+      const again = before.size === 1 && !toggle && document.activeElement === el && target.matches(".name .text");
+      if (again) {
+        onRelease = () => {
+          renameTimer.current = window.setTimeout(() => {
+            const now = getTab(tab.id);
+            if (activeId.peek() === tab.id && now?.selected === before && document.hasFocus()) void startRename(tab.id);
+          }, RENAME_DELAY);
+        };
+      }
+    } else if (!was) {
+      select(tab.id, i, left && toggle ? "toggle" : "one");
+    }
+
+    // Only the icon, the name or a selected row can be dragged. Anywhere else
+    // starts a selection rectangle.
+    const grabbed = i !== null && (was || !left || target.closest(".file-icon, .name .text") !== null);
+    let rectangle: ReturnType<typeof selectByRectangle> | null = null;
+    follow(e, {
+      drag() {
+        if (grabbed) {
+          void dragFiles(selectedPaths(tab.id));
+          return false;
+        }
+        if (!left || held.peek()) return false;
+        rectangle = selectByRectangle(e, toggle || e.shiftKey ? before : new Set(), toggle);
+        return true;
+      },
+      move: (now) => rectangle?.move(now),
+      end(dragged) {
+        rectangle?.end();
+        if (!dragged) onRelease();
+      },
+    });
+  }
+
   function onKeyDown(e: KeyboardEvent) {
-    if (e.altKey || total === 0) return;
-    const perPage = Math.max(1, Math.floor(height / ROW) - 1);
+    clearTimeout(renameTimer.current);
+    if (e.altKey || total === 0 || e.target instanceof HTMLInputElement) return;
+    const perPage = Math.max(1, Math.floor(height / rowHeight) - 1) * columns;
     const steps: Record<string, number> = {
-      ArrowDown: tab.cursor + 1, ArrowUp: tab.cursor - 1, PageDown: tab.cursor + perPage,
+      ArrowDown: tab.cursor + columns, ArrowUp: tab.cursor - columns, PageDown: tab.cursor + perPage,
       PageUp: tab.cursor - perPage, Home: 0, End: total - 1,
+      ...(tiles ? { ArrowRight: tab.cursor + 1, ArrowLeft: tab.cursor - 1 } : {}),
     };
     if (e.key in steps) {
       e.preventDefault();
@@ -110,23 +234,35 @@ export function FileList({ tab }: { tab: Tab }) {
         aria-sort={on ? (tab.desc ? "descending" : "ascending") : "none"}
       >
         <button onClick={() => void setSort(tab.id, by)}>
-          {label}
-          <span aria-hidden="true">{on ? (tab.desc ? " ▾" : " ▴") : ""}</span>
+          {on && <Glyph name={tab.desc ? "down" : "ascending"} />}
+          <span class="text">{label}</span>
         </button>
+        {by !== "size" && <Splitter size={by} />}
       </div>
     );
   }
 
+  const edit = renaming.value?.tab === tab.id ? renaming.value : null;
   const cut = clipboard.value?.mode === "move" ? clipboard.value.paths : [];
   const rows = [];
   for (let i = first; i < last; i++) {
     const row = rowAt(i);
     const selected = tab.selected.has(i);
     const size = row ? sizeCell(row.size) : "";
+    // Without an analysis every folder is uncomputed. Explorer leaves those
+    // cells empty, so only screen readers and the tooltip say it.
+    const quiet = scan === null && row?.size.state === "uncomputed";
+    const place = tiles
+      ? {
+          top: px(Math.floor(i / columns) * rowHeight), left: px((i % columns) * TILE.width),
+          width: px(TILE.width), height: px(rowHeight),
+        }
+      : { top: px(i * ROW), height: px(ROW) };
     rows.push(
       <div
         key={i}
         id={`row-${i}`}
+        data-row={i}
         role="row"
         aria-rowindex={i + 2}
         aria-selected={selected}
@@ -135,31 +271,36 @@ export function FileList({ tab }: { tab: Tab }) {
         class={`row${selected ? " selected" : ""}${i === tab.cursor ? " cursor" : ""}${
           i === tab.contains ? " contains" : ""
         }${row && cut.includes(row.path) ? " cut" : ""}`}
-        style={{ top: px(i * ROW), height: px(ROW) }}
-        onMouseDown={(e) => {
-          if (e.button === 0) select(tab.id, i, e.shiftKey ? "range" : e.ctrlKey || e.metaKey ? "toggle" : "one");
-          else if (e.button === 2 && !selected) select(tab.id, i, "one");
+        style={place}
+        {...(row?.folder ? dropOn(row.path, row.name) : {})}
+        onDblClick={(e) => {
+          if (row && !(e.target instanceof HTMLInputElement)) void openRow(tab.id, row);
         }}
-        onDblClick={() => row && void openRow(tab.id, row)}
         onContextMenu={(e) => {
           e.stopPropagation();
-          if (row) openMenu(e, tab.id, row);
+          if (row && !(e.target instanceof HTMLInputElement)) openMenu(e, tab.id, row);
         }}
         onAuxClick={(e) => e.button === 1 && e.preventDefault()}
       >
         <span class="cell name" role="gridcell" title={row?.name}>
-          <span class={`glyph ${row?.kind === "link" ? "link" : row?.folder ? "dir" : "file"}`} aria-hidden="true" />
-          <span class="text">{row?.name ?? "…"}</span>
+          {row && <FileIcon icon={rowIcon(row)} size={tiles ? TILE.icon : 16} />}
+          {row && edit?.row.path === row.path ? (
+            <NameEditor key={edit.text} text={edit.text} folder={row.folder} />
+          ) : (
+            <span class="text">{row?.name ?? "…"}</span>
+          )}
         </span>
         <span class="cell modified" role="gridcell">{row && dateTime(row.modified)}</span>
-        <span class="cell type" role="gridcell">{row && typeName(row.kind, row.folder, row.ext)}</span>
-        <span class={`cell size ${row?.size.state ?? ""}`} role="gridcell" title={size}>{size}</span>
+        <span class="cell type" role="gridcell">{row && typeName(row)}</span>
+        <span class={`cell size ${row?.size.state ?? ""}`} role="gridcell" title={size}>
+          <span class={quiet ? "sr-only" : ""}>{size}</span>
+        </span>
       </div>,
     );
   }
 
   return (
-    <section class="list" aria-label={tab.place?.name ?? ""}>
+    <section class={tiles ? "list tiles" : "list"} aria-label={tab.place ? placeName(tab.place) : ""}>
       <div class="head" role="row">
         {header("name", t("name"))}
         {header("modified", t("modified"))}
@@ -175,8 +316,10 @@ export function FileList({ tab }: { tab: Tab }) {
         aria-multiselectable="true"
         aria-rowcount={total + 1}
         aria-activedescendant={total > 0 ? `row-${tab.cursor}` : undefined}
+        {...(tab.place && !tab.error ? dropOn(tab.path, placeName(tab.place)) : {})}
         onScroll={(e) => setTop(e.currentTarget.scrollTop)}
         onKeyDown={onKeyDown}
+        onMouseDown={onMouseDown}
         onContextMenu={(e) => openMenu(e, tab.id, null)}
       >
         {tab.error ? (
@@ -187,9 +330,51 @@ export function FileList({ tab }: { tab: Tab }) {
         ) : total === 0 ? (
           <p class="empty">{tab.loading ? t("loading") : t("emptyFolder")}</p>
         ) : (
-          <div style={{ height: px(total * ROW), position: "relative" }}>{rows}</div>
+          <div class="space" style={{ height: px(Math.ceil(total / columns) * rowHeight) }}>
+            {rows}
+            {band && (
+              <div
+                class="band"
+                style={{
+                  left: px(Math.min(band.x, band.toX)), top: px(Math.min(band.y, band.toY)),
+                  width: px(Math.abs(band.toX - band.x)), height: px(Math.abs(band.toY - band.y)),
+                }}
+              />
+            )}
+          </div>
         )}
       </div>
+      {tab.analysis && <Splitter size="list" />}
     </section>
+  );
+}
+
+/** Edits a name in its row. Leaving the field keeps the new name. */
+function NameEditor({ text, folder }: { text: string; folder: boolean }) {
+  const input = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const el = input.current!;
+    el.focus();
+    // Like Explorer, leave a file's extension out of the selection.
+    const dot = folder ? -1 : text.lastIndexOf(".");
+    el.setSelectionRange(0, dot > 0 ? dot : text.length);
+  }, []);
+  return (
+    <input
+      id="name-input"
+      ref={input}
+      aria-label={t("rename")}
+      defaultValue={text}
+      spellcheck={false}
+      onBlur={(e) => void endRename(e.currentTarget.value)}
+      onKeyDown={(e) => {
+        // Enter also confirms text that is still being composed.
+        if (e.isComposing || (e.key !== "Enter" && e.key !== "Escape")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        void endRename(e.key === "Enter" ? e.currentTarget.value : null, true);
+        document.getElementById("list")?.focus();
+      }}
+    />
   );
 }

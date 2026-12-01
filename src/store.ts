@@ -1,10 +1,15 @@
-import { batch, signal } from "@preact/signals";
+import { batch, effect, signal } from "@preact/signals";
+import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
 import type {
-  Answer, AppError, ChartData, Drive, Located, Mode, OnConflict, PastePlan, PathKey, Place, Report, Row, Settings,
+  Answer, AppError, ChartData, Clip, Drive, Located, Mode, OnConflict, PastePlan, PathKey, Place, Report, Row, Settings,
   SortBy, Summary, TrashPlan,
 } from "./api";
 import { errorText, locale, t } from "./i18n";
+
+/** The "This PC" page. It holds no files, so no file command accepts it. */
+export const THIS_PC: PathKey = "";
+const thisPc: Place = { path: THIS_PC, display: "", name: "", parent: null, known: null, crumbs: [] };
 
 export type Tab = {
   id: number;
@@ -21,6 +26,8 @@ export type Tab = {
   selected: ReadonlySet<number>;
   anchor: number;
   cursor: number;
+  /** The list changed on its own, so it must not scroll to the cursor. */
+  still: boolean;
   /**
    * Row that contains the analyzed item, when that item is deeper. It is only
    * highlighted: it must never become the target of a file operation.
@@ -40,9 +47,9 @@ export type Tab = {
 
 export type Dialog =
   | { type: "settings" }
-  | { type: "name"; title: string; initial: string; stem: boolean; submit: (name: string) => Promise<void> }
   | { type: "trash"; token: number; plan: TrashPlan }
-  | { type: "paste"; token: number; plan: PastePlan }
+  /** `cut` holds the files to take off the clipboard afterwards. */
+  | { type: "paste"; token: number; plan: PastePlan; cut: PathKey[] | null }
   | { type: "report"; report: Report }
   | { type: "issues"; scan: number; total: number };
 
@@ -51,7 +58,12 @@ export const activeId = signal(0);
 export const settings = signal<Settings | null>(null);
 export const drives = signal<Drive[]>([]);
 export const favorites = signal<Place[]>([]);
-export const clipboard = signal<{ mode: Mode; paths: PathKey[] } | null>(null);
+/** Files on the Windows clipboard, as of the last look. */
+export const clipboard = signal<Clip | null>(null);
+/** The row whose name is being edited. `text` is what the editor starts with. */
+export const renaming = signal<{ tab: number; row: Row; text: string } | null>(null);
+/** The mouse is dragging something, so the list must not change beneath it. */
+export const held = signal(false);
 export const dialog = signal<Dialog | null>(null);
 export const toast = signal<string | null>(null);
 export const busy = signal(false);
@@ -60,6 +72,8 @@ export const busy = signal(false);
  * pressed before a new tab is drawn still works.
  */
 export const address = signal<{ tab: number; text: string } | null>(null);
+/** Rises when folders in the navigation pane may have changed. */
+export const foldersChanged = signal(0);
 /** Rises when live scan data should be fetched again. */
 export const tick = signal(0);
 
@@ -81,6 +95,16 @@ export const active = () => tabs.value.find((x) => x.id === activeId.value);
 
 export function patch(id: number, change: Partial<Tab>) {
   tabs.value = tabs.peek().map((x) => (x.id === id ? { ...x, ...change } : x));
+}
+
+export const driveName = (d: Drive) => `${d.label || t("localDisk")} (${d.path.replace(/\\$/, "")})`;
+
+/** Name as Explorer shows it: known folders are translated, drives have labels. */
+export function placeName({ path, name, known }: Pick<Place, "path" | "name" | "known">): string {
+  if (path === THIS_PC) return t("thisPc");
+  if (known && known !== "profile") return t(known);
+  const drive = drives.value.find((d) => d.path === path);
+  return drive ? driveName(drive) : name;
 }
 
 export function asError(e: unknown): AppError {
@@ -113,12 +137,19 @@ export async function start() {
   koreanSystem = boot.koreanSystem;
   home = boot.home;
   applyLanguage(boot.settings);
+  if (boot.accent) {
+    document.documentElement.style.setProperty("--accent-light", boot.accent.light);
+    document.documentElement.style.setProperty("--accent-dark", boot.accent.dark);
+  }
   batch(() => {
     settings.value = boot.settings;
     drives.value = boot.drives;
   });
   favorites.value = await api.places(boot.settings.favorites ?? []);
   await newTab();
+  await watchFolders();
+  void readClipboard();
+  window.addEventListener("focus", () => void readClipboard());
   void poll();
 }
 
@@ -133,7 +164,7 @@ export async function saveSettings(next: Settings) {
 
 export async function toggleFavorite(path: PathKey) {
   const s = settings.peek();
-  if (!s) return;
+  if (!s || path === THIS_PC) return;
   const list = s.favorites ?? [];
   const next = list.includes(path) ? list.filter((p) => p !== path) : [...list, path];
   await saveSettings({ ...s, favorites: next }).catch(fail);
@@ -146,7 +177,8 @@ export async function newTab(path?: PathKey) {
   const at = path ?? active()?.path ?? home;
   const tab: Tab = {
     id, path: at, place: null, back: [], forward: [], listing: null, total: 0, error: null, loading: true,
-    sort: "name", desc: false, selected: new Set(), anchor: 0, cursor: 0, contains: null, analysis: false,
+    sort: "name", desc: false, selected: new Set(), anchor: 0, cursor: 0, still: false, contains: null,
+    analysis: false,
     scan: null, focus: null, node: null, question: "", asking: false, answer: null, aiError: null,
   };
   batch(() => {
@@ -179,8 +211,13 @@ export function cycleTab(step: number) {
   activeId.value = list[(index + step + list.length) % list.length].id;
 }
 
-/** Shows `path`. `select` picks items once listed; `node` keeps an analysis item. */
-async function load(id: number, path: PathKey, select: PathKey[] = [], keepNode = false) {
+/**
+ * Shows `path`. `select` picks items once listed; `keepNode` keeps an analysis
+ * item. `still` refreshes in place, and gives way to anything the user does.
+ */
+async function load(
+  id: number, path: PathKey, select: PathKey[] = [], keepNode = false, still: { cursor?: PathKey } | null = null,
+) {
   const tab = getTab(id);
   if (!tab) return;
   const current = begin(id, "list");
@@ -188,11 +225,17 @@ async function load(id: number, path: PathKey, select: PathKey[] = [], keepNode 
   // Rows of the old folder must not be usable under the new address.
   if (moved && tab.listing !== null) void api.listClose(tab.listing);
   if (moved && address.peek()?.tab === id) address.value = null;
+  if (moved && renaming.peek()?.tab === id) renaming.value = null;
   patch(id, {
     path, loading: true,
     ...(moved ? { listing: null, total: 0, error: null, selected: new Set<number>(), cursor: 0, anchor: 0, contains: null, focus: null, place: null } : {}),
     ...(moved && !keepNode ? { node: null } : {}),
   });
+  if (path === THIS_PC) {
+    patch(id, { place: thisPc, loading: false });
+    drives.value = await api.drives().catch(() => drives.peek());
+    return;
+  }
   const [place] = await api.places([path]).catch(() => [null]);
   if (!current()) return;
   patch(id, { place });
@@ -205,15 +248,27 @@ async function load(id: number, path: PathKey, select: PathKey[] = [], keepNode 
   } catch (e) {
     error = asError(e);
   }
-  const found = opened && select.length ? await api.listFind(opened.listing, select).catch(() => []) : [];
+  const locate = async (paths: PathKey[]) =>
+    opened && paths.length ? api.listFind(opened.listing, paths).catch(() => []) : [];
+  const found = await locate(select);
+  const [kept] = still?.cursor === undefined ? [] : await locate([still.cursor]);
   if (!current()) {
     if (opened) void api.listClose(opened.listing);
     return;
   }
-  const old = getTab(id)?.listing ?? null;
+  const now = getTab(id)!;
+  if (still && (now.selected !== tab.selected || now.cursor !== tab.cursor || handsOn())) {
+    if (opened) void api.listClose(opened.listing);
+    patch(id, { loading: false });
+    outdated.add(id);
+    return;
+  }
+  const old = now.listing;
+  const total = opened?.total ?? 0;
+  const cursor = still ? (kept ?? Math.max(0, Math.min(tab.cursor, total - 1))) : (found[0] ?? 0);
   patch(id, {
-    listing: opened?.listing ?? null, total: opened?.total ?? 0, error, loading: false, contains: null,
-    selected: new Set(found), cursor: found[0] ?? 0, anchor: found[0] ?? 0,
+    listing: opened?.listing ?? null, total, error, loading: false, contains: null, still: still !== null,
+    selected: new Set(found), cursor, anchor: cursor,
   });
   if (old !== null) void api.listClose(old);
   // A restored or new selection wins over the previously analyzed item.
@@ -247,7 +302,8 @@ export async function goForward(id: number) {
 
 export async function goUp(id: number) {
   const tab = getTab(id);
-  if (tab?.place?.parent) await navigate(id, tab.place.parent, { select: [tab.path] });
+  if (!tab?.place || tab.path === THIS_PC) return;
+  await navigate(id, tab.place.parent ?? THIS_PC, { select: [tab.path] });
 }
 
 /** Lists the folder again, keeping the selection by path. */
@@ -258,7 +314,55 @@ export async function reload(id: number, select?: PathKey[]) {
   await load(id, tab.path, keep);
 }
 
+// ---- Changes made by other programs
+
+/** Tabs whose folder has changed. */
+const outdated = new Set<number>();
+let nextRefresh = 0;
+
+const handsOn = () => busy.peek() || held.peek() || renaming.peek() !== null;
+
+async function watchFolders() {
+  await listen<PathKey[]>("changed", ({ payload }) => {
+    for (const { id, path } of tabs.peek()) if (payload.includes(path)) outdated.add(id);
+  });
+  let watched = "";
+  effect(() => {
+    const folders = [...new Set(tabs.value.map((x) => x.path))].filter((p) => p !== THIS_PC);
+    const key = JSON.stringify(folders);
+    if (key === watched) return;
+    watched = key;
+    void api.watch(folders).catch(fail);
+  });
+}
+
+/** Refreshes the visible list in place, when that disturbs nothing. */
+async function refreshOutdated() {
+  const tab = getTab(activeId.peek());
+  if (!tab || !outdated.has(tab.id) || tab.loading || handsOn() || performance.now() < nextRefresh) return;
+  const { id, listing, path, total } = tab;
+  outdated.delete(id);
+  const started = performance.now();
+  nextRefresh = Infinity;
+  try {
+    const keep = await selectedPaths(id);
+    const [cursor] = listing === null ? [] : await api.listPaths(listing, [tab.cursor]);
+    const now = getTab(id);
+    if (now?.listing === listing && now.selected === tab.selected && now.cursor === tab.cursor && !now.loading) {
+      await load(id, path, keep, false, { cursor });
+    } else {
+      outdated.add(id);
+    }
+  } catch {
+    outdated.add(id);
+  }
+  // A large folder that keeps changing must not be listed all the time.
+  nextRefresh = performance.now() + 4 * (performance.now() - started);
+  if (getTab(id)?.total !== total) foldersChanged.value++;
+}
+
 export async function goToText(id: number, text: string) {
+  if (text.trim().toLowerCase() === t("thisPc").toLowerCase()) return navigate(id, THIS_PC);
   const target = await api.resolve(text);
   await navigate(id, target.folder, { select: target.select ? [target.select] : [] });
 }
@@ -267,14 +371,20 @@ export function editAddress(id: number) {
   const tab = getTab(id);
   if (!tab || address.peek()?.tab === id) return;
   // A path without a text form starts empty instead of showing its key.
-  address.value = { tab: id, text: tab.place?.display ?? (tab.path.startsWith("\0") ? "" : tab.path) };
+  const path = tab.place?.display ?? (tab.path.startsWith("\0") ? "" : tab.path);
+  address.value = { tab: id, text: tab.path === THIS_PC ? t("thisPc") : path };
 }
 
 export async function setSort(id: number, sort: SortBy) {
   const tab = getTab(id);
   if (!tab) return;
   // Sizes and dates are most useful largest or newest first.
-  const desc = tab.sort === sort ? !tab.desc : sort === "size" || sort === "modified";
+  await sortBy(id, sort, tab.sort === sort ? !tab.desc : sort === "size" || sort === "modified");
+}
+
+export async function sortBy(id: number, sort: SortBy, desc: boolean) {
+  const tab = getTab(id);
+  if (!tab) return;
   const keep = await selectedPaths(id).catch(() => []);
   patch(id, { sort, desc });
   await load(id, tab.path, keep);
@@ -283,6 +393,24 @@ export async function setSort(id: number, sort: SortBy) {
 export async function openRow(id: number, row: Row) {
   if (row.folder) await navigate(id, row.path);
   else await api.openFile(row.path).catch(fail);
+}
+
+/** Folders directly inside `path`, for the navigation pane. */
+export async function subfolders(path: PathKey): Promise<Row[]> {
+  const { listing, total } = await api.listOpen(path, "name", false, null);
+  try {
+    const folders: Row[] = [];
+    while (folders.length < total) {
+      // Folders always come first, so the first file ends the search.
+      const page = await api.listPage(listing, folders.length, 500, null);
+      const found = page.filter((row) => row.folder);
+      folders.push(...found);
+      if (page.length === 0 || found.length < page.length) break;
+    }
+    return folders;
+  } finally {
+    void api.listClose(listing);
+  }
 }
 
 // ---- Selection
@@ -297,7 +425,7 @@ export function select(id: number, index: number, how: "one" | "toggle" | "range
   const tab = getTab(id);
   if (!tab || tab.total === 0) return;
   const at = Math.max(0, Math.min(tab.total - 1, index));
-  if (how === "move") return patch(id, { cursor: at });
+  if (how === "move") return patch(id, { cursor: at, still: false });
   let selected = new Set<number>();
   let anchor = at;
   if (how === "toggle") {
@@ -309,7 +437,26 @@ export function select(id: number, index: number, how: "one" | "toggle" | "range
   } else {
     selected.add(at);
   }
-  patch(id, { selected, anchor, cursor: at, contains: null });
+  patch(id, { selected, anchor, cursor: at, still: false, contains: null });
+  void syncNodeFromList(id);
+}
+
+/** Selects everything a selection rectangle touches, on top of `base`. */
+export function selectWithin(id: number, hits: number[], base: ReadonlySet<number>, toggle: boolean) {
+  const selected = new Set(base);
+  for (const i of hits) {
+    if (toggle && base.has(i)) selected.delete(i);
+    else selected.add(i);
+  }
+  const at = hits.length ? { cursor: hits[0], anchor: hits[0] } : {};
+  patch(id, { selected, ...at, still: true, contains: null });
+  void syncNodeFromList(id);
+}
+
+export function clearSelection(id: number) {
+  const tab = getTab(id);
+  if (!tab || (tab.selected.size === 0 && tab.contains === null)) return;
+  patch(id, { selected: new Set(), contains: null });
   void syncNodeFromList(id);
 }
 
@@ -355,7 +502,7 @@ export async function selectNode(id: number, node: number) {
   try {
     const located = await api.scanNode(scan, node);
     if (!current() || getTab(id)?.scan?.scan !== scan) return;
-    patch(id, { node: located, selected: new Set(), contains: null });
+    patch(id, { node: located, selected: new Set(), still: false, contains: null });
     await markInList(id, located);
   } catch (e) {
     fail(e);
@@ -386,7 +533,7 @@ export async function enterNode(id: number, node: number) {
 
 async function syncFocus(id: number) {
   const tab = getTab(id);
-  if (!tab?.scan) return patch(id, { focus: null });
+  if (!tab?.scan || tab.path === THIS_PC) return patch(id, { focus: null });
   const current = begin(id, "focus");
   const { scan } = tab.scan;
   const focus = await api.scanLocate(scan, tab.path).catch(() => null);
@@ -396,7 +543,7 @@ async function syncFocus(id: number) {
 
 export async function startScan(id: number, path?: PathKey) {
   const tab = getTab(id);
-  if (!tab) return;
+  if (!tab || (path ?? tab.path) === THIS_PC) return;
   const current = begin(id, "scan");
   try {
     const summary = await api.scanStart(path ?? tab.path);
@@ -434,7 +581,7 @@ export async function cancelScan(id: number) {
 
 export async function toggleAnalysis(id: number) {
   const tab = getTab(id);
-  if (!tab) return;
+  if (!tab || tab.path === THIS_PC) return;
   patch(id, { analysis: !tab.analysis });
   if (tab.analysis || tab.focus) return;
   if (!tab.scan) await startScan(id);
@@ -444,6 +591,7 @@ export async function toggleAnalysis(id: number) {
 async function poll() {
   for (;;) {
     await new Promise((r) => setTimeout(r, 250));
+    void refreshOutdated();
     for (const { id, scan } of tabs.peek()) {
       if (scan?.status !== "running") continue;
       try {
@@ -489,9 +637,11 @@ export function chartMatches(tab: Tab, chart: ChartData | null): chart is ChartD
 
 // ---- File operations
 
-async function finish(id: number, report: Report) {
-  const here = getTab(id)?.path;
-  await Promise.all(tabs.peek().map((x) => reload(x.id, x.id === id && x.path === here ? report.created : undefined)));
+/** Shows the results, and selects what is new if the tab still shows `dest`. */
+async function finish(id: number, report: Report, dest: PathKey | null) {
+  const created = report.created.length ? report.created : undefined;
+  await Promise.all(tabs.peek().map((x) => reload(x.id, x.id === id && x.path === dest ? created : undefined)));
+  foldersChanged.value++;
   await refreshSummaries();
   drives.value = await api.drives().catch(() => drives.peek());
   if (report.failures.length || report.skipped) dialog.value = { type: "report", report };
@@ -509,44 +659,88 @@ async function working(task: () => Promise<void>) {
   }
 }
 
-export function askNewFolder(id: number) {
+/** Like Explorer, creates the folder first and then asks for its name. */
+export async function createFolder(id: number) {
   const parent = getTab(id)?.path;
-  if (parent === undefined) return;
-  dialog.value = {
-    type: "name", title: t("newFolder"), initial: t("newFolder"), stem: false,
-    submit: async (name) => finish(id, await api.createFolder(parent, name)),
-  };
+  if (parent === undefined || parent === THIS_PC) return;
+  let created = false;
+  await working(async () => {
+    await finish(id, await api.createFolder(parent, t("newFolder")), parent);
+    created = getTab(id)?.path === parent;
+  });
+  if (created) await startRename(id);
 }
 
-export async function askRename(id: number) {
+/** Edits the name of the selected item in the list. */
+export async function startRename(id: number) {
   const tab = getTab(id);
-  if (!tab || tab.listing === null || tab.selected.size !== 1) return;
+  if (!tab || tab.listing === null || tab.selected.size !== 1 || handsOn()) return;
   const [index] = tab.selected;
   const [row] = await api.listPage(tab.listing, index, 1, null).catch(() => []);
-  if (!row) return;
-  dialog.value = {
-    type: "name", title: t("rename"), initial: row.name, stem: !row.folder,
-    submit: async (name) => finish(id, await api.rename(row.path, name)),
-  };
+  const now = getTab(id);
+  if (!row || now?.listing !== tab.listing || now.selected !== tab.selected || activeId.peek() !== id) return;
+  patch(id, { cursor: index, still: false });
+  renaming.value = { tab: id, row, text: row.name };
+}
+
+/**
+ * Enter selects the renamed item, or edits again if the name cannot be used.
+ * Otherwise the user has clicked elsewhere, which already changed the selection.
+ */
+export async function endRename(name: string | null, entered = false) {
+  const edit = renaming.peek();
+  if (!edit) return;
+  renaming.value = null;
+  const { tab: id, row } = edit;
+  const folder = getTab(id)?.path;
+  if (name === null || name === "" || name === row.name || folder === undefined) return;
+  await working(async () => {
+    try {
+      await finish(id, await api.rename(row.path, name), entered ? folder : null);
+    } catch (e) {
+      if (entered && getTab(id)?.path === folder && activeId.peek() === id) renaming.value = { ...edit, text: name };
+      throw e;
+    }
+  });
+}
+
+async function readClipboard() {
+  clipboard.value = await api.clipboardRead().catch(() => null);
 }
 
 export async function toClipboard(id: number, mode: Mode) {
-  const paths = await selectedPaths(id).catch(() => []);
-  if (paths.length) clipboard.value = { mode, paths };
+  try {
+    const paths = await selectedPaths(id);
+    if (!paths.length) return;
+    await api.clipboardWrite(paths, mode);
+    clipboard.value = { mode, paths };
+  } catch (e) {
+    fail(e);
+  }
 }
 
-export function paste(id: number) {
+export async function paste(id: number) {
+  const dest = getTab(id)?.path;
+  await readClipboard();
   const clip = clipboard.peek();
-  const tab = getTab(id);
-  if (!clip || !tab) return Promise.resolve();
+  if (!clip || dest === undefined || dest === THIS_PC) return;
+  await transfer(id, clip.paths, dest, clip.mode, clip.mode === "move" ? clip.paths : null);
+}
+
+/** Copies or moves files, and asks first if any of them need a decision. */
+export function transfer(id: number, sources: PathKey[], dest: PathKey, mode: Mode, cut: PathKey[] | null = null) {
   return working(async () => {
-    const { token, plan } = await api.planPaste(clip.paths, tab.path, clip.mode);
+    const { token, plan } = await api.planPaste(sources, dest, mode);
     if (plan.recyclesSources || plan.items.some((x) => x.conflict)) {
-      dialog.value = { type: "paste", token, plan };
+      dialog.value = { type: "paste", token, plan, cut };
     } else {
-      await runPlan(id, token, "skip", clip.mode === "move");
+      await runPlan(id, token, "skip", dest, cut);
     }
   });
+}
+
+export function createShortcuts(id: number, targets: PathKey[], dest: PathKey) {
+  return working(async () => finish(id, await api.createShortcuts(targets, dest, t("shortcutName")), dest));
 }
 
 export function askTrash(id: number) {
@@ -558,15 +752,21 @@ export function askTrash(id: number) {
   });
 }
 
-async function runPlan(id: number, token: number, onConflict: OnConflict, clear: boolean) {
+async function runPlan(
+  id: number, token: number, onConflict: OnConflict, dest: PathKey | null, cut: PathKey[] | null,
+) {
   const report = await api.runPlan(token, onConflict);
-  if (clear) clipboard.value = null;
-  await finish(id, report);
+  if (cut) {
+    await api.clipboardClear(cut).catch(fail);
+    await readClipboard();
+  }
+  await finish(id, report, dest);
 }
 
-export function confirmPlan(token: number, onConflict: OnConflict, clear: boolean) {
+export function confirmPlan(d: Extract<Dialog, { type: "paste" | "trash" }>, onConflict: OnConflict) {
   dialog.value = null;
-  return working(() => runPlan(activeId.peek(), token, onConflict, clear));
+  const [dest, cut] = d.type === "paste" ? [d.plan.dest, d.cut] : [null, null];
+  return working(() => runPlan(activeId.peek(), d.token, onConflict, dest, cut));
 }
 
 export function discardPlan(token: number) {

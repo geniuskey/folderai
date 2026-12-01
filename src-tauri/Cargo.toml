@@ -6,7 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
 folderai-core = { path = "../crates/core" }

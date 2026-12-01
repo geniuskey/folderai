@@ -1,0 +1,753 @@
+//! Files exchanged with Explorer and other programs, by dragging or through
+//! the clipboard. This only decides and reports what the user asked for. The
+//! files themselves are always changed by `ops`, so a drop asks before it
+//! replaces anything, and no other program deletes the originals for us.
+
+use crate::ops::Mode;
+use crate::{lock, paths, platform, Code, Error, PathKey, Result};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+pub use imp::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Action {
+    Copy,
+    Move,
+    Link,
+}
+
+/// Wording next to the pointer. `%1` stands for the destination.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Labels {
+    pub copy: String,
+    #[serde(rename = "move")]
+    pub move_: String,
+    pub link: String,
+}
+
+/// Positions are physical pixels within the page.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Event {
+    Over { session: u64, x: i32, y: i32 },
+    Leave { session: u64 },
+    Drop { session: u64, x: i32, y: i32 },
+}
+
+#[derive(Debug, Serialize)]
+pub struct Dropped {
+    pub sources: Vec<PathKey>,
+    pub action: Action,
+    /// Dropped with the right button, so the user picks one of `actions`.
+    pub ask: bool,
+    pub actions: Vec<Action>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Clip {
+    pub mode: Mode,
+    pub paths: Vec<PathKey>,
+}
+
+// OLE's values for the mouse buttons and modifier keys.
+const RIGHT: u32 = 0x2;
+const SHIFT: u32 = 0x4;
+const CONTROL: u32 = 0x8;
+const ALT: u32 = 0x20;
+
+/// OLE's value for a drop effect.
+const fn bit(action: Action) -> u32 {
+    match action {
+        Action::Copy => 1,
+        Action::Move => 2,
+        Action::Link => 4,
+    }
+}
+
+fn permitted(allowed: u32) -> Vec<Action> {
+    [Action::Copy, Action::Move, Action::Link].into_iter().filter(|a| allowed & bit(*a) != 0).collect()
+}
+
+/// A folder under the pointer, compared with what is being dragged.
+#[derive(Clone, Debug)]
+struct Spot {
+    name: String,
+    labels: Labels,
+    same_volume: bool,
+    same_folder: bool,
+}
+
+/// `None` where nothing can be dropped: on or inside a dragged item.
+fn compare(sources: &[PathBuf], dest: &Path, name: String, labels: Labels) -> Option<Spot> {
+    if sources.iter().any(|s| paths::is_within(dest, s)) {
+        return None;
+    }
+    let same = |a: &Path, b: &Path| paths::is_within(a, b) && paths::is_within(b, a);
+    Some(Spot {
+        name,
+        labels,
+        // Explorer also goes by the first item.
+        same_volume: platform::same_volume(sources.first()?, dest),
+        same_folder: sources.iter().all(|s| s.parent().is_some_and(|p| same(p, dest))),
+    })
+}
+
+/// Explorer's rules: move within a drive and copy to another one, unless
+/// Ctrl (copy), Shift (move), or either Alt or Ctrl+Shift (shortcut) is down.
+fn choose(keys: u32, allowed: u32, same_volume: bool) -> Option<Action> {
+    let (ctrl, shift) = (keys & CONTROL != 0, keys & SHIFT != 0);
+    let wanted = if keys & ALT != 0 || (ctrl && shift) {
+        Action::Link
+    } else if ctrl {
+        Action::Copy
+    } else if shift {
+        Action::Move
+    } else {
+        let usual = if same_volume { Action::Move } else { Action::Copy };
+        let permitted = permitted(allowed);
+        return permitted.iter().copied().find(|a| *a == usual).or(permitted.first().copied());
+    };
+    (allowed & bit(wanted) != 0).then_some(wanted)
+}
+
+#[derive(Debug)]
+enum Target {
+    /// The page has not answered yet. A quick drop must still arrive.
+    Unknown,
+    Nothing,
+    Folder(Spot),
+}
+
+#[derive(Debug)]
+struct Drag {
+    session: u64,
+    sources: Vec<PathBuf>,
+    allowed: u32,
+    keys: u32,
+    target: Target,
+    /// Newest answer from the page. Answers can arrive out of order.
+    answer: u64,
+}
+
+impl Drag {
+    /// What dropping here would do, and the folder to name next to the pointer.
+    fn outcome(&self) -> (Option<Action>, Option<&Spot>) {
+        match &self.target {
+            Target::Unknown => (permitted(self.allowed).first().copied(), None),
+            Target::Nothing => (None, None),
+            Target::Folder(spot) => {
+                let action = choose(self.keys, self.allowed, spot.same_volume);
+                // Moving within one folder changes nothing.
+                let idle = spot.same_folder && action == Some(Action::Move);
+                (action, (!idle).then_some(spot))
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Zone {
+    sessions: u64,
+    drops: u64,
+    drag: Option<Drag>,
+    dropped: Option<Drag>,
+}
+
+/// The window as a drop target. OLE wants its answers at once on the UI
+/// thread, but only the page knows what is under the pointer. So the page is
+/// told where the pointer is, and its latest answer is used.
+#[derive(Default)]
+pub struct DropZone(Mutex<Zone>);
+
+impl DropZone {
+    /// The page's answer: the folder under the pointer and its name, if any.
+    pub fn hover(&self, session: u64, answer: u64, folder: Option<(PathBuf, String)>, labels: Labels) {
+        let sources = match &lock(&self.0).drag {
+            Some(drag) if drag.session == session => drag.sources.clone(),
+            _ => return,
+        };
+        // This may wait for a disk, so nothing is locked here.
+        let spot = folder.and_then(|(dest, name)| compare(&sources, &dest, name, labels));
+        if let Some(drag) = &mut lock(&self.0).drag {
+            if drag.session == session && answer > drag.answer {
+                drag.answer = answer;
+                drag.target = spot.map_or(Target::Nothing, Target::Folder);
+            }
+        }
+    }
+
+    /// How many drops this window has received.
+    pub fn drops(&self) -> u64 {
+        lock(&self.0).drops
+    }
+
+    /// Takes over what was dropped, once. The page finds `dest` at the exact
+    /// place of the drop, so an earlier answer never decides where files go.
+    pub fn take(&self, session: u64, dest: &Path) -> Result<Option<Dropped>> {
+        let drag = lock(&self.0).dropped.take_if(|d| d.session == session);
+        let drag = drag.ok_or_else(|| Error::from(Code::Expired))?;
+        let Some(spot) = compare(&drag.sources, dest, String::new(), Labels::default()) else {
+            return Ok(None);
+        };
+        Ok(choose(drag.keys, drag.allowed, spot.same_volume).map(|action| Dropped {
+            sources: drag.sources.into_iter().map(PathKey).collect(),
+            action,
+            ask: drag.keys & RIGHT != 0,
+            actions: permitted(drag.allowed),
+        }))
+    }
+}
+
+#[cfg(any(windows, test))]
+impl DropZone {
+    fn enter(&self, sources: Vec<PathBuf>, allowed: u32, keys: u32) {
+        let mut zone = lock(&self.0);
+        zone.sessions += 1;
+        let session = zone.sessions;
+        zone.drag = Some(Drag { session, sources, allowed, keys, target: Target::Unknown, answer: 0 });
+    }
+
+    fn over(&self, keys: u32) -> Option<(u64, Option<Action>, Option<Spot>)> {
+        let mut zone = lock(&self.0);
+        let drag = zone.drag.as_mut()?;
+        drag.keys = keys;
+        let (action, spot) = drag.outcome();
+        Some((drag.session, action, spot.cloned()))
+    }
+
+    fn leave(&self) -> Option<u64> {
+        lock(&self.0).drag.take().map(|d| d.session)
+    }
+
+    /// Returns the session, and the allowed effects if anything was dropped.
+    fn finish(&self, keys: u32) -> Option<(u64, Option<u32>)> {
+        let mut zone = lock(&self.0);
+        let mut drag = zone.drag.take()?;
+        // The button is already up, but which one it was still matters.
+        drag.keys = keys | (drag.keys & RIGHT);
+        let out = (drag.session, drag.outcome().0.map(|_| drag.allowed));
+        zone.drops += 1;
+        zone.dropped = Some(drag);
+        Some(out)
+    }
+}
+
+/// Empties the clipboard after its files were moved, unless it has changed.
+pub fn clear_clipboard(window: isize, moved: &[PathKey]) -> Result<()> {
+    match read_clipboard()? {
+        Some(clip) if clip.mode == Mode::Move && clip.paths == moved => write_clipboard(window, &[], Mode::Move),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::rc::Rc;
+    use std::sync::Arc;
+    use windows::core::{implement, Ref, BOOL, PCWSTR};
+    use windows::Win32::Foundation::{
+        GlobalFree, DRAGDROP_E_INVALIDHWND, HANDLE, HGLOBAL, HWND, LPARAM, POINT, POINTL,
+    };
+    use windows::Win32::Graphics::Gdi::ScreenToClient;
+    use windows::Win32::System::Com::*;
+    use windows::Win32::System::DataExchange::*;
+    use windows::Win32::System::Memory::*;
+    use windows::Win32::System::Ole::*;
+    use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+    use windows::Win32::UI::Shell::*;
+    use windows::Win32::UI::WindowsAndMessaging::EnumChildWindows;
+
+    fn failed(e: windows::core::Error) -> Error {
+        Error::new(Code::Io, e.to_string())
+    }
+
+    fn format(id: u16) -> FORMATETC {
+        FORMATETC {
+            cfFormat: id,
+            ptd: std::ptr::null_mut(),
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as u32,
+        }
+    }
+
+    fn named(name: PCWSTR) -> u16 {
+        unsafe { RegisterClipboardFormatW(name) as u16 }
+    }
+
+    /// Copies bytes to memory that can be handed to another program.
+    fn shareable(bytes: &[u8]) -> Result<HGLOBAL> {
+        unsafe {
+            let memory = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).map_err(failed)?;
+            let to = GlobalLock(memory).cast::<u8>();
+            if to.is_null() {
+                let e = windows::core::Error::from_thread();
+                let _ = GlobalFree(Some(memory));
+                return Err(failed(e));
+            }
+            to.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+            let _ = GlobalUnlock(memory);
+            Ok(memory)
+        }
+    }
+
+    /// Leaves out paths that the app cannot use, such as device names.
+    unsafe fn file_names(files: HDROP) -> Vec<PathBuf> {
+        let count = DragQueryFileW(files, u32::MAX, None);
+        (0..count)
+            .filter_map(|i| {
+                let mut buf = vec![0u16; DragQueryFileW(files, i, None) as usize + 1];
+                let len = DragQueryFileW(files, i, Some(&mut buf)) as usize;
+                let path = PathKey(std::ffi::OsString::from_wide(&buf[..len]).into());
+                PathKey::decode(&path.encode()).ok().map(|key| key.0)
+            })
+            .collect()
+    }
+
+    fn dragged_files(data: &IDataObject) -> Vec<PathBuf> {
+        unsafe {
+            let Ok(mut medium) = data.GetData(&format(CF_HDROP.0)) else { return vec![] };
+            let files = file_names(HDROP(medium.u.hGlobal.0));
+            ReleaseStgMedium(&mut medium);
+            files
+        }
+    }
+
+    /// Sets the text next to the pointer, such as "Move to Documents".
+    fn describe(data: &IDataObject, action: Option<Action>, spot: Option<&Spot>) {
+        let mut text = DROPDESCRIPTION { r#type: DROPIMAGE_INVALID, ..Default::default() };
+        if let (Some(action), Some(spot)) = (action, spot) {
+            let (image, message) = match action {
+                Action::Copy => (DROPIMAGE_COPY, &spot.labels.copy),
+                Action::Move => (DROPIMAGE_MOVE, &spot.labels.move_),
+                Action::Link => (DROPIMAGE_LINK, &spot.labels.link),
+            };
+            let field = |value: &str| {
+                let mut units = [0; 260];
+                // The last unit stays zero.
+                units[..259].iter_mut().zip(value.encode_utf16()).for_each(|(to, unit)| *to = unit);
+                units
+            };
+            text = DROPDESCRIPTION { r#type: image, szMessage: field(message), szInsert: field(&spot.name) };
+        } else if action.is_some() {
+            text.r#type = DROPIMAGE_NOIMAGE;
+        }
+        let bytes = unsafe { std::slice::from_raw_parts((&raw const text).cast::<u8>(), size_of_val(&text)) };
+        let Ok(memory) = shareable(bytes) else { return };
+        let mut medium = STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, ..Default::default() };
+        medium.u.hGlobal = memory;
+        unsafe {
+            if data.SetData(&format(named(CFSTR_DROPDESCRIPTION)), &medium, true).is_err() {
+                ReleaseStgMedium(&mut medium);
+            }
+        }
+    }
+
+    #[implement(IDropTarget)]
+    struct DropTarget {
+        hwnd: HWND,
+        zone: Arc<DropZone>,
+        notify: Rc<dyn Fn(Event)>,
+        /// Draws what is being dragged.
+        image: Option<IDropTargetHelper>,
+        data: RefCell<Option<IDataObject>>,
+        at: Cell<Option<POINT>>,
+        described: RefCell<Option<(Action, Option<String>)>>,
+    }
+
+    impl DropTarget {
+        /// The same point on the screen and within the page.
+        fn points(&self, pt: &POINTL) -> (POINT, POINT) {
+            let screen = POINT { x: pt.x, y: pt.y };
+            let mut page = screen;
+            let _ = unsafe { ScreenToClient(self.hwnd, &mut page) };
+            (screen, page)
+        }
+
+        fn update(&self, keys: u32, page: POINT) -> DROPEFFECT {
+            let Some((session, action, spot)) = self.zone.over(keys) else { return DROPEFFECT_NONE };
+            if self.at.replace(Some(page)) != Some(page) {
+                (self.notify)(Event::Over { session, x: page.x, y: page.y });
+            }
+            let now = action.map(|a| (a, spot.as_ref().map(|s| s.name.clone())));
+            if *self.described.borrow() != now {
+                if let Some(data) = &*self.data.borrow() {
+                    describe(data, action, spot.as_ref());
+                }
+                self.described.replace(now);
+            }
+            DROPEFFECT(action.map_or(0, bit))
+        }
+
+        fn end(&self) {
+            if let Some(data) = self.data.take() {
+                describe(&data, None, None);
+            }
+            self.at.set(None);
+            self.described.replace(None);
+        }
+    }
+
+    #[allow(non_snake_case)]
+    impl IDropTarget_Impl for DropTarget_Impl {
+        fn DragEnter(
+            &self,
+            data: Ref<'_, IDataObject>,
+            keys: MODIFIERKEYS_FLAGS,
+            pt: &POINTL,
+            effect: *mut DROPEFFECT,
+        ) -> windows::core::Result<()> {
+            let data = data.ok()?;
+            let (screen, page) = self.points(pt);
+            let files = dragged_files(data);
+            unsafe {
+                if files.is_empty() {
+                    *effect = DROPEFFECT_NONE;
+                } else {
+                    self.data.replace(Some(data.clone()));
+                    self.zone.enter(files, (*effect).0, keys.0);
+                    *effect = self.update(keys.0, page);
+                }
+                if let Some(image) = &self.image {
+                    let _ = image.DragEnter(self.hwnd, data, &screen, *effect);
+                }
+            }
+            Ok(())
+        }
+
+        fn DragOver(
+            &self,
+            keys: MODIFIERKEYS_FLAGS,
+            pt: &POINTL,
+            effect: *mut DROPEFFECT,
+        ) -> windows::core::Result<()> {
+            let (screen, page) = self.points(pt);
+            unsafe {
+                *effect = self.update(keys.0, page);
+                if let Some(image) = &self.image {
+                    let _ = image.DragOver(&screen, *effect);
+                }
+            }
+            Ok(())
+        }
+
+        fn DragLeave(&self) -> windows::core::Result<()> {
+            if let Some(image) = &self.image {
+                let _ = unsafe { image.DragLeave() };
+            }
+            self.end();
+            if let Some(session) = self.zone.leave() {
+                (self.notify)(Event::Leave { session });
+            }
+            Ok(())
+        }
+
+        fn Drop(
+            &self,
+            data: Ref<'_, IDataObject>,
+            keys: MODIFIERKEYS_FLAGS,
+            pt: &POINTL,
+            effect: *mut DROPEFFECT,
+        ) -> windows::core::Result<()> {
+            let (screen, page) = self.points(pt);
+            let dropped = self.zone.finish(keys.0);
+            // Never "move": the source would then delete its files itself,
+            // before the user has confirmed anything.
+            let allowed = dropped.and_then(|(_, allowed)| allowed).unwrap_or(0);
+            let harmless = [DROPEFFECT_COPY, DROPEFFECT_LINK].into_iter().find(|e| allowed & e.0 != 0);
+            let result = harmless.unwrap_or(DROPEFFECT_NONE);
+            unsafe {
+                if let (Some(image), Ok(data)) = (&self.image, data.ok()) {
+                    let _ = image.Drop(data, &screen, result);
+                }
+                *effect = result;
+            }
+            self.end();
+            if let Some((session, _)) = dropped {
+                (self.notify)(Event::Drop { session, x: page.x, y: page.y });
+            }
+            Ok(())
+        }
+    }
+
+    /// Takes over as the drop target of the windows inside `parent`, where
+    /// the browser shows the page. Must run on the thread that owns them.
+    pub fn attach(parent: isize, zone: Arc<DropZone>, notify: impl Fn(Event) + 'static) {
+        struct Shared(Arc<DropZone>, Rc<dyn Fn(Event)>);
+
+        unsafe extern "system" fn each(hwnd: HWND, shared: LPARAM) -> BOOL {
+            let Shared(zone, notify) = &*(shared.0 as *const Shared);
+            let target: IDropTarget = DropTarget {
+                hwnd,
+                zone: Arc::clone(zone),
+                notify: Rc::clone(notify),
+                image: CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).ok(),
+                data: RefCell::default(),
+                at: Cell::default(),
+                described: RefCell::default(),
+            }
+            .into();
+            // Windows of the browser's other processes cannot be taken over.
+            if RevokeDragDrop(hwnd) != Err(DRAGDROP_E_INVALIDHWND.into()) {
+                let _ = RegisterDragDrop(hwnd, &target);
+            }
+            true.into()
+        }
+
+        let shared = Shared(zone, Rc::new(notify));
+        unsafe {
+            let _ = OleInitialize(None);
+            let _ = EnumChildWindows(Some(HWND(parent as _)), Some(each), LPARAM((&raw const shared) as isize));
+        }
+    }
+
+    /// Files as the shell identifies them.
+    pub struct Items(Vec<*mut ITEMIDLIST>);
+
+    // Plain memory that belongs to no particular thread.
+    unsafe impl Send for Items {}
+
+    impl Items {
+        /// May wait for a disk, so it should not run on the UI thread.
+        pub fn find(files: &[PathKey]) -> Result<Self> {
+            platform::on_sta(|| {
+                let mut items = Self(Vec::with_capacity(files.len()));
+                for PathKey(path) in files {
+                    platform::check_shell_name(path, Code::InvalidPath)?;
+                    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+                    let mut item = std::ptr::null_mut();
+                    unsafe { SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut item, 0, None) }
+                        .map_err(|e| Error::new(Code::NotFound, format!("{}: {e}", path.display())))?;
+                    items.0.push(item);
+                }
+                Ok(items)
+            })
+        }
+    }
+
+    impl Drop for Items {
+        fn drop(&mut self) {
+            for item in &self.0 {
+                unsafe { CoTaskMemFree(Some(item.cast_const().cast())) };
+            }
+        }
+    }
+
+    /// Drags files until the mouse button is released, and returns whether
+    /// anything accepted them. Must run on the UI thread, which keeps
+    /// handling window messages meanwhile.
+    pub fn drag(window: isize, items: &Items) -> Result<bool> {
+        unsafe {
+            // If it was released already, dragging would drop at once.
+            let held = [VK_LBUTTON, VK_RBUTTON].iter().any(|key| GetAsyncKeyState(i32::from(key.0)) < 0);
+            if !held || items.0.is_empty() {
+                return Ok(false);
+            }
+            let list: Vec<*const ITEMIDLIST> = items.0.iter().map(|item| item.cast_const()).collect();
+            let data: IDataObject = SHCreateShellItemArrayFromIDLists(&list)
+                .and_then(|items| items.BindToHandler(None, &BHID_DataObject))
+                .map_err(failed)?;
+            let allowed = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
+            // A target that answers "move" without moving the files expects
+            // us to delete them. They are kept.
+            let effect = SHDoDragDrop(Some(HWND(window as _)), &data, None, allowed).map_err(failed)?;
+            Ok(effect != DROPEFFECT_NONE)
+        }
+    }
+
+    struct Clipboard;
+
+    impl Clipboard {
+        fn open(window: isize) -> Result<Self> {
+            let owner = (window != 0).then_some(HWND(window as _));
+            // Other programs often hold it for a moment.
+            for _ in 0..10 {
+                if unsafe { OpenClipboard(owner) }.is_ok() {
+                    return Ok(Self);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(Error::new(Code::InUse, windows::core::Error::from_thread().to_string()))
+        }
+    }
+
+    impl Drop for Clipboard {
+        fn drop(&mut self) {
+            let _ = unsafe { CloseClipboard() };
+        }
+    }
+
+    pub fn read_clipboard() -> Result<Option<Clip>> {
+        unsafe {
+            if IsClipboardFormatAvailable(u32::from(CF_HDROP.0)).is_err() {
+                return Ok(None);
+            }
+            let _open = Clipboard::open(0)?;
+            let Ok(files) = GetClipboardData(u32::from(CF_HDROP.0)) else { return Ok(None) };
+            let paths: Vec<PathKey> = file_names(HDROP(files.0)).into_iter().map(PathKey).collect();
+            let mut effect = DROPEFFECT_COPY.0;
+            if let Ok(data) = GetClipboardData(u32::from(named(CFSTR_PREFERREDDROPEFFECT))) {
+                let memory = HGLOBAL(data.0);
+                let from = GlobalLock(memory).cast::<u32>();
+                if !from.is_null() {
+                    if GlobalSize(memory) >= size_of::<u32>() {
+                        effect = from.read_unaligned();
+                    }
+                    let _ = GlobalUnlock(memory);
+                }
+            }
+            let mode = if effect & DROPEFFECT_MOVE.0 != 0 { Mode::Move } else { Mode::Copy };
+            Ok((!paths.is_empty()).then_some(Clip { mode, paths }))
+        }
+    }
+
+    /// Puts files on the clipboard the way Explorer does. An empty list
+    /// empties the clipboard.
+    pub fn write_clipboard(window: isize, files: &[PathKey], mode: Mode) -> Result<()> {
+        let header = DROPFILES { pFiles: size_of::<DROPFILES>() as u32, fWide: true.into(), ..Default::default() };
+        let mut list =
+            unsafe { std::slice::from_raw_parts((&raw const header).cast::<u8>(), size_of_val(&header)) }.to_vec();
+        for PathKey(path) in files {
+            list.extend(path.as_os_str().encode_wide().chain([0]).flat_map(u16::to_ne_bytes));
+        }
+        list.extend([0, 0]);
+        let effect = if mode == Mode::Move { DROPEFFECT_MOVE } else { DROPEFFECT_COPY | DROPEFFECT_LINK };
+        let contents =
+            [(named(CFSTR_PREFERREDDROPEFFECT), effect.0.to_ne_bytes().to_vec()), (CF_HDROP.0, list)];
+        unsafe {
+            let _open = Clipboard::open(window)?;
+            EmptyClipboard().map_err(failed)?;
+            if files.is_empty() {
+                return Ok(());
+            }
+            for (id, bytes) in &contents {
+                let memory = shareable(bytes)?;
+                if let Err(e) = SetClipboardData(u32::from(*id), Some(HANDLE(memory.0))) {
+                    let _ = GlobalFree(Some(memory));
+                    return Err(failed(e));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use super::*;
+    use std::sync::Arc;
+
+    static CLIPBOARD: Mutex<Option<(Vec<PathKey>, Mode)>> = Mutex::new(None);
+
+    pub struct Items;
+
+    impl Items {
+        pub fn find(_files: &[PathKey]) -> Result<Self> {
+            Ok(Self)
+        }
+    }
+
+    pub fn attach(_parent: isize, _zone: Arc<DropZone>, _notify: impl Fn(Event) + 'static) {}
+
+    pub fn drag(_window: isize, _items: &Items) -> Result<bool> {
+        Ok(false)
+    }
+
+    pub fn read_clipboard() -> Result<Option<Clip>> {
+        Ok(lock(&CLIPBOARD).clone().map(|(paths, mode)| Clip { mode, paths }))
+    }
+
+    pub fn write_clipboard(_window: isize, files: &[PathKey], mode: Mode) -> Result<()> {
+        *lock(&CLIPBOARD) = (!files.is_empty()).then(|| (files.to_vec(), mode));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: u32 = 7;
+
+    #[test]
+    fn modifier_keys_choose_like_explorer() {
+        for same_volume in [true, false] {
+            assert_eq!(choose(CONTROL, ALL, same_volume), Some(Action::Copy));
+            assert_eq!(choose(SHIFT, ALL, same_volume), Some(Action::Move));
+            assert_eq!(choose(CONTROL | SHIFT, ALL, same_volume), Some(Action::Link));
+            assert_eq!(choose(ALT, ALL, same_volume), Some(Action::Link));
+        }
+        assert_eq!(choose(0, ALL, true), Some(Action::Move));
+        assert_eq!(choose(0, ALL, false), Some(Action::Copy));
+        // A source that only offers copies never loses its files.
+        assert_eq!(choose(0, bit(Action::Copy), true), Some(Action::Copy));
+        assert_eq!(choose(SHIFT, bit(Action::Copy), true), None);
+        assert_eq!(choose(0, 0, true), None);
+    }
+
+    fn drag(zone: &DropZone, dir: &Path) -> u64 {
+        zone.enter(vec![dir.join("folder"), dir.join("file")], ALL, 0);
+        zone.over(0).unwrap().0
+    }
+
+    fn hover(zone: &DropZone, session: u64, answer: u64, dest: Option<&Path>) {
+        zone.hover(session, answer, dest.map(|d| (d.into(), "name".into())), Labels::default());
+    }
+
+    #[test]
+    fn nothing_is_dropped_into_itself_or_twice() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let zone = DropZone::default();
+        for inside in [dir.join("folder"), dir.join("folder").join("deeper")] {
+            let session = drag(&zone, dir);
+            hover(&zone, session, 1, Some(&inside));
+            assert_eq!(zone.over(0).unwrap().1, None);
+            assert_eq!(zone.finish(0), Some((session, None)));
+            assert!(zone.take(session, &inside).unwrap().is_none());
+        }
+        let session = drag(&zone, dir);
+        assert_eq!(zone.finish(CONTROL), Some((session, Some(ALL))));
+        assert_eq!(zone.take(session + 1, dir).unwrap_err().code, Code::Expired);
+        let dropped = zone.take(session, dir).unwrap().unwrap();
+        assert_eq!((dropped.action, dropped.sources.len(), dropped.ask), (Action::Copy, 2, false));
+        assert_eq!(zone.take(session, dir).unwrap_err().code, Code::Expired);
+    }
+
+    #[test]
+    fn late_answers_are_ignored() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let zone = DropZone::default();
+        let old = drag(&zone, dir);
+        assert_eq!(zone.leave(), Some(old));
+        let session = drag(&zone, dir);
+        hover(&zone, old, 9, None);
+        assert!(zone.over(0).unwrap().1.is_some(), "an answer for another drag was used");
+        hover(&zone, session, 2, Some(dir));
+        hover(&zone, session, 1, None);
+        let (_, action, spot) = zone.over(0).unwrap();
+        assert!(action == Some(Action::Move) && spot.is_none(), "a move to the same folder needs no text");
+        assert!(zone.over(CONTROL).unwrap().2.is_some());
+    }
+
+    #[test]
+    fn the_right_button_still_asks_once_it_is_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        let zone = DropZone::default();
+        zone.enter(vec![tmp.path().join("a")], bit(Action::Copy), RIGHT);
+        let session = zone.over(RIGHT).unwrap().0;
+        zone.finish(0);
+        let dropped = zone.take(session, &tmp.path().join("b")).unwrap().unwrap();
+        assert!(dropped.ask);
+        assert_eq!(dropped.actions, [Action::Copy]);
+    }
+}

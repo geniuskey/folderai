@@ -1,0 +1,195 @@
+import { useEffect, useState } from "preact/hooks";
+import type { PathKey, Row } from "../api";
+import { dragFiles, follow } from "../drag";
+import { bytes } from "../format";
+import { t } from "../i18n";
+import {
+  driveName, drives, favorites, foldersChanged, goBack, navigate, newTab, placeName, subfolders, THIS_PC, toggleFavorite,
+} from "../store";
+import type { Tab } from "../store";
+import { dropOn, FileIcon, Glyph, placeIcon, rowIcon } from "./Icon";
+import type { Icon } from "./Icon";
+import { Splitter } from "./Splitter";
+
+function focusNext(e: KeyboardEvent, selector: string, step: number) {
+  const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>(selector)];
+  const at = all.indexOf(document.activeElement as HTMLElement);
+  all[Math.max(0, Math.min(all.length - 1, at + step))]?.focus();
+  e.preventDefault();
+  e.stopPropagation();
+}
+
+export function Sidebar({ tab }: { tab: Tab }) {
+  return (
+    <div class="sidebar">
+      <nav
+        aria-label={t("navigation")}
+        onKeyDown={(e) => {
+          if (e.altKey || e.ctrlKey) return;
+          if (e.key === "ArrowDown") focusNext(e, ".place", 1);
+          else if (e.key === "ArrowUp") focusNext(e, ".place", -1);
+        }}
+      >
+        <ul id="favorites" aria-label={t("favorites")}>
+          {favorites.value.map((f) => {
+            const name = placeName(f);
+            return (
+              <li key={f.path}>
+                <div class={f.path === tab.path ? "entry on" : "entry"} {...dropOn(f.path, name)}>
+                  <button
+                    class="place" title={f.display}
+                    aria-current={f.path === tab.path ? "page" : undefined}
+                    onClick={() => void navigate(tab.id, f.path)}
+                    onAuxClick={(e) => e.button === 1 && void newTab(f.path)}
+                  >
+                    <FileIcon icon={placeIcon(f)} />
+                    <span class="text">{name}</span>
+                  </button>
+                  <button
+                    class="pin" aria-label={`${t("removeFavorite")}: ${name}`} title={t("removeFavorite")}
+                    onClick={() => void toggleFavorite(f.path)}
+                  >
+                    <Glyph name="pinned" />
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        <hr />
+        <ul id="drives">
+          <Branch tab={tab} path={THIS_PC} name={t("thisPc")} icon={{ kind: "pc", folder: true }} level={0} />
+        </ul>
+      </nav>
+      <Splitter size="side" />
+    </div>
+  );
+}
+
+type BranchProps = { tab: Tab; path: PathKey; name: string; icon: Icon; level: number };
+
+function Branch({ tab, path, name, icon, level }: BranchProps) {
+  const pc = path === THIS_PC;
+  const [open, setOpen] = useState(pc);
+  const [folders, setFolders] = useState<Row[] | null>(null);
+  const changed = foldersChanged.value;
+  const here = path === tab.path;
+  const expandable = pc || folders === null || folders.length > 0;
+
+  useEffect(() => {
+    if (!open || pc) return;
+    let dropped = false;
+    subfolders(path).then(
+      (found) => !dropped && setFolders(found),
+      () => !dropped && setFolders([]),
+    );
+    return () => {
+      dropped = true;
+    };
+  }, [open, path, changed]);
+
+  return (
+    <li>
+      <div class={here ? "entry on" : "entry"} style={{ paddingLeft: `${level * 14}px` }} {...dropOn(path, name)}>
+        <button
+          class="expand" tabIndex={-1} disabled={!expandable}
+          aria-label={`${t(open ? "collapse" : "expand")}: ${name}`}
+          onClick={() => setOpen(!open)}
+        >
+          {expandable && <Glyph name={open ? "down" : "right"} />}
+        </button>
+        <button
+          class="place" title={name}
+          aria-expanded={expandable ? open : undefined}
+          aria-current={here ? "page" : undefined}
+          onMouseDown={(e) => {
+            // Folders can be dragged from here, but drives stay put.
+            if (level < 2 || (e.button !== 0 && e.button !== 2)) return;
+            const drag = () => {
+              void dragFiles([path]);
+              return false;
+            };
+            follow(e, { drag, end: () => {} });
+          }}
+          onClick={() => void navigate(tab.id, path)}
+          onAuxClick={(e) => e.button === 1 && void newTab(path)}
+          onDblClick={() => expandable && setOpen(true)}
+          onKeyDown={(e) => {
+            if (e.altKey || e.ctrlKey || !expandable) return;
+            if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+            e.preventDefault();
+            setOpen(e.key === "ArrowRight");
+          }}
+        >
+          <FileIcon icon={icon} />
+          <span class="text">{name}</span>
+        </button>
+      </div>
+      {open && (
+        <ul>
+          {pc
+            ? drives.value.map((d) => (
+                <Branch
+                  key={d.path} tab={tab} path={d.path} name={driveName(d)} level={level + 1}
+                  icon={placeIcon({ path: d.path, known: null, parent: null })}
+                />
+              ))
+            : folders?.map((f) => (
+                <Branch key={f.path} tab={tab} path={f.path} name={f.name} icon={rowIcon(f)} level={level + 1} />
+              ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+/** Explorer's "This PC" page. */
+export function Drives({ tab }: { tab: Tab }) {
+  return (
+    <section
+      id="list"
+      class="this-pc"
+      tabIndex={-1}
+      aria-label={t("thisPc")}
+      onKeyDown={(e) => {
+        if (e.altKey || e.ctrlKey) return;
+        if (e.key === "ArrowRight" || e.key === "ArrowDown") focusNext(e, ".drive", 1);
+        else if (e.key === "ArrowLeft" || e.key === "ArrowUp") focusNext(e, ".drive", -1);
+        else if (e.key === "Backspace") void goBack(tab.id);
+      }}
+    >
+      <h2>{t("drivesGroup")} <span class="muted">({drives.value.length})</span></h2>
+      <div class="drive-grid">
+        {drives.value.map((d) => {
+          const used = d.total && d.free !== null ? 1 - d.free / d.total : null;
+          const open = () => void navigate(tab.id, d.path);
+          return (
+            <button
+              key={d.path}
+              class="drive"
+              data-drive={d.path}
+              {...dropOn(d.path, driveName(d))}
+              onDblClick={open}
+              // Like Explorer, a mouse click only selects. Enter has no click count.
+              onClick={(e) => e.detail === 0 && open()}
+              onAuxClick={(e) => e.button === 1 && void newTab(d.path)}
+            >
+              <FileIcon icon={placeIcon({ path: d.path, known: null, parent: null })} size={48} />
+              <span class="drive-info">
+                <span class="text">{driveName(d)}</span>
+                {used !== null && (
+                  <>
+                    <span class={used > 0.9 ? "usage full" : "usage"} aria-hidden="true">
+                      <i style={{ width: `${used * 100}%` }} />
+                    </span>
+                    <small>{t("freeOf", bytes(d.free!), bytes(d.total!))}</small>
+                  </>
+                )}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}

@@ -159,7 +159,7 @@ pub fn parse_user_path(text: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn expand_env(s: &str) -> String {
+pub(crate) fn expand_env(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;
     while let Some(start) = rest.find('%') {

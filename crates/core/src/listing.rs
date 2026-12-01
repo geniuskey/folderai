@@ -1,12 +1,13 @@
 //! One folder's contents, kept here and handed to the UI a page at a time.
 
 use crate::scan::{kind_of, modified_ms, Coverage, Kind, Scan, MAX_PAGE};
-use crate::{paths, platform, PathKey, Result};
+use crate::{lock, paths, platform, PathKey, Result};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +28,7 @@ struct Entry {
     size: u64,
     modified: Option<i64>,
     readable: bool,
+    own_icon: bool,
 }
 
 pub struct Listing {
@@ -57,6 +59,10 @@ pub struct Row {
     pub folder: bool,
     pub size: SizeCell,
     pub modified: Option<i64>,
+    /// The shell's name for this type of file.
+    pub type_name: Option<String>,
+    /// Whether the item can look different from others of its type.
+    pub own_icon: bool,
 }
 
 type Totals = HashMap<Box<OsStr>, (u64, Coverage)>;
@@ -64,6 +70,7 @@ type Totals = HashMap<Box<OsStr>, (u64, Coverage)>;
 impl Listing {
     pub fn open(dir: &Path, show_hidden: bool, sort: SortBy, desc: bool, scan: Option<&Scan>) -> Result<Self> {
         let mut entries = Vec::new();
+        let local = platform::is_local(dir);
         for entry in std::fs::read_dir(paths::io(dir))? {
             let entry = entry?;
             let name = entry.file_name();
@@ -82,7 +89,9 @@ impl Listing {
                 Some(e) if !folder => e.to_string_lossy().to_lowercase(),
                 _ => String::new(),
             };
+            let own_icon = local && meta.as_ref().is_some_and(|m| own_icon(kind, &ext, m));
             entries.push(Entry {
+                own_icon,
                 sort_name: lossy.to_lowercase(),
                 ext,
                 kind,
@@ -149,6 +158,8 @@ impl Listing {
             folder: e.folder,
             size,
             modified: e.modified,
+            type_name: if e.kind == Kind::File { type_name(&e.ext) } else { None },
+            own_icon: e.own_icon,
         }
     }
 
@@ -196,6 +207,36 @@ fn link_to_folder(entry: &std::fs::DirEntry) -> bool {
 #[cfg(not(windows))]
 fn link_to_folder(entry: &std::fs::DirEntry) -> bool {
     std::fs::metadata(entry.path()).is_ok_and(|m| m.is_dir())
+}
+
+/// Finding such an icon means reading the item, so never for one that would
+/// have to be downloaded.
+fn own_icon(kind: Kind, ext: &str, meta: &std::fs::Metadata) -> bool {
+    !platform::needs_recall(meta)
+        && match kind {
+            Kind::File => ["exe", "lnk", "ico", "scr", "cur"].contains(&ext),
+            Kind::Dir => platform::may_be_customized(meta),
+            Kind::Link => false,
+        }
+}
+
+fn type_name(ext: &str) -> Option<String> {
+    static CACHE: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
+    if ext.is_empty() {
+        return None;
+    }
+    if let Some(hit) = lock(&CACHE).as_ref().and_then(|c| c.get(ext)) {
+        return hit.clone();
+    }
+    let name = platform::type_name(ext);
+    let mut cache = lock(&CACHE);
+    let cache = cache.get_or_insert_default();
+    // Some programs make up an extension for every file.
+    if cache.len() >= 4096 {
+        cache.clear();
+    }
+    cache.insert(ext.into(), name.clone());
+    name
 }
 
 /// Explorer-like order in which `file2` comes before `file10`.
@@ -258,6 +299,26 @@ mod tests {
         assert_eq!(l.page(0, 10, Some(&scan))[0].size, SizeCell::Uncomputed);
         scan.run(&|_| {});
         assert_eq!(l.page(0, 10, Some(&scan))[0].size, SizeCell::Known { bytes: 0 });
+    }
+
+    #[test]
+    fn type_names_and_own_icons_follow_the_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        for f in ["a.txt", "b.EXE", "c.lnk", "d.url", "e", "f.txt"] {
+            fs::write(dir.path().join(f), "x").unwrap();
+        }
+        fs::create_dir(dir.path().join("sub.exe")).unwrap();
+        let l = Listing::open(dir.path(), true, SortBy::Name, false, None).unwrap();
+        let rows = l.page(0, 10, None);
+        let own: Vec<bool> = rows.iter().map(|r| r.own_icon).collect();
+        let w = cfg!(windows);
+        assert_eq!(own, [false, false, w, w, false, false, false]);
+        assert_eq!((&rows[0].type_name, &rows[5].type_name), (&None, &None));
+        assert_eq!(rows[1].type_name.is_some(), w);
+        assert_eq!(rows[1].type_name, rows[6].type_name);
+        let json = serde_json::to_value(&rows[2]).unwrap();
+        assert_eq!(json["ownIcon"], w);
+        assert_eq!(json["typeName"].is_string(), w);
     }
 
     #[test]

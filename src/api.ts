@@ -7,6 +7,10 @@ export type Issue = "denied" | "vanished" | "link" | "cloud" | "other";
 export type Coverage = "computing" | "complete" | "partial" | "denied" | "skipped";
 export type SortBy = "name" | "modified" | "type" | "size";
 export type Mode = "copy" | "move";
+export type Action = Mode | "link";
+export type Labels = Record<Action, string>;
+export type Clip = { mode: Mode; paths: PathKey[] };
+export type Dropped = { sources: PathKey[]; action: Action; ask: boolean; actions: Action[] };
 export type OnConflict = "skip" | "keepBoth" | "replace";
 
 export type AppError = { code: string; detail: string };
@@ -18,12 +22,22 @@ export type Settings = {
   favorites: PathKey[] | null;
   ai: AiSettings;
 };
+export type Known = "profile" | "desktop" | "documents" | "downloads" | "pictures" | "music" | "videos";
+export type Crumb = { name: string; path: PathKey; known: Known | null };
+export type Boot = {
+  settings: Settings;
+  drives: Drive[];
+  koreanSystem: boolean | null;
+  home: PathKey;
+  accent: { light: string; dark: string } | null;
+};
 export type Place = {
   path: PathKey;
   display: string;
   name: string;
   parent: PathKey | null;
-  crumbs: { name: string; path: PathKey }[];
+  known: Known | null;
+  crumbs: Crumb[];
 };
 export type SizeCell =
   | { state: "known" | "partial" | "computing"; bytes: number }
@@ -35,6 +49,10 @@ export type Row = {
   ext: string;
   kind: Kind;
   folder: boolean;
+  /** The item can have an icon that differs from others of its type. */
+  ownIcon: boolean;
+  /** Windows' own name for this file type, if it has one. */
+  typeName: string | null;
   size: SizeCell;
   modified: number | null;
 };
@@ -119,7 +137,7 @@ export type Answer = {
 };
 
 export const api = {
-  boot: () => invoke<{ settings: Settings; drives: Drive[]; koreanSystem: boolean | null; home: PathKey }>("boot"),
+  boot: () => invoke<Boot>("boot"),
   drives: () => invoke<Drive[]>("drives"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
   places: (paths: PathKey[]) => invoke<Place[]>("places", { paths }),
@@ -149,11 +167,21 @@ export const api = {
     invoke<"present" | "changed" | "missing">("scan_presence", { scan, node }),
   createFolder: (parent: PathKey, name: string) => invoke<Report>("create_folder", { parent, name }),
   rename: (path: PathKey, name: string) => invoke<Report>("rename", { path, name }),
+  createShortcuts: (targets: PathKey[], dest: PathKey, label: string) =>
+    invoke<Report>("create_shortcuts", { targets, dest, label }),
   planPaste: (sources: PathKey[], dest: PathKey, mode: Mode) =>
     invoke<{ token: number; plan: PastePlan }>("plan_paste", { sources, dest, mode }),
   planTrash: (targets: PathKey[]) => invoke<{ token: number; plan: TrashPlan }>("plan_trash", { targets }),
   runPlan: (token: number, onConflict: OnConflict) => invoke<Report>("run_plan", { token, onConflict }),
   discardPlan: (token: number) => invoke<void>("discard_plan", { token }),
+  dragStart: (paths: PathKey[]) => invoke<void>("drag_start", { paths }),
+  dragHover: (session: number, answer: number, folder: PathKey | null, name: string, labels: Labels) =>
+    invoke<void>("drag_hover", { session, answer, folder, name, labels }),
+  dragTake: (session: number, dest: PathKey) => invoke<Dropped | null>("drag_take", { session, dest }),
+  clipboardRead: () => invoke<Clip | null>("clipboard_read"),
+  clipboardWrite: (paths: PathKey[], mode: Mode) => invoke<void>("clipboard_write", { paths, mode }),
+  clipboardClear: (moved: PathKey[]) => invoke<void>("clipboard_clear", { moved }),
+  watch: (folders: PathKey[]) => invoke<void>("watch", { folders }),
   aiModels: (endpoint: string) => invoke<string[]>("ai_models", { endpoint }),
   aiAsk: (scan: number, node: number, question: string, korean: boolean) =>
     invoke<Answer>("ai_ask", { scan, node, question, korean }),

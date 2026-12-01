@@ -4,11 +4,14 @@
 //! blocking pool, so slow disks or a slow model never stall the window.
 
 use folderai_core::ai::{self, Answer};
+use folderai_core::icon::{self, Icon};
 use folderai_core::listing::{Listing, Row, SortBy};
 use folderai_core::ops::{self, Mode, OnConflict, PastePlan, Report, TrashPlan};
-use folderai_core::platform::{self, Drive};
+use folderai_core::platform::{self, Accent, Drive};
 use folderai_core::scan::{Chart, IssueRow, Located, NodeId, Page, Presence, Scan, Summary};
 use folderai_core::settings::Settings;
+use folderai_core::transfer::{self, Clip, DropZone, Dropped, Labels};
+use folderai_core::watch::Watcher;
 use folderai_core::{lock, paths, Code, Error, PathKey, Result};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -16,7 +19,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{Manager, State};
+use tauri::http::{header, HeaderValue, Request, Response, StatusCode};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 enum Plan {
     Paste(PastePlan),
@@ -29,6 +33,8 @@ struct App {
     scans: Mutex<HashMap<u64, Arc<Scan>>>,
     listings: Mutex<HashMap<u64, Arc<Listing>>>,
     plans: Mutex<HashMap<u64, Plan>>,
+    drops: Arc<DropZone>,
+    watcher: Watcher,
     next: AtomicU64,
 }
 
@@ -78,12 +84,14 @@ struct Boot {
     drives: Vec<Drive>,
     korean_system: Option<bool>,
     home: PathKey,
+    accent: Option<Accent>,
 }
 
 #[derive(Serialize)]
 struct Crumb {
     name: String,
     path: PathKey,
+    known: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -93,11 +101,18 @@ struct Place {
     name: String,
     parent: Option<PathKey>,
     crumbs: Vec<Crumb>,
+    known: Option<&'static str>,
 }
 
-fn place(path: &Path) -> Place {
-    let mut crumbs: Vec<Crumb> =
-        path.ancestors().map(|p| Crumb { name: paths::display_name(p), path: PathKey(p.into()) }).collect();
+fn place(path: &Path, folders: &[(&'static str, PathBuf)]) -> Place {
+    let known = |p: &Path| {
+        let same = |f: &Path| paths::is_within(p, f) && paths::is_within(f, p);
+        folders.iter().find(|(_, f)| same(f)).map(|(name, _)| *name)
+    };
+    let mut crumbs: Vec<Crumb> = path
+        .ancestors()
+        .map(|p| Crumb { name: paths::display_name(p), path: PathKey(p.into()), known: known(p) })
+        .collect();
     crumbs.reverse();
     Place {
         path: PathKey(path.into()),
@@ -105,6 +120,7 @@ fn place(path: &Path) -> Place {
         name: paths::display_name(path),
         parent: path.parent().map(|p| PathKey(p.into())),
         crumbs,
+        known: known(path),
     }
 }
 
@@ -132,7 +148,8 @@ async fn boot(app: State<'_, Shared>) -> Result<Boot> {
     pool(app, |app| {
         let mut settings = lock(&app.settings).clone();
         if settings.favorites.is_none() {
-            settings.favorites = Some(platform::known_folders().into_iter().map(PathKey).collect());
+            let folders = platform::known_folders().into_iter().map(|(_, path)| path);
+            settings.favorites = Some(folders.filter(|p| paths::io(p).is_dir()).map(PathKey).collect());
             // Not fatal: the folders are offered again next time.
             let _ = settings.save(&app.settings_file);
             *lock(&app.settings) = settings.clone();
@@ -140,7 +157,8 @@ async fn boot(app: State<'_, Shared>) -> Result<Boot> {
         let drives = platform::drives();
         let home = platform::home().map(PathKey).or_else(|| drives.first().map(|d| d.path.clone()));
         let home = home.ok_or_else(|| Error::from(Code::NotFound))?;
-        Ok(Boot { settings, drives, korean_system: platform::is_korean_system(), home })
+        let (korean_system, accent) = (platform::is_korean_system(), platform::accent());
+        Ok(Boot { settings, drives, korean_system, home, accent })
     })
     .await
 }
@@ -166,7 +184,11 @@ async fn save_settings(app: State<'_, Shared>, settings: Settings) -> Result<()>
 
 #[tauri::command]
 async fn places(app: State<'_, Shared>, paths: Vec<PathKey>) -> Result<Vec<Place>> {
-    pool(app, move |_| Ok(paths.iter().map(|p| place(&p.0)).collect())).await
+    pool(app, move |_| {
+        let folders = platform::known_folders();
+        Ok(paths.iter().map(|p| place(&p.0, &folders)).collect())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -343,6 +365,16 @@ async fn rename(app: State<'_, Shared>, path: PathKey, name: String) -> Result<R
 }
 
 #[tauri::command]
+async fn create_shortcuts(
+    app: State<'_, Shared>,
+    targets: Vec<PathKey>,
+    dest: PathKey,
+    label: String,
+) -> Result<Report> {
+    pool(app, move |app| Ok(app.finished(ops::create_shortcuts(&targets, &dest.0, &label)))).await
+}
+
+#[tauri::command]
 async fn plan_paste(
     app: State<'_, Shared>,
     sources: Vec<PathKey>,
@@ -392,6 +424,77 @@ async fn discard_plan(app: State<'_, Shared>, token: u64) -> Result<()> {
     .await
 }
 
+/// Lasts until the user drops the files.
+#[tauri::command]
+async fn drag_start(app: State<'_, Shared>, window: WebviewWindow, paths: Vec<PathKey>) -> Result<()> {
+    pool(app, move |app| {
+        let items = transfer::Items::find(&paths)?;
+        let drops = app.drops.drops();
+        let (done, result) = std::sync::mpsc::channel();
+        let handle = handle(&window);
+        // Not from a WebView2 callback, where dragging would block the page.
+        let drag = move || drop(done.send(transfer::drag(handle, &items)));
+        window.run_on_main_thread(drag).map_err(|e| Error::new(Code::Io, e.to_string()))?;
+        let accepted = result.recv().unwrap_or(Ok(false))?;
+        if accepted && app.drops.drops() == drops {
+            app.finished(ops::handed_over(&paths));
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn drag_hover(
+    app: State<'_, Shared>,
+    session: u64,
+    answer: u64,
+    folder: Option<PathKey>,
+    name: String,
+    labels: Labels,
+) -> Result<()> {
+    pool(app, move |app| {
+        app.drops.hover(session, answer, folder.map(|f| (f.0, name)), labels);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn drag_take(app: State<'_, Shared>, session: u64, dest: PathKey) -> Result<Option<Dropped>> {
+    pool(app, move |app| app.drops.take(session, &dest.0)).await
+}
+
+/// Reports later changes directly inside these folders as `changed` events.
+#[tauri::command]
+async fn watch(app: State<'_, Shared>, folders: Vec<PathKey>) -> Result<()> {
+    pool(app, move |app| {
+        app.watcher.set(folders.into_iter().map(|f| f.0).collect());
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn clipboard_read(app: State<'_, Shared>) -> Result<Option<Clip>> {
+    pool(app, |_| transfer::read_clipboard()).await
+}
+
+#[tauri::command]
+async fn clipboard_write(
+    app: State<'_, Shared>,
+    window: WebviewWindow,
+    paths: Vec<PathKey>,
+    mode: Mode,
+) -> Result<()> {
+    pool(app, move |_| transfer::write_clipboard(handle(&window), &paths, mode)).await
+}
+
+#[tauri::command]
+async fn clipboard_clear(app: State<'_, Shared>, window: WebviewWindow, moved: Vec<PathKey>) -> Result<()> {
+    pool(app, move |_| transfer::clear_clipboard(handle(&window), &moved)).await
+}
+
 #[tauri::command]
 async fn ai_models(app: State<'_, Shared>, endpoint: String) -> Result<Vec<String>> {
     pool(app, move |_| ai::models(&endpoint)).await
@@ -414,16 +517,70 @@ async fn ai_ask(
     .await
 }
 
+#[cfg(windows)]
+fn handle(window: &WebviewWindow) -> isize {
+    window.hwnd().map_or(0, |h| h.0 as isize)
+}
+
+#[cfg(not(windows))]
+fn handle(_: &WebviewWindow) -> isize {
+    0
+}
+
+/// Tauri's own drop handler cannot tell a move from a copy, so this replaces
+/// it. It must stay enabled: that also turns off the browser's handling.
+fn receive_drops(app: &AppHandle, drops: &Arc<DropZone>) {
+    let Some(window) = app.get_webview_window("main") else { return };
+    let page = window.clone();
+    transfer::attach(handle(&window), Arc::clone(drops), move |event| {
+        if matches!(event, transfer::Event::Drop { .. }) {
+            // The user may have to confirm something.
+            let _ = page.set_focus();
+        }
+        let _ = page.emit("drag", event);
+    });
+}
+
+fn icon_response(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let image = request.uri().query().and_then(Icon::from_query).and_then(|(icon, size)| {
+        let cache = if icon.is_generic() { "max-age=86400" } else { "max-age=60" };
+        Some((icon::load(&icon, size)?, cache))
+    });
+    let mut response = Response::new(Vec::new());
+    match image {
+        Some((bmp, cache)) => {
+            let headers = response.headers_mut();
+            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/bmp"));
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+            *response.body_mut() = bmp.to_vec();
+        }
+        None => *response.status_mut() = StatusCode::NOT_FOUND,
+    }
+    response
+}
+
 fn main() {
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("icon", |_, request, responder| {
+            tauri::async_runtime::spawn_blocking(move || responder.respond(icon_response(&request)));
+        })
         .setup(|app| {
             let settings_file = app.path().app_config_dir()?.join("settings.json");
+            let drops = Arc::new(DropZone::default());
+            receive_drops(app.handle(), &drops);
+            let page = app.handle().clone();
+            let watcher = Watcher::new(move |folders| {
+                let folders: Vec<_> = folders.into_iter().map(PathKey).collect();
+                let _ = page.emit("changed", folders);
+            });
             app.manage(Arc::new(App {
                 settings: Mutex::new(Settings::load(&settings_file)),
                 settings_file,
                 scans: Mutex::default(),
                 listings: Mutex::default(),
                 plans: Mutex::default(),
+                drops,
+                watcher,
                 next: AtomicU64::new(1),
             }));
             Ok(())
@@ -453,10 +610,18 @@ fn main() {
             scan_presence,
             create_folder,
             rename,
+            create_shortcuts,
             plan_paste,
             plan_trash,
             run_plan,
             discard_plan,
+            drag_start,
+            drag_hover,
+            drag_take,
+            watch,
+            clipboard_read,
+            clipboard_write,
+            clipboard_clear,
             ai_models,
             ai_ask,
         ])

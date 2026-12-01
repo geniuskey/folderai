@@ -1,0 +1,215 @@
+// Drags files with the real mouse, within the app and to and from Explorer.
+// It takes over the mouse and keyboard, so it only runs where that is expected.
+// Usage: FOLDERAI_REAL_MOUSE=1 node e2e/drag.mjs <folderai.exe>
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import * as fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
+import { launch } from "./harness.mjs";
+
+if (process.env.FOLDERAI_REAL_MOUSE !== "1") {
+  console.error("This test moves the real mouse. Set FOLDERAI_REAL_MOUSE=1 on a test PC that nobody is using.");
+  process.exit(2);
+}
+
+const OUT = path.resolve("e2e/out");
+fs.mkdirSync(OUT, { recursive: true });
+const root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "folderai-drag-"));
+const at = (...p) => path.join(root, ...p);
+for (const dir of ["app", "app/받는 곳", "explorer"]) fs.mkdirSync(at(dir));
+for (const name of ["a", "b", "c", "d", "e", "f", "g"]) fs.writeFileSync(at("app", `${name}.txt`), name);
+fs.writeFileSync(at("explorer", "outside.txt"), "outside");
+
+const script = path.join(import.meta.dirname, "mouse.ps1");
+const helper = spawn("powershell", ["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", script], {
+  stdio: ["pipe", "pipe", "inherit"],
+});
+const answers = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
+async function ask(command) {
+  helper.stdin.write(`${JSON.stringify(command)}\n`);
+  const { value, done } = await answers.next();
+  assert.ok(!done, "the mouse helper stopped");
+  const { ok, error } = JSON.parse(value);
+  if (error) throw new Error(`${command.do}: ${error}`);
+  return ok;
+}
+
+async function until(check, what) {
+  for (let i = 0; i < 100; i++) {
+    const found = await check();
+    if (found) return found;
+    await sleep(100);
+  }
+  throw new Error(`timed out: ${what}`);
+}
+const exists = (...p) => until(() => fs.existsSync(at(...p)), `${p.join("/")} exists`);
+const gone = (...p) => until(() => !fs.existsSync(at(...p)), `${p.join("/")} is gone`);
+
+const app = await launch(process.argv[2]);
+const { page } = app;
+const errors = [];
+page.on("pageerror", (e) => errors.push(e.message));
+page.setDefaultTimeout(10000);
+const row = (name) => page.locator(`.row[data-name="${name}"]`);
+let origin;
+let explorer;
+
+/** The middle of an element, in screen pixels. */
+async function spot(locator) {
+  const box = await locator.boundingBox();
+  const scale = await page.evaluate(() => devicePixelRatio);
+  return {
+    x: Math.round(origin.x + (box.x + box.width / 2) * scale),
+    y: Math.round(origin.y + (box.y + box.height / 2) * scale),
+  };
+}
+const name = (file) => spot(row(file).locator(".name .text"));
+
+async function glide(from, to) {
+  for (let i = 1; i <= 15; i++) {
+    const step = (a, b) => Math.round(a + ((b - a) * i) / 15);
+    await ask({ do: "move", x: step(from.x, to.x), y: step(from.y, to.y) });
+    await sleep(20);
+  }
+}
+
+async function drag(from, to, { window = origin.window, button = "left", key, shot, hovering, cancel } = {}) {
+  assert.equal(await ask({ do: "at", ...from }), window, "another window is in the way");
+  await ask({ do: "move", ...from });
+  await sleep(200);
+  await ask({ do: "down", button });
+  await sleep(100);
+  try {
+    await glide(from, { x: from.x + 12, y: from.y + 6 });
+    await sleep(300);
+    await glide({ x: from.x + 12, y: from.y + 6 }, to);
+    if (key) await ask({ do: "press", key });
+    await sleep(700);
+    if (shot) await ask({ do: "shot", file: path.join(OUT, `${shot}.png`) });
+    await hovering?.();
+    if (cancel) {
+      await ask({ do: "press", key: "escape" });
+      await ask({ do: "release", key: "escape" });
+      await sleep(300);
+    }
+  } finally {
+    await ask({ do: "up", button });
+    await sleep(200);
+    if (key) await ask({ do: "release", key });
+  }
+}
+
+async function step(title, run) {
+  await run();
+  console.log(`ok   ${title}`);
+}
+
+let failed = false;
+try {
+  origin = await until(() => ask({ do: "place", process: app.child.pid, x: 0, y: 0, width: 1000, height: 800 }), "app");
+  await page.keyboard.press("Control+l");
+  await page.locator("#address-input").fill(at("app"));
+  await page.keyboard.press("Enter");
+  await row("a.txt").waitFor();
+
+  await step("selected files move to a folder together, and the page follows the pointer", async () => {
+    await row("a.txt").click();
+    await row("b.txt").click({ modifiers: ["Control"] });
+    await drag(await name("a.txt"), await name("받는 곳"), {
+      shot: "drag-move",
+      // This needs the page to answer while Windows runs the drag.
+      hovering: () => page.waitForSelector('.row[data-over][data-name="받는 곳"]'),
+    });
+    for (const file of ["a.txt", "b.txt"]) {
+      await exists("app", "받는 곳", file);
+      await gone("app", file);
+      await row(file).waitFor({ state: "detached" });
+    }
+    assert.equal(await page.locator("[data-over]").count(), 0);
+  });
+
+  await step("Escape cancels, and the app still responds", async () => {
+    await drag(await name("c.txt"), await name("받는 곳"), { cancel: true });
+    await sleep(500);
+    assert.ok(fs.existsSync(at("app", "c.txt")) && !fs.existsSync(at("app", "받는 곳", "c.txt")));
+    await row("d.txt").click();
+    await page.waitForSelector('.row.selected[data-name="d.txt"]');
+  });
+
+  await step("Ctrl copies to a folder in the address bar", async () => {
+    const parent = page.locator(`.crumb button[data-drop-name="${path.basename(root)}"]`);
+    await drag(await name("c.txt"), await spot(parent), { key: "ctrl", shot: "drag-copy" });
+    await exists("c.txt");
+    assert.ok(fs.existsSync(at("app", "c.txt")));
+  });
+
+  await step("the right button asks what to do", async () => {
+    await drag(await name("d.txt"), await name("받는 곳"), { button: "right" });
+    await page.locator(".menu .main-item").waitFor();
+    await ask({ do: "shot", file: path.join(OUT, "drag-menu.png") });
+    assert.ok(!fs.existsSync(at("app", "받는 곳", "d.txt")));
+    // Copy, move, shortcut, cancel.
+    assert.equal(await page.locator(".menu button").count(), 4);
+    await page.locator(".menu button").nth(2).click();
+    await until(() => fs.readdirSync(at("app", "받는 곳")).some((n) => n.endsWith(".lnk")), "shortcut");
+    assert.ok(fs.existsSync(at("app", "d.txt")));
+  });
+
+  await step("a drop never replaces a file without asking", async () => {
+    fs.writeFileSync(at("app", "받는 곳", "e.txt"), "original");
+    await drag(await name("e.txt"), await name("받는 곳"));
+    await page.locator("dialog #keep-both").click();
+    await exists("app", "받는 곳", "e (2).txt");
+    assert.equal(fs.readFileSync(at("app", "받는 곳", "e.txt"), "utf8"), "original");
+  });
+
+  spawn("explorer.exe", [at("explorer")], { detached: true, stdio: "ignore" });
+  explorer = await until(
+    () => ask({ do: "place", folder: at("explorer"), x: 1050, y: 0, width: 800, height: 800 }), "Explorer window",
+  );
+  const outside = await until(
+    async () =>
+      (await ask({ do: "item", window: explorer.window, name: "outside.txt" })) ??
+      (await ask({ do: "item", window: explorer.window, name: "outside" })),
+    "file in Explorer",
+  );
+
+  await step("a file dragged to Explorer moves there, and leaves the list", async () => {
+    await drag(await name("f.txt"), { x: 1500, y: 600 }, { shot: "drag-to-explorer" });
+    await exists("explorer", "f.txt");
+    await gone("app", "f.txt");
+    await row("f.txt").waitFor({ state: "detached" });
+  });
+
+  await step("a file dragged from Explorer moves here", async () => {
+    const from = { x: outside.x + 40, y: outside.y + Math.round(outside.height / 2) };
+    await drag(from, await name("받는 곳"), {
+      window: explorer.window,
+      shot: "drag-from-explorer",
+      hovering: () => page.waitForSelector('.row[data-over][data-name="받는 곳"]'),
+    });
+    await exists("app", "받는 곳", "outside.txt");
+    await gone("explorer", "outside.txt");
+    assert.equal(fs.readFileSync(at("app", "받는 곳", "outside.txt"), "utf8"), "outside");
+  });
+
+  assert.deepEqual(errors, [], "page errors");
+} catch (e) {
+  failed = true;
+  console.error(e);
+  console.error("page errors:", errors);
+  await ask({ do: "shot", file: path.join(OUT, "drag-failure.png") }).catch(() => {});
+} finally {
+  helper.stdin.end();
+  await app.close();
+  // Explorer may still hold its folder. The test machine is thrown away.
+  try {
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  } catch (e) {
+    console.error(`could not remove ${root}: ${e.message}`);
+  }
+}
+process.exit(failed ? 1 : 0);

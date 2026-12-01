@@ -32,6 +32,8 @@ jobs:
       - run: pnpm build
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test -p folderai-core -- --test-threads=1
+      # Replaces what is on the clipboard, so it only runs here.
+      - run: cargo test -p folderai-core --test transfer -- --ignored
       # Quick, and guards against permanent data loss.
       - name: Disabled Recycle Bin must not delete
         shell: pwsh

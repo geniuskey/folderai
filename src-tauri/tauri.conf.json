@@ -17,11 +17,13 @@
         "height": 800,
         "minWidth": 760,
         "minHeight": 480,
-        "dragDropEnabled": false
+        "dragDropEnabled": true,
+        "decorations": false,
+        "scrollBarStyle": "fluentOverlay"
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' icon: http://icon.localhost; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
     }
   },
   "bundle": {

@@ -1,10 +1,11 @@
 //! Behavior that only real NTFS and the real Recycle Bin can confirm.
 #![cfg(windows)]
 
+use folderai_core::icon::{self, Icon};
 use folderai_core::listing::{Listing, SizeCell, SortBy};
 use folderai_core::ops::{self, Mode, OnConflict};
 use folderai_core::scan::{Coverage, Issue, Kind, Scan, ROOT};
-use folderai_core::{paths, Code, PathKey};
+use folderai_core::{paths, platform, Code, PathKey};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -177,6 +178,305 @@ fn file_in_use_is_reported_and_kept() {
     assert_eq!(ops::rename(&file, "x.txt").unwrap_err().code, Code::InUse);
     drop(held);
     assert_eq!(fs::read_to_string(&file).unwrap(), "busy");
+}
+
+/// Checks the BMP and returns its BGRA pixels, top row first.
+fn pixels(icon: &Icon, size: u32) -> Vec<[u8; 4]> {
+    let bmp = icon::load(icon, size).unwrap_or_else(|| panic!("no icon for {icon:?}"));
+    let at = |i: usize| u32::from_le_bytes(bmp[i..i + 4].try_into().unwrap());
+    assert_eq!(&bmp[..2], b"BM");
+    assert_eq!((at(2) as usize, at(10), at(14)), (bmp.len(), 122, 108));
+    assert_eq!((at(18), at(22), at(26)), (size, size, 1 | 32 << 16), "{icon:?}");
+    assert_eq!(at(66), 0xff00_0000, "alpha mask");
+    let all: Vec<[u8; 4]> = bmp[122..].chunks_exact(4).map(|p| p.try_into().unwrap()).collect();
+    assert_eq!(all.len(), (size * size) as usize);
+    all.chunks_exact(size as usize).rev().flatten().copied().collect()
+}
+
+#[test]
+fn icons_have_the_requested_size_and_alpha() {
+    let exe = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("explorer.exe");
+    let icons = [
+        Icon::Folder,
+        Icon::File("txt".into()),
+        Icon::File(String::new()),
+        Icon::File("exe".into()),
+        Icon::File("lnk".into()),
+        Icon::Pc,
+        Icon::Path(key(Path::new(r"C:\"))),
+        Icon::Path(key(&exe)),
+    ];
+    for icon in &icons {
+        for size in [16, 20, 48, 256] {
+            let all = pixels(icon, size);
+            assert!(all.iter().any(|p| p[3] == 0), "{icon:?} {size} has no transparent pixel");
+            assert!(all.iter().any(|p| p[3] == 255), "{icon:?} {size} has no opaque pixel");
+        }
+    }
+}
+
+#[test]
+fn folder_icon_is_yellow_and_upright() {
+    let all = pixels(&Icon::Folder, 256);
+    let opaque = || all.iter().filter(|p| p[3] == 255);
+    let sum = |channel: usize| opaque().map(|p| u32::from(p[channel])).sum::<u32>();
+    assert!(sum(2) > sum(0), "red {} blue {}", sum(2), sum(0));
+    // Only the tab reaches the top edge, while the bottom edge is full width.
+    let rows: Vec<usize> =
+        all.chunks(256).map(|r| r.iter().filter(|p| p[3] > 0).count()).filter(|n| *n > 0).collect();
+    let (top, bottom) = (rows[..8].iter().sum::<usize>(), rows[rows.len() - 8..].iter().sum::<usize>());
+    assert!(top < bottom, "top {top} bottom {bottom}");
+}
+
+#[test]
+fn icons_are_not_taken_from_a_similarly_named_item() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("a.ico"), RED_ICON.concat()).unwrap();
+    assert!(is_red(&tmp.path().join("a.ico")));
+    for missing in ["a.ico.", "a.ico ", "b.ico"] {
+        assert!(no_icon(&tmp.path().join(missing)), "{missing:?}");
+    }
+}
+
+/// A 1x1 opaque red icon: header, entry, DIB header, pixel, mask.
+const RED_ICON: [&[u8]; 5] = [
+    &[0, 0, 1, 0, 1, 0],
+    &[1, 1, 0, 0, 1, 0, 32, 0, 48, 0, 0, 0, 22, 0, 0, 0],
+    &[40, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 32, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    &[0, 0, 255, 255],
+    &[0, 0, 0, 0],
+];
+
+/// Reserved, so it never exists. The tests only ever write it into files.
+const SHARE: &str = r"\\folderai-test.invalid\x";
+
+fn no_icon(path: &Path) -> bool {
+    icon::load(&Icon::Path(key(path)), 16).is_none()
+}
+
+fn is_red(path: &Path) -> bool {
+    pixels(&Icon::Path(key(path)), 16).iter().all(|p| *p == [0, 0, 255, 255])
+}
+
+#[derive(Default)]
+struct Link<'a> {
+    target: &'a str,
+    icon: &'a str,
+    env_target: &'a str,
+    env_icon: &'a str,
+    share: bool,
+    to_folder: bool,
+}
+
+impl Link<'_> {
+    /// Built by hand, as the shell might look for the target.
+    fn write(&self, path: &Path) {
+        let wide = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+        let mut out = vec![0x4c, 0, 0, 0, 1, 0x14, 2, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46];
+        let flags: u32 = 0x2 | 0x40 | 0x80;
+        out.extend(flags.to_le_bytes());
+        out.extend(if self.to_folder { 0x10u32 } else { 0x80 }.to_le_bytes());
+        out.resize(76, 0);
+        let target = [wide(self.target), vec![0; 2]].concat();
+        let len = 0x24 + target.len() as u32 + 2;
+        let kind = if self.share { 2 } else { 1 };
+        for v in [len, 0x24, kind, 0, 0, 0, 0, 0x24, len - 2] {
+            out.extend(v.to_le_bytes());
+        }
+        out.extend(target);
+        out.extend([0; 2]);
+        out.extend((self.icon.encode_utf16().count() as u16).to_le_bytes());
+        out.extend(wide(self.icon));
+        for (signature, text) in [(0xa000_0001u32, self.env_target), (0xa000_0007, self.env_icon)] {
+            if !text.is_empty() {
+                let mut block = [788u32.to_le_bytes(), signature.to_le_bytes()].concat();
+                block.resize(268, 0);
+                block.extend(wide(text));
+                block.resize(788, 0);
+                out.extend(block);
+            }
+        }
+        out.extend([0; 4]);
+        fs::write(path, out).unwrap();
+    }
+}
+
+#[test]
+fn shortcuts_never_lead_off_this_computer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let at = |name: &str| tmp.path().join(name);
+    let (red, lnk) = (at("빨강.ico"), at("a.lnk"));
+    fs::write(&red, RED_ICON.concat()).unwrap();
+    fs::write(at("b.lnk"), "x").unwrap();
+    fs::write(at("b.url"), "x").unwrap();
+    fs::write(at("c.txt"), "x").unwrap();
+    let red = red.to_str().unwrap();
+    let (txt, link, url) = (at("c.txt"), at("b.lnk"), at("b.url"));
+    let (txt, link, url) = (txt.to_str().unwrap(), link.to_str().unwrap(), url.to_str().unwrap());
+    let folder = tmp.path().to_str().unwrap();
+    let base = || Link { target: txt, ..Link::default() };
+
+    for good in [
+        Link { target: red, ..base() },
+        Link { icon: red, ..base() },
+        Link { icon: red, to_folder: true, target: folder, ..base() },
+        Link { env_icon: red, ..base() },
+        Link { env_target: red, ..base() },
+    ] {
+        good.write(&lnk);
+        assert!(is_red(&lnk));
+    }
+    base().write(&lnk);
+    assert_eq!(pixels(&Icon::Path(key(&lnk)), 16), pixels(&Icon::File("txt".into()), 16));
+    Link { target: folder, to_folder: true, ..base() }.write(&lnk);
+    assert_eq!(pixels(&Icon::Path(key(&lnk)), 16), pixels(&Icon::Folder, 16));
+
+    let junction = at("j");
+    run("cmd", &["/c", "mklink", "/J", junction.to_str().unwrap(), folder]);
+    let through_link = junction.join("빨강.ico");
+    let far: Vec<String> = [
+        format!(r"{SHARE}\a.ico"),
+        "//folderai-test.invalid/x/a.ico".into(),
+        r"\\?\UNC\folderai-test.invalid\x\a.ico".into(),
+        r"\\folderai-test.invalid@SSL\DavWWWRoot\a.ico".into(),
+        "http://folderai-test.invalid/a.ico".into(),
+        "file://folderai-test.invalid/a.ico".into(),
+        "%FOLDERAI_UNSET%\\a.ico".into(),
+        "a.ico".into(),
+        link.into(),
+        url.into(),
+        through_link.to_str().unwrap().into(),
+    ]
+    .into();
+    for far in &far {
+        for bad in [
+            Link { target: far, ..base() },
+            Link { target: far, icon: red, ..base() },
+            Link { icon: far, ..base() },
+            Link { env_target: far, icon: red, ..base() },
+            Link { env_icon: far, icon: red, ..base() },
+            Link { env_icon: red, icon: far, ..base() },
+        ] {
+            bad.write(&lnk);
+            assert!(no_icon(&lnk), "{far}");
+        }
+    }
+    Link { share: true, icon: red, ..base() }.write(&lnk);
+    assert!(no_icon(&lnk));
+    Link { target: "", icon: red, ..base() }.write(&lnk);
+    assert!(no_icon(&lnk), "a target only the shell understands");
+}
+
+#[test]
+fn shortcuts_made_by_windows_are_understood() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (red, lnk) = (tmp.path().join("빨강.ico"), tmp.path().join("a.lnk"));
+    fs::write(&red, RED_ICON.concat()).unwrap();
+    let script = format!(
+        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');\
+         $s.TargetPath=\"$env:SystemRoot\\explorer.exe\";$s.IconLocation='{},0';$s.Save()",
+        lnk.display(),
+        red.display()
+    );
+    run("powershell", &["-NoProfile", "-Command", &script]);
+    assert!(is_red(&lnk));
+}
+
+#[test]
+fn folder_icons_never_lead_off_this_computer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("폴더");
+    let ini = dir.join("desktop.ini");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("a.ico"), RED_ICON.concat()).unwrap();
+    let write = |lines: &str| fs::write(&ini, format!("[.ShellClassInfo]\r\n{lines}\r\n")).unwrap();
+    write("IconResource=a.ico,0");
+    assert!(no_icon(&dir), "the folder is not marked");
+    run("attrib", &["+r", dir.to_str().unwrap()]);
+    assert!(is_red(&dir));
+    write("IconFile=a.ico\r\nIconIndex=0");
+    assert!(is_red(&dir));
+    write(r"IconResource=%SystemRoot%\system32\imageres.dll,-183");
+    let all = pixels(&Icon::Path(key(&dir)), 48);
+    assert!(all.iter().any(|p| p[3] == 0) && all.iter().any(|p| p[3] == 255));
+
+    for far in [
+        &format!(r"{SHARE}\a.ico"),
+        "//folderai-test.invalid/x/a.ico",
+        r"\\?\UNC\folderai-test.invalid\x\a.ico",
+        r"\\folderai-test.invalid@SSL\DavWWWRoot\a.ico",
+        "http://folderai-test.invalid/a.ico",
+        r"..\a.ico",
+        "a.lnk",
+    ] {
+        for lines in [
+            format!("IconResource={far},0"),
+            format!("IconFile={far}\r\nIconIndex=0"),
+            format!("IconResource=a.ico,0\r\nIconFile={far}"),
+        ] {
+            write(&lines);
+            assert!(no_icon(&dir), "{lines}");
+        }
+    }
+    write("IconResource=a.ico,0\r\nCLSID={20D04FE0-3AEA-1069-A2D8-08002B30309D}");
+    assert!(no_icon(&dir));
+
+    // The same good item, reached through a link.
+    write("IconResource=a.ico,0");
+    let link = tmp.path().join("link");
+    run("cmd", &["/c", "mklink", "/J", link.to_str().unwrap(), tmp.path().to_str().unwrap()]);
+    assert!(is_red(&dir) && no_icon(&link.join("폴더")) && no_icon(&link.join("폴더").join("a.ico")));
+    let l = Listing::open(&link.join("폴더"), true, SortBy::Name, false, None).unwrap();
+    assert!(l.page(0, 10, None).iter().all(|r| !r.own_icon));
+
+    // Creating a symbolic link does not look for its target, but it needs a
+    // privilege that developers may lack.
+    let share = tmp.path().join("share");
+    if std::os::windows::fs::symlink_dir(SHARE, &share).is_ok() {
+        write(&format!("IconResource={}\\a.ico,0", share.display()));
+        assert!(no_icon(&dir) && no_icon(&share.join("a.ico")));
+        fs::remove_file(&ini).unwrap();
+        std::os::windows::fs::symlink_file(format!(r"{SHARE}\desktop.ini"), &ini).unwrap();
+        assert!(no_icon(&dir));
+    } else {
+        println!("symbolic links are not allowed here");
+    }
+    run("attrib", &["-r", dir.to_str().unwrap()]);
+}
+
+#[test]
+fn items_on_a_server_have_no_icon_of_their_own() {
+    for path in [SHARE, r"\\folderai-test.invalid\x\a.exe", r"\\?\UNC\folderai-test.invalid\x\a.exe"] {
+        assert!(no_icon(Path::new(path)) && !platform::is_local(Path::new(path)), "{path}");
+    }
+}
+
+#[test]
+fn only_marked_folders_may_have_their_own_icon() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (name, flag) in [("a", "-r"), ("b", "+r"), ("c", "+s")] {
+        let dir = tmp.path().join(name);
+        fs::create_dir(&dir).unwrap();
+        run("attrib", &[flag, dir.to_str().unwrap()]);
+    }
+    let link = tmp.path().join("d");
+    run("cmd", &["/c", "mklink", "/J", link.to_str().unwrap(), tmp.path().join("b").to_str().unwrap()]);
+    let l = Listing::open(tmp.path(), true, SortBy::Name, false, None).unwrap();
+    let own: Vec<bool> = l.page(0, 10, None).iter().map(|r| r.own_icon).collect();
+    run("attrib", &["-r", tmp.path().join("b").to_str().unwrap()]);
+    assert_eq!(own, [false, true, true, false]);
+}
+
+#[test]
+fn system_colors_and_folders_are_found() {
+    let accent = platform::accent().unwrap();
+    for color in [accent.light, accent.dark] {
+        assert!(color.len() == 7 && u32::from_str_radix(&color[1..], 16).is_ok(), "{color}");
+    }
+    let folders = platform::known_folders();
+    let names: Vec<&str> = folders.iter().map(|f| f.0).collect();
+    assert_eq!(names, ["profile", "desktop", "downloads", "documents", "pictures", "music", "videos"]);
+    assert_eq!(Some(&folders[0].1), platform::home().as_ref());
 }
 
 /// CI sets the NoRecycleFiles policy first; see windows.yml.

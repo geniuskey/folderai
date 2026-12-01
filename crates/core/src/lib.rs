@@ -3,12 +3,17 @@
 
 pub mod ai;
 pub mod error;
+pub mod icon;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod icon_source;
 pub mod listing;
 pub mod ops;
 pub mod paths;
 pub mod platform;
 pub mod scan;
 pub mod settings;
+pub mod transfer;
+pub mod watch;
 
 pub use error::{Code, Error, Result};
 pub use paths::PathKey;

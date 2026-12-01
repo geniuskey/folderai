@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ArcData, ChartData } from "./api";
 import { bytes, percent, sizeCell } from "./format";
 import { errorText, locale, messages } from "./i18n";
+import { touched } from "./ui/band";
 import { arcPath, colorSlots } from "./ui/sunburst";
 
 afterEach(() => {
@@ -47,6 +48,23 @@ describe("sizes", () => {
     expect(bytes(1024 ** 2 - 1)).toBe("1 MB");
     expect(bytes(10 * 1024 ** 3)).toBe("10 GB");
     expect(percent(0.0001)).toBe("<0.1%");
+  });
+});
+
+describe("selection rectangle", () => {
+  const cell = { width: 100, height: 20 };
+
+  it("selects rows it touches, in any direction", () => {
+    expect(touched({ x: 10, y: 25, toX: 60, toY: 65 }, cell, 1, 10)).toEqual([1, 2, 3]);
+    expect(touched({ x: 60, y: 65, toX: 10, toY: 25 }, cell, 1, 10)).toEqual([1, 2, 3]);
+    expect(touched({ x: 10, y: 150, toX: 20, toY: 900 }, cell, 1, 10)).toEqual([7, 8, 9]);
+    expect(touched({ x: 10, y: 5, toX: 20, toY: 9 }, cell, 1, 0)).toEqual([]);
+  });
+
+  it("selects tiles by column, and nothing beside them", () => {
+    expect(touched({ x: 110, y: 5, toX: 250, toY: 25 }, cell, 3, 5)).toEqual([1, 2, 4]);
+    expect(touched({ x: 310, y: 0, toX: 390, toY: 99 }, cell, 3, 5)).toEqual([]);
+    expect(touched({ x: -8, y: 0, toX: -2, toY: 99 }, cell, 1, 5)).toEqual([]);
   });
 });
 

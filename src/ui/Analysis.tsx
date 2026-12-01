@@ -6,6 +6,7 @@ import { t } from "../i18n";
 import { cancelScan, chartMatches, dialog, enterNode, navigate, selectNode, startScan, tick } from "../store";
 import type { Tab } from "../store";
 import { AiPanel } from "./AiPanel";
+import { FileIcon, Glyph, nameIcon } from "./Icon";
 import { arcPath, CENTER, colorSlots, RING } from "./sunburst";
 
 const STEP = 100;
@@ -78,7 +79,7 @@ export function Analysis({ tab }: { tab: Tab }) {
               <button class="primary" onClick={() => void startScan(tab.id)}>{t("analyzeFolder")}</button>
             </>
           )}
-          <button onClick={() => void navigate(tab.id, tab.scan!.root)}>{t("backToScan")}</button>
+          <button class="standard" onClick={() => void navigate(tab.id, tab.scan!.root)}>{t("backToScan")}</button>
         </div>
       ) : (
         <div class="empty">
@@ -101,26 +102,31 @@ function ScanBar({ tab }: { tab: Tab }) {
   return (
     <div class="scanbar" data-scan={s.scan} data-status={s.status} data-stale={s.stale} data-partial={s.partial}>
       <div class="scanline">
-        <span class={`dot ${s.status}`} aria-hidden="true" />
-        <span role="status">{status}</span>
         <span title={t("sizeSumHelp")} class="total">
-          {t("sizeSum")} <strong>{s.rootIssue === "denied" ? t("denied") : bytes(s.size)}</strong>
+          <span class="muted">{t("sizeSum")}</span>
+          <strong>{s.rootIssue === "denied" ? t("denied") : bytes(s.size)}</strong>
         </span>
-        {s.partial && s.status === "done" && <span class="badge">{t("partial")}</span>}
-        <span class="muted">{t("scanStats", number(s.files), number(s.dirs), number(s.elapsedMs / 1000, 1))}</span>
-        {missed > 0 && (
-          <button class="link" onClick={() => (dialog.value = { type: "issues", scan: s.scan, total: missed })}>
-            {t("issuesFound", number(missed))}
-          </button>
-        )}
-        <span class="grow" />
+        <div class="scaninfo">
+          <span class="state">
+            <span class={`dot ${s.status}`} aria-hidden="true" />
+            <span role="status">{status}</span>
+            {s.partial && s.status === "done" && <span class="badge">{t("partial")}</span>}
+          </span>
+          <span class="muted">{t("scanStats", number(s.files), number(s.dirs), number(s.elapsedMs / 1000, 1))}</span>
+          {missed > 0 && (
+            <button class="link" onClick={() => (dialog.value = { type: "issues", scan: s.scan, total: missed })}>
+              {t("issuesFound", number(missed))}
+            </button>
+          )}
+        </div>
         {s.status === "running" ? (
-          <button id="cancel-scan" onClick={() => void cancelScan(tab.id)}>{t("stopScan")}</button>
+          <button id="cancel-scan" class="standard" onClick={() => void cancelScan(tab.id)}>{t("stopScan")}</button>
         ) : (
-          <button id="rescan" onClick={() => void startScan(tab.id, s.root)}>{t("rescan")}</button>
+          <button id="rescan" class="standard" onClick={() => void startScan(tab.id, s.root)}>{t("rescan")}</button>
         )}
       </div>
-      {s.stale && <div class="warning" role="alert">⚠ {t("stale")}</div>}
+      {s.status === "running" && <div class="progress" aria-hidden="true" />}
+      {s.stale && <div class="warning" role="alert"><Glyph name="warning" /> {t("stale")}</div>}
     </div>
   );
 }
@@ -347,13 +353,16 @@ function Tree({ tab, slots, expandOther }: TreeProps) {
               }}
               onDblClick={(e) => e.stopPropagation()}
             >
-              {v.children > 0 ? (expanded ? "▾" : "▸") : ""}
+              {v.children > 0 && <Glyph name={expanded ? "down" : "right"} />}
             </span>
-            <span class={`swatch${slot === undefined ? "" : ` s${slot}`}`} aria-hidden="true" />
+            <FileIcon icon={nameIcon(v.kind, v.name)} />
             <span class="text" title={v.name}>{v.name}</span>
             {note && v.coverage !== "denied" && v.coverage !== "skipped" && <span class="note">{note}</span>}
             <span class="count">{v.kind === "dir" ? t("files", number(v.files)) : ""}</span>
-            <span class="bar" aria-hidden="true"><i style={{ width: `${v.share * 100}%` }} /></span>
+            <span class={`swatch${slot === undefined ? "" : ` s${slot}`}`} aria-hidden="true" />
+            <span class={`bar${slot === undefined ? "" : ` s${slot}`}`} aria-hidden="true">
+              <i style={{ width: `${v.share * 100}%` }} />
+            </span>
             <span class="pct">{v.id === 0 ? "" : percent(v.share)}</span>
             <span class="size">{nodeSize(v)}</span>
           </div>
