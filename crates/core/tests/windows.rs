@@ -372,10 +372,12 @@ fn shortcuts_made_by_windows_are_understood() {
     let tmp = tempfile::tempdir().unwrap();
     let (red, lnk) = (tmp.path().join("빨강.ico"), tmp.path().join("a.lnk"));
     fs::write(&red, RED_ICON.concat()).unwrap();
+    let exe = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("explorer.exe");
+    platform::create_shortcut(&exe, &lnk).unwrap();
+    // WScript.Shell would be simpler, but it cannot write Korean names everywhere.
     let script = format!(
-        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');\
-         $s.TargetPath=\"$env:SystemRoot\\explorer.exe\";$s.IconLocation='{},0';$s.Save()",
-        lnk.display(),
+        "$l=(New-Object -ComObject Shell.Application).Namespace('{}').ParseName('a.lnk').GetLink;         $l.SetIconLocation('{}',0);$l.Save()",
+        tmp.path().display(),
         red.display()
     );
     run("powershell", &["-NoProfile", "-Command", &script]);
