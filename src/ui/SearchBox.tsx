@@ -7,6 +7,12 @@ import { Glyph } from "./Icon";
 /** Searching starts this long after the last key. */
 const PAUSE = 400;
 
+export function focusSearch() {
+  const input = document.getElementById("search") as HTMLInputElement | null;
+  input?.focus();
+  input?.select();
+}
+
 /** Must be keyed by tab. */
 export function SearchBox({ tab }: { tab: Tab }) {
   const [text, setText] = useState(tab.query);

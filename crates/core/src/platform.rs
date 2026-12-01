@@ -41,7 +41,7 @@ mod imp {
     use std::path::{Component, Prefix};
     use windows::core::{implement, ComObject, Interface, Ref, HRESULT, PCWSTR, PWSTR};
     use windows::Win32::Foundation::{
-        LocalFree, ERROR_CANCELLED, ERROR_NOT_READY, ERROR_NOT_SAME_DEVICE, ERROR_NO_MEDIA_IN_DRIVE, ERROR_SUCCESS,
+        LocalFree, FILETIME, SYSTEMTIME, ERROR_CANCELLED, ERROR_NOT_READY, ERROR_NOT_SAME_DEVICE, ERROR_NO_MEDIA_IN_DRIVE, ERROR_SUCCESS,
         E_ABORT, HANDLE, HLOCAL, SIZE,
     };
     use windows::Win32::Globalization::{
@@ -57,6 +57,7 @@ mod imp {
     use windows::Win32::System::Registry::{
         RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
     };
+    use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx};
     use windows::Win32::System::IO::DeviceIoControl;
     use windows::Win32::UI::Shell::*;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -137,6 +138,19 @@ mod imp {
 
     fn customizable(attributes: u32) -> bool {
         attributes & (ATTR_READONLY | ATTR_SYSTEM) != 0
+    }
+
+    /// Year, month and day where the user is, with the clock as it was then.
+    pub fn local_date(ms: i64) -> Option<(u16, u16, u16)> {
+        // Windows counts in 100 ns from 1601.
+        let ticks = u64::try_from(ms.checked_add(11_644_473_600_000)?.checked_mul(10_000)?).ok()?;
+        let time = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+        let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+        unsafe {
+            FileTimeToSystemTime(&time, &mut utc).ok()?;
+            SystemTimeToTzSpecificLocalTimeEx(None, &utc, &mut local).ok()?;
+        }
+        Some((local.wYear, local.wMonth, local.wDay))
     }
 
     pub fn is_korean_system() -> Option<bool> {
@@ -1062,6 +1076,10 @@ mod imp {
     }
 
     pub fn icon(_icon: &Icon, _size: u32) -> Option<Pixels> {
+        None
+    }
+
+    pub fn local_date(_ms: i64) -> Option<(u16, u16, u16)> {
         None
     }
 

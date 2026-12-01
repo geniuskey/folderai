@@ -1,0 +1,268 @@
+import { signal } from "@preact/signals";
+import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { t } from "../i18n";
+import type { Key } from "../i18n";
+import { layout } from "../layout";
+import {
+  activeId, analyzing, askTrash, busy, canReopenTab, cancelScan, clipboard, closeOtherTabs, closeTab, copyPath,
+  createFolder, dialog, driveName, duplicateTab, editAddress, fail, favorites, goBack, goForward, goToText, goUp,
+  history, inFolder, navigate, newTab, newWindow, onDrives, openAssistant, paste, placeName, reload, reopenTab, search,
+  selectAll, settings, shownDrives, showProperties, startRename, startScan, tabs, tabTitle, tabToNewWindow, THIS_PC,
+  toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite, undo,
+} from "../store";
+import type { Dialog, Tab } from "../store";
+import { sortItems, viewItems } from "./commands";
+import type { Item } from "./commands";
+import { find, inAll, looksLikePath, recentFirst, remember } from "./find";
+import type { Found } from "./find";
+import { FileIcon, Glyph, placeIcon } from "./Icon";
+import type { GlyphName, Icon } from "./Icon";
+import { focusSearch } from "./SearchBox";
+
+type Entry = Item & Found & {
+  /** Windows' own icon, instead of a glyph. */
+  file?: Icon;
+  /** What kind of place it is. Only commands have none, and are remembered. */
+  kind?: string;
+};
+
+const PAGE = 8;
+const KEY = "commands";
+/** Text editing keeps these keys. All others with Ctrl would reach WebView. */
+const EDITING = /^([acvxyz]|Arrow.+|Backspace|Delete|Home|End)$/i;
+
+export const palette = signal(false);
+
+function close() {
+  palette.value = false;
+  document.getElementById("list")?.focus();
+}
+
+export function togglePalette() {
+  if (palette.peek()) close();
+  else if (!dialog.peek()) palette.value = true;
+}
+
+function used(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(KEY) ?? "[]");
+    return Array.isArray(saved) ? saved : [];
+  } catch {
+    return [];
+  }
+}
+
+function keep(id: string) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(remember(used(), id)));
+  } catch {
+    // It is just not listed first.
+  }
+}
+
+function commands(tab: Tab): Entry[] {
+  const { id, place, scan, selected } = tab;
+  const pc = onDrives(tab);
+  const folder = inFolder(tab);
+  const none = selected.size === 0;
+  const index = tabs.peek().findIndex((x) => x.id === id);
+  const last = tabs.peek().length - 1;
+  const starred = favorites.peek().some((f) => f.path === tab.path);
+  const star = starred ? "removeFavorite" : "addFavorite";
+  const { undo: before, redo: after } = history.peek();
+
+  const command = (key: Key, icon: GlyphName, keys: string, run: () => unknown, more: Partial<Entry> = {}): Entry =>
+    ({ id: key, label: t(key), names: inAll(key), icon, keys, run, ...more });
+  const change = (key: "undoOf" | "redoOf", of: Key, icon: GlyphName, keys: string, run: () => unknown) =>
+    command(key, icon, keys, run, { label: t(key, t(of)), names: inAll(key, of), risky: true });
+  const group = (key: Key, icon: GlyphName, items: Item[]): Entry[] =>
+    items.flatMap((item) => {
+      if (!item.text) return [];
+      const names = inAll(item.text);
+      const all = [...names, ...inAll(key).map((name, i) => `${name}: ${names[i]}`)];
+      return [{ icon, ...item, id: `${key}.${item.text}`, label: `${t(key)}: ${item.label}`, names: all }];
+    });
+  const page = (text: Key, name: Extract<Dialog, { type: "settings" }>["page"]): Item =>
+    ({ text, label: t(text), run: () => (dialog.value = { type: "settings", page: name }) });
+
+  return [
+    command("newTab", "add", "Ctrl+T", () => newTab()),
+    command("newWindow", "newWindow", "Ctrl+N", () => newWindow()),
+    command("newFolder", "add", "Ctrl+Shift+N", () => createFolder(id), { disabled: !folder }),
+    command("pageSearch", "search", "Ctrl+F", focusSearch),
+    command("editAddress", "location", "Ctrl+L", () => editAddress(id)),
+    command("back", "back", "Alt+←", () => goBack(id), { disabled: tab.back.length === 0 }),
+    command("forward", "forward", "Alt+→", () => goForward(id), { disabled: tab.forward.length === 0 }),
+    command("up", "up", "Alt+↑", () => goUp(id), { disabled: !place || pc }),
+    command("refresh", "refresh", "F5", () => reload(id, undefined, true)),
+    command("cut", "cut", "Ctrl+X", () => toClipboard(id, "move"), { disabled: none }),
+    command("copy", "copy", "Ctrl+C", () => toClipboard(id, "copy"), { disabled: none }),
+    command("paste", "paste", "Ctrl+V", () => paste(id), { disabled: !folder || !clipboard.peek() || busy.peek() }),
+    command("rename", "rename", "F2", () => startRename(id), { disabled: selected.size !== 1 }),
+    command("selectAll", "checkboxes", "Ctrl+A", () => selectAll(id), { disabled: pc || tab.total === 0 }),
+    command("copyFolderPath", "path", "", () => place && copyPath(place), { disabled: !place || tab.path === THIS_PC }),
+    command("properties", "wrench", "Alt+Enter", () => showProperties(id), { disabled: !folder && none }),
+    command(star, starred ? "unpin" : "pin", "", () => toggleFavorite(tab.path), {
+      id: "favorite", disabled: tab.path === THIS_PC,
+    }),
+    command("analyze", "pie", "Ctrl+Shift+U", () => toggleAnalysis(id), { checked: analyzing(tab), disabled: !folder }),
+    scan?.status === "running"
+      ? command("stopScan", "close", "", () => cancelScan(id), { disabled: !analyzing(tab) })
+      : command("rescan", "refresh", "", () => startScan(id, scan?.root), { disabled: !scan || !analyzing(tab) }),
+    command("toggleAssistant", "chat", "Ctrl+I", toggleAssistant, { checked: layout.peek().assistant }),
+    command("duplicateTab", "copy", "", () => duplicateTab(id)),
+    command("tabToNewWindow", "newWindow", "", () => tabToNewWindow(id), { disabled: last === 0 }),
+    command("reopenTab", "undo", "Ctrl+Shift+T", reopenTab, { disabled: !canReopenTab() }),
+    ...group("view", "details", viewItems()),
+    ...(pc ? [] : group("sort", "sort", sortItems(id))),
+    command("settings", "settings", "", () => (dialog.value = { type: "settings" })),
+    ...group("settings", "settings", [
+      page("pageGeneral", "general"), page("pageView", "view"), page("pageSearch", "search"), page("pageAi", "ai"),
+    ]),
+    command("closeTab", "close", "Ctrl+W", () => closeTab(id), { risky: true }),
+    command("closeOtherTabs", "close", "", () => closeOtherTabs(id), { risky: true, disabled: last === 0 }),
+    command("closeLeftTabs", "close", "", () => closeOtherTabs(id, "left"), { risky: true, disabled: index === 0 }),
+    command("closeRightTabs", "close", "", () => closeOtherTabs(id, "right"), { risky: true, disabled: index === last }),
+    ...(before ? [change("undoOf", `change_${before}`, "undo", "Ctrl+Z", () => undo(false))] : []),
+    ...(after ? [change("redoOf", `change_${after}`, "redo", "Ctrl+Y", () => undo(true))] : []),
+    command("trash", "trash", "Delete", () => askTrash(id), { risky: true, disabled: none || busy.peek() }),
+  ];
+}
+
+function places(tab: Tab): Entry[] {
+  const go = (path: string) => () => navigate(tab.id, path);
+  return [
+    ...tabs.peek().filter((x) => x.id !== tab.id).map((x): Entry => ({
+      id: `tab.${x.id}`, label: tabTitle(x), names: [tabTitle(x)], path: x.place?.display, kind: t("openTab"),
+      ...(x.query || !x.place ? { icon: "search" } : { file: placeIcon(x.place) }),
+      run: () => (activeId.value = x.id),
+    })),
+    ...favorites.peek().map((f): Entry => ({
+      id: `favorite.${f.path}`, label: placeName(f), path: f.display, kind: t("favorites"), file: placeIcon(f),
+      names: [placeName(f), ...(f.known && f.known !== "profile" ? inAll(f.known) : [])], run: go(f.path),
+    })),
+    ...shownDrives().map((d): Entry => ({
+      id: `drive.${d.path}`, label: driveName(d), names: [driveName(d)], path: d.path, kind: t("drivesGroup"),
+      file: placeIcon({ path: d.path, known: null, parent: null }), run: go(d.path),
+    })),
+    {
+      id: "thisPc", label: t("thisPc"), names: inAll("thisPc"), kind: "",
+      file: { kind: "pc", folder: true }, run: go(THIS_PC),
+    },
+  ];
+}
+
+/** Must be keyed by tab: the commands are those for when it opened. */
+export function Palette({ tab }: { tab: Tab }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState("");
+  const [at, setAt] = useState(0);
+  const all = useMemo(() => [...commands(tab), ...places(tab)].filter((x) => !x.disabled), []);
+  const text = query.trim();
+  const found = useMemo(() => (text ? find(text, all) : recentFirst(used(), all)), [text]);
+  const extra = (key: Key, icon: GlyphName, run: () => unknown): Entry =>
+    ({ id: key, label: t(key, text), names: [], icon, kind: "", run });
+  const go = extra("goOrRun", "right", () => goToText(tab.id, text).catch(fail));
+  const path = looksLikePath(text);
+  const extras = text
+    ? [
+        extra("searchHere", "search", () => search(tab.id, text)),
+        // It can start programs, so it only comes first for a path.
+        ...(path ? [] : [go]),
+        ...(settings.value?.ai.enabled && inFolder(tab)
+          ? [extra("askAssistant", "chat", () => openAssistant(text))]
+          : []),
+      ]
+    : [];
+  const shown = [...(text && path ? [go] : []), ...found, ...extras];
+  const current = Math.min(at, shown.length - 1);
+  const blocked = dialog.value !== null;
+
+  useLayoutEffect(() => box.current!.querySelector("input")!.focus(), []);
+
+  // An operation that has just ended may show its results.
+  useLayoutEffect(() => {
+    if (blocked) palette.value = false;
+  }, [blocked]);
+
+  useLayoutEffect(() => {
+    box.current!.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [current, query]);
+
+  useLayoutEffect(() => {
+    const outside = (e: MouseEvent) => {
+      const on = e.target as Element;
+      // The button closes it by itself.
+      if (!box.current?.contains(on) && !on.closest("#palette")) close();
+    };
+    window.addEventListener("mousedown", outside, true);
+    return () => window.removeEventListener("mousedown", outside, true);
+  }, []);
+
+  const choose = (entry: Entry) => {
+    close();
+    if (entry.kind === undefined) keep(entry.id);
+    void entry.run();
+    // Another tab has its own list.
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) document.getElementById("list")?.focus();
+    });
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    e.stopPropagation();
+    const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
+    if ((ctrl && !EDITING.test(e.key)) || (/^F\d+$/.test(e.key) && !e.altKey) || e.key === "Tab") e.preventDefault();
+    if (ctrl && (/^p$/i.test(e.key) || (e.key.toLowerCase() === "k" && !e.shiftKey))) {
+      if (!e.repeat) close();
+      return;
+    }
+    // These keys also choose between and confirm text that is being composed.
+    if (e.isComposing || e.altKey || e.shiftKey) return;
+    const to = {
+      ArrowDown: (current + 1) % shown.length, ArrowUp: (current - 1 + shown.length) % shown.length,
+      PageDown: Math.min(shown.length - 1, current + PAGE), PageUp: Math.max(0, current - PAGE),
+      Home: 0, End: shown.length - 1,
+    }[e.key];
+    if (to !== undefined) setAt(to);
+    else if (e.key === "Escape") close();
+    // The key may still be down from opening the palette.
+    else if (e.key === "Enter" && !ctrl && !e.repeat) choose(shown[current]);
+    else return;
+    e.preventDefault();
+  };
+
+  return (
+    <div
+      ref={box} class="palette" role="dialog" aria-label={t("palette")}
+      onKeyDown={onKeyDown}
+      // The focus stays in the text.
+      onMouseDown={(e) => !(e.target instanceof HTMLInputElement) && e.preventDefault()}
+    >
+      <input
+        id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list"
+        aria-autocomplete="list" aria-activedescendant={`palette-${current}`} aria-label={t("palette")}
+        placeholder={t("paletteHint")} value={query} spellcheck={false} autocomplete="off"
+        onInput={(e) => {
+          setQuery(e.currentTarget.value);
+          setAt(0);
+        }}
+      />
+      <div id="palette-list" role="listbox" aria-label={t("palette")}>
+        {shown.map((entry, i) => (
+          <div
+            key={entry.id} id={`palette-${i}`} data-command={entry.id} role="option" title={entry.path}
+            class={entry === extras[0] && i > 0 ? "option lined" : "option"}
+            aria-selected={i === current} aria-checked={entry.checked}
+            onClick={() => choose(entry)}
+          >
+            {entry.file ? <FileIcon icon={entry.file} /> : <Glyph name={entry.icon!} />}
+            <span class="text grow">{entry.label}</span>
+            {entry.checked && <Glyph name="check" />}
+            <kbd>{entry.kind ?? entry.keys}</kbd>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

@@ -1,5 +1,6 @@
 import type { SortBy } from "../api";
 import { t } from "../i18n";
+import type { Key } from "../i18n";
 import { layout, setLayout, VIEWS } from "../layout";
 import type { View } from "../layout";
 import { active, analyzing, fail, getTab, onDrives, saveSettings, settings, sortBy } from "../store";
@@ -7,6 +8,8 @@ import type { GlyphName } from "./Icon";
 
 export type Item = {
   label: string;
+  /** Where the label comes from, for items that are also in the command palette. */
+  text?: Key;
   icon?: GlyphName;
   keys?: string;
   run: () => unknown;
@@ -22,11 +25,13 @@ export function sortItems(id: number): Item[] {
   const tab = getTab(id);
   if (!tab) return [];
   const { sort, desc } = tab;
-  const by = (key: SortBy): Item => ({ label: t(key), checked: sort === key, run: () => sortBy(id, key, desc) });
+  const by = (key: SortBy): Item => ({
+    label: t(key), text: key, checked: sort === key, run: () => sortBy(id, key, desc),
+  });
   return [
     by("name"), ...(tab.query ? [by("location")] : []), by("modified"), by("type"), by("size"),
-    { label: t("ascending"), checked: !desc, run: () => sortBy(id, sort, false), line: true },
-    { label: t("descending"), checked: desc, run: () => sortBy(id, sort, true) },
+    { label: t("ascending"), text: "ascending", checked: !desc, run: () => sortBy(id, sort, false), line: true },
+    { label: t("descending"), text: "descending", checked: desc, run: () => sortBy(id, sort, true) },
   ];
 }
 
@@ -49,22 +54,28 @@ export function viewItems(): Item[] {
   const shown = !tab || onDrives(tab) ? null : analyzing(tab) ? "details" : view;
   const fixed = !canChangeView();
   return [
-    ...VIEWS.map((v, i) => ({
-      label: t(`view_${v}`), icon: v, keys: `Ctrl+Shift+${i + 1}`, checked: v === shown, disabled: fixed && v !== shown,
-      run: () => setView(v),
+    ...VIEWS.map((v, i): Item => ({
+      label: t(`view_${v}`), text: `view_${v}`, icon: v, keys: `Ctrl+Shift+${i + 1}`, checked: v === shown,
+      disabled: fixed && v !== shown, run: () => setView(v),
     })),
-    { label: t("compact"), icon: "compact", checked: compact, line: true, run: () => setLayout({ compact: !compact }) },
-    { label: t("navigation"), icon: "sidebar", checked: sidebar, line: true, run: () => setLayout({ sidebar: !sidebar }) },
     {
-      label: t("itemCheckboxes"), icon: "checkboxes", checked: checkboxes,
+      label: t("compact"), text: "compact", icon: "compact", checked: compact, line: true,
+      run: () => setLayout({ compact: !compact }),
+    },
+    {
+      label: t("navigation"), text: "navigation", icon: "sidebar", checked: sidebar, line: true,
+      run: () => setLayout({ sidebar: !sidebar }),
+    },
+    {
+      label: t("itemCheckboxes"), text: "itemCheckboxes", icon: "checkboxes", checked: checkboxes,
       run: () => setLayout({ checkboxes: !checkboxes }),
     },
     {
-      label: t("extensions"), icon: "extensions", checked: extensions,
+      label: t("extensions"), text: "extensions", icon: "extensions", checked: extensions,
       run: () => setLayout({ extensions: !extensions }),
     },
     {
-      label: t("showHidden"), icon: "hidden", checked: now?.showHidden ?? false,
+      label: t("showHidden"), text: "showHidden", icon: "hidden", checked: now?.showHidden ?? false,
       run: () => now && saveSettings({ ...now, showHidden: !now.showHidden }).catch(fail),
     },
   ];

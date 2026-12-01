@@ -34,9 +34,9 @@ pub enum OnConflict {
 /// Identity of an item when the user saw it, to detect later changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stamp {
-    kind: Kind,
-    size: u64,
-    modified: i64,
+    pub(crate) kind: Kind,
+    pub(crate) size: u64,
+    pub(crate) modified: i64,
 }
 
 impl Stamp {
@@ -114,7 +114,7 @@ pub struct Report {
 }
 
 impl Report {
-    fn fail(&mut self, path: &Path, error: Error) {
+    pub(crate) fn fail(&mut self, path: &Path, error: Error) {
         self.failures.push(failure(path, error));
     }
 
@@ -136,7 +136,7 @@ fn added(path: &Path) -> Option<Change> {
     Some(Change::Added { path: path.to_path_buf(), stamp: stamp(path).ok()? })
 }
 
-fn failure(path: &Path, error: Error) -> Failure {
+pub(crate) fn failure(path: &Path, error: Error) -> Failure {
     Failure { path: path.to_string_lossy().into_owned(), error }
 }
 
@@ -302,6 +302,14 @@ fn plan_paste_item(source: &Path, dest: &Path, real_dest: &Path, mode: Mode) -> 
 /// First unused `name (2).ext` style sibling.
 fn free_name(path: &Path) -> Result<PathBuf> {
     let is_dir = fs::symlink_metadata(paths::io(path)).is_ok_and(|m| m.is_dir());
+    numbered(path, is_dir, |candidate| match fs::symlink_metadata(paths::io(candidate)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e.into()),
+        Ok(_) => Ok(false),
+    })
+}
+
+pub(crate) fn numbered(path: &Path, is_dir: bool, is_free: impl Fn(&Path) -> Result<bool>) -> Result<PathBuf> {
     let (stem, ext) = match (path.file_stem(), path.extension()) {
         (Some(s), Some(e)) if !is_dir => (s, Some(e)),
         _ => (path.file_name().unwrap_or_default(), None),
@@ -314,10 +322,8 @@ fn free_name(path: &Path) -> Result<PathBuf> {
             name.push(ext);
         }
         let candidate = path.with_file_name(name);
-        match fs::symlink_metadata(paths::io(&candidate)) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(candidate),
-            Err(e) => return Err(e.into()),
-            Ok(_) => {}
+        if is_free(&candidate)? {
+            return Ok(candidate);
         }
     }
     Err(Code::AlreadyExists.into())
@@ -383,6 +389,14 @@ fn size_of_tree(path: &Path, progress: &Progress) -> u64 {
         }
         _ => 0,
     }
+}
+
+/// Moves or renames one item to a new place, without replacing anything. From
+/// another volume, it copies the item and then recycles the original.
+pub(crate) fn move_to(source: &Path, target: PathBuf, report: &mut Report, progress: &Progress) -> Result<()> {
+    let item = PlanItem { target: Some((target, None)), ..plan_item(source)? };
+    let may_recycle = item.kind != Kind::Link;
+    paste_one(&item, Mode::Move, may_recycle, OnConflict::Skip, report, progress).map(drop)
 }
 
 fn paste_one(

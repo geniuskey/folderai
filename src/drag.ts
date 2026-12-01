@@ -2,7 +2,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { api } from "./api";
 import type { Action, PathKey } from "./api";
 import { t } from "./i18n";
-import { activeId, busy, createShortcuts, dialog, fail, held, transfer } from "./store";
+import { activeId, attach, busy, createShortcuts, dialog, fail, held, transfer } from "./store";
 import { openAt } from "./ui/Menu";
 
 type DragEvent =
@@ -71,7 +71,10 @@ export function scrollNear(box: Element, x: number, y: number) {
 
 // ---- Dropping
 
-let over: { session: number; x: number; y: number; answer?: PathKey | null } | null = null;
+/** A folder, or the chat, which only takes note of the files. */
+type Dest = { folder: PathKey } | "attach" | null;
+
+let over: { session: number; x: number; y: number; answer?: string } | null = null;
 let answers = 0;
 let marked: Element | null = null;
 let resting: { on: Element; since: number } | null = null;
@@ -80,7 +83,10 @@ let timer = 0;
 /** What is under the pointer. Positions come in physical pixels. */
 function find(x: number, y: number) {
   const at = busy.peek() || dialog.peek() ? null : document.elementFromPoint(x / devicePixelRatio, y / devicePixelRatio);
-  return { at, target: at?.closest<HTMLElement>("[data-drop]") ?? null };
+  const target = at?.closest<HTMLElement>("[data-drop], [data-attach]") ?? null;
+  const folder = target?.dataset.drop;
+  const dest: Dest = folder !== undefined ? { folder } : target && "attach";
+  return { at, target, dest };
 }
 
 function mark(target: Element | null) {
@@ -92,13 +98,16 @@ function mark(target: Element | null) {
 
 function update() {
   if (!over) return;
-  const { at, target } = find(over.x, over.y);
+  const { at, target, dest } = find(over.x, over.y);
   mark(target);
-  const folder = target?.dataset.drop ?? null;
-  if (over.answer !== folder) {
-    over.answer = folder;
+  const answer = JSON.stringify(dest);
+  if (over.answer !== answer) {
+    over.answer = answer;
+    const attaches = dest === "attach";
+    const folder = attaches ? null : (dest?.folder ?? null);
     const labels = { copy: t("dragCopy"), move: t("dragMove"), link: t("dragLink") };
-    void api.dragHover(over.session, ++answers, folder, target?.dataset.dropName ?? "", labels).catch(fail);
+    const name = target?.dataset.dropName ?? "";
+    void api.dragHover(over.session, ++answers, attaches, folder, name, labels).catch(fail);
   }
 
   const box = at?.closest(".rows, .sidebar nav, .this-pc");
@@ -123,10 +132,16 @@ function leave() {
 }
 
 async function drop(session: number, x: number, y: number) {
-  const dest = find(x, y).target?.dataset.drop;
+  const { dest } = find(x, y);
+  const id = activeId.peek();
   leave();
   try {
-    if (dest !== undefined) await accept(session, x, y, dest);
+    if (dest === "attach") {
+      const sources = await api.dragAttach(session);
+      if (sources) await attach(id, sources);
+    } else if (dest) {
+      await accept(session, x, y, dest.folder);
+    }
   } finally {
     await api.dragRelease(session);
   }

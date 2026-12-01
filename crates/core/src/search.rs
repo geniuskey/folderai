@@ -297,7 +297,7 @@ fn decode(bytes: &[u8]) -> String {
 
 /// `str::to_lowercase` depends on what is around a letter, which would keep
 /// part of a Greek word from matching.
-fn lower(s: &str) -> String {
+pub(crate) fn lower(s: &str) -> String {
     if s.is_ascii() {
         return s.to_ascii_lowercase();
     }
@@ -305,14 +305,14 @@ fn lower(s: &str) -> String {
 }
 
 /// All of it has to match.
-struct Query {
+pub(crate) struct Query {
     /// Match the whole name, and have `*` or `?`.
     wildcards: Vec<String>,
     words: Vec<String>,
 }
 
 impl Query {
-    fn parse(text: &str) -> Self {
+    pub(crate) fn parse(text: &str) -> Self {
         let text = lower(text);
         let quoted = |(i, part): (usize, &str)| {
             if i % 2 == 1 { vec![part.to_owned()] } else { part.split_whitespace().map(String::from).collect() }
@@ -322,8 +322,12 @@ impl Query {
         Self { wildcards, words }
     }
 
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.wildcards.is_empty() && self.words.is_empty()
+    }
+
+    pub(crate) fn matches(&self, name: &str) -> bool {
+        self.missing_in(&lower(name)).is_some_and(|words| words.is_empty())
     }
 
     /// The words that are not in this name, unless it is ruled out anyway.
@@ -388,7 +392,7 @@ mod tests {
 
     fn matches(query: &str, name: &str) -> bool {
         let query = Query::parse(query);
-        !query.is_empty() && query.missing_in(&lower(name)).is_some_and(|m| m.is_empty())
+        !query.is_empty() && query.matches(name)
     }
 
     #[test]

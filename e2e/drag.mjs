@@ -19,9 +19,9 @@ const OUT = path.resolve("e2e/out");
 fs.mkdirSync(OUT, { recursive: true });
 const root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "folderai-drag-"));
 const at = (...p) => path.join(root, ...p);
-for (const dir of ["app", "app/받는 곳", "explorer"]) fs.mkdirSync(at(dir));
-for (const name of ["a", "b", "c", "d", "e", "f", "g"]) fs.writeFileSync(at("app", `${name}.txt`), name);
-fs.writeFileSync(at("explorer", "outside.txt"), "outside");
+for (const dir of ["app", "app/받는 곳", "tab", "explorer"]) fs.mkdirSync(at(dir));
+for (const name of ["a", "b", "c", "d", "e", "f", "g", "h"]) fs.writeFileSync(at("app", `${name}.txt`), name);
+for (const name of ["outside", "talk"]) fs.writeFileSync(at("explorer", `${name}.txt`), name);
 
 const script = path.join(import.meta.dirname, "mouse.ps1");
 const helper = spawn("powershell", ["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", script], {
@@ -77,7 +77,7 @@ async function glide(from, to) {
   }
 }
 
-async function drag(from, to, { window = origin.window, button = "left", key, shot, hovering, cancel } = {}) {
+async function drag(from, to, { window = origin.window, button = "left", key, rest = 700, shot, hovering, cancel } = {}) {
   assert.equal(await ask({ do: "at", ...from }), window, "another window is in the way");
   await ask({ do: "move", ...from });
   await sleep(200);
@@ -88,7 +88,7 @@ async function drag(from, to, { window = origin.window, button = "left", key, sh
     await sleep(300);
     await glide({ x: from.x + 12, y: from.y + 6 }, to);
     if (key) await ask({ do: "press", key });
-    await sleep(700);
+    await sleep(rest);
     if (shot) await ask({ do: "shot", file: path.join(OUT, `${shot}.png`) });
     await hovering?.();
     if (cancel) {
@@ -272,22 +272,75 @@ try {
     await tabs(1);
   });
 
+  await step("a drop on a tab in the background moves a file to its folder", async () => {
+    const tabs = page.locator('.tab [role="tab"]');
+    await page.keyboard.press("Control+t");
+    await tabs.nth(1).waitFor();
+    try {
+      await page.keyboard.press("Control+l");
+      await page.locator("#address-input").fill(at("tab"));
+      await page.keyboard.press("Enter");
+      const tab = page.locator('.tab[data-drop-name="tab"]');
+      await tab.waitFor();
+      await tabs.first().click();
+      await drag(await name("h.txt"), await spot(tab), {
+        // Resting there for longer would show the tab.
+        rest: 100,
+        hovering: () => page.waitForSelector('.tab:not(.on)[data-drop-name="tab"][data-over]'),
+      });
+      await exists("tab", "h.txt");
+      await gone("app", "h.txt");
+      await row("h.txt").waitFor({ state: "detached" });
+      assert.equal(await page.locator("[data-over]").count(), 0);
+      await tabs.nth(1).click();
+      await row("h.txt").waitFor();
+    } finally {
+      await page.locator(".tab .close").nth(1).click();
+      await tabs.nth(1).waitFor({ state: "detached" });
+      await row("g.txt").waitFor();
+    }
+  });
+
   spawn("explorer.exe", [at("explorer")], { detached: true, stdio: "ignore" });
   explorer = await until(
     () => ask({ do: "place", folder: at("explorer"), x: 1050, y: 0, width: 800, height: 800 }), "Explorer window",
   );
-  const outside = await until(
+  const item = (name) => until(
     async () =>
-      (await ask({ do: "item", window: explorer.window, name: "outside.txt" })) ??
-      (await ask({ do: "item", window: explorer.window, name: "outside" })),
-    "file in Explorer",
+      (await ask({ do: "item", window: explorer.window, name: `${name}.txt` })) ??
+      (await ask({ do: "item", window: explorer.window, name })),
+    `${name} in Explorer`,
   );
+  const outside = await item("outside");
 
   await step("a file dragged to Explorer moves there, and leaves the list", async () => {
     await drag(await name("f.txt"), { x: 1500, y: 600 }, { shot: "drag-to-explorer" });
     await exists("explorer", "f.txt");
     await gone("app", "f.txt");
     await row("f.txt").waitFor({ state: "detached" });
+  });
+
+  await step("a file dragged from Explorer to the chat is attached, and stays where it is", async () => {
+    const chat = page.locator("#assistant");
+    await page.keyboard.press("Control+i");
+    await chat.waitFor();
+    try {
+      const talk = await item("talk");
+      await drag({ x: talk.x + 40, y: talk.y + Math.round(talk.height / 2) }, await spot(chat), {
+        window: explorer.window,
+        shot: "drag-to-chat",
+        hovering: () => page.waitForSelector("#assistant[data-over]"),
+      });
+      await page.locator("#assistant .attached [data-path]", { hasText: "talk.txt" }).waitFor();
+      await sleep(500);
+      assert.equal(fs.readFileSync(at("explorer", "talk.txt"), "utf8"), "talk");
+      assert.ok(!fs.existsSync(at("app", "talk.txt")) && !fs.existsSync(at("app", "받는 곳", "talk.txt")));
+      assert.equal(await page.locator("[data-over]").count(), 0);
+    } finally {
+      // It covers part of the list.
+      await page.keyboard.press("Control+i");
+      await chat.waitFor({ state: "hidden" });
+    }
   });
 
   await step("a file dragged from Explorer moves here", async () => {

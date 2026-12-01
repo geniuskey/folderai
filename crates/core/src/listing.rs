@@ -376,7 +376,7 @@ fn type_name(ext: &str) -> Option<String> {
 }
 
 /// Explorer-like order in which `file2` comes before `file10`.
-fn natural(a: &str, b: &str) -> Ordering {
+pub(crate) fn natural(a: &str, b: &str) -> Ordering {
     let (mut a, mut b) = (a, b);
     loop {
         let (Some(x), Some(y)) = (a.chars().next(), b.chars().next()) else {

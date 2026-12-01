@@ -4,12 +4,14 @@
 //! their short ids and words an answer. It has no tools, and its output is
 //! checked as untrusted data before anything is shown as a link.
 
+use crate::progress::Progress;
 use crate::scan::{Coverage, Kind, Located, NodeId, Scan, Status};
 use crate::settings::AiSettings;
 use crate::{Code, Error, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader};
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 use url::{Host, Url};
@@ -146,6 +148,92 @@ fn read_json(mut response: ureq::http::Response<ureq::Body>) -> Result<(u16, Val
     Ok((status, serde_json::from_str(&text).unwrap_or(Value::Null)))
 }
 
+/// Puts a streamed reply together, in the form of one that came at once. The
+/// connection closes on cancelling, which makes the server stop as well.
+fn read_stream(mut response: ureq::http::Response<ureq::Body>, progress: &Progress) -> Result<(u16, Value)> {
+    let status = response.status().as_u16();
+    let reader = BufReader::new(response.body_mut().with_config().limit(8 * MAX_RESPONSE).reader());
+    let (mut whole, mut streamed) = (String::new(), false);
+    let (mut content, mut reasoning) = (String::new(), String::new());
+    for line in reader.lines() {
+        progress.check()?;
+        let line = line.map_err(connection)?;
+        let Some(data) = line.strip_prefix("data:") else {
+            whole.push_str(&line);
+            continue;
+        };
+        streamed = true;
+        let Ok(part) = serde_json::from_str::<Value>(data) else { continue };
+        if let Some(message) = error_message(&part) {
+            return Err(connection(message));
+        }
+        let delta = &part["choices"][0]["delta"];
+        content.push_str(delta["content"].as_str().unwrap_or(""));
+        reasoning.push_str(delta["reasoning_content"].as_str().unwrap_or(""));
+    }
+    if !streamed {
+        return Ok((status, serde_json::from_str(&whole).unwrap_or(Value::Null)));
+    }
+    Ok((status, json!({ "choices": [{ "message": { "content": content, "reasoning_content": reasoning } }] })))
+}
+
+fn error_message(reply: &Value) -> Option<String> {
+    let message = reply["error"]["message"].as_str().or(reply["error"].as_str())?;
+    Some(message.chars().take(300).collect())
+}
+
+/// Sends a chat request and returns the text of the reply. With `progress`,
+/// the reply is streamed, so that waiting for it can be cancelled.
+pub(crate) fn complete(
+    settings: &AiSettings,
+    mut body: Value,
+    timeout: Duration,
+    progress: Option<&Progress>,
+) -> Result<String> {
+    if !settings.enabled {
+        return Err(Code::AiDisabled.into());
+    }
+    let url = loopback_base(&settings.endpoint)?.join("chat/completions").map_err(connection)?;
+    let http = agent(timeout);
+    body["model"] = json!(settings.model);
+    body["stream"] = json!(progress.is_some());
+    let send = |body: &Value| {
+        let response = http.post(url.as_str()).send_json(body).map_err(connection)?;
+        match progress {
+            Some(progress) => read_stream(response, progress),
+            None => read_json(response),
+        }
+    };
+    let (mut status, mut reply) = send(&body)?;
+    if matches!(status, 400 | 422) {
+        // Older servers reject optional fields; the checks on the reply do not
+        // depend on them.
+        if let Some(o) = body.as_object_mut() {
+            o.remove("response_format");
+            o.remove("reasoning_effort");
+        }
+        (status, reply) = send(&body)?;
+    }
+    if status != 200 {
+        return Err(connection(format!("HTTP {status} {}", error_message(&reply).unwrap_or_default())));
+    }
+    let message = &reply["choices"][0]["message"];
+    let content = message["content"].as_str().unwrap_or("").trim();
+    // LM Studio can put a reasoning model's structured reply here instead.
+    let content = if content.is_empty() { message["reasoning_content"].as_str().unwrap_or("") } else { content };
+    Ok(content.to_owned())
+}
+
+/// The JSON object in a reply, without any reasoning or text around it.
+pub(crate) fn object(content: &str) -> Result<Value> {
+    let content = content.rsplit("</think>").next().unwrap_or(content);
+    let json = match (content.find('{'), content.rfind('}')) {
+        (Some(a), Some(b)) if a < b => &content[a..=b],
+        _ => return Err(Code::AiResponse.into()),
+    };
+    serde_json::from_str(json).map_err(|e| Error::new(Code::AiResponse, e.to_string()))
+}
+
 /// Model names offered by the endpoint. Sends no folder data.
 pub fn models(endpoint: &str) -> Result<Vec<String>> {
     let url = loopback_base(endpoint)?.join("models").map_err(connection)?;
@@ -206,7 +294,7 @@ pub fn ask(scan: &Scan, focus: NodeId, req: &Request<'_>) -> Result<Answer> {
     if !req.settings.enabled {
         return Err(Code::AiDisabled.into());
     }
-    let url = loopback_base(&req.settings.endpoint)?.join("chat/completions").map_err(connection)?;
+    loopback_base(&req.settings.endpoint)?;
     let question: String = req.question.trim().chars().take(MAX_QUESTION).collect();
     let intent = parse_intent(&question);
     let ids = candidates(scan, focus, &intent, req.now_ms)?;
@@ -236,29 +324,8 @@ pub fn ask(scan: &Scan, focus: NodeId, req: &Request<'_>) -> Result<Answer> {
     }
 
     let body = request_body(req, &question, &intent, &answer);
-    let http = agent(Duration::from_secs(180));
-    let send = |body: &Value| http.post(url.as_str()).send_json(body).map_err(connection).and_then(read_json);
-    let (mut status, mut reply) = send(&body)?;
-    if matches!(status, 400 | 422) {
-        // Older servers reject optional fields; the checks below do not
-        // depend on them.
-        let mut plain = body;
-        if let Some(o) = plain.as_object_mut() {
-            o.remove("response_format");
-            o.remove("reasoning_effort");
-        }
-        (status, reply) = send(&plain)?;
-    }
-    if status != 200 {
-        let message = reply["error"]["message"].as_str().or(reply["error"].as_str()).unwrap_or("");
-        let message: String = message.chars().take(300).collect();
-        return Err(connection(format!("HTTP {status} {message}")));
-    }
-    let message = &reply["choices"][0]["message"];
-    let content = message["content"].as_str().unwrap_or("").trim();
-    // LM Studio can put a reasoning model's structured reply here instead.
-    let content = if content.is_empty() { message["reasoning_content"].as_str().unwrap_or("") } else { content };
-    apply_reply(scan, &question, content, &mut answer)?;
+    let content = complete(req.settings, body, Duration::from_secs(180), None)?;
+    apply_reply(scan, &question, &content, &mut answer)?;
     Ok(answer)
 }
 
@@ -304,9 +371,7 @@ fn request_body(req: &Request<'_>, question: &str, intent: &Intent, answer: &Ans
         "candidates": items,
     });
     json!({
-        "model": req.settings.model,
         "temperature": 0,
-        "stream": false,
         "max_tokens": 2000,
         "reasoning_effort": "none",
         "messages": [
@@ -331,12 +396,7 @@ fn request_body(req: &Request<'_>, question: &str, intent: &Intent, answer: &Ans
 
 /// Validates the model's reply against the candidates that were offered.
 fn apply_reply(scan: &Scan, question: &str, content: &str, answer: &mut Answer) -> Result<()> {
-    let content = content.rsplit("</think>").next().unwrap_or(content);
-    let json = match (content.find('{'), content.rfind('}')) {
-        (Some(a), Some(b)) if a < b => &content[a..=b],
-        _ => return Err(Code::AiResponse.into()),
-    };
-    let reply: Value = serde_json::from_str(json).map_err(|e| Error::new(Code::AiResponse, e.to_string()))?;
+    let reply = object(content)?;
     let items = reply["items"].as_array().ok_or_else(|| Error::from(Code::AiResponse))?;
 
     let by_id = |id: &str| {
@@ -452,7 +512,7 @@ pub fn format_bytes(bytes: u64) -> String {
 }
 
 /// Calendar date (UTC) for a Unix time, after Howard Hinnant's algorithm.
-fn date(ms: i64) -> String {
+pub(crate) fn date(ms: i64) -> String {
     let z = ms.div_euclid(DAY_MS) + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);

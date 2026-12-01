@@ -1,6 +1,7 @@
-//! FolderAI core: paths, listings, scans, file operations and the read-only
-//! data handed to the local model. Nothing here depends on the UI.
+//! FolderAI core: paths, listings, scans, file operations and what is
+//! exchanged with the local model. Nothing here depends on the UI.
 
+pub mod agent;
 pub mod ai;
 pub mod error;
 pub mod history;

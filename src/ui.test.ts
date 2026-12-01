@@ -4,8 +4,10 @@ import { bytes, percent, sizeCell, splitName } from "./format";
 import { errorText, locale, messages } from "./i18n";
 import { COLUMNS, moveColumn, setLayout } from "./layout";
 import { touched } from "./ui/band";
+import { find, inAll, looksLikePath, recentFirst, remember } from "./ui/find";
 import { fitText } from "./ui/label";
 import { arcLabel, arcPath, colorSlots } from "./ui/sunburst";
+import { describeStep, stepGroups } from "./ui/proposal";
 import { treemap } from "./ui/treemap";
 
 afterEach(() => {
@@ -78,6 +80,65 @@ describe("columns", () => {
   it("keep a hidden column where it is", () => {
     const order = ["name", "size", "modified", "type", "location"] as const;
     expect(moveColumn(order, "name", null, "type")).toEqual(["size", "modified", "type", "name", "location"]);
+  });
+});
+
+describe("command palette", () => {
+  const entry = (id: string, more = {}) => ({ id, names: [id], ...more });
+  const ids = (query: string, all: { id: string; names: string[] }[]) => find(query, all).map((x) => x.id);
+
+  it("prefers the start, then words, then other letters in a row, then scattered ones", () => {
+    const all = ["c-o-p-y", "photocopy", "Make copy", "Copy", "Paste"].map((id) => entry(id));
+    expect(ids("COPY", all)).toEqual(["Copy", "Make copy", "photocopy", "c-o-p-y"]);
+    expect(ids(" copy  make ", all)).toEqual(["Make copy"]);
+    expect(ids("copy paste", all)).toEqual([]);
+  });
+
+  it("keeps the order of equal matches", () => {
+    expect(ids("new", ["New tab", "New window", "New folder"].map((id) => entry(id)))).toEqual([
+      "New tab", "New window", "New folder",
+    ]);
+  });
+
+  it("finds Korean by initial consonants, even joined ones, and in either language", () => {
+    const all = (["newFolder", "copy", "cut"] as const).map((id) => ({ id, names: inAll(id) }));
+    expect(ids("ㅅㅍㄷ", all)).toEqual(["newFolder"]);
+    expect(ids("새ㅍ", all)).toEqual(["newFolder"]);
+    expect(ids("폴더", all)).toEqual(["newFolder"]);
+    expect(ids("new fold", all)).toEqual(["newFolder"]);
+    expect(ids("ㅄ", all)).toEqual(["copy"]);
+    expect(ids("복사".normalize("NFD"), all)).toEqual(["copy"]);
+    expect(inAll("undoOf", "change_copy")).toEqual(["실행 취소: 복사", "Undo: Copy"]);
+  });
+
+  it("never suggests risky commands on weak grounds", () => {
+    const trash = entry("Move to Recycle Bin", { risky: true });
+    const move = entry("Move tab to new window");
+    expect(ids("move", [trash, move])).toEqual([move.id, trash.id]);
+    expect(ids("mtrb", [trash])).toEqual([]);
+    expect(recentFirst([trash.id, move.id], [entry("x"), trash, move])[0]).toBe(move);
+  });
+
+  it("finds paths only by letters in a row", () => {
+    const all = [entry("Work", { path: "D:\\projects\\work" })];
+    expect(ids("projects", all)).toEqual(["Work"]);
+    expect(ids("pjk", all)).toEqual([]);
+  });
+
+  it("remembers the last few commands, without repeats", () => {
+    expect(remember(["a", "b", "c"], "c")).toEqual(["c", "a", "b"]);
+    expect(remember(["a", "b", "c", "d", "e"], "f")).toEqual(["f", "a", "b", "c", "d"]);
+    const all = ["a", "b", "c"].map((id) => entry(id));
+    expect(recentFirst(["c", "gone"], all).map((x) => x.id)).toEqual(["c", "a", "b"]);
+  });
+
+  it("tells paths from what could be a program", () => {
+    for (const path of ["C:", "c:\\x", "D:/x", '"C:\\a b"', "\\\\server\\share", "~", "~\\x", "%TEMP%", "%TEMP%\\x"]) {
+      expect(looksLikePath(path), path).toBe(true);
+    }
+    for (const text of ["cmd", "code .", "note: x", "a\\b", "~x", "100%", "%COMSPEC% /c x", "\\x"]) {
+      expect(looksLikePath(text), text).toBe(false);
+    }
   });
 });
 
@@ -181,5 +242,27 @@ describe("sunburst", () => {
     expect(slots.get(20)).toBe(2);
     expect(top.map((a) => slots.get(a.id!))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, undefined, undefined]);
     expect(slots.has(30)).toBe(false);
+  });
+});
+
+describe("suggested changes", () => {
+  const step = (op: "create" | "move" | "trash", from: string, folder: string, name: string) => ({
+    op, from, folder, name, path: from || null, kind: "file" as const, size: 1, renumbered: false, files: null,
+  });
+
+  it("are grouped by where things go, and what is removed comes last", () => {
+    const steps = [
+      step("trash", "b\\x", "b", "x"), step("move", "1", "b", "1"), step("move", "2", "", "3"), step("move", "4", "b", "4"),
+    ];
+    const groups = stepGroups({ steps }).map(({ folder, trash, indices }) => [folder, trash, indices]);
+    expect(groups).toEqual([["", false, [2]], ["b", false, [1, 3]], ["", true, [0]]]);
+  });
+
+  it("never tell the model where items from elsewhere are", () => {
+    expect(describeStep(step("move", "in\\a.txt", "new\\b", "c.txt"))).toBe("in/a.txt -> new/b/c.txt");
+    expect(describeStep(step("move", "E:\\secret\\a.txt", "new", "a.txt"))).toBe("a.txt -> new/a.txt");
+    expect(describeStep(step("move", "\\\\srv\\secret\\a.txt", "\\\\srv\\secret", "b.txt"))).toBe("a.txt -> secret/b.txt");
+    expect(describeStep(step("create", "", "new", "x"))).toBe("create new/x");
+    expect(describeStep(step("trash", "a.txt", "", "a.txt"))).toBe("trash a.txt");
   });
 });

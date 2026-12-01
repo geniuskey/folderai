@@ -5,13 +5,16 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { t } from "../i18n";
 import {
-  activeId, canReopenTab, closeOtherTabs, closeTab, dropTab, duplicateTab, fail, moveTab, newTab, onDrives, physical,
-  receiveTab, reopenTab, tabs, tabTitle, tabToNewWindow,
+  activeId, canReopenTab, closeOtherTabs, closeTab, copyPath, dropTab, duplicateTab, fail, favorites, inFolder, moveTab,
+  newTab, newWindow, onDrives, openAssistant, physical, placeName, placeProperties, receiveTab, reload, reopenTab, tabs,
+  tabTitle, tabToNewWindow, THIS_PC, toggleFavorite,
 } from "../store";
 import type { Tab } from "../store";
-import { FileIcon, Glyph, placeIcon } from "./Icon";
+import type { Item } from "./commands";
+import { dropOn, FileIcon, Glyph, placeIcon } from "./Icon";
 import type { GlyphName } from "./Icon";
 import { openAt } from "./Menu";
+import { togglePalette } from "./Palette";
 
 const THRESHOLD = 5;
 /** Space at either end of the tabs, as in the stylesheet. */
@@ -147,21 +150,52 @@ export async function receiveTabs() {
   });
 }
 
-function openTabMenu(e: MouseEvent, { id }: Tab) {
-  e.preventDefault();
+const reopenItem = (): Item => ({
+  label: t("reopenTab"), icon: "undo", keys: "Ctrl+Shift+T", run: () => reopenTab(), disabled: !canReopenTab(), line: true,
+});
+
+/** For the given tab, which need not be the active one. `on` gets the focus back. */
+function openTabMenu(x: number, y: number, tab: Tab, on?: HTMLElement) {
+  const { id, path, place } = tab;
   const list = tabs.peek();
   const alone = list.length === 1;
-  openAt(e.clientX, e.clientY, [
+  const pc = path === THIS_PC;
+  const starred = favorites.peek().some((f) => f.path === path);
+  openAt(x, y, [
     { label: t("newTab"), icon: "add", keys: "Ctrl+T", run: () => newTab() },
     { label: t("duplicateTab"), icon: "copy", run: () => duplicateTab(id) },
-    { label: t("tabToNewWindow"), icon: "newWindow", run: () => tabToNewWindow(id), disabled: alone },
+    { label: t("refresh"), icon: "refresh", run: () => reload(id, undefined, true) },
+    { label: t("tabToNewWindow"), icon: "newWindow", run: () => tabToNewWindow(id), disabled: alone, line: true },
+    { label: t("openNewWindow"), icon: "open", run: () => newWindow(path) },
+    {
+      label: t(starred ? "removeFavorite" : "addFavorite"), icon: starred ? "unpin" : "pin",
+      run: () => toggleFavorite(path), disabled: pc, line: true,
+    },
+    { label: t("copyPath"), icon: "path", run: () => place && copyPath(place), disabled: pc || !place },
+    {
+      label: t("tidyFolder"), icon: "chat", disabled: !inFolder(tab),
+      run: () => {
+        activeId.value = id;
+        openAssistant();
+      },
+    },
+    { label: t("properties"), icon: "wrench", run: () => place && placeProperties(place), disabled: !place },
     { label: t("closeTab"), icon: "close", keys: "Ctrl+W", run: () => closeTab(id), line: true },
     { label: t("closeOtherTabs"), run: () => closeOtherTabs(id), disabled: alone },
-    { label: t("closeRightTabs"), run: () => closeOtherTabs(id, true), disabled: list.at(-1)?.id === id },
-    {
-      label: t("reopenTab"), icon: "undo", keys: "Ctrl+Shift+T", run: () => reopenTab(), disabled: !canReopenTab(),
-      line: true,
-    },
+    { label: t("closeLeftTabs"), run: () => closeOtherTabs(id, "left"), disabled: list[0].id === id },
+    { label: t("closeRightTabs"), run: () => closeOtherTabs(id, "right"), disabled: list.at(-1)?.id === id },
+    reopenItem(),
+  ], undefined, on);
+}
+
+function openStripMenu(e: MouseEvent) {
+  if ((e.target as Element).closest(".tab, .window-buttons")) return;
+  e.preventDefault();
+  openAt(e.clientX, e.clientY, [
+    { label: t("newTab"), icon: "add", keys: "Ctrl+T", run: () => newTab() },
+    { label: t("newWindow"), icon: "newWindow", keys: "Ctrl+N", run: () => newWindow() },
+    reopenItem(),
+    { label: t("palette"), icon: "palette", keys: "Ctrl+Shift+P", run: togglePalette, line: true },
   ]);
 }
 
@@ -207,7 +241,7 @@ export function TabBar() {
     </button>
   );
   return (
-    <div class="tabs">
+    <div class="tabs" onContextMenu={openStripMenu}>
       {overflows && scroll("left", t("scrollTabsLeft"), -1)}
       <div
         ref={list}
@@ -227,8 +261,12 @@ export function TabBar() {
           return (
             <div
               key={x.id} class={`tab${state}`} data-id={x.id}
+              {...(x.place && inFolder(x) && !x.error ? dropOn(x.path, placeName(x.place)) : {})}
               onPointerDown={(e) => startDrag(e, x)}
-              onContextMenu={(e) => openTabMenu(e, x)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                openTabMenu(e.clientX, e.clientY, x);
+              }}
             >
               <button
                 role="tab"
@@ -236,6 +274,13 @@ export function TabBar() {
                 data-tab={x.id}
                 title={x.query ? name : x.place?.display || name}
                 onClick={() => (activeId.value = x.id)}
+                onKeyDown={(e) => {
+                  if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey)) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const { left, bottom } = e.currentTarget.getBoundingClientRect();
+                  openTabMenu(left, bottom, x, e.currentTarget);
+                }}
                 onMouseDown={(e) => e.button === 1 && e.preventDefault()}
                 onAuxClick={(e) => e.button === 1 && closeTab(x.id)}
               >

@@ -7,6 +7,7 @@ mod preview;
 mod shell_host;
 mod windows;
 
+use folderai_core::agent::{self, Draft, Turn};
 use folderai_core::ai::{self, Answer};
 use folderai_core::history::{self, Available, History, Preview};
 use folderai_core::icon::{self, Icon};
@@ -39,6 +40,7 @@ enum Plan {
     /// Keeps the saved contents that the plan copies.
     Paste(PastePlan, Vec<Arc<Staging>>),
     Trash(TrashPlan),
+    Organize(Draft),
 }
 
 struct App {
@@ -193,6 +195,19 @@ struct Opened {
 struct Planned<T: Serialize> {
     token: u64,
     plan: T,
+}
+
+#[derive(Serialize)]
+struct Suggested {
+    #[serde(flatten)]
+    reply: agent::Reply,
+    draft: Option<Planned<Draft>>,
+}
+
+#[derive(Serialize)]
+struct Organized {
+    report: Report,
+    moved: Vec<(PathKey, PathKey)>,
 }
 
 #[tauri::command]
@@ -517,6 +532,8 @@ async fn run_plan(app: State<'_, Shared>, token: u64, on_conflict: OnConflict) -
                 (kind, ops::run_paste(plan, on_conflict, progress))
             }
             Plan::Trash(plan) => (history::Kind::Trash, ops::run_trash(plan, progress)),
+            // Only `organize` knows which of its steps the user has picked.
+            Plan::Organize(_) => (history::Kind::Organize, Report::default()),
         });
         Ok(app.recorded(kind, report))
     })
@@ -596,12 +613,17 @@ async fn drag_hover(
     app: State<'_, Shared>,
     session: u64,
     answer: u64,
+    attach: bool,
     folder: Option<PathKey>,
     name: String,
     labels: Labels,
 ) -> Result<()> {
     pool(app, move |app| {
-        app.drops.hover(session, answer, folder.map(|f| (f.0, name)), labels);
+        if attach {
+            app.drops.hover_attach(session, answer);
+        } else {
+            app.drops.hover(session, answer, folder.map(|f| (f.0, name)), labels);
+        }
         Ok(())
     })
     .await
@@ -610,6 +632,11 @@ async fn drag_hover(
 #[tauri::command]
 async fn drag_take(app: State<'_, Shared>, session: u64, dest: PathKey) -> Result<Option<Dropped>> {
     pool(app, move |app| app.drops.take(session, &dest.0)).await
+}
+
+#[tauri::command]
+async fn drag_attach(app: State<'_, Shared>, session: u64) -> Result<Option<Vec<PathKey>>> {
+    pool(app, move |app| app.drops.attach(session)).await
 }
 
 /// Plans that use the dropped files keep them until they are done.
@@ -700,11 +727,73 @@ async fn ai_ask(
 ) -> Result<Answer> {
     pool(app, move |app| {
         let settings = lock(&app.settings).ai.clone();
-        let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+        let now_ms = now_ms();
         let scan = app.scan(scan)?;
         ai::ask(&scan, node, &ai::Request { settings: &settings, question: &question, korean, now_ms })
     })
     .await
+}
+
+/// An id to follow and cancel a request to the assistant by.
+#[tauri::command]
+async fn agent_start(app: State<'_, Shared>) -> Result<u64> {
+    pool(app, |app| Ok(app.id())).await
+}
+
+/// Only reads. What the assistant suggests is kept until the user decides.
+#[tauri::command]
+async fn agent_ask(
+    app: State<'_, Shared>,
+    job: u64,
+    root: PathKey,
+    scope: Vec<PathKey>,
+    text: String,
+    korean: bool,
+    history: Vec<Turn>,
+) -> Result<Suggested> {
+    pool(app, move |app| {
+        let (settings, shown) = {
+            let settings = lock(&app.settings);
+            (settings.ai.clone(), settings.shown())
+        };
+        let request = agent::Request {
+            settings: &settings,
+            root: &root.0,
+            scope: &scope,
+            text: &text,
+            history: &history,
+            shown,
+            korean,
+            now_ms: now_ms(),
+        };
+        let mut reply = app.job(job, |progress| agent::ask(&request, progress))?;
+        let draft = reply.draft.take().map(|plan| {
+            let token = app.id();
+            lock(&app.plans).insert(token, Plan::Organize(plan.clone()));
+            Planned { token, plan }
+        });
+        Ok(Suggested { reply, draft })
+    })
+    .await
+}
+
+/// Runs those steps of a suggestion that the user has picked. It works once.
+#[tauri::command]
+async fn organize(app: State<'_, Shared>, token: u64, picked: Vec<usize>) -> Result<Organized> {
+    pool(app, move |app| {
+        let plan = lock(&app.plans).remove(&token);
+        let Some(Plan::Organize(draft)) = plan else { return Err(Code::Expired.into()) };
+        let (report, moved) = app.job(token, |progress| agent::run(&draft, &picked, progress));
+        for (from, to) in &moved {
+            lock(&app.searches).values().for_each(|search| search.rebase(&from.0, &to.0));
+        }
+        Ok(Organized { report: app.recorded(history::Kind::Organize, report), moved })
+    })
+    .await
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
 #[cfg(windows)]
@@ -817,6 +906,7 @@ fn main() {
             drag_start,
             drag_hover,
             drag_take,
+            drag_attach,
             drag_release,
             watch,
             windows::window_open,
@@ -828,6 +918,9 @@ fn main() {
             clipboard_read,
             clipboard_write,
             clipboard_clear,
+            agent_start,
+            agent_ask,
+            organize,
             ai_models,
             ai_ask,
         ])

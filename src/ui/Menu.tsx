@@ -33,8 +33,8 @@ export function dropDown(anchor: HTMLElement, items: Item[]) {
 }
 
 /** `closed` runs last, whether or not an item was chosen. */
-export function openAt(x: number, y: number, items: Item[], closed?: () => void) {
-  menu.value = { x, y, items, closed };
+export function openAt(x: number, y: number, items: Item[], closed?: () => void, on?: HTMLElement) {
+  menu.value = { x, y, items, closed, on };
 }
 
 function historyItems(): Item[] {

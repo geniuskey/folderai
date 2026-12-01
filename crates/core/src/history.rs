@@ -9,8 +9,10 @@
 use crate::ops::{self, Failure, Report, Stamp};
 use crate::platform::{self, Recycled};
 use crate::progress::Progress;
-use crate::{paths, Code, Error, PathKey, Result};
+use crate::{paths, scan, Code, Error, PathKey, Result};
 use serde::Serialize;
+use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 const LIMIT: usize = 50;
@@ -21,6 +23,10 @@ pub enum Change {
     Added { path: PathBuf, stamp: Stamp },
     Moved { from: PathBuf, to: PathBuf },
     Recycled { original: PathBuf, item: Recycled },
+    /// A folder made only to hold other items. Unlike with `Added`, undoing
+    /// this removes it for good, but only while it is empty.
+    MadeDir(PathBuf),
+    RemovedDir(PathBuf),
 }
 
 /// Changes that only make sense together, such as a copy to another drive and
@@ -37,6 +43,7 @@ pub enum Kind {
     Create,
     Trash,
     Link,
+    Organize,
 }
 
 #[derive(Debug)]
@@ -146,6 +153,7 @@ pub fn reverse(entry: Entry, progress: &Progress) -> (Report, Outcome) {
                 Change::Added { path, .. } => path.clone(),
                 Change::Moved { from, .. } => from.clone(),
                 Change::Recycled { original, .. } => original.clone(),
+                Change::MadeDir(path) | Change::RemovedDir(path) => path.clone(),
             };
             progress.working_on(&path);
             match reverse_one(change, &mut report) {
@@ -188,6 +196,23 @@ fn reverse_one(change: Change, report: &mut Report) -> Result<Change> {
             let stamp = ops::stamp(&original)?;
             Ok(Change::Added { path: original, stamp })
         }
+        Change::MadeDir(path) => {
+            match fs::remove_dir(paths::io(&path)) {
+                // Something else is in it by now, so it stays.
+                Err(e) if matches!(e.kind(), ErrorKind::DirectoryNotEmpty | ErrorKind::NotFound) => {}
+                removed => removed?,
+            }
+            report.touch(&path);
+            Ok(Change::RemovedDir(path))
+        }
+        Change::RemovedDir(path) => {
+            match fs::create_dir(paths::io(&path)) {
+                Err(e) if e.kind() == ErrorKind::AlreadyExists && ops::stamp(&path)?.kind == scan::Kind::Dir => {}
+                created => created?,
+            }
+            report.touch(&path);
+            Ok(Change::MadeDir(path))
+        }
     }
 }
 
@@ -201,7 +226,6 @@ fn moved(from: &Path, to: &Path, report: &mut Report) {
 mod tests {
     use super::*;
     use crate::ops::{Mode, OnConflict};
-    use std::fs;
 
     fn key(p: &Path) -> PathKey {
         PathKey(p.to_path_buf())

@@ -9,10 +9,11 @@ import {
   active, activeId, address, analyzing, askTrash, asError, busy, clipboard, closeTab, createFolder, cycleTab, dialog,
   editAddress, favorites, goBack, goForward, goToText, goUp, inFolder, navigate, newTab, newWindow, onDrives, paste,
   placeName, reload, reopenTab, selectAll, settings, shellMenu, shownDrives, showProperties, startRename, tabs,
-  tabTitle, THIS_PC, toast, toClipboard, toggleAnalysis, toggleFavorite, undo,
+  tabTitle, THIS_PC, toast, toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite, undo,
 } from "../store";
 import type { Tab } from "../store";
 import { Analysis } from "./Analysis";
+import { Assistant } from "./Assistant";
 import { setView } from "./commands";
 import { Dialogs } from "./Dialogs";
 import { FileList } from "./FileList";
@@ -20,8 +21,9 @@ import { dropOn, Glyph } from "./Icon";
 import type { GlyphName } from "./Icon";
 import { JobPanel } from "./JobPanel";
 import { dropDown, Menu, openSort, openView } from "./Menu";
+import { Palette, palette, togglePalette } from "./Palette";
 import { Drives, Sidebar } from "./Places";
-import { SearchBox } from "./SearchBox";
+import { focusSearch, SearchBox } from "./SearchBox";
 import { TabBar } from "./Tabs";
 
 export function Shell() {
@@ -30,7 +32,7 @@ export function Shell() {
   useEffect(() => {
     window.addEventListener("keydown", shortcuts);
     const menu = (e: Event) => {
-      if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
+      if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) e.preventDefault();
     };
     window.addEventListener("contextmenu", menu);
     return () => {
@@ -48,13 +50,13 @@ export function Shell() {
   if (!tab) return null;
   const pc = onDrives(tab);
   const analysis = analyzing(tab);
-  const { side, files, name, location, modified, type, size, sidebar, compact } = layout.value;
+  const { side, files, chat, assistant, name, location, modified, type, size, sidebar, compact } = layout.value;
   const status = settings.value?.statusBar !== false;
   return (
     <div
       class={`shell${sidebar ? "" : " wide"}${compact ? " compact" : ""}${status ? "" : " bare"}`}
       style={{
-        "--side": `${side}px`, "--files": `${files}px`,
+        "--side": `${side}px`, "--files": `${files}px`, "--chat": `${chat}px`,
         "--name": `${name}px`, "--location": `${location}px`, "--modified": `${modified}px`,
         "--type": `${type}px`, "--size": `${size}px`,
       }}
@@ -66,10 +68,12 @@ export function Shell() {
         {pc ? <Drives tab={tab} /> : <FileList key={`list-${tab.id}`} tab={tab} />}
         {analysis && <Analysis key={`analysis-${tab.id}`} tab={tab} />}
       </main>
+      {assistant && <Assistant key={`assistant-${tab.id}`} tab={tab} />}
       {status && <StatusBar tab={tab} />}
       {toast.value && <div class="toast" role="alert">{toast.value}</div>}
       <JobPanel />
       <Menu />
+      {palette.value && <Palette key={`palette-${tab.id}`} tab={tab} />}
       <Dialogs />
     </div>
   );
@@ -132,7 +136,10 @@ function Toolbar({ tab }: { tab: Tab }) {
         <SearchBox key={`search-${tab.id}`} tab={tab} />
       </div>
       <div class="line commands">
-        <button id="new-folder" class="command" title="Ctrl+Shift+N" disabled={!folder} onClick={() => createFolder(tab.id)}>
+        <button
+          id="new-folder" class="command" title={`${t("newFolder")} (Ctrl+Shift+N)`} disabled={!folder}
+          onClick={() => createFolder(tab.id)}
+        >
           <Glyph name="add" />
           <span>{t("newFolder")}</span>
         </button>
@@ -144,19 +151,23 @@ function Toolbar({ tab }: { tab: Tab }) {
         {icon("trash", "trash", t("trash"), "Delete", () => askTrash(tab.id), none || busy.value)}
         <span class="divider" />
         <button
-          id="sort" class="command" aria-haspopup="menu" disabled={pc}
+          id="sort" class="command" title={t("sort")} aria-haspopup="menu" disabled={pc}
           onClick={(e) => openSort(e.currentTarget, tab.id)}
         >
           <Glyph name="sort" />
           <span>{t("sort")}</span>
           <Glyph name="down" />
         </button>
-        <button id="view" class="command" aria-haspopup="menu" onClick={(e) => openView(e.currentTarget)}>
+        <button
+          id="view" class="command" title={t("view")} aria-haspopup="menu"
+          onClick={(e) => openView(e.currentTarget)}
+        >
           <Glyph name="details" />
           <span>{t("view")}</span>
           <Glyph name="down" />
         </button>
         <span class="divider" />
+        {icon("palette", "palette", t("palette"), "Ctrl+Shift+P", togglePalette)}
         {icon("settings", "settings", t("settings"), "", () => (dialog.value = { type: "settings" }))}
         <span class="grow" />
         <button
@@ -165,6 +176,13 @@ function Toolbar({ tab }: { tab: Tab }) {
         >
           <Glyph name="pie" />
           <span>{t("analyze")}</span>
+        </button>
+        <button
+          id="toggle-assistant" class="command" aria-pressed={layout.value.assistant} title="Ctrl+I"
+          onClick={toggleAssistant}
+        >
+          <Glyph name="chat" />
+          <span>{t("assistant")}</span>
         </button>
       </div>
     </header>
@@ -299,17 +317,12 @@ function Crumbs({ tab }: { tab: Tab }) {
   );
 }
 
-function focusSearch() {
-  const input = document.getElementById("search") as HTMLInputElement | null;
-  input?.focus();
-  input?.select();
-}
-
 /** Windows Explorer's shortcuts. Text fields and dialogs keep their own. */
 function shortcuts(e: KeyboardEvent) {
   const tab = active();
   if (!tab) return;
-  const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
+  const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement ||
+    e.target instanceof HTMLSelectElement;
   const ctrl = e.ctrlKey || e.metaKey;
   // What Shift makes of a digit depends on the keyboard layout.
   const digit = e.shiftKey && /^Digit\d$/.test(e.code) ? e.code.slice(-1) : null;
@@ -339,13 +352,16 @@ function shortcuts(e: KeyboardEvent) {
     "A-ArrowRight": () => goForward(id),
     "A-ArrowUp": () => goUp(id),
     "C-S-u": () => toggleAnalysis(id),
+    "C-i": () => toggleAssistant(),
     "C-S-n": () => createFolder(id),
     ...Object.fromEntries(VIEWS.map((view, i) => [`C-S-${i + 1}`, () => setView(view)])),
     "C-f": focusSearch,
     "C-e": focusSearch,
     F3: focusSearch,
+    "C-k": togglePalette,
+    "C-p": togglePalette,
+    "C-S-p": togglePalette,
     // WebView shortcuts that make no sense in a file manager.
-    "C-p": () => {},
     "C-g": () => {},
     F7: () => {},
   };

@@ -152,7 +152,7 @@ export type PastePlan = {
   recyclesSources: boolean;
 };
 export type TrashPlan = { items: PlanItem[]; rejected: Failure[] };
-export type Change = Action | "rename" | "create" | "trash";
+export type Change = Action | "rename" | "create" | "trash" | "organize";
 export type History = { undo: Change | null; redo: Change | null };
 export type Preview = { id: number; kind: Change; recycles: PathKey[] };
 export type Status = { done: number; items: number; copied: number; bytes: number | null; current: string };
@@ -174,6 +174,45 @@ export type Answer = {
   partial: boolean;
   stale: boolean;
 };
+
+/** One change that the assistant suggests. The app checked it, but has not made it. */
+export type Step = {
+  op: "create" | "move" | "trash";
+  /** Nothing for a new folder. */
+  path: PathKey | null;
+  /** Where it is now, relative to the open folder. */
+  from: string;
+  /** Where it would be, relative to the open folder. Empty is the folder itself. */
+  folder: string;
+  name: string;
+  kind: Kind;
+  size: number | null;
+  /** The name was taken, so it got a number. */
+  renumbered: boolean;
+  /** How many files a folder for the Recycle Bin has. */
+  files: number | null;
+};
+export type Draft = {
+  root: PathKey;
+  steps: Step[];
+  /** Folders that the steps would add. */
+  newFolders: string[];
+  /** Something comes from another drive, so its original goes to the Recycle Bin. */
+  recyclesSources: boolean;
+};
+/** An earlier exchange, as the model is reminded of it. */
+export type Turn = { user: string; reply: string; changes: string[]; applied: boolean };
+export type AgentReply = {
+  text: string;
+  /** Folders it looked into, and names it searched for. */
+  looked: string[];
+  draft: { token: number; plan: Draft } | null;
+  /** It suggested changes, whether or not any were left. */
+  proposed: boolean;
+  /** Suggestions that the app has turned down. */
+  rejected: Failure[];
+};
+export type Organized = { report: Report; moved: [from: PathKey, to: PathKey][] };
 
 export const api = {
   boot: () => invoke<Boot>("boot"),
@@ -227,9 +266,12 @@ export const api = {
   historyPreview: (redo: boolean) => invoke<Preview | null>("history_preview", { redo }),
   historyRun: (id: number, redo: boolean) => invoke<Report>("history_run", { id, redo }),
   dragStart: (paths: PathKey[]) => invoke<void>("drag_start", { paths }),
-  dragHover: (session: number, answer: number, folder: PathKey | null, name: string, labels: Labels) =>
-    invoke<void>("drag_hover", { session, answer, folder, name, labels }),
+  dragHover: (
+    session: number, answer: number, attach: boolean, folder: PathKey | null, name: string, labels: Labels,
+  ) => invoke<void>("drag_hover", { session, answer, attach, folder, name, labels }),
   dragTake: (session: number, dest: PathKey) => invoke<Dropped | null>("drag_take", { session, dest }),
+  /** The dropped files, which stay as they are. `null` if they cannot be attached. */
+  dragAttach: (session: number) => invoke<PathKey[] | null>("drag_attach", { session }),
   dragRelease: (session: number) => invoke<void>("drag_release", { session }),
   shellMenu: (target: MenuTarget, at: { x: number; y: number; extended: boolean }) =>
     invoke<Chosen>("shell_menu", { target, at }),
@@ -245,6 +287,12 @@ export const api = {
   tabDrop: (drag: number, step: number, at: Point, handoff: unknown, scan: number | null, alone: boolean) =>
     invoke<TabOutcome>("tab_drop", { drag, step, at, handoff, scan, alone }),
   tabCancel: (drag: number, step: number) => invoke<void>("tab_cancel", { drag, step }),
+  agentStart: () => invoke<number>("agent_start"),
+  /** `job` comes from `agentStart`, and can be followed and cancelled like any other. */
+  agentAsk: (job: number, root: PathKey, scope: PathKey[], text: string, korean: boolean, history: Turn[]) =>
+    invoke<AgentReply>("agent_ask", { job, root, scope, text, korean, history }),
+  /** Only runs the steps at these positions. */
+  organize: (token: number, picked: number[]) => invoke<Organized>("organize", { token, picked }),
   aiModels: (endpoint: string) => invoke<string[]>("ai_models", { endpoint }),
   aiAsk: (scan: number, node: number, question: string, korean: boolean) =>
     invoke<Answer>("ai_ask", { scan, node, question, korean }),

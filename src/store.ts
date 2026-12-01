@@ -3,11 +3,13 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
 import type {
-  Answer, AppError, ArcData, ChartData, Chosen, Clip, Drive, History, Located, MenuCommand, MenuTarget, Mode, OnConflict, PastePlan, PathKey, Place, Preview, Report, Row,
-  SearchSummary, Settings, SortBy, Status, Summary, TrashPlan,
+  AgentReply, Answer, AppError, ArcData, ChartData, Chosen, Clip, Drive, History, Located, MenuCommand, MenuTarget, Mode, OnConflict, PastePlan, PathKey, Place, Preview, Report, Row,
+  SearchSummary, Settings, SortBy, Status, Summary, TrashPlan, Turn,
 } from "./api";
 import { splitName } from "./format";
 import { errorText, locale, t } from "./i18n";
+import { layout, setLayout } from "./layout";
+import { describeStep } from "./ui/proposal";
 
 /** The "This PC" page. It holds no files, so no file command accepts it. */
 export const THIS_PC: PathKey = "";
@@ -51,10 +53,33 @@ export type Tab = Stop & {
   asking: boolean;
   answer: Answer | null;
   aiError: AppError | null;
+  chat: Message[];
+  /** What is being typed to the assistant. */
+  prompt: string;
+  /** The assistant's running job, and what it is looking at. */
+  agent: { job: number | null; current: string } | null;
+  /** Dropped on the chat, as the only items to work on. */
+  attached: Place[];
+  /** The assistant may only work on the selected items, if there are any. */
+  onlySelected: boolean;
+};
+
+export type Message = {
+  id: number;
+  /** Where it was asked. */
+  root: PathKey;
+  user: string;
+  reply: AgentReply | null;
+  error: AppError | null;
+  state: "waiting" | "open" | "running" | "applied" | "dismissed";
+  /** Positions of the steps that the user does not want. */
+  off: number[];
+  /** How many changes were made. */
+  done: number;
 };
 
 export type Dialog =
-  | { type: "settings"; page?: "ai" }
+  | { type: "settings"; page?: "general" | "view" | "search" | "ai" }
   | { type: "trash"; token: number; plan: TrashPlan }
   /** `cut` holds the files to take off the clipboard afterwards. */
   | { type: "paste"; token: number; plan: PastePlan; cut: PathKey[] | null }
@@ -85,7 +110,7 @@ export const toast = signal<string | null>(null);
 export const busy = signal(false);
 export type Job = {
   id: number;
-  kind: Mode | "trash" | "undo" | "redo";
+  kind: Mode | "trash" | "undo" | "redo" | "organize";
   status: Status;
   /** Bytes per second lately. */
   speed: number | null;
@@ -252,7 +277,7 @@ export async function toggleFavorite(path: PathKey) {
 
 /** What a tab keeps when it moves to another window, or comes back. */
 type Handoff = Partial<
-  Pick<Tab, "back" | "forward" | "sort" | "desc" | "analysis" | "order" | "scan" | "question" | "answer">
+  Pick<Tab, "back" | "forward" | "sort" | "desc" | "analysis" | "order" | "scan" | "question" | "answer" | "chat" | "prompt" | "attached">
 > & Stop & { selected?: PathKey[] };
 
 /** Opens a tab at `index`, or after the last one. */
@@ -263,6 +288,7 @@ async function addTab({ selected, ...kept }: Handoff, index = tabs.peek().length
     sort: "name", desc: false, selected: new Set(), anchor: 0, cursor: 0, still: false, contains: null,
     analysis: false,
     order: null, scan: null, focus: null, node: null, question: "", asking: false, answer: null, aiError: null,
+    chat: [], prompt: "", agent: null, attached: [], onlySelected: true,
     ...kept,
   };
   batch(() => {
@@ -280,8 +306,15 @@ async function pack(id: number): Promise<Handoff | null> {
   const selected = await selectedPaths(id).catch(() => []);
   const tab = getTab(id);
   if (!tab) return null;
-  const { path, query, back, forward, sort, desc, analysis, order, scan, question, answer } = tab;
-  return { path, query, back, forward, sort, desc, analysis, order, scan, question, answer, selected };
+  const { path, query, back, forward, sort, desc, analysis, order, scan, question, answer, prompt, attached } = tab;
+  // What is still running only reports back to this window.
+  const chat = tab.chat.map((m): Message => {
+    if (m.state === "waiting") return { ...m, state: "dismissed", error: { code: "cancelled", detail: "" } };
+    return m.state === "running" ? { ...m, state: "dismissed" } : m;
+  });
+  return {
+    path, query, back, forward, sort, desc, analysis, order, scan, question, answer, chat, prompt, attached, selected,
+  };
 }
 
 /** Another tab cannot share the analysis, which ends with its own tab. */
@@ -299,6 +332,7 @@ function removeTab(id: number) {
   if (!tab) return;
   if (tab.listing !== null) void api.listClose(tab.listing).catch(() => {});
   if (tab.search) void api.searchRelease(tab.search.search).catch(() => {});
+  if (typeof tab.agent?.job === "number") void api.jobCancel(tab.agent.job).catch(() => {});
   if (list.length === 1) return void getCurrentWindow().close().catch(fail);
   batch(() => {
     tabs.value = list.filter((x) => x.id !== id);
@@ -315,14 +349,18 @@ export function closeTab(id: number) {
   if (!tab) return;
   closed.push({ tab: withoutAnalysis(tab), index });
   if (tab.scan) void api.scanRelease(tab.scan.scan).catch(() => {});
+  dropDrafts(tab);
   removeTab(id);
 }
 
-export function closeOtherTabs(id: number, onlyRight = false) {
+/** Only those on one side, if it is given. */
+export function closeOtherTabs(id: number, side?: "left" | "right") {
   const list = tabs.peek();
-  const from = onlyRight ? list.findIndex((x) => x.id === id) : 0;
+  const at = list.findIndex((x) => x.id === id);
+  if (at < 0) return;
   activeId.value = id;
-  for (const other of list.slice(from)) if (other.id !== id) closeTab(other.id);
+  const others = list.filter((_, i) => (side === "left" ? i < at : side === "right" ? i > at : i !== at));
+  for (const other of others) closeTab(other.id);
 }
 
 export const canReopenTab = () => closed.length > 0;
@@ -979,11 +1017,15 @@ async function leaveMissing(id: number) {
   }
 }
 
-/** Also keeps favorites and tabs on the folder, and on folders inside it. */
 async function rename(path: PathKey, name: string): Promise<Report> {
   const report = await api.rename(path, name);
   const [to] = report.created;
-  if (to === undefined) return report;
+  if (to !== undefined) await followMove(path, to);
+  return report;
+}
+
+/** Keeps favorites and tabs on a folder that has moved, and on those inside it. */
+async function followMove(path: PathKey, to: PathKey) {
   try {
     const s = settings.peek();
     const saved = s?.favorites ?? [];
@@ -992,10 +1034,9 @@ async function rename(path: PathKey, name: string): Promise<Report> {
     await emit("renamed", { window: thisWindow(), from: path, to });
     await followRename(path, to);
   } catch (e) {
-    // The folder has its new name all the same.
+    // The folder has moved all the same.
     fail(e);
   }
-  return report;
 }
 
 async function followRename(from: PathKey, to: PathKey) {
@@ -1368,4 +1409,150 @@ export async function showAnswerItem(id: number, scan: number, node: number) {
     fail(e);
   }
   await selectNode(id, node);
+}
+
+// ---- Assistant
+
+/** Shows the assistant, and starts typing or sends `text` if there is one. */
+export function openAssistant(text?: string) {
+  const id = activeId.peek();
+  setLayout({ assistant: true });
+  if (text && settings.peek()?.ai.enabled) void askAgent(id, text);
+  else {
+    if (text) patch(id, { prompt: text });
+    requestAnimationFrame(() => document.getElementById("prompt")?.focus());
+  }
+}
+
+export function toggleAssistant() {
+  if (!layout.peek().assistant) return openAssistant();
+  setLayout({ assistant: false });
+  document.getElementById("list")?.focus();
+}
+
+/** Makes files or folders, from anywhere, what the assistant works on. */
+export async function attach(id: number, paths: PathKey[]) {
+  const places = await api.places(paths);
+  const tab = getTab(id);
+  if (!tab) return;
+  const added = places.filter((p) => !tab.attached.some((a) => a.path === p.path));
+  patch(id, { attached: [...tab.attached, ...added] });
+  openAssistant();
+}
+
+export function patchMessage(id: number, message: number, change: Partial<Message>) {
+  const chat = getTab(id)?.chat.map((m) => (m.id === message ? { ...m, ...change } : m));
+  if (chat) patch(id, { chat });
+}
+
+function dropDrafts(tab: Tab) {
+  for (const m of tab.chat) {
+    if (m.state === "open" && m.reply?.draft) void api.discardPlan(m.reply.draft.token).catch(() => {});
+  }
+}
+
+function remember({ user, reply, state, off }: Message): Turn {
+  const skipped = new Set(off);
+  const applied = state === "applied";
+  const steps = reply?.draft?.plan.steps.filter((_, i) => !applied || !skipped.has(i)) ?? [];
+  return { user, reply: reply?.text ?? "", changes: steps.slice(0, 30).map(describeStep), applied };
+}
+
+/** Asks about the open folder. A new request takes the place of open suggestions. */
+export async function askAgent(id: number, text: string) {
+  const user = text.trim();
+  const tab = getTab(id);
+  if (!tab || tab.agent || !user || !inFolder(tab) || tab.error) return;
+  if (tab.chat.some((m) => m.state === "running")) return;
+  const current = begin(id, "agent");
+  const root = tab.path;
+  const turns = tab.chat.filter((m) => m.reply && m.root === root).map(remember);
+  const message = (tab.chat.at(-1)?.id ?? 0) + 1;
+  dropDrafts(tab);
+  const chat = tab.chat.map((m): Message => (m.state === "open" && m.reply?.draft ? { ...m, state: "dismissed" } : m));
+  const asked: Message = { id: message, root, user, reply: null, error: null, state: "waiting", off: [], done: 0 };
+  patch(id, { chat: [...chat, asked], prompt: "", agent: { job: null, current: "" } });
+  let timer = 0;
+  try {
+    let scope = tab.attached.map((p) => p.path);
+    if (!scope.length && tab.onlySelected && tab.selected.size) {
+      scope = tab.listing === null ? [] : await api.listPaths(tab.listing, [...tab.selected]);
+      // With fewer items, or none, more could change than the user has chosen.
+      if (scope.length !== tab.selected.size) throw { code: "expired", detail: "" };
+    }
+    const job = await api.agentStart();
+    if (!current()) return;
+    patch(id, { agent: { job, current: "" } });
+    timer = window.setInterval(() => {
+      void api.jobStatus(job).then((status) => {
+        const now = getTab(id)?.agent;
+        if (status && now?.job === job && now.current !== status.current) {
+          patch(id, { agent: { job, current: status.current } });
+        }
+      }, () => {});
+    }, 300);
+    const reply = await api.agentAsk(job, root, scope, user, locale.peek() === "ko", turns);
+    if (current()) patchMessage(id, message, { reply, state: "open" });
+    else if (reply.draft) void api.discardPlan(reply.draft.token);
+  } catch (e) {
+    if (current()) patchMessage(id, message, { error: asError(e), state: "dismissed" });
+  } finally {
+    clearInterval(timer);
+    if (current()) patch(id, { agent: null });
+  }
+}
+
+export function stopAgent(id: number) {
+  const tab = getTab(id);
+  if (!tab?.agent) return;
+  begin(id, "agent");
+  if (tab.agent.job !== null) void api.jobCancel(tab.agent.job).catch(fail);
+  const waiting = tab.chat.find((m) => m.state === "waiting");
+  if (waiting) patchMessage(id, waiting.id, { error: { code: "cancelled", detail: "" }, state: "dismissed" });
+  patch(id, { agent: null });
+}
+
+export function clearChat(id: number) {
+  const tab = getTab(id);
+  if (!tab || tab.chat.some((m) => m.state === "running")) return;
+  stopAgent(id);
+  dropDrafts(tab);
+  patch(id, { chat: [] });
+  document.getElementById("prompt")?.focus();
+}
+
+export function dismissDraft(id: number, message: number) {
+  const draft = getTab(id)?.chat.find((m) => m.id === message && m.state === "open")?.reply?.draft;
+  if (!draft) return;
+  void api.discardPlan(draft.token).catch(fail);
+  patchMessage(id, message, { state: "dismissed" });
+}
+
+/** Makes exactly the suggested changes that are still ticked. */
+export function applyDraft(id: number, message: number) {
+  return working(async () => {
+    const asked = getTab(id)?.chat.find((m) => m.id === message);
+    const draft = asked?.reply?.draft;
+    if (asked?.state !== "open" || !draft) return;
+    const { token, plan } = draft;
+    const off = new Set(asked.off);
+    const picked = plan.steps.flatMap((_, i) => (off.has(i) ? [] : [i]));
+    if (!picked.length) return;
+    patchMessage(id, message, { state: "running" });
+    let moved: [PathKey, PathKey][] = [];
+    const report = await track(token, "organize", async () => {
+      const done = await api.organize(token, picked);
+      moved = done.moved;
+      return done.report;
+    }).catch((e) => {
+      patchMessage(id, message, { state: "dismissed" });
+      throw e;
+    });
+    patchMessage(id, message, { state: "applied", done: report.done });
+    patch(id, { attached: [] });
+    const folders = new Set(plan.steps.filter((s) => s.kind === "dir").map((s) => s.path));
+    for (const [from, to] of moved) if (folders.has(from)) await followMove(from, to);
+    // Selecting the new items would also limit the next request to them.
+    await finish(id, report, null);
+  });
 }

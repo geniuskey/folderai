@@ -122,6 +122,8 @@ enum Target {
     Unknown,
     Nothing,
     Folder(Spot),
+    /// Takes note of the files, and leaves them alone.
+    Attach,
 }
 
 #[derive(Debug)]
@@ -144,11 +146,19 @@ impl Drag {
         choose(self.keys, self.allowed, same_volume)
     }
 
+    /// How the source is told that its files were attached. Whatever keys are
+    /// down, it must not think they moved. Contents alone have no path to note.
+    fn harmless(&self) -> Option<Action> {
+        let wanted = [Action::Copy, Action::Link].into_iter().find(|a| self.allowed & bit(*a) != 0);
+        wanted.filter(|_| !self.sources.is_empty())
+    }
+
     /// What dropping here would do, and the folder to name next to the pointer.
     fn outcome(&self) -> (Option<Action>, Option<&Spot>) {
         match &self.target {
             Target::Unknown => (permitted(self.allowed).first().copied(), None),
             Target::Nothing => (None, None),
+            Target::Attach => (self.harmless(), None),
             Target::Folder(spot) => {
                 let action = self.action(spot.same_volume);
                 // Moving within one folder changes nothing.
@@ -185,10 +195,19 @@ impl DropZone {
         };
         // This may wait for a disk, so nothing is locked here.
         let spot = folder.and_then(|(dest, name)| compare(&sources, &dest, name, labels));
+        self.answer(session, answer, spot.map_or(Target::Nothing, Target::Folder));
+    }
+
+    /// The page's answer where files are only attached.
+    pub fn hover_attach(&self, session: u64, answer: u64) {
+        self.answer(session, answer, Target::Attach);
+    }
+
+    fn answer(&self, session: u64, answer: u64, target: Target) {
         if let Some(drag) = &mut lock(&self.0).drag {
             if drag.session == session && answer > drag.answer {
                 drag.answer = answer;
-                drag.target = spot.map_or(Target::Nothing, Target::Folder);
+                drag.target = target;
             }
         }
     }
@@ -203,8 +222,7 @@ impl DropZone {
     /// This waits for contents to be saved, which may need the UI thread, so
     /// it must run on another one. `release` the session afterwards.
     pub fn take(&self, session: u64, dest: &Path) -> Result<Option<Dropped>> {
-        let drag = lock(&self.0).dropped.take_if(|d| d.session == session);
-        let drag = drag.ok_or_else(|| Error::from(Code::Expired))?;
+        let drag = self.dropped(session)?;
         let Some(spot) = compare(&drag.sources, dest, String::new(), Labels::default()) else {
             return Ok(None);
         };
@@ -218,6 +236,18 @@ impl DropZone {
             drag.sources.into_iter().map(PathKey).collect()
         };
         Ok(Some(Dropped { sources, action, ask: drag.keys & RIGHT != 0, actions: permitted(drag.allowed) }))
+    }
+
+    /// Like `take`, but only tells which files were dropped, without asking
+    /// or waiting. `None` if they cannot be attached.
+    pub fn attach(&self, session: u64) -> Result<Option<Vec<PathKey>>> {
+        let drag = self.dropped(session)?;
+        Ok(drag.harmless().map(|_| drag.sources.into_iter().map(PathKey).collect()))
+    }
+
+    fn dropped(&self, session: u64) -> Result<Drag> {
+        let drag = lock(&self.0).dropped.take_if(|d| d.session == session);
+        drag.ok_or_else(|| Error::from(Code::Expired))
     }
 
     fn batch(&self, session: u64) -> Option<Arc<Batch>> {
@@ -854,5 +884,73 @@ mod tests {
         let dropped = zone.take(session, &tmp.path().join("b")).unwrap().unwrap();
         assert!(dropped.ask);
         assert_eq!(dropped.actions, [Action::Copy]);
+    }
+
+    #[test]
+    fn attaching_never_moves_whatever_keys_are_down() {
+        let (copy, move_, link) = (bit(Action::Copy), bit(Action::Move), bit(Action::Link));
+        let effects = [
+            (ALL, Some(Action::Copy)),
+            (copy, Some(Action::Copy)),
+            (move_ | link, Some(Action::Link)),
+            (move_, None),
+            (0, None),
+        ];
+        for (allowed, action) in effects {
+            for keys in [0, CONTROL, SHIFT, CONTROL | SHIFT, ALT, RIGHT] {
+                let zone = DropZone::default();
+                zone.enter(vec!["a".into(), "b".into()], allowed, keys);
+                let session = zone.over(keys).unwrap().0;
+                zone.hover_attach(session, 1);
+                let (_, shown, spot) = zone.over(keys).unwrap();
+                assert!(shown == action && spot.is_none(), "{allowed} {keys}: {shown:?}");
+                assert_eq!(zone.finish(keys), Some((session, action.map(|_| allowed))));
+                let files = action.map(|_| vec![PathKey("a".into()), PathKey("b".into())]);
+                assert_eq!(zone.attach(session).unwrap(), files);
+            }
+        }
+    }
+
+    #[test]
+    fn contents_without_files_are_not_attached() {
+        for answered in [true, false] {
+            let zone = DropZone::default();
+            zone.enter(vec![], bit(Action::Copy), 0);
+            let session = zone.over(0).unwrap().0;
+            if answered {
+                zone.hover_attach(session, 1);
+                assert_eq!(zone.over(0).unwrap().1, None);
+            }
+            zone.finish(0);
+            // A quick drop may already be saving them, which is not waited for.
+            assert_eq!(zone.batch(session).is_none(), answered);
+            assert_eq!(zone.attach(session).unwrap(), None);
+            zone.release(session);
+            assert!(zone.batch(session).is_none());
+        }
+    }
+
+    #[test]
+    fn a_drop_is_attached_once_and_not_put_into_a_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let zone = DropZone::default();
+        let session = drag(&zone, dir);
+        zone.hover_attach(session, 2);
+        hover(&zone, session, 1, Some(dir));
+        assert_eq!(zone.over(SHIFT).unwrap().1, Some(Action::Copy), "a late answer was used");
+        // It still counts as dropped on us, not handed over to another program.
+        let drops = zone.drops();
+        zone.finish(SHIFT);
+        assert_eq!(zone.drops(), drops + 1);
+        assert_eq!(zone.attach(session + 1).unwrap_err().code, Code::Expired);
+        assert_eq!(zone.attach(session).unwrap().unwrap().len(), 2);
+        assert_eq!(zone.attach(session).unwrap_err().code, Code::Expired);
+        assert_eq!(zone.take(session, &dir.join("other")).unwrap_err().code, Code::Expired);
+
+        let session = drag(&zone, dir);
+        zone.hover_attach(session, 1);
+        hover(&zone, session, 2, None);
+        assert_eq!(zone.over(0).unwrap().1, None);
     }
 }
