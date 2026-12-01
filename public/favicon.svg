@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#1c9f98"/><stop offset=".35" stop-color="#0b7274"/><stop offset="1" stop-color="#053f49"/></linearGradient>
+    <linearGradient id="teal" x1="0" y1="0" x2=".85" y2="1"><stop stop-color="#63f2d0"/><stop offset=".5" stop-color="#23c3ae"/><stop offset="1" stop-color="#0c938d"/></linearGradient>
+    <linearGradient id="coral" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffab85"/><stop offset="1" stop-color="#f0506a"/></linearGradient>
+    <linearGradient id="amber" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffe588"/><stop offset="1" stop-color="#ffa629"/></linearGradient>
+  </defs>
+  <path d="M0 80a48 48 0 0 1 48-48H160L224 96H464a48 48 0 0 1 48 48V432a48 48 0 0 1-48 48H48a48 48 0 0 1-48-48z" fill="url(#back)"/>
+  <path d="M0 192a32 32 0 0 1 32-32H276a12 12 0 0 1 12 12V468a12 12 0 0 1-12 12H48a48 48 0 0 1-48-48z" fill="url(#teal)"/>
+  <path d="M320 172a12 12 0 0 1 12-12H480a32 32 0 0 1 32 32V308a12 12 0 0 1-12 12H332a12 12 0 0 1-12-12z" fill="url(#coral)"/>
+  <path d="M320 364a12 12 0 0 1 12-12H500a12 12 0 0 1 12 12V432a48 48 0 0 1-48 48H332a12 12 0 0 1-12-12z" fill="url(#amber)"/>
+</svg>
