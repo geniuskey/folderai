@@ -7,13 +7,14 @@ import { guessLanguage, plainCode } from "../highlight";
 import type { Code, Guess } from "../highlight";
 import { errorText, t } from "../i18n";
 import { layout, setLayout } from "../layout";
-import { DEFAULT_TYPES, KINDS, previewKind, previewSource, TEXT_LIMIT, withType } from "../preview";
+import { DEFAULT_TYPES, isArchive, KINDS, previewKind, previewSource, TEXT_LIMIT, withType } from "../preview";
 import type { Resolved } from "../preview";
 import { asError, fail, onDrives, openRow, saveSettings, settings } from "../store";
 import type { Tab } from "../store";
 import { togglePreview } from "./commands";
 import { FileIcon, Glyph, rowIcon } from "./Icon";
 import { ImageEditor } from "./ImageEditor";
+import { ArchiveList, FolderList } from "./PreviewList";
 import { Splitter } from "./Splitter";
 
 /** Arrow keys move quickly through a list, so wait for them to settle. */
@@ -82,13 +83,16 @@ function useRow(listing: number | null, index: number | null): Row | null {
 
 function Body({ row, tab }: { row: Row; tab: number }) {
   const s = settings.value?.preview;
-  const kind: Resolved | "folder" = row.folder ? "folder" : previewKind(row.ext, s);
+  const kind: Resolved | "folder" | "archive" =
+    row.folder ? "folder" : isArchive(row.ext, s) ? "archive" : previewKind(row.ext, s);
   const [dimensions, setDimensions] = useState("");
   const version = String(row.modified ?? 0);
   const content = () => {
     switch (kind) {
       case "folder":
-        return <Big row={row} />;
+        return <FolderList folder={row} tab={tab} />;
+      case "archive":
+        return <ArchiveList file={row} tab={tab} />;
       case "none":
         return <Big row={row} note={t("previewOff")} />;
       case "text":

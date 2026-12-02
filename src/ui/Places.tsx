@@ -4,7 +4,7 @@ import { dragFiles, follow } from "../drag";
 import { bytes } from "../format";
 import { t } from "../i18n";
 import {
-  driveName, endRenamePlace, favorites, foldersChanged, goBack, navigate, newTab, placeName, renamingPlace,
+  activeId, driveName, endRenamePlace, favorites, foldersChanged, goBack, navigate, newTab, placeName, renamingPlace,
   settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
 } from "../store";
 import type { Section, Tab } from "../store";
@@ -13,6 +13,7 @@ import type { Icon } from "./Icon";
 import { openPlaceMenu } from "./Menu";
 import { NameEditor } from "./NameEditor";
 import { Splitter } from "./Splitter";
+import { TagsSection } from "./Tags";
 
 function focusNext(e: KeyboardEvent, selector: string, step: number) {
   const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>(selector)];
@@ -81,6 +82,7 @@ export function Sidebar({ tab }: { tab: Tab }) {
         <ul id="drives">
           <Branch tab={tab} path={THIS_PC} name={t("thisPc")} icon={{ kind: "pc", folder: true }} level={0} />
         </ul>
+        <TagsSection tab={tab} />
       </nav>
       <Splitter size="side" />
     </div>
@@ -190,7 +192,7 @@ function Branch({ tab, path, name, icon, level }: BranchProps) {
 export function Drives({ tab }: { tab: Tab }) {
   return (
     <section
-      id="list"
+      id={activeId.value === tab.id ? "list" : undefined}
       class="this-pc"
       tabIndex={-1}
       aria-label={t("thisPc")}

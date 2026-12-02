@@ -10,6 +10,8 @@ import {
 } from "../store";
 import type { Tab } from "../store";
 import { AiPanel } from "./AiPanel";
+import { Compare } from "./Compare";
+import { SpaceTools } from "./Space";
 import { Glyph } from "./Icon";
 import type { GlyphName } from "./Icon";
 import { fitText, FONT, measurer } from "./label";
@@ -48,6 +50,7 @@ export function Analysis({ tab }: { tab: Tab }) {
         <>
           <Chart tab={tab} chart={shown} slots={slots} />
           <Details tab={tab} />
+          <Compare key={tab.scan.scan} tab={tab} />
         </>
       ) : tab.scan ? (
         <div class="empty">
@@ -69,6 +72,7 @@ export function Analysis({ tab }: { tab: Tab }) {
         </div>
       )}
       {/* Stays mounted during a rescan, so typing is not interrupted. */}
+      {tab.scan && <SpaceTools key={tab.id} tab={tab} />}
       {tab.scan && <AiPanel tab={tab} />}
     </section>
   );
@@ -95,6 +99,9 @@ function ScanBar({ tab }: { tab: Tab }) {
             <span class={`dot ${s.status}`} aria-hidden="true" />
             <span role="status">{status}</span>
             {s.partial && s.status === "done" && <span class="badge">{t("partial")}</span>}
+            {s.cached !== null && <span class="badge" title={t("scanCachedHelp")}>{t("scanCached", dateTime(s.cached))}</span>}
+            {s.refreshing && <span class="badge">{t("scanRefreshing")}</span>}
+            {s.live && !s.refreshing && <span class="note" title={t("scanLiveHelp")}>{t("scanLive")}</span>}
           </span>
           <span class="muted">{t("scanStats", number(s.files), number(s.dirs), number(s.elapsedMs / 1000, 1))}</span>
           {missed > 0 && (

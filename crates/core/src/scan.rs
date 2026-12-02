@@ -13,6 +13,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Instant, UNIX_EPOCH};
 
+mod keep;
+pub use keep::{Freshness, Refresh, SnapNode, Snapshot};
+
 pub type NodeId = u32;
 pub const ROOT: NodeId = 0;
 /// Upper bound on rows per response; larger results are paged.
@@ -103,6 +106,7 @@ pub struct Scan {
     pub root: PathBuf,
     /// Resolved root, so changes made through another alias are still noticed.
     canonical: Option<PathBuf>,
+    keep: keep::State,
     tree: RwLock<Tree>,
     status: AtomicU8,
     stale: AtomicBool,
@@ -133,6 +137,8 @@ pub struct Summary {
     pub issues: BTreeMap<Issue, u64>,
     pub first_ms: Option<u64>,
     pub elapsed_ms: u64,
+    #[serde(flatten)]
+    pub freshness: Freshness,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -253,6 +259,7 @@ impl Scan {
             total_ms: AtomicU64::new(u64::MAX),
             queue: Mutex::new(Queue { dirs: vec![ROOT], active: 0 }),
             wake: Condvar::new(),
+            keep: keep::State::default(),
         }))
     }
 
@@ -282,9 +289,11 @@ impl Scan {
         }
     }
 
-    /// Freezes the results: batches that arrive afterwards are dropped.
+    /// Freezes the results: batches that arrive afterwards are dropped, and
+    /// the results are no longer kept up to date.
     pub fn cancel(&self) {
         self.finish(Status::Cancelled);
+        self.keep.close();
         self.wake.notify_all();
     }
 
@@ -303,6 +312,9 @@ impl Scan {
     /// Marks the result out of date if any changed path overlaps it.
     /// `changed` holds resolved folders whose contents changed.
     pub fn invalidate(&self, changed: &[PathBuf]) {
+        if self.keep.is_live() {
+            return;
+        }
         let root = self.canonical.as_deref().unwrap_or(&self.root);
         if changed.iter().any(|c| paths::is_within(c, root) || paths::is_within(root, c)) {
             self.stale.store(true, Ordering::SeqCst);
@@ -386,7 +398,7 @@ impl Scan {
             let (mut size, mut files, mut incomplete) = (0u64, 0u64, !dir_issues.is_empty());
             for f in found {
                 let id = tree.nodes.len() as NodeId;
-                let enter = f.kind == Kind::Dir && f.issue.is_none();
+                let enter = f.kind == Kind::Dir && f.issue.is_none() && !(dir == ROOT && self.keep.skips(&f.name));
                 if f.kind == Kind::Dir {
                     tree.dirs += 1;
                 }
@@ -510,6 +522,7 @@ impl Scan {
             first_ms: known(self.first_ms.load(Ordering::SeqCst)),
             elapsed_ms: known(self.total_ms.load(Ordering::SeqCst))
                 .unwrap_or_else(|| self.started.elapsed().as_millis() as u64),
+            freshness: self.freshness(),
         }
     }
 
@@ -721,6 +734,40 @@ impl Scan {
         };
         Ok(if same { Presence::Present } else { Presence::Changed })
     }
+
+    /// Visits the items below `from`, each folder before its contents. When
+    /// `visit` returns false for a folder, what is inside it is skipped.
+    pub fn walk(&self, from: NodeId, visit: &mut dyn FnMut(&Entry) -> bool) -> Result<()> {
+        let tree = self.read();
+        Self::check(&tree, from)?;
+        let mut stack = vec![(from, self.path_in(&tree, from))];
+        while let Some((id, path)) = stack.pop() {
+            for c in &tree.nodes[id as usize].children {
+                let n = &tree.nodes[*c as usize];
+                let entry = Entry {
+                    id: *c,
+                    path: path.join(&*n.name),
+                    kind: n.kind,
+                    size: n.size,
+                    modified: (n.modified != NO_TIME).then_some(n.modified),
+                };
+                if visit(&entry) && n.kind == Kind::Dir && n.issue.is_none() {
+                    stack.push((*c, entry.path));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// An item as `Scan::walk` sees it.
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub id: NodeId,
+    pub path: PathBuf,
+    pub kind: Kind,
+    pub size: u64,
+    pub modified: Option<i64>,
 }
 
 /// Reads an entry's metadata from the directory listing. Windows supplies it

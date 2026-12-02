@@ -588,7 +588,7 @@ mod tests {
     }
 
     fn settings(endpoint: &str) -> AiSettings {
-        AiSettings { enabled: true, endpoint: endpoint.into(), model: "m".into() }
+        AiSettings { enabled: true, endpoint: endpoint.into(), model: "m".into(), ..AiSettings::default() }
     }
 
     fn request<'a>(settings: &'a AiSettings, question: &'a str) -> Request<'a> {

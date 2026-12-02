@@ -3,6 +3,9 @@
 use std::path::PathBuf;
 
 pub use imp::Watcher;
+pub use tree::{TreeChange, TreeWatcher};
+
+mod tree;
 
 /// Other handles on a folder, including the shell's own change notifications,
 /// keep Windows from renaming the folders above it. An oplock does not: Windows
@@ -32,20 +35,20 @@ mod imp {
     use windows::Win32::System::IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED};
 
     /// Changes this close together are reported as one.
-    const PAUSE: Duration = Duration::from_millis(300);
-    const POLL: Duration = Duration::from_secs(1);
+    pub(super) const PAUSE: Duration = Duration::from_millis(300);
+    pub(super) const POLL: Duration = Duration::from_secs(1);
     /// Servers are asked less often, and their folders are never kept open.
     const NETWORK_POLL: Duration = Duration::from_secs(5);
     /// Polling a large folder takes about one part in this many of the time.
     const POLL_SHARE: u32 = 20;
 
-    struct Event(OwnedHandle);
+    pub(super) struct Event(OwnedHandle);
 
     impl Event {
-        fn new() -> windows::core::Result<Self> {
+        pub(super) fn new() -> windows::core::Result<Self> {
             unsafe { Ok(Self(OwnedHandle::from_raw_handle(CreateEventW(None, true, false, None)?.0))) }
         }
-        fn handle(&self) -> HANDLE {
+        pub(super) fn handle(&self) -> HANDLE {
             HANDLE(self.0.as_raw_handle())
         }
     }
@@ -162,7 +165,7 @@ mod imp {
     }
 
     /// `None` for anything but drives and shares.
-    fn on_network(path: &Path) -> Option<bool> {
+    pub(super) fn on_network(path: &Path) -> Option<bool> {
         const REMOTE: u32 = 4;
         let Some(Component::Prefix(prefix)) = path.components().next() else { return None };
         match prefix.kind() {
@@ -174,7 +177,7 @@ mod imp {
         }
     }
 
-    fn open(path: &Path) -> Option<File> {
+    pub(super) fn open(path: &Path) -> Option<File> {
         OpenOptions::new()
             .access_mode((FILE_LIST_DIRECTORY | SYNCHRONIZE).0)
             .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED).0)
@@ -184,7 +187,7 @@ mod imp {
 
     /// An open handle could keep a drive from being ejected. Asks the volume
     /// that the folder is really on, since links can lead to another one.
-    fn is_fixed(dir: &File) -> bool {
+    pub(super) fn is_fixed(dir: &File) -> bool {
         const VOLUME: usize = r"\\?\Volume{00000000-0000-0000-0000-000000000000}".len();
         let mut path = vec![0u16; 32768];
         let len = unsafe { GetFinalPathNameByHandleW(HANDLE(dir.as_raw_handle()), &mut path, VOLUME_NAME_GUID) };

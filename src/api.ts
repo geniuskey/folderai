@@ -5,6 +5,17 @@ export type PathKey = string;
 export type Kind = "dir" | "file" | "link";
 export type Issue = "denied" | "vanished" | "link" | "cloud" | "other";
 export type Coverage = "computing" | "complete" | "partial" | "denied" | "skipped";
+export type Twin = { id: number; path: PathKey; modified: number | null; links: number };
+export type DuplicateGroup = { size: number; copies: Twin[]; wasted: number };
+export type Duplicates = {
+  scan: number; focus: number; groups: DuplicateGroup[]; wasted: number; compared: number; unread: number;
+  truncated: boolean;
+};
+export type CleanupReason = "installer" | "build" | "temp" | "cache";
+export type CleanupItem = {
+  id: number; path: PathKey; kind: Kind; size: number; modified: number | null; reason: CleanupReason; rule: string;
+};
+export type Cleanup = { scan: number; focus: number; days: number; items: CleanupItem[]; total: number; truncated: boolean };
 export type SortBy = "name" | "location" | "modified" | "type" | "size";
 export type Mode = "copy" | "move";
 export type Action = Mode | "link";
@@ -22,7 +33,7 @@ export type Drive = {
   /** It takes disks or cards, and has none. */
   empty: boolean;
 };
-export type AiSettings = { enabled: boolean; endpoint: string; model: string };
+export type AiSettings = { enabled: boolean; endpoint: string; model: string; sendContents: boolean };
 export type PreviewKind = "text" | "image" | "pdf" | "video" | "audio" | "thumbnail" | "none";
 export type PreviewSettings = {
   /** Extensions, lowercase and without the dot, shown differently than by default. */
@@ -31,6 +42,26 @@ export type PreviewSettings = {
   sniffText: boolean;
 };
 export type TextPreview = { text: string; truncated: boolean; binary: boolean };
+export type ArchiveEntry = {
+  /** Parts joined by `/`, or the name as it is if it has a problem. */
+  path: string;
+  dir: boolean;
+  size: number;
+  packed: number;
+  modified: number | null;
+  encrypted: boolean;
+  problem: "name" | "link" | "method" | "bomb" | null;
+};
+export type ArchiveContents = {
+  entries: ArchiveEntry[];
+  truncated: boolean;
+  files: number;
+  folders: number;
+  size: number;
+  packed: number;
+  encrypted: number;
+  problems: number;
+};
 export type Settings = {
   language: "system" | "ko" | "en";
   showHidden: boolean;
@@ -44,6 +75,8 @@ export type Settings = {
   hideEmptyDrives: boolean;
   colorSpecial: boolean;
   tooltips: boolean;
+  /** Explorer's "Always show icons, never thumbnails". */
+  iconsOnly: boolean;
   statusBar: boolean;
   typeToSearch: boolean;
   confirmTrash: boolean;
@@ -94,8 +127,23 @@ export type Row = {
   mark: "compressed" | "encrypted" | null;
   /** The folder it is in. Only search results have this. */
   location: string | null;
+  tags?: string[];
 };
+export type TagColor = "red" | "orange" | "yellow" | "green" | "blue" | "purple" | "gray";
+export type Tag = { name: string; color: TagColor };
+export type TagCount = Tag & { count: number };
 export type SearchSummary = { search: number; running: boolean; found: number; truncated: boolean; denied: number };
+/** A request in plain words, as search terms. */
+export type Interpretation = {
+  query: string;
+  /** On all drives instead of the open folder. */
+  everywhere: boolean;
+  /** More than words for names. */
+  understood: boolean;
+  byModel: boolean;
+  /** The model was asked, but the rules were used instead. */
+  modelFailed: boolean;
+};
 export type Point = { x: number; y: number };
 /** What became of a dragged tab. A position means that it stays in this window. */
 export type TabOutcome = { own: number } | "moved" | "opened" | "kept";
@@ -112,6 +160,24 @@ export type Summary = {
   issues: Partial<Record<Issue, number>>;
   firstMs: number | null;
   elapsedMs: number;
+  /** When the saved results on screen were made, until they are read again. */
+  cached: number | null;
+  refreshing: boolean;
+  live: boolean;
+  version: number;
+};
+export type SavedScan = { savedMs: number; size: number; files: number; dirs: number };
+export type DiffRow = {
+  id: number | null;
+  name: string;
+  kind: Kind;
+  before: number | null;
+  after: number | null;
+  delta: number;
+  change: "added" | "removed" | "grew" | "shrank";
+};
+export type Comparison = {
+  scan: number; node: number; savedMs: number; before: number | null; after: number; total: number; rows: DiffRow[];
 };
 export type NodeView = {
   id: number;
@@ -172,7 +238,10 @@ export type Status = { done: number; items: number; copied: number; bytes: numbe
 export type MenuTarget = { items: PathKey[] } | { background: PathKey } | "computer";
 export type MenuCommand = "open" | "cut" | "copy" | "paste" | "link" | "delete" | "rename" | "newFolder";
 export type Chosen = "nothing" | "done" | { created: PathKey } | { own: MenuCommand };
-export type Report = { done: number; skipped: number; cancelled: boolean; failures: Failure[]; created: PathKey[] };
+export type Report = {
+  done: number; skipped: number; cancelled: boolean; failures: Failure[]; created: PathKey[];
+  movedFolders?: [PathKey, PathKey][];
+};
 export type Pick = { item: Located; relative: string; reason: string | null };
 export type Answer = {
   scan: number;
@@ -265,9 +334,18 @@ export const api = {
   typeAhead: (listing: number, prefix: string, from: number) =>
     invoke<number | null>("list_type_ahead", { listing, prefix, from }),
   listClose: (listing: number) => invoke<void>("list_close", { listing }),
+  /** Folders first. `null` if listing it would make a sync provider fetch it. */
+  previewFolder: (path: PathKey) => invoke<{ listing: number; total: number } | null>("preview_folder", { path }),
+  archiveList: (path: PathKey) => invoke<ArchiveContents>("archive_list", { path }),
+  /** Extracts entries to a private folder as job `job` (from `agentStart`). `created` has what came out. */
+  archiveStage: (job: number, path: PathKey, entries: string[]) =>
+    invoke<Report>("archive_stage", { job, path, entries }),
   searchStart: (roots: PathKey[], text: string) => invoke<SearchSummary>("search_start", { roots, text }),
   searchSummary: (search: number) => invoke<SearchSummary>("search_summary", { search }),
   searchRelease: (search: number) => invoke<void>("search_release", { search }),
+  /** `today` is the local date as YYYY-MM-DD. With `force`, the model is asked even if the rules see nothing. */
+  searchInterpret: (text: string, today: string, force: boolean) =>
+    invoke<Interpretation>("search_interpret", { text, today, force }),
   scanStart: (path: PathKey) => invoke<Summary>("scan_start", { path }),
   scanCancel: (scan: number) => invoke<Summary>("scan_cancel", { scan }),
   scanRelease: (scan: number) => invoke<void>("scan_release", { scan }),
@@ -281,6 +359,14 @@ export const api = {
     invoke<{ issue: Issue; path: string }[]>("scan_issues", { scan, offset, limit }),
   scanPresence: (scan: number, node: number) =>
     invoke<"present" | "changed" | "missing">("scan_presence", { scan, node }),
+  scanSaved: (scan: number) => invoke<SavedScan[]>("scan_saved", { scan }),
+  scanCompare: (scan: number, saved: number | null) => invoke<void>("scan_compare", { scan, saved }),
+  scanDiff: (scan: number, node: number) => invoke<Comparison>("scan_diff", { scan, node }),
+  /** `job` comes from `agentStart`, and can be followed and cancelled like any other. */
+  scanDuplicates: (job: number, scan: number, node: number) =>
+    invoke<Duplicates>("scan_duplicates", { job, scan, node }),
+  scanCleanup: (scan: number, node: number, days: number) => invoke<Cleanup>("scan_cleanup", { scan, node, days }),
+  pathsPresent: (paths: PathKey[]) => invoke<boolean[]>("paths_present", { paths }),
   createFolder: (parent: PathKey, name: string) => invoke<Report>("create_folder", { parent, name }),
   createFile: (parent: PathKey, name: string) => invoke<Report>("create_file", { parent, name }),
   openTerminal: (dir: PathKey) => invoke<void>("open_terminal", { dir }),
@@ -334,4 +420,11 @@ export const api = {
   updateCheck: () => invoke<Update | null>("update_check"),
   /** Downloads it as job `job` (from `agentStart`), starts the installer and closes the app. */
   updateInstall: (job: number, update: Update) => invoke<void>("update_install", { job, update }),
+  tagsList: () => invoke<TagCount[]>("tags_list"),
+  tagsOf: (paths: PathKey[]) => invoke<string[][]>("tags_of", { paths }),
+  /** Adding a tag that does not exist yet creates it. */
+  tagsAssign: (paths: PathKey[], name: string, on: boolean) => invoke<void>("tags_assign", { paths, name, on }),
+  /** Creates a tag or changes its color. Without a color, a new one gets an unused one. */
+  tagDefine: (name: string, color: TagColor | null) => invoke<Tag>("tag_define", { name, color }),
+  tagDelete: (name: string) => invoke<void>("tag_delete", { name }),
 };

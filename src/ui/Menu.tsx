@@ -11,6 +11,7 @@ import type { Section } from "../store";
 import { sortItems, viewItems } from "./commands";
 import type { Item } from "./commands";
 import { Glyph } from "./Icon";
+import { tagItems } from "../tags";
 
 type Open = {
   x: number;
@@ -159,6 +160,7 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
         : []),
       { label: t("compress"), icon: "archive", run: () => compress(id), line: row.folder || row.ext !== "zip" || !one },
       { label: t("copyPath"), icon: "path", keys: "Ctrl+Shift+C", run: () => copyPaths(id) },
+      { label: t("tags"), icon: "tag", run: () => tagItems(id).then((items) => openAt(at.x, at.y, items), fail) },
       ...last,
     ],
   };
@@ -213,7 +215,7 @@ export function Menu() {
     void item.run();
   };
   const checks = open.items.some((x) => x.checked !== undefined);
-  const icons = open.items.some((x) => x.icon);
+  const icons = open.items.some((x) => x.icon || x.dot);
   return (
     <div
       ref={box}
@@ -258,7 +260,11 @@ export function Menu() {
             onClick={() => choose(item)}
           >
             {checks && <span class="mark">{item.checked && <Glyph name="check" />}</span>}
-            {icons && <span class="mark">{item.icon && <Glyph name={item.icon} />}</span>}
+            {icons && (
+              <span class="mark">
+                {item.icon ? <Glyph name={item.icon} /> : item.dot && <span class="tag-dot" style={{ background: item.dot }} />}
+              </span>
+            )}
             <span class={item.main ? "grow main-item" : "grow"}>{item.label}</span>
             <kbd>{item.keys}</kbd>
           </button>

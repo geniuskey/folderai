@@ -136,6 +136,13 @@ pub struct Outcome {
     left: Vec<Chain>,
 }
 
+impl Outcome {
+    /// What the undo or redo did.
+    pub fn reversed(&self) -> &[Chain] {
+        &self.reversed
+    }
+}
+
 /// Reverses an entry. Changes that fail are reported and then forgotten, or
 /// they would stand in the way of every earlier one.
 pub fn reverse(entry: Entry, progress: &Progress) -> (Report, Outcome) {
@@ -223,6 +230,9 @@ fn moved(from: &Path, to: &Path, report: &mut Report) {
     report.touch(from);
     report.touch(to);
     report.created.push(PathKey(to.to_path_buf()));
+    if fs::metadata(paths::io(to)).is_ok_and(|m| m.is_dir()) {
+        report.moved_folders.push((PathKey(from.to_path_buf()), PathKey(to.to_path_buf())));
+    }
 }
 
 #[cfg(test)]
@@ -274,6 +284,21 @@ mod tests {
         let mut report = ops::rename(&b.join("문서.txt"), "other.txt").unwrap();
         history.record(3, Kind::Rename, &mut report);
         assert!(history.available().redo.is_none());
+    }
+
+    #[test]
+    fn folders_that_move_back_are_reported() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, renamed) = (tmp.path().join("사진"), tmp.path().join("photos"));
+        fs::create_dir(&dir).unwrap();
+        fs::write(tmp.path().join("a.txt"), "x").unwrap();
+        let mut history = History::default();
+        history.record(1, Kind::Rename, &mut ops::rename(&dir, "photos").unwrap());
+        history.record(2, Kind::Rename, &mut ops::rename(&tmp.path().join("a.txt"), "b.txt").unwrap());
+
+        assert!(again(&mut history, false).moved_folders.is_empty());
+        assert_eq!(again(&mut history, false).moved_folders, [(key(&renamed), key(&dir))]);
+        assert_eq!(again(&mut history, true).moved_folders, [(key(&dir), key(&renamed))]);
     }
 
     #[test]

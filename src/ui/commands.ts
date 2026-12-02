@@ -5,6 +5,8 @@ import { layout, setLayout, VIEWS } from "../layout";
 import type { View } from "../layout";
 import { active, analyzing, fail, getTab, onDrives, saveSettings, settings, sortBy } from "../store";
 import type { GlyphName } from "./Icon";
+import { toggleSplit } from "../split";
+import { panes } from "../store";
 
 export type Item = {
   label: string;
@@ -19,6 +21,8 @@ export type Item = {
   main?: boolean;
   /** Draws a line above this item. */
   line?: boolean;
+  /** A colored dot in place of an icon, as for tags. */
+  dot?: string;
 };
 
 export function sortItems(id: number): Item[] {
@@ -52,7 +56,7 @@ export function togglePreview() {
 export const stepView = (step: number) => setView(VIEWS[VIEWS.indexOf(layout.peek().view) + step]);
 
 export function viewItems(): Item[] {
-  const { view, compact, sidebar, checkboxes, extensions, previewPane } = layout.peek();
+  const { view, compact, sidebar, checkboxes, extensions, previewPane, tagColumn } = layout.peek();
   const now = settings.peek();
   const tab = active();
   const shown = !tab || onDrives(tab) ? null : analyzing(tab) ? "details" : view;
@@ -75,12 +79,20 @@ export function viewItems(): Item[] {
       run: togglePreview,
     },
     {
+      label: t("splitView"), text: "splitView", icon: "splitView", keys: "Ctrl+\\", checked: panes.peek() !== null,
+      run: toggleSplit,
+    },
+    {
       label: t("itemCheckboxes"), text: "itemCheckboxes", icon: "checkboxes", checked: checkboxes,
       run: () => setLayout({ checkboxes: !checkboxes }),
     },
     {
       label: t("extensions"), text: "extensions", icon: "extensions", checked: extensions,
       run: () => setLayout({ extensions: !extensions }),
+    },
+    {
+      label: t("tagColumn"), text: "tagColumn", icon: "tag", checked: tagColumn,
+      run: () => setLayout({ tagColumn: !tagColumn }),
     },
     {
       label: t("showHidden"), text: "showHidden", icon: "hidden", checked: now?.showHidden ?? false,

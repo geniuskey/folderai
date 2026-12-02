@@ -105,6 +105,9 @@ pub struct Report {
     pub failures: Vec<Failure>,
     /// Created or renamed items, to select in the list.
     pub created: Vec<PathKey>,
+    /// Folders that undo or redo moved back, for favorites and tabs to follow.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub moved_folders: Vec<(PathKey, PathKey)>,
     /// Resolved folders whose contents changed, for invalidating scans.
     #[serde(skip)]
     pub changed: Vec<PathBuf>,

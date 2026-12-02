@@ -72,8 +72,8 @@ describe("hidden extensions", () => {
 
 describe("columns", () => {
   it("move before another column or to the end", () => {
-    expect(moveColumn(COLUMNS, "size", "name", "size")).toEqual(["size", "name", "location", "modified", "type"]);
-    expect(moveColumn(COLUMNS, "name", null, "size")).toEqual(["location", "modified", "type", "size", "name"]);
+    expect(moveColumn(COLUMNS, "size", "name", "size")).toEqual(["size", "name", "location", "modified", "type", "tags"]);
+    expect(moveColumn(COLUMNS, "name", null, "size")).toEqual(["location", "modified", "type", "size", "name", "tags"]);
     expect(moveColumn(COLUMNS, "type", "type", "size")).toEqual([...COLUMNS]);
     expect(moveColumn(COLUMNS, "size", null, "size")).toEqual([...COLUMNS]);
   });

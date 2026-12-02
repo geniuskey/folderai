@@ -12,7 +12,7 @@ fn main() {
         eprintln!("usage: ask <endpoint> <model> <folder> <question>...");
         std::process::exit(2);
     };
-    let settings = AiSettings { enabled: true, endpoint: endpoint.clone(), model: model.clone() };
+    let settings = AiSettings { enabled: true, endpoint: endpoint.clone(), model: model.clone(), ..AiSettings::default() };
     let scan = Scan::create(1, folder.into()).expect("folder");
     scan.run(&|_| {});
     let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;

@@ -1,16 +1,50 @@
+import { signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
+import { api } from "../api";
 import { t } from "../i18n";
-import { placeName, search } from "../store";
+import { fail, getTab, notify, placeName, search, showSearch, THIS_PC } from "../store";
 import type { Tab } from "../store";
 import { Glyph } from "./Icon";
+import { hasFilters, localToday, termLabel, terms, withoutTerm } from "./terms";
 
 /** Searching starts this long after the last key. */
 const PAUSE = 400;
+
+/** The tab whose request in plain words is being read. */
+export const interpreting = signal<number | null>(null);
 
 export function focusSearch() {
   const input = document.getElementById("search") as HTMLInputElement | null;
   input?.focus();
   input?.select();
+}
+
+/** Text that already has terms such as `ext:pdf` or `tag:name` is searched as it is. */
+const special = (text: string) => hasFilters(text) || /(^|\s)[a-z]+:/i.test(text);
+
+/**
+ * Searches for what `text` describes, such as "big PDFs from last month".
+ * Unless `force`, gives up and returns false when the request says nothing
+ * besides names, so that it can be searched as it is.
+ */
+export async function smartSearch(id: number, text: string, force = false): Promise<boolean> {
+  const request = text.trim();
+  if (!request || special(request)) return false;
+  interpreting.value = id;
+  try {
+    const found = await api.searchInterpret(request, localToday(), force);
+    if (!found.understood && !force) return false;
+    if (found.modelFailed) notify(t("smartFallback"));
+    const tab = getTab(id);
+    if (!tab) return true;
+    if (found.everywhere && tab.path !== THIS_PC) await showSearch(id, THIS_PC, found.query);
+    else await search(id, found.query);
+  } catch (e) {
+    fail(e);
+  } finally {
+    if (interpreting.peek() === id) interpreting.value = null;
+  }
+  return true;
 }
 
 /** Must be keyed by tab. */
@@ -19,6 +53,8 @@ export function SearchBox({ tab }: { tab: Tab }) {
   const sent = useRef(tab.query);
   const timer = useRef(0);
   const label = t("searchIn", tab.place ? placeName(tab.place) : "");
+  const busy = interpreting.value === tab.id;
+  const smart = text.trim() !== "" && !special(text);
 
   useEffect(() => () => clearTimeout(timer.current), [tab.path]);
 
@@ -35,18 +71,23 @@ export function SearchBox({ tab }: { tab: Tab }) {
     sent.current = value.trim();
     void search(tab.id, value);
   };
+  /** Reads the text as a request, and otherwise searches for it as it is. */
+  const ask = async (value: string, force: boolean) => {
+    clearTimeout(timer.current);
+    if (!(await smartSearch(tab.id, value, force))) send(value);
+  };
   const clear = () => {
     setText("");
     send("");
   };
   return (
-    <div class="search" role="search">
+    <div class={smart ? "search smart" : "search"} role="search" aria-busy={busy}>
       <input
         id="search"
         type="text"
         aria-label={label}
         placeholder={label}
-        title={`${t("searchHelp")} (Ctrl+F)`}
+        title={`${t("searchHelp")} (Ctrl+F)\n${t("smartSearchHelp")} (Ctrl+Enter)`}
         value={text}
         spellcheck={false}
         onInput={(e) => {
@@ -59,11 +100,19 @@ export function SearchBox({ tab }: { tab: Tab }) {
           // Enter also confirms text that is still being composed.
           if (e.isComposing || (e.key !== "Enter" && e.key !== "Escape")) return;
           e.preventDefault();
-          if (e.key === "Enter") send(e.currentTarget.value);
+          if (e.key === "Enter") void ask(e.currentTarget.value, e.ctrlKey);
           else clear();
           document.getElementById("list")?.focus();
         }}
       />
+      {smart && (
+        <button
+          class="icon smart" aria-label={t("smartSearch")} title={`${t("smartSearch")} (Ctrl+Enter)`} disabled={busy}
+          onClick={() => void ask(text, true)}
+        >
+          <Glyph name="smart" />
+        </button>
+      )}
       {text ? (
         <button class="icon" aria-label={t("clearSearch")} title={t("clearSearch")} onClick={clear}>
           <Glyph name="close" />
@@ -71,6 +120,28 @@ export function SearchBox({ tab }: { tab: Tab }) {
       ) : (
         <span class="hint"><Glyph name="search" /></span>
       )}
+    </div>
+  );
+}
+
+/** The terms of a search as chips that can be removed one by one. */
+export function SearchChips({ tab }: { tab: Tab }) {
+  const found = terms(tab.query);
+  if (!found.some((x) => x.kind !== "name")) return null;
+  return (
+    <div class="line filter-chips" role="group" aria-label={t("searchFilters")}>
+      {found.map((term) => {
+        const label = termLabel(term);
+        const remove = t("removeFilter", label);
+        return (
+          <span key={`${term.start}-${term.value}`} class={`filter-chip ${term.kind}`}>
+            <span class="text">{label}</span>
+            <button class="icon" aria-label={remove} title={remove} onClick={() => void search(tab.id, withoutTerm(tab.query, term))}>
+              <Glyph name="close" />
+            </button>
+          </span>
+        );
+      })}
     </div>
   );
 }

@@ -2,6 +2,8 @@
 //! open them. Nothing is ever replaced: the archive or the folder it is
 //! extracted to gets a new name if its own is taken.
 
+pub mod entries;
+
 use crate::ops::{self, Report};
 use crate::{paths, platform, Code, Error, PathKey, Result};
 use std::fs::{self, File};
@@ -217,23 +219,9 @@ fn write_entry(entry: &mut impl io::Read, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Names are UTF-8, or else in the code page of the Windows that made the
-/// archive, which is taken to be this one's. None may climb out.
+/// Names are UTF-8, CP949 or CP437. None may climb out.
 fn entry_path(raw: &[u8]) -> Option<PathBuf> {
-    let name = match std::str::from_utf8(raw) {
-        Ok(name) => name.to_owned(),
-        Err(_) => platform::ansi_text(raw)?,
-    };
-    let mut out = PathBuf::new();
-    for part in name.split(['/', '\\']) {
-        match part {
-            "" | "." => continue,
-            ".." => return None,
-            _ => paths::validate_name(part).ok()?,
-        }
-        out.push(part);
-    }
-    (!out.as_os_str().is_empty()).then_some(out)
+    Some(entries::safe_parts(&entries::decode_name(raw))?.into_iter().collect())
 }
 
 #[cfg(test)]

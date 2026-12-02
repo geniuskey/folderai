@@ -266,7 +266,7 @@ const PAGES = {
   view: {
     saved: {
       showHidden: false, showSystem: false, fullPathTitle: false, expandToFolder: false, driveLetters: true,
-      hideEmptyDrives: true, colorSpecial: false, tooltips: true, statusBar: true, typeToSearch: false,
+      hideEmptyDrives: true, colorSpecial: false, tooltips: true, iconsOnly: false, statusBar: true, typeToSearch: false,
     },
     view: {
       compact: DEFAULTS.compact, sidebar: DEFAULTS.sidebar, checkboxes: DEFAULTS.checkboxes,
@@ -436,6 +436,7 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
               {option("showSystem", "showSystem", !draft.showHidden)}
               {option("colorSpecial")}
               {option("tooltips")}
+              {option("iconsOnly")}
             </fieldset>
             <fieldset>
               <legend>{t("groupWindow")}</legend>
@@ -479,6 +480,8 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
                 <datalist id="models">{models.map((m) => <option key={m} value={m} />)}</datalist>
                 <button id="load-models" class="standard" onClick={() => void loadModels()}>{t("aiLoadModels")}</button>
               </div>
+              {box("ai-send-contents", "aiSendContents", draft.ai.sendContents, (sendContents) => ai({ sendContents }))}
+              <small class="muted">{t("aiSendContentsHelp")}</small>
               <div class="scope">
                 <strong>{t("aiScope")}</strong>
                 <p>{t("aiScopeText")}</p>

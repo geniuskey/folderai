@@ -7,7 +7,7 @@ import { errorText, t } from "../i18n";
 import { layout, VIEWS } from "../layout";
 import type { View } from "../layout";
 import {
-  active, activeId, address, analyzing, askTrash, asError, busy, clipboard, closeTab, copyPaths, createFolder, cycleTab, dialog,
+  active, activeId, address, panes, analyzing, askTrash, asError, busy, clipboard, closeTab, copyPaths, createFolder, cycleTab, dialog,
   editAddress, favorites, goBack, goForward, goToText, goUp, inFolder, job, navigate, newTab, newWindow, onDrives, paste,
   placeName, reload, reopenTab, selectAll, settings, shellMenu, shownDrives, showProperties, startRename, tabs,
   tabTitle, THIS_PC, toast, toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite, toggleFullscreen, undo,
@@ -25,12 +25,17 @@ import { dropDown, Menu, openSort, openView } from "./Menu";
 import { Palette, palette, togglePalette } from "./Palette";
 import { PreviewPane } from "./Preview";
 import { Drives, Sidebar } from "./Places";
-import { focusSearch, SearchBox } from "./SearchBox";
+import { focusSearch, interpreting, SearchBox, SearchChips } from "./SearchBox";
+import { SplitView } from "./SplitView";
+import { TagPrompt } from "./Tags";
 import { TabBar } from "./Tabs";
+import { followSplit, switchPane, toggleSplit } from "../split";
 import { UpdateNotice } from "./Update";
 
 export function Shell() {
   const tab = active();
+
+  useEffect(followSplit, []);
 
   useEffect(() => {
     window.addEventListener("keydown", shortcuts);
@@ -70,10 +75,14 @@ export function Shell() {
       <TabBar />
       <Toolbar tab={tab} />
       {sidebar && <Sidebar tab={tab} />}
-      <main class={analysis ? "main split" : "main"}>
-        {pc ? <Drives tab={tab} /> : <FileList key={`list-${tab.id}`} tab={tab} />}
-        {analysis && <Analysis key={`analysis-${tab.id}`} tab={tab} />}
-      </main>
+      {panes.value ? (
+        <SplitView ids={panes.value} />
+      ) : (
+        <main class={analysis ? "main split" : "main"}>
+          {pc ? <Drives tab={tab} /> : <FileList key={`list-${tab.id}`} tab={tab} />}
+          {analysis && <Analysis key={`analysis-${tab.id}`} tab={tab} />}
+        </main>
+      )}
       {previewPane && <PreviewPane key={`preview-${tab.id}`} tab={tab} />}
       {assistant && <Assistant key={`assistant-${tab.id}`} tab={tab} />}
       {status && <StatusBar tab={tab} />}
@@ -81,6 +90,7 @@ export function Shell() {
       <JobPanel />
       {!job.value && <UpdateNotice />}
       <Menu />
+      <TagPrompt />
       {palette.value && <Palette key={`palette-${tab.id}`} tab={tab} />}
       <Dialogs />
     </div>
@@ -96,6 +106,7 @@ function StatusBar({ tab }: { tab: Tab }) {
       {tab.selected.size > 0 && <span>{t("selectedCount", number(tab.selected.size))}</span>}
       <SelectedSize tab={tab} />
       {busy.value && <span role="status">{t("working")}</span>}
+      {interpreting.value === tab.id && <span role="status">{t("interpreting")}</span>}
       {search?.running && <span role="status">{t("searching")}</span>}
       {search?.truncated && <span>{t("searchTruncated", number(search.found))}</span>}
       {search && search.denied > 0 && <span class="muted">{t("searchDenied", number(search.denied))}</span>}
@@ -239,6 +250,7 @@ function Toolbar({ tab }: { tab: Tab }) {
           <span>{t("assistant")}</span>
         </button>
       </div>
+      {tab.query && <SearchChips tab={tab} />}
     </header>
   );
 }
@@ -416,6 +428,8 @@ function shortcuts(e: KeyboardEvent) {
     "A-ArrowUp": () => goUp(id),
     "C-S-u": () => toggleAnalysis(id),
     "C-i": () => toggleAssistant(),
+    "C-\\": toggleSplit,
+    F6: switchPane,
     "A-p": togglePreview,
     "C-S-n": () => createFolder(id),
     ...Object.fromEntries(VIEWS.map((view, i) => [`C-S-${i + 1}`, () => setView(view)])),
@@ -442,7 +456,7 @@ function shortcuts(e: KeyboardEvent) {
     "C-a": () => selectAll(id),
     "A-Enter": () => showProperties(id),
     "S-F10": () => {
-      const { left, bottom } = (document.querySelector(".row.cursor.selected") ?? document.getElementById("list")!)
+      const { left, bottom } = (document.querySelector("#list .row.cursor.selected") ?? document.getElementById("list")!)
         .getBoundingClientRect();
       return shellMenu(id, left + 40, Math.min(bottom, innerHeight));
     },

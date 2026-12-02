@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { t } from "../i18n";
 import {
-  activeId, canReopenTab, closeOtherTabs, closeTab, copyPath, dropTab, duplicateTab, fail, favorites, inFolder, moveTab,
+  activeId, panes, canReopenTab, closeOtherTabs, closeTab, copyPath, dropTab, duplicateTab, fail, favorites, inFolder, moveTab,
   newTab, newWindow, onDrives, openAssistant, physical, placeName, placeProperties, receiveTab, reload, reopenTab, tabs,
   tabTitle, tabToNewWindow, THIS_PC, toggleFavorite,
 } from "../store";
@@ -253,7 +253,7 @@ export function TabBar() {
       >
         {tabs.value.map((x) => {
           const name = tabTitle(x);
-          const state = `${x.id === activeId.value ? " on" : ""}${
+          const state = `${x.id === activeId.value ? " on" : ""}${panes.value?.includes(x.id) ? " paired" : ""}${
             drag?.id === x.id ? (drag.out ? " out" : " moving") : ""
           }${at !== null && x.id === before ? " before" : ""}${
             at !== null && before === undefined && x === others.at(-1) ? " after" : ""

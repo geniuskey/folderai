@@ -1,9 +1,10 @@
 //! Background search by name, and optionally by text, below some folders.
 
 use crate::listing::{Hit, Listing, Shown, SortBy};
+use crate::nlsearch::{self, Conditions};
 use crate::scan::{kind_of, Kind};
 use crate::settings::Settings;
-use crate::{lock, ops, paths, platform, PathKey};
+use crate::{lock, ops, paths, platform, text, PathKey};
 use serde::Serialize;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -86,7 +87,7 @@ impl Search {
     }
 
     fn create(id: u64, roots: &[PathKey], text: &str, options: Options) -> Self {
-        let query = Query::parse(text);
+        let query = Query::with_filters(text);
         let mut queue = Vec::new();
         if !query.is_empty() {
             let covers = |a: &Path, b: &Path| paths::is_within(b, a) && (options.subfolders || paths::is_within(a, b));
@@ -100,6 +101,18 @@ impl Search {
         }
         let state = Mutex::new(State { queue, ..State::default() });
         let job = Job { query, options, stopped: AtomicBool::new(false), state, wake: Condvar::new() };
+        Self { id, job: Arc::new(job) }
+    }
+
+    /// Finished from the start, with items found some other way, such as by
+    /// their tags. Those that cannot be read are left out.
+    pub fn of_items(id: u64, items: Vec<PathBuf>, options: Options) -> Self {
+        let hits = items
+            .into_iter()
+            .filter_map(|path| Some(Hit { kind: kind_of(std::fs::symlink_metadata(paths::io(&path)).ok()?.file_type()), path }))
+            .collect();
+        let state = Mutex::new(State { hits, ..State::default() });
+        let job = Job { query: Query::parse(""), options, stopped: AtomicBool::new(false), state, wake: Condvar::new() };
         Self { id, job: Arc::new(job) }
     }
 
@@ -188,7 +201,7 @@ impl Job {
                 return;
             }
         };
-        let contents = self.options.contents;
+        let contents = self.options.contents || !self.query.filter.filter.content.is_empty();
         let local = folder.local.unwrap_or_else(|| contents && platform::is_on_local_disk(&folder.path));
         let (mut hits, mut folders) = (Vec::new(), Vec::new());
         let mut added = Instant::now();
@@ -215,8 +228,9 @@ impl Job {
                 && contents
                 && local
                 && meta.as_ref().is_some_and(|m| m.len() <= MAX_TEXT && platform::is_present(m));
-            let missing = self.query.missing_in(&lower(&name.to_string_lossy()));
-            if missing.is_some_and(|words| words.is_empty() || (readable && self.file_contains(&path, &words))) {
+            let lowered = lower(&name.to_string_lossy());
+            let missing = self.query.missing_in(&lowered).filter(|_| self.query.filter.admits(&lowered, kind, meta.as_ref()));
+            if missing.is_some_and(|words| self.found(&path, words, readable)) {
                 hits.push(Hit { path: path.clone(), kind });
             }
             let enter = kind == Kind::Dir && meta.as_ref().is_some_and(|m| !platform::needs_recall(m));
@@ -258,6 +272,16 @@ impl Job {
         self.wake.notify_all();
     }
 
+    /// Words that are not in the name may be in the text, if contents are
+    /// searched. `content:` terms always have to be in the text.
+    fn found<'a>(&'a self, path: &Path, mut words: Vec<&'a str>, readable: bool) -> bool {
+        if !words.is_empty() && !self.options.contents {
+            return false;
+        }
+        words.extend(self.query.filter.filter.content.iter().map(String::as_str));
+        words.is_empty() || (readable && self.file_contains(path, &words))
+    }
+
     fn file_contains(&self, path: &Path, words: &[&str]) -> bool {
         self.read_text(path).is_some_and(|text| {
             let text = lower(&text);
@@ -274,24 +298,12 @@ impl Job {
                 return None;
             }
             if file.by_ref().take(CHUNK).read_to_end(&mut bytes).ok()? == 0 {
-                return Some(decode(&bytes));
+                return text::decode(&bytes, false);
             }
-            let marked = [&[0xff, 0xfe][..], &[0xfe, 0xff], &[0xef, 0xbb, 0xbf]].iter().any(|b| bytes.starts_with(b));
-            if !marked && bytes[start..].contains(&0) {
+            if !text::is_utf16(&bytes) && bytes[start..].contains(&0) {
                 return None;
             }
         }
-    }
-}
-
-fn decode(bytes: &[u8]) -> String {
-    let utf16 = |bytes: &[u8], unit: fn([u8; 2]) -> u16| {
-        String::from_utf16_lossy(&bytes.as_chunks().0.iter().map(|b| unit(*b)).collect::<Vec<_>>())
-    };
-    match bytes {
-        [0xff, 0xfe, rest @ ..] => utf16(rest, u16::from_le_bytes),
-        [0xfe, 0xff, rest @ ..] => utf16(rest, u16::from_be_bytes),
-        [0xef, 0xbb, 0xbf, rest @ ..] | rest => String::from_utf8_lossy(rest).into_owned(),
     }
 }
 
@@ -309,9 +321,21 @@ pub(crate) struct Query {
     /// Match the whole name, and have `*` or `?`.
     wildcards: Vec<String>,
     words: Vec<String>,
+    filter: Conditions,
 }
 
 impl Query {
+    /// Also reads `ext:`, `size:` and the other terms in `nlsearch`.
+    fn with_filters(text: &str) -> Self {
+        let (filter, rest) = nlsearch::split(text);
+        Self { filter, ..Self::parse(&rest) }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn words(&self) -> &[String] {
+        &self.words
+    }
+
     pub(crate) fn parse(text: &str) -> Self {
         let text = lower(text);
         let quoted = |(i, part): (usize, &str)| {
@@ -319,11 +343,11 @@ impl Query {
         };
         let terms = text.split('"').enumerate().flat_map(quoted).filter(|t| !t.trim().is_empty());
         let (wildcards, words) = terms.partition(|t: &String| t.contains(['*', '?']));
-        Self { wildcards, words }
+        Self { wildcards, words, filter: Conditions::default() }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.wildcards.is_empty() && self.words.is_empty()
+        self.wildcards.is_empty() && self.words.is_empty() && self.filter.is_empty()
     }
 
     pub(crate) fn matches(&self, name: &str) -> bool {
@@ -595,11 +619,6 @@ mod tests {
 
     #[test]
     fn text_is_decoded_and_binary_files_are_skipped() {
-        assert_eq!(decode(b"\xef\xbb\xbfa\xed\x95\x9c"), "a한");
-        assert_eq!(decode(b"\xff\xfe\x5c\xd5"), "한");
-        assert_eq!(decode(b"\xfe\xff\xd5\x5c\x00"), "한");
-        assert_eq!(decode(b"a\xffb"), "a\u{fffd}b");
-
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("x");
         let s = Search::create(1, &[], "", ALL);
@@ -609,6 +628,11 @@ mod tests {
         };
         assert_eq!(read(b""), Some(0));
         assert_eq!(read(b"a\0b"), None);
+        assert_eq!(read(b"\x01\x02\x03\x04\x05ab"), None);
+        if platform::is_korean_system() != Some(false) {
+            fs::write(&file, b"\xc7\xd1\xb1\xdb \xb9\xae\xbc\xad").unwrap();
+            assert_eq!(s.job.read_text(&file).as_deref(), Some("한글 문서"));
+        }
         let mut long = vec![b'a'; CHUNK as usize * 2];
         assert_eq!(read(&long), Some(long.len()));
         long.push(0);

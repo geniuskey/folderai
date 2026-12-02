@@ -100,44 +100,14 @@ pub fn text(path: &Path, force: bool) -> Result<Text> {
     })
 }
 
-/// UTF-8, UTF-16 with a byte order mark, or the system's code page, such as
-/// CP949 on Korean Windows. `None` if it does not look like text. A cut file
-/// may end in the middle of a character, which is left out.
+/// Text in any encoding that `text::decode` knows. `None` if it does not
+/// look like text, unless `force`d.
 fn decode(bytes: &[u8], cut: bool, force: bool) -> Option<String> {
-    let utf16 = |bytes: &[u8], unit: fn([u8; 2]) -> u16| {
-        let units: Vec<u16> = bytes.as_chunks().0.iter().map(|b| unit(*b)).collect();
-        let units = match units.last() {
-            Some(0xd800..=0xdbff) if cut => &units[..units.len() - 1],
-            _ => &units[..],
-        };
-        String::from_utf16_lossy(units)
-    };
-    match bytes {
-        [0xff, 0xfe, rest @ ..] => return Some(utf16(rest, u16::from_le_bytes)),
-        [0xfe, 0xff, rest @ ..] => return Some(utf16(rest, u16::from_be_bytes)),
-        _ => {}
-    }
-    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
-    if looks_binary(bytes) {
+    crate::text::decode(bytes, cut).or_else(|| {
+        let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
         // NUL would end the text in some places, so it shows as a symbol.
-        return force.then(|| String::from_utf8_lossy(bytes).replace('\0', "\u{2400}"));
-    }
-    match std::str::from_utf8(bytes) {
-        Ok(text) => Some(text.to_owned()),
-        Err(e) if cut && e.error_len().is_none() => Some(std::str::from_utf8(&bytes[..e.valid_up_to()]).ok()?.to_owned()),
-        Err(_) => {
-            let whole = platform::ansi_text(bytes);
-            let ansi = if cut { whole.or_else(|| platform::ansi_text(&bytes[..bytes.len() - 1])) } else { whole };
-            Some(ansi.unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned()))
-        }
-    }
-}
-
-/// Text never has NUL, and has few other control characters.
-fn looks_binary(bytes: &[u8]) -> bool {
-    let head = &bytes[..bytes.len().min(8192)];
-    let control = head.iter().filter(|&&b| b < 0x20 && !b"\t\n\r\x0c\x1b".contains(&b)).count();
-    head.contains(&0) || control * 20 > head.len()
+        force.then(|| String::from_utf8_lossy(bytes).replace('\0', "\u{2400}"))
+    })
 }
 
 /// What the webview may get as bytes.
@@ -295,6 +265,10 @@ mod tests {
         assert_eq!(file("bom.txt", b"\xef\xbb\xbfhi").text, "hi");
         let utf16: Vec<u8> = "\u{feff}한글 ini".encode_utf16().flat_map(u16::to_le_bytes).collect();
         assert_eq!(file("u16.ini", &utf16).text, "한글 ini");
+        // Elsewhere, the system's code page comes first.
+        if platform::is_korean_system() != Some(false) {
+            assert_eq!(file("cp949.txt", b"\xc7\xd1\xb1\xdb \xb9\xae\xbc\xad").text, "한글 문서");
+        }
         assert!(file("a.bin", b"MZ\x90\0\x03\0\0\0").binary);
         let forced = text(&dir.path().join("a.bin"), true).unwrap();
         assert_eq!((forced.text.as_str(), forced.binary), ("MZ\u{fffd}\u{2400}\u{3}\u{2400}\u{2400}\u{2400}", false));

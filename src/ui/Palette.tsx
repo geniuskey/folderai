@@ -17,7 +17,10 @@ import { find, inAll, looksLikePath, recentFirst, remember } from "./find";
 import type { Found } from "./find";
 import { FileIcon, Glyph, placeIcon } from "./Icon";
 import type { GlyphName, Icon } from "./Icon";
-import { focusSearch } from "./SearchBox";
+import { focusSearch, smartSearch } from "./SearchBox";
+import { promptNewTag, showTag, tagList, toggleTag } from "../tags";
+import { switchPane } from "../split";
+import { panes } from "../store";
 
 type Entry = Item & Found & {
   /** Windows' own icon, instead of a glyph. */
@@ -117,6 +120,7 @@ function commands(tab: Tab): Entry[] {
       ? command("stopScan", "close", "", () => cancelScan(id), { disabled: !analyzing(tab) })
       : command("rescan", "refresh", "", () => startScan(id, scan?.root), { disabled: !scan || !analyzing(tab) }),
     command("toggleAssistant", "chat", "Ctrl+I", toggleAssistant, { checked: layout.peek().assistant }),
+    command("switchPane", "splitView", "F6", switchPane, { disabled: !panes.peek() }),
     command("duplicateTab", "copy", "", () => duplicateTab(id)),
     command("tabToNewWindow", "newWindow", "", () => tabToNewWindow(id), { disabled: last === 0 }),
     command("reopenTab", "undo", "Ctrl+Shift+T", reopenTab, { disabled: !canReopenTab() }),
@@ -134,6 +138,11 @@ function commands(tab: Tab): Entry[] {
     ...(before ? [change("undoOf", `change_${before}`, "undo", "Ctrl+Z", () => undo(false))] : []),
     ...(after ? [change("redoOf", `change_${after}`, "redo", "Ctrl+Y", () => undo(true))] : []),
     command("trash", "trash", "Delete", () => askTrash(id), { risky: true, disabled: none || busy.peek() }),
+    ...tagList.peek().map((tag): Entry => ({
+      id: `tagSelection.${tag.name}`, label: `${t("tagSelection")}: ${tag.name}`, icon: "tag", disabled: none || pc,
+      names: inAll("tagSelection").map((name) => `${name}: ${tag.name}`), run: () => toggleTag(id, tag.name),
+    })),
+    command("newTag", "tag", "", () => promptNewTag(id), { disabled: none || pc }),
   ];
 }
 
@@ -152,6 +161,10 @@ function places(tab: Tab): Entry[] {
     ...shownDrives().map((d): Entry => ({
       id: `drive.${d.path}`, label: driveName(d), names: [driveName(d)], path: d.path, kind: t("drivesGroup"),
       file: placeIcon({ path: d.path, known: null, parent: null }), run: go(d.path),
+    })),
+    ...tagList.peek().map((tag): Entry => ({
+      id: `tag.${tag.name}`, label: tag.name, names: [tag.name, ...inAll("tags").map((name) => `${name}: ${tag.name}`)],
+      kind: t("tags"), icon: "tag", run: () => showTag(tab.id, tag.name),
     })),
     {
       id: "thisPc", label: t("thisPc"), names: inAll("thisPc"), kind: "",
@@ -175,6 +188,7 @@ export function Palette({ tab }: { tab: Tab }) {
   const extras = text
     ? [
         extra("searchHere", "search", () => search(tab.id, text)),
+        extra("smartSearchFor", "smart", async () => (await smartSearch(tab.id, text, true)) || search(tab.id, text)),
         // It can start programs, so it only comes first for a path.
         ...(path ? [] : [go]),
         ...(settings.value?.ai.enabled && inFolder(tab)

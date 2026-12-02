@@ -3,9 +3,12 @@
 
 pub mod agent;
 pub mod archive;
+pub mod cleanup;
+pub mod dupes;
 pub mod edit;
 pub mod ai;
 pub mod error;
+mod hint;
 pub mod history;
 pub mod icon;
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -13,15 +16,22 @@ mod icon_source;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod launch;
 pub mod listing;
+pub mod nlsearch;
 pub mod ops;
 pub mod paths;
 pub mod platform;
 pub mod preview;
 pub mod progress;
 pub mod scan;
+pub mod scan_cache;
+pub mod scan_diff;
+pub mod scan_live;
 pub mod search;
 pub mod settings;
 pub mod shell_menu;
+pub mod tags;
+mod text;
+pub mod thumbs;
 pub mod transfer;
 pub mod update;
 #[cfg_attr(not(windows), allow(dead_code))]

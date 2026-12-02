@@ -19,11 +19,14 @@ pub struct AiSettings {
     pub enabled: bool,
     pub endpoint: String,
     pub model: String,
+    /// Lets the assistant read the start of texts, photo dates and document
+    /// titles of the files it looks at.
+    pub send_contents: bool,
 }
 
 impl Default for AiSettings {
     fn default() -> Self {
-        Self { enabled: false, endpoint: "http://127.0.0.1:11434/v1".into(), model: String::new() }
+        Self { enabled: false, endpoint: "http://127.0.0.1:11434/v1".into(), model: String::new(), send_contents: false }
     }
 }
 
@@ -51,6 +54,8 @@ pub struct Settings {
     pub hide_empty_drives: bool,
     pub color_special: bool,
     pub tooltips: bool,
+    /// Explorer's "Always show icons, never thumbnails".
+    pub icons_only: bool,
     pub status_bar: bool,
     pub type_to_search: bool,
     pub confirm_trash: bool,
@@ -79,6 +84,7 @@ impl Default for Settings {
             hide_empty_drives: true,
             color_special: false,
             tooltips: true,
+            icons_only: false,
             status_bar: true,
             type_to_search: false,
             confirm_trash: false,
@@ -151,9 +157,9 @@ mod tests {
                 "language": "ko", "showHidden": true, "showSystem": false, "start": "home",
                 "singleClick": false, "fullPathTitle": false, "expandToFolder": false,
                 "driveLetters": true, "hideEmptyDrives": true, "colorSpecial": false,
-                "tooltips": true, "statusBar": true, "typeToSearch": false, "confirmTrash": false,
+                "tooltips": true, "iconsOnly": false, "statusBar": true, "typeToSearch": false, "confirmTrash": false,
                 "searchSubfolders": true, "searchContents": false, "autoUpdate": true, "favorites": [],
-                "ai": { "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "model": "m" },
+                "ai": { "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "model": "m", "sendContents": false },
                 "preview": { "types": {}, "sniffText": true },
             })
         );

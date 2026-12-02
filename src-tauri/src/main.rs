@@ -4,7 +4,9 @@
 //! blocking pool, so slow disks or a slow model never stall the window.
 
 mod preview;
+mod preview_lists;
 mod shell_host;
+mod thumb;
 mod windows;
 
 use folderai_core::agent::{self, Draft, Turn};
@@ -15,14 +17,19 @@ use folderai_core::history::{self, Available, History, Preview};
 use folderai_core::icon::{self, Icon};
 use folderai_core::launch::{self, Target};
 use folderai_core::listing::{Listing, Row, SortBy};
+use folderai_core::nlsearch;
 use folderai_core::ops::{self, Mode, OnConflict, PastePlan, Report, TrashPlan};
 use folderai_core::platform::{self, Accent, Drive};
 use folderai_core::preview::{self as file_preview, Media};
 use folderai_core::progress::{Progress, Status};
 use folderai_core::scan::{Chart, IssueRow, Located, NodeId, Page, Presence, Scan, Summary};
+use folderai_core::scan_cache::{SavedScan, ScanCache};
+use folderai_core::scan_diff::Comparison;
+use folderai_core::scan_live;
 use folderai_core::search::{Options, Search, SearchSummary};
 use folderai_core::settings::Settings;
 use folderai_core::shell_menu::Target as MenuTarget;
+use folderai_core::tags::{self, Color, Tag, TagCount, TagStore};
 use folderai_core::transfer::{self, Clip, DropZone, Dropped, Labels, Staging};
 use folderai_core::update::{self, Update};
 use folderai_core::watch::Watcher;
@@ -51,6 +58,7 @@ struct App {
     settings_file: PathBuf,
     settings: Mutex<Settings>,
     scans: Mutex<HashMap<u64, Arc<Scan>>>,
+    scan_cache: Arc<ScanCache>,
     searches: Mutex<HashMap<u64, Arc<Search>>>,
     listings: Mutex<HashMap<u64, Arc<Listing>>>,
     /// The window that each scan, search or list closes with, by its label.
@@ -60,6 +68,7 @@ struct App {
     /// Running operations, by the id they were started with.
     jobs: Mutex<HashMap<u64, Arc<Progress>>>,
     history: Mutex<History>,
+    tags: Mutex<TagStore>,
     shell: ShellHost,
     drops: Arc<DropZone>,
     watcher: Watcher,
@@ -113,6 +122,7 @@ impl App {
     }
 
     fn recorded(&self, kind: history::Kind, mut report: Report) -> Report {
+        lock(&self.tags).follow(&report.chains);
         lock(&self.history).record(self.id(), kind, &mut report);
         self.finished(report)
     }
@@ -322,8 +332,45 @@ async fn list_page(
     offset: usize,
     limit: usize,
     scan: Option<u64>,
-) -> Result<Vec<Row>> {
-    pool(app, move |app| Ok(app.listing(listing)?.page(offset, limit, app.scan_if(scan).as_deref()))).await
+) -> Result<Vec<TaggedRow>> {
+    pool(app, move |app| {
+        let rows = app.listing(listing)?.page(offset, limit, app.scan_if(scan).as_deref());
+        let tags = lock(&app.tags).of(&rows.iter().map(|r| r.path.0.clone()).collect::<Vec<_>>());
+        Ok(rows.into_iter().zip(tags).map(|(row, tags)| TaggedRow { row, tags }).collect())
+    })
+    .await
+}
+
+#[derive(Serialize)]
+struct TaggedRow {
+    #[serde(flatten)]
+    row: Row,
+    tags: Vec<String>,
+}
+
+#[tauri::command]
+async fn tags_list(app: State<'_, Shared>) -> Result<Vec<TagCount>> {
+    pool(app, |app| Ok(lock(&app.tags).list(now_ms()))).await
+}
+
+#[tauri::command]
+async fn tags_of(app: State<'_, Shared>, paths: Vec<PathKey>) -> Result<Vec<Vec<String>>> {
+    pool(app, move |app| Ok(lock(&app.tags).of(&paths.into_iter().map(|p| p.0).collect::<Vec<_>>()))).await
+}
+
+#[tauri::command]
+async fn tags_assign(app: State<'_, Shared>, paths: Vec<PathKey>, name: String, on: bool) -> Result<()> {
+    pool(app, move |app| lock(&app.tags).assign(&paths, &name, on)).await
+}
+
+#[tauri::command]
+async fn tag_define(app: State<'_, Shared>, name: String, color: Option<Color>) -> Result<Tag> {
+    pool(app, move |app| lock(&app.tags).define(&name, color)).await
+}
+
+#[tauri::command]
+async fn tag_delete(app: State<'_, Shared>, name: String) -> Result<()> {
+    pool(app, move |app| lock(&app.tags).delete(&name)).await
 }
 
 #[tauri::command]
@@ -358,16 +405,38 @@ async fn list_close(app: State<'_, Shared>, listing: u64) -> Result<()> {
 #[tauri::command]
 async fn scan_start(app: State<'_, Shared>, window: WebviewWindow, path: PathKey) -> Result<Summary> {
     pool(app, move |app| {
-        let scan = Scan::create(app.id(), path.0)?;
+        let scan = scan_live::start(&app.scan_cache, app.id(), path.0)?;
         lock(&app.scans).insert(scan.id, Arc::clone(&scan));
-        if let Err(e) = scan.spawn() {
-            lock(&app.scans).remove(&scan.id);
-            return Err(e.into());
-        }
         app.own(scan.id, &window);
         Ok(scan.summary())
     })
     .await
+}
+
+/// Saved analyses of the scan's folder, newest first.
+#[tauri::command]
+async fn scan_saved(app: State<'_, Shared>, scan: u64) -> Result<Vec<SavedScan>> {
+    pool(app, move |app| Ok(app.scan_cache.list(&app.scan(scan)?.root))).await
+}
+
+/// Chooses the saved analysis to compare with, or none.
+#[tauri::command]
+async fn scan_compare(app: State<'_, Shared>, scan: u64, saved: Option<i64>) -> Result<()> {
+    pool(app, move |app| {
+        let scan = app.scan(scan)?;
+        let snap = match saved {
+            Some(ms) => Some(Arc::new(app.scan_cache.load(&scan.root, ms).ok_or(Error::from(Code::Expired))?)),
+            None => None,
+        };
+        scan.set_baseline(snap);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn scan_diff(app: State<'_, Shared>, scan: u64, node: NodeId) -> Result<Comparison> {
+    pool(app, move |app| app.scan(scan)?.compare(node)).await
 }
 
 #[tauri::command]
@@ -435,6 +504,37 @@ async fn scan_presence(app: State<'_, Shared>, scan: u64, node: NodeId) -> Resul
     pool(app, move |app| app.scan(scan)?.presence(node)).await
 }
 
+/// Reads files below `node` as job `job`, which can be followed and cancelled.
+#[tauri::command]
+async fn scan_duplicates(
+    app: State<'_, Shared>,
+    job: u64,
+    scan: u64,
+    node: NodeId,
+) -> Result<folderai_core::dupes::Duplicates> {
+    pool(app, move |app| {
+        let scan = app.scan(scan)?;
+        app.job(job, |progress| folderai_core::dupes::find(&scan, node, progress))
+    })
+    .await
+}
+
+/// Only looks at the scan, never at the disk.
+#[tauri::command]
+async fn scan_cleanup(
+    app: State<'_, Shared>,
+    scan: u64,
+    node: NodeId,
+    days: u32,
+) -> Result<folderai_core::cleanup::Cleanup> {
+    pool(app, move |app| folderai_core::cleanup::candidates(&*app.scan(scan)?, node, now_ms(), days)).await
+}
+
+#[tauri::command]
+async fn paths_present(app: State<'_, Shared>, paths: Vec<PathKey>) -> Result<Vec<bool>> {
+    pool(app, move |_| Ok(folderai_core::cleanup::present(&paths))).await
+}
+
 #[tauri::command]
 async fn search_start(
     app: State<'_, Shared>,
@@ -444,7 +544,18 @@ async fn search_start(
 ) -> Result<SearchSummary> {
     pool(app, move |app| {
         let options = Options::from(&*lock(&app.settings));
-        let search = Search::start(app.id(), &roots, &text, options)?;
+        let search = match tags::query(&text) {
+            Some(name) => {
+                let inside = |path: &Path, PathKey(root): &PathKey| match options.subfolders {
+                    true => paths::is_within(path, root),
+                    false => path.parent().is_some_and(|p| paths::is_within(p, root) && paths::is_within(root, p)),
+                };
+                let mut tagged = lock(&app.tags).tagged(name, now_ms());
+                tagged.retain(|path| roots.iter().any(|root| inside(path, root)));
+                Search::of_items(app.id(), tagged, options)
+            }
+            None => Search::start(app.id(), &roots, &text, options)?,
+        };
         let summary = search.summary();
         lock(&app.searches).insert(summary.search, Arc::new(search));
         app.own(summary.search, &window);
@@ -456,6 +567,23 @@ async fn search_start(
 #[tauri::command]
 async fn search_summary(app: State<'_, Shared>, search: u64) -> Result<SearchSummary> {
     pool(app, move |app| Ok(app.search(search)?.summary())).await
+}
+
+/// Turns a request in plain words into search terms. `today` is the local
+/// date, as `YYYY-MM-DD`.
+#[tauri::command]
+async fn search_interpret(
+    app: State<'_, Shared>,
+    text: String,
+    today: String,
+    force: bool,
+) -> Result<nlsearch::Interpretation> {
+    pool(app, move |app| {
+        let settings = lock(&app.settings).ai.clone();
+        let today = nlsearch::Day::parse(&today).unwrap_or_else(|| nlsearch::Day::of_ms(now_ms()));
+        Ok(nlsearch::interpret(&nlsearch::Request { settings: &settings, text: &text, today, force }))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -642,6 +770,7 @@ async fn history_run(app: State<'_, Shared>, id: u64, redo: bool) -> Result<Repo
     pool(app, move |app| {
         let entry = lock(&app.history).take(id, redo)?;
         let (report, outcome) = app.job(id, |progress| history::reverse(entry, progress));
+        lock(&app.tags).follow(outcome.reversed());
         lock(&app.history).put(redo, outcome, || app.id());
         Ok(app.finished(report))
     })
@@ -998,9 +1127,13 @@ fn main() {
         .register_asynchronous_uri_scheme_protocol("preview", |_, request, responder| {
             tauri::async_runtime::spawn_blocking(move || responder.respond(preview_response(&request)));
         })
+        .register_asynchronous_uri_scheme_protocol("thumb", |_, request, responder| {
+            tauri::async_runtime::spawn_blocking(move || responder.respond(thumb::response(&request)));
+        })
         .setup(|app| {
             let settings_file = app.path().app_config_dir()?.join("settings.json");
             std::thread::spawn(|| transfer::sweep(&std::env::temp_dir()));
+            std::thread::spawn(|| archive::entries::sweep(&std::env::temp_dir()));
             let page = app.handle().clone();
             let watcher = Watcher::new(move |folders| {
                 let folders: Vec<_> = folders.into_iter().map(PathKey).collect();
@@ -1008,8 +1141,9 @@ fn main() {
             });
             app.manage(Arc::new(App {
                 settings: Mutex::new(Settings::load(&settings_file)),
-                settings_file,
+                settings_file: settings_file.clone(),
                 scans: Mutex::default(),
+                scan_cache: Arc::new(ScanCache::new(app.path().app_local_data_dir()?.join("scans"))),
                 searches: Mutex::default(),
                 listings: Mutex::default(),
                 owners: Mutex::default(),
@@ -1017,6 +1151,7 @@ fn main() {
                 plans: Mutex::default(),
                 jobs: Mutex::default(),
                 history: Mutex::default(),
+                tags: Mutex::new(TagStore::load(&settings_file.with_file_name("tags.json"))),
                 shell: ShellHost::default(),
                 drops: Arc::default(),
                 watcher,
@@ -1038,6 +1173,9 @@ fn main() {
             list_find,
             list_type_ahead,
             list_close,
+            preview_lists::preview_folder,
+            preview_lists::archive_list,
+            preview_lists::archive_stage,
             scan_start,
             scan_cancel,
             scan_release,
@@ -1048,8 +1186,15 @@ fn main() {
             scan_locate,
             scan_issues,
             scan_presence,
+            scan_saved,
+            scan_compare,
+            scan_diff,
+            scan_duplicates,
+            scan_cleanup,
+            paths_present,
             search_start,
             search_summary,
+            search_interpret,
             search_release,
             create_folder,
             create_file,
@@ -1090,6 +1235,11 @@ fn main() {
             organize,
             ai_models,
             ai_ask,
+            tags_list,
+            tags_of,
+            tags_assign,
+            tag_define,
+            tag_delete,
             update_check,
             update_install,
         ])

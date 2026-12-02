@@ -1,0 +1,478 @@
+//! Tags on files and folders, kept in a file in the app's data folder.
+//!
+//! An item is known by its volume serial and file ID. Both stay the same when
+//! it is renamed, moved within its volume or recycled, also by other programs,
+//! so its tags follow it. The path is the fallback: for volumes without lasting
+//! IDs such as FAT, and for files whose ID changed because a saved copy took
+//! their place. The app's own moves to other volumes, which give new IDs, are
+//! followed through the changes that it records for undo.
+
+use crate::history::{Chain, Change};
+use crate::{paths, Code, Error, PathKey, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// How long an item that the app recycled may still come back.
+const RECYCLED_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+const MAX_NAME: usize = 40;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Color {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Blue,
+    Purple,
+    Gray,
+}
+
+const PALETTE: [Color; 7] =
+    [Color::Red, Color::Orange, Color::Yellow, Color::Green, Color::Blue, Color::Purple, Color::Gray];
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tag {
+    pub name: String,
+    pub color: Color,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct TagCount {
+    #[serde(flatten)]
+    pub tag: Tag,
+    pub count: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+struct FileId {
+    volume: u64,
+    file: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Item {
+    path: PathKey,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<FileId>,
+    tags: Vec<String>,
+    /// When the app sent it to the Recycle Bin, from where it may come back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recycled: Option<i64>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Data {
+    tags: Vec<Tag>,
+    items: Vec<Item>,
+}
+
+enum Step<'a> {
+    Added(&'a Path),
+    Recycled(&'a Path),
+    Moved(&'a Path, &'a Path),
+}
+
+pub struct TagStore {
+    file: PathBuf,
+    data: Data,
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// The tag that a search text asks for, as in `tag:name`.
+pub fn query(text: &str) -> Option<&str> {
+    let text = text.trim();
+    let head = text.get(..4)?;
+    let name = text[4..].trim();
+    (head.eq_ignore_ascii_case("tag:") && !name.is_empty()).then_some(name)
+}
+
+impl TagStore {
+    /// A missing file means no tags. An unreadable one is kept as `.bad`.
+    pub fn load(file: &Path) -> Self {
+        let data = match fs::read(file) {
+            Ok(text) => serde_json::from_slice(&text).unwrap_or_else(|_| {
+                let _ = fs::rename(file, file.with_extension("json.bad"));
+                Data::default()
+            }),
+            Err(_) => Data::default(),
+        };
+        Self { file: file.to_path_buf(), data }
+    }
+
+    fn save(&self) -> Result<()> {
+        if let Some(dir) = self.file.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let tmp = self.file.with_extension("json.tmp");
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(&serde_json::to_vec(&self.data).map_err(std::io::Error::from)?)?;
+        f.sync_all()?;
+        drop(f);
+        Ok(fs::rename(tmp, &self.file)?)
+    }
+
+    fn tag(&self, name: &str) -> Option<&Tag> {
+        self.data.tags.iter().find(|t| same(&t.name, name))
+    }
+
+    /// Every tag with the number of items that have it.
+    pub fn list(&mut self, now_ms: i64) -> Vec<TagCount> {
+        self.prune(now_ms);
+        let count = |name: &str| self.data.items.iter().filter(|i| i.recycled.is_none() && i.tags.iter().any(|t| same(t, name))).count();
+        self.data.tags.iter().map(|tag| TagCount { tag: tag.clone(), count: count(&tag.name) }).collect()
+    }
+
+    /// Creates a tag, or changes its color. A new one without a color gets
+    /// the first one that no other tag has.
+    pub fn define(&mut self, name: &str, color: Option<Color>) -> Result<Tag> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
+            return Err(Error::new(Code::InvalidName, name.to_owned()));
+        }
+        let tag = match self.data.tags.iter_mut().find(|t| same(&t.name, name)) {
+            Some(tag) => {
+                tag.color = color.unwrap_or(tag.color);
+                tag.clone()
+            }
+            None => {
+                let used = |c: &Color| self.data.tags.iter().any(|t| t.color == *c);
+                let free = PALETTE.into_iter().find(|c| !used(c));
+                let color = color.or(free).unwrap_or(PALETTE[self.data.tags.len() % PALETTE.len()]);
+                let tag = Tag { name: name.to_owned(), color };
+                self.data.tags.push(tag.clone());
+                tag
+            }
+        };
+        self.save()?;
+        Ok(tag)
+    }
+
+    /// Removes a tag from the list and from every item.
+    pub fn delete(&mut self, name: &str) -> Result<()> {
+        self.data.tags.retain(|t| !same(&t.name, name));
+        for item in &mut self.data.items {
+            item.tags.retain(|t| !same(t, name));
+        }
+        self.data.items.retain(|i| !i.tags.is_empty());
+        self.save()
+    }
+
+    /// Adds a tag to items, or takes it away. Adding defines a new tag.
+    pub fn assign(&mut self, items: &[PathKey], name: &str, on: bool) -> Result<()> {
+        let name = match (on, self.tag(name)) {
+            (_, Some(tag)) => tag.name.clone(),
+            (true, None) => self.define(name, None)?.name,
+            (false, None) => return Ok(()),
+        };
+        for PathKey(path) in items {
+            let id = file_id(path);
+            let found = self.find(path, id);
+            match (found, on) {
+                (Some(i), true) => {
+                    let item = &mut self.data.items[i];
+                    (item.path, item.id, item.recycled) = (PathKey(path.clone()), id.or(item.id), None);
+                    if !item.tags.iter().any(|t| same(t, &name)) {
+                        item.tags.push(name.clone());
+                    }
+                }
+                (None, true) if fs::symlink_metadata(paths::io(path)).is_ok() => {
+                    self.data.items.push(Item { path: PathKey(path.clone()), id, tags: vec![name.clone()], recycled: None });
+                }
+                (None, true) => {}
+                (Some(i), false) => self.data.items[i].tags.retain(|t| !same(t, &name)),
+                (None, false) => {}
+            }
+        }
+        self.data.items.retain(|i| !i.tags.is_empty());
+        self.save()
+    }
+
+    fn find(&self, path: &Path, id: Option<FileId>) -> Option<usize> {
+        let by_id = id.and_then(|id| self.data.items.iter().position(|i| i.id == Some(id)));
+        by_id.or_else(|| self.data.items.iter().position(|i| i.path.0 == path))
+    }
+
+    /// The tags of each item. Items that moved without the app are found by
+    /// their ID, and their paths are updated.
+    pub fn of(&mut self, items: &[PathBuf]) -> Vec<Vec<String>> {
+        if self.data.items.is_empty() {
+            return vec![Vec::new(); items.len()];
+        }
+        let by_id: HashMap<FileId, usize> =
+            self.data.items.iter().enumerate().filter_map(|(n, i)| Some((i.id?, n))).collect();
+        let by_path: HashMap<PathBuf, usize> =
+            self.data.items.iter().enumerate().map(|(n, i)| (i.path.0.clone(), n)).collect();
+        let mut changed = false;
+        let out = items
+            .iter()
+            .map(|path| {
+                let id = file_id(path);
+                let Some(&n) = id.and_then(|id| by_id.get(&id)).or_else(|| by_path.get(path)) else {
+                    return Vec::new();
+                };
+                let item = &mut self.data.items[n];
+                if item.path.0 != *path || (id.is_some() && item.id != id) || item.recycled.is_some() {
+                    (item.path, item.id, item.recycled) = (PathKey(path.clone()), id.or(item.id), None);
+                    changed = true;
+                }
+                item.tags.clone()
+            })
+            .collect();
+        if changed {
+            let _ = self.save();
+        }
+        out
+    }
+
+    /// Items with this tag that still exist.
+    pub fn tagged(&mut self, name: &str, now_ms: i64) -> Vec<PathBuf> {
+        self.prune(now_ms);
+        let has = |i: &&Item| i.recycled.is_none() && i.tags.iter().any(|t| same(t, name));
+        self.data.items.iter().filter(has).map(|i| i.path.0.clone()).collect()
+    }
+
+    /// Forgets items that are gone. One whose path now holds another file is
+    /// kept, since a saved copy may have replaced it.
+    fn prune(&mut self, now_ms: i64) {
+        let before = self.data.items.len();
+        self.data.items.retain(|i| match i.recycled {
+            Some(at) => now_ms - at < RECYCLED_MS,
+            None => fs::symlink_metadata(paths::io(&i.path.0)).is_ok(),
+        });
+        if self.data.items.len() != before {
+            let _ = self.save();
+        }
+    }
+
+    /// Follows what the app did to files, from the changes it recorded.
+    pub fn follow<'a>(&mut self, chains: impl IntoIterator<Item = &'a Chain>) {
+        if self.data.items.is_empty() {
+            return;
+        }
+        let mut changed = false;
+        for chain in chains {
+            let steps: Vec<Step> = chain
+                .iter()
+                .filter_map(|change| match change {
+                    Change::Added { path, .. } => Some(Step::Added(path)),
+                    Change::Recycled { original, .. } => Some(Step::Recycled(original)),
+                    Change::Moved { from, to } => Some(Step::Moved(from, to)),
+                    Change::MadeDir(_) | Change::RemovedDir(_) => None,
+                })
+                .collect();
+            changed |= self.apply(&steps, now_ms());
+        }
+        if changed {
+            let _ = self.save();
+        }
+    }
+
+    fn apply(&mut self, steps: &[Step], now: i64) -> bool {
+        let mut changed = false;
+        let added: Vec<&Path> = steps.iter().filter_map(|s| if let Step::Added(p) = s { Some(*p) } else { None }).collect();
+        let recycled: Vec<&Path> =
+            steps.iter().filter_map(|s| if let Step::Recycled(p) = s { Some(*p) } else { None }).collect();
+        if let ([to], [from]) = (&added[..], &recycled[..]) {
+            // Copied to another volume and the original recycled, or a file
+            // replaced by its edited copy: a new ID either way.
+            changed |= self.rebase(from, to, true);
+        } else {
+            for from in recycled {
+                for item in self.data.items.iter_mut().filter(|i| paths::is_within(&i.path.0, from)) {
+                    item.recycled = Some(now);
+                    changed = true;
+                }
+            }
+            for to in added {
+                let back = |i: &&mut Item| i.recycled.is_some() && paths::is_within(&i.path.0, to);
+                for item in self.data.items.iter_mut().filter(back) {
+                    item.recycled = None;
+                    changed = true;
+                }
+            }
+        }
+        for step in steps {
+            if let Step::Moved(from, to) = step {
+                changed |= self.rebase(from, to, false);
+            }
+        }
+        changed
+    }
+
+    fn rebase(&mut self, from: &Path, to: &Path, new_ids: bool) -> bool {
+        let mut changed = false;
+        for item in self.data.items.iter_mut().filter(|i| paths::is_within(&i.path.0, from)) {
+            item.path = PathKey(paths::rebase(&item.path.0, from, to));
+            item.recycled = None;
+            if new_ids {
+                item.id = file_id(&item.path.0);
+            }
+            changed = true;
+        }
+        changed
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
+/// Only for volumes that can open files by ID, whose IDs last. FAT makes them
+/// up from where an entry is in its folder.
+#[cfg(windows)]
+fn file_id(path: &Path) -> Option<FileId> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, GetVolumeInformationByHandleW, BY_HANDLE_FILE_INFORMATION,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+    const FILE_SUPPORTS_OPEN_BY_FILE_ID: u32 = 0x0100_0000;
+    let file = fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
+        .open(paths::io(path))
+        .ok()?;
+    let handle = HANDLE(file.as_raw_handle());
+    let mut flags = 0u32;
+    unsafe { GetVolumeInformationByHandleW(handle, None, None, None, Some(&mut flags), None) }.ok()?;
+    if flags & FILE_SUPPORTS_OPEN_BY_FILE_ID == 0 {
+        return None;
+    }
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    unsafe { GetFileInformationByHandle(handle, &mut info) }.ok()?;
+    let file = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Some(FileId { volume: info.dwVolumeSerialNumber.into(), file })
+}
+
+#[cfg(unix)]
+fn file_id(path: &Path) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::symlink_metadata(path).ok()?;
+    Some(FileId { volume: meta.dev(), file: meta.ino() })
+}
+
+#[cfg(not(any(windows, unix)))]
+fn file_id(_: &Path) -> Option<FileId> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ops::{self, Mode, OnConflict};
+    use crate::progress::Progress;
+
+    fn key(p: &Path) -> PathKey {
+        PathKey(p.to_path_buf())
+    }
+
+    fn store(dir: &Path) -> TagStore {
+        TagStore::load(&dir.join("data").join("tags.json"))
+    }
+
+    #[test]
+    fn tags_are_assigned_removed_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("보고서.txt");
+        fs::write(&file, "x").unwrap();
+        let mut tags = store(dir.path());
+        tags.assign(&[key(&file), key(dir.path())], "업무", true).unwrap();
+        tags.assign(&[key(&file)], "급함", true).unwrap();
+        tags.define("업무", Some(Color::Blue)).unwrap();
+        assert_eq!(tags.of(std::slice::from_ref(&file)), [vec!["업무".to_owned(), "급함".to_owned()]]);
+
+        let mut tags = store(dir.path());
+        let listed = tags.list(now_ms());
+        assert_eq!(listed[0], TagCount { tag: Tag { name: "업무".into(), color: Color::Blue }, count: 2 });
+        assert_eq!(listed[1].tag.color, Color::Orange);
+        tags.assign(&[key(&file)], "업무", false).unwrap();
+        assert_eq!(tags.tagged("업무", now_ms()), [dir.path().to_path_buf()]);
+        tags.delete("급함").unwrap();
+        assert_eq!(tags.of(&[file]), [Vec::<String>::new()]);
+        assert!(tags.define(" ", None).is_err());
+        assert_eq!(query(" TAG: 업무 "), Some("업무"));
+        assert_eq!(query("tag:"), None);
+        assert_eq!(query("보고서"), None);
+    }
+
+    #[test]
+    fn tags_follow_renames_and_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("a");
+        fs::create_dir(&folder).unwrap();
+        let file = folder.join("x.txt");
+        fs::write(&file, "x").unwrap();
+        let mut tags = store(dir.path());
+        tags.assign(&[key(&file)], "t", true).unwrap();
+
+        // Renamed by the app, then the folder moved by the app.
+        let report = ops::rename(&file, "y.txt").unwrap();
+        tags.follow(&report.chains);
+        let renamed = folder.join("y.txt");
+        assert_eq!(tags.tagged("t", now_ms()), std::slice::from_ref(&renamed));
+        let dest = dir.path().join("b");
+        fs::create_dir(&dest).unwrap();
+        let plan = ops::plan_paste(&[key(&folder)], &dest, Mode::Move).unwrap();
+        let report = ops::run_paste(plan, OnConflict::Skip, &Progress::default());
+        tags.follow(&report.chains);
+        let moved = dest.join("a").join("y.txt");
+        assert_eq!(tags.tagged("t", now_ms()), std::slice::from_ref(&moved));
+
+        // Renamed by another program: found again by its ID.
+        let elsewhere = dest.join("z.txt");
+        fs::rename(&moved, &elsewhere).unwrap();
+        if file_id(&elsewhere).is_some() {
+            assert_eq!(tags.of(std::slice::from_ref(&elsewhere)), [vec!["t".to_owned()]]);
+            assert_eq!(store(dir.path()).tagged("t", now_ms()), [elsewhere]);
+        }
+    }
+
+    #[test]
+    fn copies_and_replaced_files_keep_tags_through_their_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("x"), dir.path().join("y"));
+        fs::write(&from, "x").unwrap();
+        let mut tags = store(dir.path());
+        tags.assign(&[key(&from)], "t", true).unwrap();
+        // As a move to another volume is recorded: copied, then recycled.
+        fs::copy(&from, &to).unwrap();
+        fs::remove_file(&from).unwrap();
+        assert!(tags.apply(&[Step::Added(&to), Step::Recycled(&from)], now_ms()));
+        assert_eq!(tags.of(std::slice::from_ref(&to)), [vec!["t".to_owned()]]);
+        assert_eq!(tags.data.items[0].id, file_id(&to));
+    }
+
+    #[test]
+    fn items_that_are_gone_are_pruned_and_recycled_ones_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let (gone, recycled) = (dir.path().join("gone"), dir.path().join("recycled"));
+        fs::write(&gone, "x").unwrap();
+        fs::write(&recycled, "x").unwrap();
+        let mut tags = store(dir.path());
+        tags.assign(&[key(&gone), key(&recycled)], "t", true).unwrap();
+        fs::remove_file(&gone).unwrap();
+        fs::remove_file(&recycled).unwrap();
+        tags.apply(&[Step::Recycled(&recycled)], now_ms());
+        tags.save().unwrap();
+        assert_eq!(tags.list(now_ms())[0].count, 0);
+        assert_eq!(store(dir.path()).data.items.len(), 1);
+
+        // Restored by undo, it has its tags again.
+        fs::write(&recycled, "x").unwrap();
+        tags.apply(&[Step::Added(&recycled)], now_ms());
+        assert_eq!(tags.tagged("t", now_ms()), std::slice::from_ref(&recycled));
+
+        fs::remove_file(&recycled).unwrap();
+        tags.apply(&[Step::Recycled(&recycled)], now_ms());
+        tags.list(now_ms() + RECYCLED_MS);
+        assert!(store(dir.path()).data.items.is_empty());
+    }
+}

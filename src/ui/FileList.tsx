@@ -20,6 +20,10 @@ import { dropOn, FileIcon, Glyph, rowIcon } from "./Icon";
 import { openMenu } from "./Menu";
 import { NameEditor } from "./NameEditor";
 import { Splitter } from "./Splitter";
+import { showsThumbnails } from "../thumbs";
+import { RowThumb } from "./Thumb";
+import { TagDots, TagNames } from "./Tags";
+import { tagsChanged } from "../tags";
 import { colorSlots } from "./sunburst";
 
 const ROW = 28;
@@ -80,10 +84,16 @@ export function FileList({ tab }: { tab: Tab }) {
   const { view, compact, checkboxes } = layout.value;
   // Only the details have room for sizes, which an analysis is all about.
   const shape = SHAPES[analysis ? "details" : view];
+  // A split view shows another tab beside the active one, under other names.
+  const own = activeId.value === tab.id;
+  const rowId = (i: number) => (own ? `row-${i}` : `row-${tab.id}-${i}`);
+  const thumbnails = !analysis && showsThumbnails(view, settings.value?.iconsOnly ?? false);
   const down = shape.down ?? false;
   const grid = shape.width !== undefined;
   const shownColumns = (shape.look === "table" ? layout.value.columns : COLUMNS)
-    .filter((c) => (analysis ? c === "name" || c === "size" : c !== "location" || tab.query));
+    .filter((c) => (analysis ? c === "name" || c === "size" : c !== "location" || tab.query))
+    .filter((c) => c !== "tags" || (shape.look === "table" && layout.value.tagColumn));
+  const tagDots = !shownColumns.includes("tags");
   const margin = grid ? MARGIN.grid : MARGIN.rows;
   const cell = {
     width: shape.width ?? Math.max(1, width - 2 * margin.x),
@@ -134,7 +144,7 @@ export function FileList({ tab }: { tab: Tab }) {
     return () => {
       dropped = true;
     };
-  }, [listing, total, firstPage, lastPage, scan, tab.scan?.status, live]);
+  }, [listing, total, firstPage, lastPage, scan, tab.scan?.status, live, tagsChanged.value]);
 
   // Follow the cursor, including after a new listing arrives.
   useLayoutEffect(() => {
@@ -370,7 +380,7 @@ export function FileList({ tab }: { tab: Tab }) {
           onMouseDown={(e) => onHeaderDown(e, column)}
           onClick={() => {
             // The click that ends a drag.
-            if (!headerDragged.current) void setSort(tab.id, column);
+            if (!headerDragged.current && column !== "tags") void setSort(tab.id, column);
             headerDragged.current = false;
           }}
         >
@@ -408,7 +418,7 @@ export function FileList({ tab }: { tab: Tab }) {
     const cells: Record<Column, ComponentChildren> = {
       name: (
         <span key="name" class="cell name" role="gridcell" title={tooltips ? tip : undefined}>
-          {row && <FileIcon icon={rowIcon(row)} size={shape.icon} />}
+          {row && (thumbnails ? <RowThumb row={row} size={shape.icon} /> : <FileIcon icon={rowIcon(row)} size={shape.icon} />)}
           {row && edit?.row.path === row.path ? (
             <NameEditor
               key={edit.text} text={edit.text} whole={row.folder || edit.hidden !== ""} done={endRename} next={renameNext}
@@ -416,8 +426,10 @@ export function FileList({ tab }: { tab: Tab }) {
           ) : (
             <span class="text">{row ? splitName(row)[0] : "…"}</span>
           )}
+          {tagDots && <TagDots names={row?.tags} />}
         </span>
       ),
+      tags: <span key="tags" class="cell tags" role="gridcell"><TagNames names={row?.tags} /></span>,
       location: (
         <span key="location" class="cell location" role="gridcell" title={row?.location ?? ""}>{row?.location}</span>
       ),
@@ -442,7 +454,7 @@ export function FileList({ tab }: { tab: Tab }) {
     rows.push(
       <div
         key={i}
-        id={`row-${i}`}
+        id={rowId(i)}
         data-row={i}
         role="row"
         aria-rowindex={i + 2}
@@ -486,7 +498,7 @@ export function FileList({ tab }: { tab: Tab }) {
         singleClick ? " single" : ""
       }`}
       style={{
-        "--columns": shownColumns.map((c) => (c === "name" ? "minmax(120px, var(--name))" : `var(--${c})`)).join(" "),
+        "--columns": shownColumns.map((c) => (c === "name" ? "minmax(120px, var(--name))" : c === "tags" ? `${layout.value.tags}px` : `var(--${c})`)).join(" "),
       }}
       aria-label={tab.place ? tabTitle(tab) : ""}
     >
@@ -503,14 +515,14 @@ export function FileList({ tab }: { tab: Tab }) {
         {moving && <div class="column-mark" style={{ left: px(moving.mark) }} />}
       </div>
       <div
-        id="list"
+        id={own ? "list" : undefined}
         ref={box}
         class="rows"
         role="grid"
         tabIndex={0}
         aria-multiselectable="true"
         aria-rowcount={total + 1}
-        aria-activedescendant={total > 0 ? `row-${tab.cursor}` : undefined}
+        aria-activedescendant={total > 0 ? rowId(tab.cursor) : undefined}
         {...(tab.place && inFolder(tab) && !tab.error ? dropOn(tab.path, placeName(tab.place)) : {})}
         onScroll={(e) => setScroll({ x: e.currentTarget.scrollLeft, y: e.currentTarget.scrollTop })}
         onWheel={onWheel}

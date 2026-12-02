@@ -89,6 +89,8 @@ export type Dialog =
 
 export const tabs = signal<Tab[]>([]);
 export const activeId = signal(0);
+/** The tabs side by side in a split view, left first. One of them is active. See `split.ts`. */
+export const panes = signal<readonly [number, number] | null>(null);
 export const settings = signal<Settings | null>(null);
 export const drives = signal<Drive[]>([]);
 export const favorites = signal<Place[]>([]);
@@ -110,7 +112,7 @@ export const toast = signal<string | null>(null);
 export const busy = signal(false);
 export type Job = {
   id: number;
-  kind: Mode | "trash" | "undo" | "redo" | "organize";
+  kind: Mode | "trash" | "undo" | "redo" | "organize" | "extract";
   status: Status;
   /** Bytes per second lately. */
   speed: number | null;
@@ -566,6 +568,9 @@ export function navigate(id: number, path: PathKey, options: { select?: PathKey[
   return go(id, { path, query: "" }, options.select, options.keepNode);
 }
 
+/** Shows a search below `path`, such as `tag:name` on This PC. */
+export const showSearch = (id: number, path: PathKey, query: string) => go(id, { path, query });
+
 /** Searches the open folder. Without a text, goes back to showing it. */
 export async function search(id: number, text: string) {
   const tab = getTab(id);
@@ -640,7 +645,8 @@ async function watchFolders() {
 
 /** Refreshes the visible list in place, when that disturbs nothing. */
 async function refreshOutdated() {
-  const tab = getTab(activeId.peek());
+  const shown = [activeId.peek(), ...(panes.peek() ?? [])];
+  const tab = getTab(shown.find((id) => outdated.has(id)) ?? activeId.peek());
   if (!tab || !outdated.has(tab.id) || tab.loading || handsOn() || performance.now() < nextRefresh) return;
   const { id, listing, total } = tab;
   outdated.delete(id);
@@ -956,13 +962,18 @@ async function poll() {
       if (summary.found !== search.found) outdated.add(id);
     }
     for (const { id, scan } of tabs.peek()) {
-      if (scan?.status !== "running") continue;
+      // Finished results can still change while they are kept up to date.
+      if (!scan || (scan.status !== "running" && !scan.live && !scan.refreshing && scan.cached === null)) continue;
       try {
         const summary = await api.scanSummary(scan.scan);
         const now = getTab(id)?.scan;
-        if (now?.scan !== summary.scan || now.status !== "running") continue;
+        if (now?.scan !== summary.scan || now.status !== scan.status) continue;
+        const changed = summary.version !== now.version;
+        if (now.status !== "running" && !changed && summary.refreshing === now.refreshing &&
+          summary.live === now.live && summary.cached === now.cached) continue;
         patch(id, { scan: summary });
-        if (summary.status !== "running") await resort(id);
+        if (now.status === "running" && summary.status !== "running") await resort(id);
+        else if (changed) outdated.add(id);
       } catch {
         // Released while the request was in flight.
       }
@@ -1064,7 +1075,7 @@ async function followRename(from: PathKey, to: PathKey) {
 }
 
 /** Runs an operation, and follows it if it takes longer than a moment. */
-async function track(id: number, kind: Job["kind"], run: () => Promise<Report>): Promise<Report> {
+export async function track(id: number, kind: Job["kind"], run: () => Promise<Report>): Promise<Report> {
   let samples: { at: number; copied: number }[] = [];
   let running = true;
   const follow = async () => {
@@ -1332,6 +1343,7 @@ export function undo(redo: boolean) {
 
 async function runUndo({ id }: Preview, redo: boolean) {
   const report = await track(id, redo ? "redo" : "undo", () => api.historyRun(id, redo));
+  for (const [from, to] of report.movedFolders ?? []) await followMove(from, to);
   await finish(activeId.peek(), report, null);
 }
 
