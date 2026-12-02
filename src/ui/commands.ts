@@ -45,10 +45,14 @@ export function setView(view: View | undefined) {
   if (view && canChangeView()) setLayout({ view });
 }
 
+export function togglePreview() {
+  setLayout({ previewPane: !layout.peek().previewPane });
+}
+
 export const stepView = (step: number) => setView(VIEWS[VIEWS.indexOf(layout.peek().view) + step]);
 
 export function viewItems(): Item[] {
-  const { view, compact, sidebar, checkboxes, extensions } = layout.peek();
+  const { view, compact, sidebar, checkboxes, extensions, previewPane } = layout.peek();
   const now = settings.peek();
   const tab = active();
   const shown = !tab || onDrives(tab) ? null : analyzing(tab) ? "details" : view;
@@ -65,6 +69,10 @@ export function viewItems(): Item[] {
     {
       label: t("navigation"), text: "navigation", icon: "sidebar", checked: sidebar, line: true,
       run: () => setLayout({ sidebar: !sidebar }),
+    },
+    {
+      label: t("previewPane"), text: "previewPane", icon: "preview", keys: "Alt+P", checked: previewPane,
+      run: togglePreview,
     },
     {
       label: t("itemCheckboxes"), text: "itemCheckboxes", icon: "checkboxes", checked: checkboxes,

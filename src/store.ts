@@ -79,7 +79,7 @@ export type Message = {
 };
 
 export type Dialog =
-  | { type: "settings"; page?: "general" | "view" | "search" | "ai" }
+  | { type: "settings"; page?: "general" | "view" | "search" | "preview" | "ai" }
   | { type: "trash"; token: number; plan: TrashPlan }
   /** `cut` holds the files to take off the clipboard afterwards. */
   | { type: "paste"; token: number; plan: PastePlan; cut: PathKey[] | null }

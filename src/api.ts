@@ -23,6 +23,14 @@ export type Drive = {
   empty: boolean;
 };
 export type AiSettings = { enabled: boolean; endpoint: string; model: string };
+export type PreviewKind = "text" | "image" | "pdf" | "video" | "audio" | "thumbnail" | "none";
+export type PreviewSettings = {
+  /** Extensions, lowercase and without the dot, shown differently than by default. */
+  types: Record<string, PreviewKind>;
+  /** Files of unknown types are shown as text if they look like text. */
+  sniffText: boolean;
+};
+export type TextPreview = { text: string; truncated: boolean; binary: boolean };
 export type Settings = {
   language: "system" | "ko" | "en";
   showHidden: boolean;
@@ -43,6 +51,7 @@ export type Settings = {
   searchContents: boolean;
   favorites: PathKey[] | null;
   ai: AiSettings;
+  preview: PreviewSettings;
 };
 export type Known = "profile" | "desktop" | "documents" | "downloads" | "pictures" | "music" | "videos";
 export type Crumb = { name: string; path: PathKey; known: Known | null };
@@ -225,6 +234,8 @@ export const api = {
   /** Moves paths that are in `from` to the same place in `to`. */
   rebase: (paths: PathKey[], from: PathKey, to: PathKey) => invoke<PathKey[]>("rebase", { paths, from, to }),
   openFile: (path: PathKey) => invoke<void>("open_file", { path }),
+  /** With `force`, shows even a file that does not look like text. */
+  previewText: (path: PathKey, force: boolean) => invoke<TextPreview>("preview_text", { path, force }),
   /** With `search`, lists what that has found so far instead. */
   listOpen: (path: PathKey, sort: SortBy, desc: boolean, scan: number | null, search: number | null = null) =>
     invoke<{ listing: number; total: number }>("list_open", { path, sort, desc, scan, search }),

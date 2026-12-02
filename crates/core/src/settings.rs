@@ -1,4 +1,5 @@
 use crate::listing::Shown;
+use crate::preview::PreviewSettings;
 use crate::{paths::PathKey, Result};
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::Path};
@@ -59,6 +60,7 @@ pub struct Settings {
     /// every favorite stays removed.
     pub favorites: Option<Vec<PathKey>>,
     pub ai: AiSettings,
+    pub preview: PreviewSettings,
 }
 
 impl Default for Settings {
@@ -82,6 +84,7 @@ impl Default for Settings {
             search_contents: false,
             favorites: None,
             ai: AiSettings::default(),
+            preview: PreviewSettings::default(),
         }
     }
 }
@@ -148,6 +151,7 @@ mod tests {
                 "tooltips": true, "statusBar": true, "typeToSearch": false, "confirmTrash": true,
                 "searchSubfolders": true, "searchContents": false, "favorites": [],
                 "ai": { "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "model": "m" },
+                "preview": { "types": {}, "sniffText": true },
             })
         );
         fs::write(&file, r#"{"start":"computer","tooltips":false}"#).unwrap();

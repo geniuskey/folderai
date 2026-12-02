@@ -6,18 +6,21 @@ export type View = (typeof VIEWS)[number];
 export type ChartView = "sunburst" | "treemap";
 export const COLUMNS = ["name", "location", "modified", "type", "size"] as const;
 export type Column = (typeof COLUMNS)[number];
-export type Widths = Record<Column | "side" | "files" | "chat", number>;
+export type Widths = Record<Column | "side" | "files" | "chat" | "preview", number>;
 export type Layout = Widths & {
   /** From left to right. The location is only shown in search results. */
   columns: readonly Column[];
   view: View; chart: ChartView; compact: boolean; sidebar: boolean; checkboxes: boolean; extensions: boolean;
   assistant: boolean;
+  /** The preview pane, and whether its text wraps. */
+  previewPane: boolean;
+  wrap: boolean;
 };
 
 const KEY = "layout";
 export const DEFAULTS: Layout = {
-  side: 250, files: 540, chat: 380, name: 420, location: 300, modified: 160, type: 170, size: 120, columns: COLUMNS, view: "details", chart: "sunburst",
-  compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false,
+  side: 250, files: 540, chat: 380, preview: 360, name: 420, location: 300, modified: 160, type: 170, size: 120, columns: COLUMNS, view: "details", chart: "sunburst",
+  compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, wrap: false,
 };
 
 function restore(): Layout {

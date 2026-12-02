@@ -15,6 +15,7 @@ use folderai_core::launch::{self, Target};
 use folderai_core::listing::{Listing, Row, SortBy};
 use folderai_core::ops::{self, Mode, OnConflict, PastePlan, Report, TrashPlan};
 use folderai_core::platform::{self, Accent, Drive};
+use folderai_core::preview::{self as file_preview, Media};
 use folderai_core::progress::{Progress, Status};
 use folderai_core::scan::{Chart, IssueRow, Located, NodeId, Page, Presence, Scan, Summary};
 use folderai_core::search::{Options, Search, SearchSummary};
@@ -239,8 +240,9 @@ async fn drives(app: State<'_, Shared>) -> Result<Vec<Drive>> {
 }
 
 #[tauri::command]
-async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, settings: Settings) -> Result<()> {
+async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settings: Settings) -> Result<()> {
     pool(app, move |app| {
+        settings.preview = settings.preview.normalized();
         if settings.ai.enabled {
             ai::loopback_base(&settings.ai.endpoint)?;
         }
@@ -275,6 +277,11 @@ async fn open_file(app: State<'_, Shared>, path: PathKey) -> Result<()> {
         platform::open_default(&path.0)
     })
     .await
+}
+
+#[tauri::command]
+async fn preview_text(app: State<'_, Shared>, path: PathKey, force: bool) -> Result<file_preview::Text> {
+    pool(app, move |_| file_preview::text(&path.0, force)).await
 }
 
 #[tauri::command]
@@ -824,6 +831,75 @@ fn icon_response(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     response
 }
 
+/// A file's bytes for the preview pane, as `kind=image|pdf|video|audio` or
+/// as Windows' `kind=thumbnail`. Media is streamed in ranges, so that a long
+/// video can be played and searched without reading all of it.
+fn preview_response(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let mut response = Response::new(Vec::new());
+    let args: HashMap<String, String> = request
+        .uri()
+        .query()
+        .map(|q| url::form_urlencoded::parse(q.as_bytes()).into_owned().collect())
+        .unwrap_or_default();
+    let Some(path) = args.get("path").and_then(|p| PathKey::decode(p).ok()) else {
+        *response.status_mut() = StatusCode::BAD_REQUEST;
+        return response;
+    };
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    let kind = args.get("kind").map_or("", |k| k);
+    if kind == "thumbnail" {
+        let size = args.get("size").and_then(|s| s.parse().ok()).unwrap_or(256);
+        match file_preview::thumbnail(&path.0, size) {
+            Some(bmp) => {
+                headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/bmp"));
+                *response.body_mut() = bmp;
+            }
+            None => *response.status_mut() = StatusCode::NOT_FOUND,
+        }
+        return response;
+    }
+    let Some(media) = Media::parse(kind) else {
+        *response.status_mut() = StatusCode::BAD_REQUEST;
+        return response;
+    };
+    let range = request.headers().get(header::RANGE).and_then(|r| r.to_str().ok());
+    let part = match file_preview::read(&path.0, media, range) {
+        Ok(part) => part,
+        Err(e) => {
+            *response.status_mut() = match e.code {
+                Code::NotFound => StatusCode::NOT_FOUND,
+                Code::AccessDenied | Code::InUse => StatusCode::FORBIDDEN,
+                Code::TooMany => StatusCode::PAYLOAD_TOO_LARGE,
+                Code::InvalidPath => StatusCode::RANGE_NOT_SATISFIABLE,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            return response;
+        }
+    };
+    let ext = path.0.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let content_type = media.content_type(&ext, &part.bytes);
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    // A sandbox keeps an SVG from running anything, even if it is opened as a
+    // page. The PDF viewer would not work in one, but a PDF is never a page.
+    if media != Media::Pdf {
+        headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox"));
+    }
+    if part.partial {
+        let last = (part.start + part.bytes.len() as u64).saturating_sub(1);
+        let range = format!("bytes {}-{last}/{}", part.start, part.total);
+        if let Ok(value) = HeaderValue::from_str(&range) {
+            headers.insert(header::CONTENT_RANGE, value);
+        }
+        *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+    }
+    *response.body_mut() = part.bytes;
+    response
+}
+
 fn main() {
     if std::env::args().nth(1).as_deref() == Some(shell_host::FLAG) {
         return shell_host::serve();
@@ -837,6 +913,9 @@ fn main() {
         })
         .register_asynchronous_uri_scheme_protocol("icon", |_, request, responder| {
             tauri::async_runtime::spawn_blocking(move || responder.respond(icon_response(&request)));
+        })
+        .register_asynchronous_uri_scheme_protocol("preview", |_, request, responder| {
+            tauri::async_runtime::spawn_blocking(move || responder.respond(preview_response(&request)));
         })
         .setup(|app| {
             let settings_file = app.path().app_config_dir()?.join("settings.json");
@@ -871,6 +950,7 @@ fn main() {
             places,
             resolve,
             open_file,
+            preview_text,
             list_open,
             list_page,
             list_paths,

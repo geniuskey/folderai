@@ -87,7 +87,7 @@ impl Pixels {
     }
 
     /// Only a V4 or later header makes readers honor the alpha channel.
-    fn into_bmp(self) -> Vec<u8> {
+    pub fn into_bmp(self) -> Vec<u8> {
         const HEADER: u32 = 108;
         const OFFSET: u32 = 14 + HEADER;
         const PLANES_AND_BITS: u32 = 1 | 32 << 16;

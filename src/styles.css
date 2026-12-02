@@ -78,8 +78,9 @@ small { font-size: 12px; }
 .shell {
   display: grid; height: 100%;
   grid:
-    "tabs tabs tabs" 40px "tools tools tools" auto "side main chat" minmax(0, 1fr) "status status status" 28px
-    / clamp(150px, var(--side), 40vw) minmax(0, 1fr) auto;
+    "tabs tabs tabs tabs" 40px "tools tools tools tools" auto "side main preview chat" minmax(0, 1fr)
+    "status status status status" 28px
+    / clamp(150px, var(--side), 40vw) minmax(0, 1fr) auto auto;
 }
 .shell.bare { grid-template-rows: 40px auto minmax(0, 1fr) 0; }
 .tabs { grid-area: tabs; display: flex; align-items: end; min-width: 0; }
@@ -162,7 +163,7 @@ small { font-size: 12px; }
 #favorite { width: 36px; height: 28px; margin: 0 2px; }
 #favorite[aria-pressed="true"] .glyph { color: var(--accent); }
 
-.shell.wide { grid-template-columns: 0 minmax(0, 1fr) auto; }
+.shell.wide { grid-template-columns: 0 minmax(0, 1fr) auto auto; }
 .sidebar { position: relative; grid-area: side; min-width: 0; min-height: 0; border-right: 1px solid var(--line); background: var(--surface); }
 .sidebar nav { height: 100%; overflow: auto; padding: 4px 8px 8px; }
 .sidebar hr { margin: 12px 8px; border: 0; border-top: 1px solid var(--line); }
@@ -519,12 +520,52 @@ textarea:disabled { opacity: 0.5; }
 .scope-chip button { display: grid; place-items: center; width: 24px; height: 100%; padding: 0; flex: none; }
 .scope-chip .glyph { font-size: 9px; }
 
+.preview-pane {
+  position: relative; grid-area: preview; display: flex; flex-direction: column; width: clamp(220px, var(--preview), 45vw);
+  min-width: 0; min-height: 0; border-left: 1px solid var(--line); background: var(--surface);
+}
+.preview-pane > header { display: flex; align-items: center; gap: 8px; flex: none; height: 40px; padding: 0 4px 0 14px; }
+.preview-pane > header > .glyph { color: var(--accent); }
+.preview-pane > header .icon .glyph { font-size: 12px; }
+.preview-empty { margin: auto; padding: 16px; text-align: center; }
+.preview-view { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; border-top: 1px solid var(--line); }
+.preview-view.image { background: repeating-conic-gradient(var(--hover) 0 25%, transparent 0 50%) 50% / 16px 16px; }
+.preview-big, .preview-audio { display: grid; justify-items: center; gap: 12px; margin: auto; padding: 16px; text-align: center; }
+.preview-big p { margin: 0; }
+.preview-audio { width: 100%; }
+.preview-audio audio { width: 100%; }
+.preview-image { flex: 1; min-height: 0; width: 100%; padding: 12px; object-fit: contain; }
+.preview-frame { flex: 1; width: 100%; border: 0; background: #fff; }
+.preview-media { flex: 1; min-height: 0; width: 100%; background: #000; }
+.preview-text { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.preview-bar { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 2px 4px 2px 12px; border-bottom: 1px solid var(--line); }
+.preview-bar .icon { width: 32px; height: 28px; }
+.preview-bar .glyph { font-size: 13px; }
+#preview-wrap[aria-pressed="true"] { background: var(--press); }
+.preview-text pre {
+  flex: 1; margin: 0; padding: 8px 12px; overflow: auto; white-space: pre; tab-size: 4; user-select: text; cursor: text;
+  font: 12px/1.5 "Cascadia Mono", Consolas, D2Coding, "Malgun Gothic", ui-monospace, monospace;
+}
+.preview-text pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.preview-details { display: grid; gap: 10px; flex: none; border-top: 1px solid var(--line); padding: 10px 14px 12px; }
+.preview-details dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; margin: 0; }
+.preview-details dt { color: var(--muted); }
+.preview-details dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview-as { display: grid; gap: 4px; }
+.preview-add select { flex: none; }
+.preview-types { display: grid; gap: 2px; max-height: 180px; overflow: auto; }
+.preview-types li { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.preview-types .icon { width: 30px; height: 28px; }
+.preview-types .icon .glyph { font-size: 10px; }
+.preview-defaults summary { cursor: pointer; }
+.preview-defaults ul { display: grid; gap: 4px; max-height: 160px; margin-top: 6px; overflow: auto; user-select: text; }
+
 @media (max-width: 1100px) {
   /* There is no room beside the list, so it covers a part of that. */
   .assistant { grid-area: main; z-index: 3; justify-self: end; width: clamp(280px, var(--chat), 70vw); box-shadow: var(--shadow); }
 }
 @media (max-width: 1000px) {
-  .shell:not(.wide) { grid-template-columns: clamp(150px, var(--side), 22vw) minmax(0, 1fr) auto; }
+  .shell:not(.wide) { grid-template-columns: clamp(150px, var(--side), 22vw) minmax(0, 1fr) auto auto; }
   .scanbar { padding: 6px 12px; }
   .scanline { flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; }
   .scaninfo { order: 1; flex: 1 0 100%; }

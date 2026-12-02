@@ -117,7 +117,8 @@ function commands(tab: Tab): Entry[] {
     ...(pc ? [] : group("sort", "sort", sortItems(id))),
     command("settings", "settings", "", () => (dialog.value = { type: "settings" })),
     ...group("settings", "settings", [
-      page("pageGeneral", "general"), page("pageView", "view"), page("pageSearch", "search"), page("pageAi", "ai"),
+      page("pageGeneral", "general"), page("pageView", "view"), page("pageSearch", "search"),
+      page("pagePreview", "preview"), page("pageAi", "ai"),
     ]),
     command("closeTab", "close", "Ctrl+W", () => closeTab(id), { risky: true }),
     command("closeOtherTabs", "close", "", () => closeOtherTabs(id), { risky: true, disabled: last === 0 }),

@@ -1,12 +1,14 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
-import type { Failure, Issue, PlanItem, Settings } from "../api";
+import type { Failure, Issue, PlanItem, PreviewKind, Settings } from "../api";
 import { bytes, number } from "../format";
 import { errorText, t } from "../i18n";
 import type { Key } from "../i18n";
 import { DEFAULTS, layout, setLayout } from "../layout";
 import type { Layout } from "../layout";
+import { DEFAULT_TYPES, defaultsByKind, KINDS, parseExtensions, withType } from "../preview";
+import { Glyph } from "./Icon";
 import { asError, confirmPlan, confirmUndo, dialog, discardPlan, saveSettings, settings } from "../store";
 import type { Dialog } from "../store";
 
@@ -268,10 +270,13 @@ const PAGES = {
     },
   },
   search: { saved: { searchSubfolders: true, searchContents: false }, view: {} },
+  preview: { saved: { preview: { types: {}, sniffText: true } }, view: {} },
   ai: null,
 } satisfies Record<string, { saved: Partial<Settings>; view: Partial<Layout> } | null>;
 type Page = keyof typeof PAGES;
-const PAGE_NAMES: Record<Page, Key> = { general: "pageGeneral", view: "pageView", search: "pageSearch", ai: "pageAi" };
+const PAGE_NAMES: Record<Page, Key> = {
+  general: "pageGeneral", view: "pageView", search: "pageSearch", preview: "pagePreview", ai: "pageAi",
+};
 
 type Flags<T> = { [K in keyof T]-?: T[K] extends boolean ? K : never }[keyof T];
 
@@ -446,6 +451,9 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
             <small class="muted">{t("searchHelp")}</small>
           </>
         )}
+        {page === "preview" && (
+          <PreviewPage value={draft.preview} change={(preview) => setDraft((s) => ({ ...s, preview }))} />
+        )}
         {page === "ai" && (
           <>
             {box("ai-enabled", "aiEnable", draft.ai.enabled, (enabled) => ai({ enabled }))}
@@ -473,5 +481,81 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
         {message && page === "ai" && <p id="settings-message" role="status">{message}</p>}
       </div>
     </Modal>
+  );
+}
+
+/** Which extensions are previewed how. Changes stay in the draft until saved. */
+function PreviewPage({ value, change }: { value: Settings["preview"]; change: (next: Settings["preview"]) => void }) {
+  const [exts, setExts] = useState("");
+  const [kind, setKind] = useState<PreviewKind>("text");
+  const parsed = parseExtensions(exts);
+  const set = (ext: string, to: PreviewKind | null) => change(withType(value, ext, to, true));
+  const add = () => {
+    change(parsed.reduce((s, ext) => withType(s, ext, kind, true), value));
+    setExts("");
+  };
+  const custom = Object.entries(value.types).sort(([a], [b]) => a.localeCompare(b));
+  const kindSelect = (id: string, current: PreviewKind, onChange: (k: PreviewKind) => void, label?: string) => (
+    <select id={id} aria-label={label} value={current} onChange={(e) => onChange(e.currentTarget.value as PreviewKind)}>
+      {KINDS.map((k) => <option key={k} value={k}>{t(`kind_${k}`)}</option>)}
+    </select>
+  );
+  return (
+    <>
+      <label class="check">
+        <input
+          id="option-sniffText" type="checkbox" checked={value.sniffText}
+          onChange={(e) => change({ ...value, sniffText: e.currentTarget.checked })}
+        />
+        {t("previewSniff")}
+      </label>
+      <fieldset>
+        <legend>{t("previewTypes")}</legend>
+        <small class="muted">{t("previewTypesHelp")}</small>
+        <form
+          class="inline preview-add"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (parsed.length) add();
+          }}
+        >
+          <input
+            id="preview-exts" aria-label={t("previewExtensions")} placeholder={t("previewExtensionsHint")}
+            value={exts} spellcheck={false} onInput={(e) => setExts(e.currentTarget.value)}
+          />
+          {kindSelect("preview-add-kind", kind, setKind, t("preview"))}
+          <button id="preview-add" class="standard" type="submit" disabled={!parsed.length}>{t("previewAdd")}</button>
+        </form>
+        {custom.length === 0 ? (
+          <small class="muted">{t("previewNoCustom")}</small>
+        ) : (
+          <ul id="preview-types" class="preview-types">
+            {custom.map(([ext, to]) => (
+              <li key={ext}>
+                <span class="text">.{ext}</span>
+                {DEFAULT_TYPES[ext] && <small class="muted">{t("previewDefault", t(`kind_${DEFAULT_TYPES[ext]}`))}</small>}
+                <span class="grow" />
+                {kindSelect(`preview-type-${ext}`, to, (k) => set(ext, k), t("previewAs", ext))}
+                <button
+                  class="icon" aria-label={t("previewRemove", ext)} title={t("previewRemove", ext)}
+                  onClick={() => set(ext, null)}
+                >
+                  <Glyph name="close" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </fieldset>
+      <details class="preview-defaults">
+        <summary>{t("previewBuiltIn")}</summary>
+        <ul>
+          {defaultsByKind().map(([k, exts]) => (
+            <li key={k}><strong>{t(`kind_${k}`)}</strong> {exts.join(", ")}</li>
+          ))}
+        </ul>
+      </details>
+      <small class="muted">{t("previewThumbHelp")}</small>
+    </>
   );
 }

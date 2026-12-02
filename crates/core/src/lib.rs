@@ -14,6 +14,7 @@ pub mod listing;
 pub mod ops;
 pub mod paths;
 pub mod platform;
+pub mod preview;
 pub mod progress;
 pub mod scan;
 pub mod search;

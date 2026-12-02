@@ -1,0 +1,255 @@
+import type { JSX } from "preact";
+import { useEffect, useState } from "preact/hooks";
+import { api } from "../api";
+import type { PreviewKind, Row, TextPreview } from "../api";
+import { bytes, dateTime, number, sizeCell, typeName } from "../format";
+import { errorText, t } from "../i18n";
+import { layout, setLayout } from "../layout";
+import { DEFAULT_TYPES, KINDS, previewKind, previewSource, TEXT_LIMIT, withType } from "../preview";
+import type { Resolved } from "../preview";
+import { asError, fail, onDrives, openRow, saveSettings, settings } from "../store";
+import type { Tab } from "../store";
+import { togglePreview } from "./commands";
+import { FileIcon, Glyph, rowIcon } from "./Icon";
+import { Splitter } from "./Splitter";
+
+/** Arrow keys move quickly through a list, so wait for them to settle. */
+const SETTLE = 60;
+
+/** Like Explorer's preview pane: shows the one selected file. Keyed by tab. */
+export function PreviewPane({ tab }: { tab: Tab }) {
+  const one = tab.selected.size === 1 && !onDrives(tab) ? [...tab.selected][0] : null;
+  const row = useRow(tab.listing, one);
+  const shown = one === null ? null : row;
+  return (
+    <aside id="preview" class="preview-pane" aria-label={t("previewPane")}>
+      <Splitter size="preview" left />
+      <header>
+        <Glyph name="preview" />
+        <strong class="grow text">{shown ? shown.name : t("previewPane")}</strong>
+        {shown && !shown.folder && (
+          <button
+            id="preview-open" class="icon" aria-label={t("open")} title={t("open")}
+            onClick={() => void openRow(tab.id, shown)}
+          >
+            <Glyph name="open" />
+          </button>
+        )}
+        <button
+          id="close-preview" class="icon" aria-label={t("close")} title={`${t("close")} (Alt+P)`}
+          onClick={togglePreview}
+        >
+          <Glyph name="close" />
+        </button>
+      </header>
+      {shown ? (
+        <Body key={`${shown.path}|${shown.modified}|${size(shown)}`} row={shown} />
+      ) : (
+        <p class="preview-empty muted">
+          {tab.selected.size > 1 ? t("selectedCount", number(tab.selected.size)) : t("previewSelect")}
+        </p>
+      )}
+    </aside>
+  );
+}
+
+const size = (row: Row) => (row.size.state === "known" ? row.size.bytes : -1);
+
+/** The row at a position in a listing, once the position has settled. */
+function useRow(listing: number | null, index: number | null): Row | null {
+  const [row, setRow] = useState<Row | null>(null);
+  useEffect(() => {
+    if (listing === null || index === null) return setRow(null);
+    let dropped = false;
+    const timer = setTimeout(() => {
+      api.listPage(listing, index, 1, null).then(
+        ([found]) => !dropped && setRow(found ?? null),
+        () => {
+          // The listing was replaced, and the new one comes with its own row.
+        },
+      );
+    }, SETTLE);
+    return () => {
+      dropped = true;
+      clearTimeout(timer);
+    };
+  }, [listing, index]);
+  return row;
+}
+
+function Body({ row }: { row: Row }) {
+  const s = settings.value?.preview;
+  const kind: Resolved | "folder" = row.folder ? "folder" : previewKind(row.ext, s);
+  const [dimensions, setDimensions] = useState("");
+  const version = String(row.modified ?? 0);
+  const content = () => {
+    switch (kind) {
+      case "folder":
+        return <Big row={row} />;
+      case "none":
+        return <Big row={row} note={t("previewOff")} />;
+      case "text":
+      case "auto":
+        return <TextView row={row} force={kind === "text"} />;
+      case "image":
+        return (
+          <Picture
+            row={row} src={previewSource("image", row.path, version)}
+            onSize={(w, h) => setDimensions(`${number(w)} × ${number(h)}`)}
+          />
+        );
+      case "thumbnail":
+        return <Picture row={row} src={thumbnailSource(row, version)} />;
+      case "pdf":
+        return <iframe class="preview-frame" title={row.name} src={previewSource("pdf", row.path, version)} />;
+      case "video":
+        return (
+          <Playable row={row}>
+            {(broken) => (
+              <video class="preview-media" controls preload="metadata" src={previewSource("video", row.path, version)} onError={broken} />
+            )}
+          </Playable>
+        );
+      case "audio":
+        return (
+          <Playable row={row}>
+            {(broken) => (
+              <div class="preview-audio">
+                <FileIcon icon={rowIcon(row)} size={96} />
+                <audio controls preload="metadata" src={previewSource("audio", row.path, version)} onError={broken} />
+              </div>
+            )}
+          </Playable>
+        );
+    }
+  };
+  return (
+    <>
+      <div class={`preview-view ${kind}`}>{content()}</div>
+      <Details row={row} dimensions={dimensions} />
+    </>
+  );
+}
+
+/** At the pixel size of the pane on this screen. */
+const thumbnailSource = (row: Row, version: string) =>
+  previewSource("thumbnail", row.path, version, Math.min(1024, Math.round(layout.peek().preview * devicePixelRatio)));
+
+/** The item's own icon, large, when there is nothing else to show. */
+function Big({ row, note }: { row: Row; note?: string }) {
+  return (
+    <div class="preview-big">
+      <FileIcon icon={rowIcon(row)} size={96} />
+      {note && <p class="muted">{note}</p>}
+    </div>
+  );
+}
+
+function Picture({ row, src, onSize }: { row: Row; src: string; onSize?: (w: number, h: number) => void }) {
+  const [broken, setBroken] = useState(false);
+  if (broken) return <Big row={row} note={t("previewUnavailable")} />;
+  return (
+    <img
+      class="preview-image" src={src} alt={row.name} draggable={false}
+      onLoad={(e) => onSize?.(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
+      onError={() => setBroken(true)}
+    />
+  );
+}
+
+function Playable({ row, children }: { row: Row; children: (broken: () => void) => JSX.Element }) {
+  const [broken, setBroken] = useState(false);
+  return broken ? <Big row={row} note={t("previewUnavailable")} /> : children(() => setBroken(true));
+}
+
+function TextView({ row, force }: { row: Row; force: boolean }) {
+  const [text, setText] = useState<TextPreview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const { wrap } = layout.value;
+  useEffect(() => {
+    let dropped = false;
+    api.previewText(row.path, force).then(
+      (found) => !dropped && setText(found),
+      (e) => !dropped && setError(errorText(asError(e).code)),
+    );
+    return () => {
+      dropped = true;
+    };
+  }, [row.path, force]);
+
+  if (error) return <Big row={row} note={error} />;
+  if (!text) return <p class="preview-empty muted">{t("loading")}</p>;
+  // It does not look like text, so it may be something Windows can draw.
+  if (text.binary) return <Picture row={row} src={thumbnailSource(row, String(row.modified ?? 0))} />;
+  return (
+    <div class="preview-text">
+      <div class="preview-bar">
+        {text.truncated && <span class="note">{t("previewTruncated", bytes(TEXT_LIMIT))}</span>}
+        <span class="grow" />
+        <button
+          id="preview-wrap" class="icon" aria-pressed={wrap} aria-label={t("wrapLines")} title={t("wrapLines")}
+          onClick={() => setLayout({ wrap: !wrap })}
+        >
+          <Glyph name="wrap" />
+        </button>
+      </div>
+      <pre class={wrap ? "wrap" : ""} tabIndex={0}>{text.text}</pre>
+    </div>
+  );
+}
+
+function Details({ row, dimensions }: { row: Row; dimensions: string }) {
+  return (
+    <footer class="preview-details">
+      <dl>
+        <dt>{t("type")}</dt>
+        <dd>{typeName(row)}</dd>
+        {!row.folder && (
+          <>
+            <dt>{t("size")}</dt>
+            <dd>{sizeCell(row.size)}</dd>
+          </>
+        )}
+        {dimensions && (
+          <>
+            <dt>{t("dimensions")}</dt>
+            <dd>{dimensions}</dd>
+          </>
+        )}
+        {row.modified !== null && (
+          <>
+            <dt>{t("modified")}</dt>
+            <dd>{dateTime(row.modified)}</dd>
+          </>
+        )}
+      </dl>
+      {!row.folder && <KindChoice ext={row.ext} />}
+    </footer>
+  );
+}
+
+/** Changes how every file with this extension is previewed. */
+function KindChoice({ ext }: { ext: string }) {
+  const s = settings.value;
+  if (!s) return null;
+  if (!ext) return <small class="muted">{t("previewNoExt")}</small>;
+  const builtIn = DEFAULT_TYPES[ext];
+  const fallback = builtIn ? t(`kind_${builtIn}`) : s.preview.sniffText ? t("previewAuto") : t("kind_none");
+  return (
+    <label class="preview-as">
+      <span>{t("previewAs", ext)}</span>
+      <select
+        id="preview-kind"
+        value={s.preview.types[ext] ?? ""}
+        onChange={(e) => {
+          const kind = (e.currentTarget.value || null) as PreviewKind | null;
+          const now = settings.peek()!;
+          void saveSettings({ ...now, preview: withType(now.preview, ext, kind) }).catch(fail);
+        }}
+      >
+        <option value="">{t("previewDefault", fallback)}</option>
+        {KINDS.map((k) => <option key={k} value={k}>{t(`kind_${k}`)}</option>)}
+      </select>
+    </label>
+  );
+}

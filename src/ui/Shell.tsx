@@ -14,7 +14,7 @@ import {
 import type { Tab } from "../store";
 import { Analysis } from "./Analysis";
 import { Assistant } from "./Assistant";
-import { setView } from "./commands";
+import { setView, togglePreview } from "./commands";
 import { Dialogs } from "./Dialogs";
 import { FileList } from "./FileList";
 import { dropOn, Glyph } from "./Icon";
@@ -22,6 +22,7 @@ import type { GlyphName } from "./Icon";
 import { JobPanel } from "./JobPanel";
 import { dropDown, Menu, openSort, openView } from "./Menu";
 import { Palette, palette, togglePalette } from "./Palette";
+import { PreviewPane } from "./Preview";
 import { Drives, Sidebar } from "./Places";
 import { focusSearch, SearchBox } from "./SearchBox";
 import { TabBar } from "./Tabs";
@@ -50,13 +51,14 @@ export function Shell() {
   if (!tab) return null;
   const pc = onDrives(tab);
   const analysis = analyzing(tab);
-  const { side, files, chat, assistant, name, location, modified, type, size, sidebar, compact } = layout.value;
+  const { side, files, chat, preview, assistant, previewPane, name, location, modified, type, size, sidebar, compact } =
+    layout.value;
   const status = settings.value?.statusBar !== false;
   return (
     <div
       class={`shell${sidebar ? "" : " wide"}${compact ? " compact" : ""}${status ? "" : " bare"}`}
       style={{
-        "--side": `${side}px`, "--files": `${files}px`, "--chat": `${chat}px`,
+        "--side": `${side}px`, "--files": `${files}px`, "--chat": `${chat}px`, "--preview": `${preview}px`,
         "--name": `${name}px`, "--location": `${location}px`, "--modified": `${modified}px`,
         "--type": `${type}px`, "--size": `${size}px`,
       }}
@@ -68,6 +70,7 @@ export function Shell() {
         {pc ? <Drives tab={tab} /> : <FileList key={`list-${tab.id}`} tab={tab} />}
         {analysis && <Analysis key={`analysis-${tab.id}`} tab={tab} />}
       </main>
+      {previewPane && <PreviewPane key={`preview-${tab.id}`} tab={tab} />}
       {assistant && <Assistant key={`assistant-${tab.id}`} tab={tab} />}
       {status && <StatusBar tab={tab} />}
       {toast.value && <div class="toast" role="alert">{toast.value}</div>}
@@ -176,6 +179,13 @@ function Toolbar({ tab }: { tab: Tab }) {
         >
           <Glyph name="pie" />
           <span>{t("analyze")}</span>
+        </button>
+        <button
+          id="toggle-preview" class="command" aria-pressed={layout.value.previewPane} title={`${t("previewPane")} (Alt+P)`}
+          onClick={togglePreview}
+        >
+          <Glyph name="preview" />
+          <span>{t("preview")}</span>
         </button>
         <button
           id="toggle-assistant" class="command" aria-pressed={layout.value.assistant} title="Ctrl+I"
@@ -353,6 +363,7 @@ function shortcuts(e: KeyboardEvent) {
     "A-ArrowUp": () => goUp(id),
     "C-S-u": () => toggleAnalysis(id),
     "C-i": () => toggleAssistant(),
+    "A-p": togglePreview,
     "C-S-n": () => createFolder(id),
     ...Object.fromEntries(VIEWS.map((view, i) => [`C-S-${i + 1}`, () => setView(view)])),
     "C-f": focusSearch,

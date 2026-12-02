@@ -815,6 +815,36 @@ mod imp {
         String::from_utf16(&out[..len as usize]).ok().filter(|s| !s.is_empty())
     }
 
+    /// Text in the system's code page, such as CP949 on Korean Windows.
+    pub fn ansi_text(bytes: &[u8]) -> Option<String> {
+        ansi(bytes)
+    }
+
+    /// The thumbnail that Windows shows for a file, which its thumbnail
+    /// handler makes from the contents. Only for files on a local disk, so
+    /// that a slow network can't hold it up.
+    pub fn thumbnail(path: &Path, size: u32) -> Option<Pixels> {
+        if strict_attributes(path)? & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
+            return None;
+        }
+        let path = wide(path);
+        on_sta(move || {
+            let shell = |e: windows::core::Error| Error::new(Code::Io, e.to_string());
+            let size = SIZE { cx: size as i32, cy: size as i32 };
+            unsafe {
+                let item: IShellItemImageFactory =
+                    SHCreateItemFromParsingName(PCWSTR(path.as_ptr()), None).map_err(shell)?;
+                let bitmap = item.GetImage(size, SIIGBF_THUMBNAILONLY).map_err(shell)?;
+                let pixels = read_bitmap(bitmap);
+                let _ = DeleteObject(bitmap.into());
+                let mut pixels = pixels.ok_or_else(|| Error::from(Code::Io))?;
+                pixels.fill_missing_alpha();
+                Ok(pixels)
+            }
+        })
+        .ok()
+    }
+
     /// The icon of a real item. Its path never reaches the shell, which would
     /// follow whatever the item refers to. See `icon_source`.
     fn item_icon(path: &Path, size: u32) -> Option<Pixels> {
@@ -1076,6 +1106,14 @@ mod imp {
     }
 
     pub fn icon(_icon: &Icon, _size: u32) -> Option<Pixels> {
+        None
+    }
+
+    pub fn ansi_text(_bytes: &[u8]) -> Option<String> {
+        None
+    }
+
+    pub fn thumbnail(_path: &Path, _size: u32) -> Option<Pixels> {
         None
     }
 

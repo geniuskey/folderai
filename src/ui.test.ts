@@ -3,6 +3,7 @@ import type { ArcData, ChartData } from "./api";
 import { bytes, percent, sizeCell, splitName } from "./format";
 import { errorText, locale, messages } from "./i18n";
 import { COLUMNS, moveColumn, setLayout } from "./layout";
+import { DEFAULT_TYPES, defaultsByKind, parseExtensions, previewKind, withType } from "./preview";
 import { touched } from "./ui/band";
 import { find, inAll, looksLikePath, recentFirst, remember } from "./ui/find";
 import { fitText } from "./ui/label";
@@ -264,5 +265,39 @@ describe("suggested changes", () => {
     expect(describeStep(step("move", "\\\\srv\\secret\\a.txt", "\\\\srv\\secret", "b.txt"))).toBe("a.txt -> secret/b.txt");
     expect(describeStep(step("create", "", "new", "x"))).toBe("create new/x");
     expect(describeStep(step("trash", "a.txt", "", "a.txt"))).toBe("trash a.txt");
+  });
+});
+
+describe("previews", () => {
+  const none = { types: {}, sniffText: true };
+
+  it("follow the settings before the defaults", () => {
+    expect(previewKind("png", none)).toBe("image");
+    expect(previewKind("ini", none)).toBe("text");
+    expect(previewKind("docx", none)).toBe("thumbnail");
+    expect(previewKind("xyz", none)).toBe("auto");
+    expect(previewKind("xyz", { ...none, sniffText: false })).toBe("none");
+    const s = { types: { svg: "text", xyz: "text", png: "none" }, sniffText: false } as const;
+    expect([previewKind("svg", s), previewKind("xyz", s), previewKind("png", s)]).toEqual(["text", "text", "none"]);
+  });
+
+  it("give every extension one default", () => {
+    const all = defaultsByKind().flatMap(([, exts]) => exts);
+    expect(new Set(all).size).toBe(all.length);
+    expect(Object.keys(DEFAULT_TYPES).length).toBe(all.length);
+  });
+
+  it("read extensions as they are typed", () => {
+    expect(parseExtensions(" .INI, cfg;*.conf  nfo .ini")).toEqual(["ini", "cfg", "conf", "nfo"]);
+    expect(parseExtensions("a/b, tar.gz, , ...")).toEqual([]);
+  });
+
+  it("only keep what differs from the default", () => {
+    const s = withType(none, "ini", "image");
+    expect(s.types).toEqual({ ini: "image" });
+    expect(withType(s, "ini", "text").types).toEqual({});
+    expect(withType(s, "ini", null).types).toEqual({});
+    expect(withType(none, "xyz", "text").types).toEqual({ xyz: "text" });
+    expect(withType(none, "ini", "text", true).types).toEqual({ ini: "text" });
   });
 });
