@@ -49,6 +49,8 @@ export type Settings = {
   confirmTrash: boolean;
   searchSubfolders: boolean;
   searchContents: boolean;
+  /** Looks for a new release at startup. */
+  autoUpdate: boolean;
   favorites: PathKey[] | null;
   ai: AiSettings;
   preview: PreviewSettings;
@@ -61,6 +63,7 @@ export type Boot = {
   koreanSystem: boolean | null;
   home: PathKey;
   accent: { light: string; dark: string } | null;
+  version: string;
   /** What `windowOpen` was given, if it opened this window. */
   handoff: unknown;
 };
@@ -161,7 +164,7 @@ export type PastePlan = {
   recyclesSources: boolean;
 };
 export type TrashPlan = { items: PlanItem[]; rejected: Failure[] };
-export type Change = Action | "rename" | "create" | "trash" | "organize";
+export type Change = Action | "rename" | "create" | "trash" | "organize" | "compress" | "extract" | "edit";
 export type History = { undo: Change | null; redo: Change | null };
 export type Preview = { id: number; kind: Change; recycles: PathKey[] };
 export type Status = { done: number; items: number; copied: number; bytes: number | null; current: string };
@@ -222,6 +225,15 @@ export type AgentReply = {
   rejected: Failure[];
 };
 export type Organized = { report: Report; moved: [from: PathKey, to: PathKey][] };
+export type Update = {
+  version: string;
+  notes: string;
+  page: string;
+  url: string;
+  name: string;
+  size: number;
+  sha256: string | null;
+};
 
 export const api = {
   boot: () => invoke<Boot>("boot"),
@@ -236,6 +248,13 @@ export const api = {
   openFile: (path: PathKey) => invoke<void>("open_file", { path }),
   /** With `force`, shows even a file that does not look like text. */
   previewText: (path: PathKey, force: boolean) => invoke<TextPreview>("preview_text", { path, force }),
+  imageBytes: (path: PathKey) => invoke<ArrayBuffer>("image_bytes", { path }),
+  /** Replaces the file if it is still as listed, or saves a copy next to it. */
+  saveImage: (path: PathKey, bytes: Uint8Array, as: { size: number; modified: number } | { ext: string; label: string }) => {
+    const args = new URLSearchParams({ path });
+    for (const [k, v] of Object.entries(as)) args.set(k, String(v));
+    return invoke<Report>("save_image", bytes, { headers: { "x-args": args.toString() } });
+  },
   /** With `search`, lists what that has found so far instead. */
   listOpen: (path: PathKey, sort: SortBy, desc: boolean, scan: number | null, search: number | null = null) =>
     invoke<{ listing: number; total: number }>("list_open", { path, sort, desc, scan, search }),
@@ -263,6 +282,10 @@ export const api = {
   scanPresence: (scan: number, node: number) =>
     invoke<"present" | "changed" | "missing">("scan_presence", { scan, node }),
   createFolder: (parent: PathKey, name: string) => invoke<Report>("create_folder", { parent, name }),
+  createFile: (parent: PathKey, name: string) => invoke<Report>("create_file", { parent, name }),
+  openTerminal: (dir: PathKey) => invoke<void>("open_terminal", { dir }),
+  compress: (items: PathKey[]) => invoke<Report>("compress", { items }),
+  extract: (path: PathKey) => invoke<Report>("extract", { path }),
   rename: (path: PathKey, name: string) => invoke<Report>("rename", { path, name }),
   createShortcuts: (targets: PathKey[], dest: PathKey, label: string) =>
     invoke<Report>("create_shortcuts", { targets, dest, label }),
@@ -307,4 +330,8 @@ export const api = {
   aiModels: (endpoint: string) => invoke<string[]>("ai_models", { endpoint }),
   aiAsk: (scan: number, node: number, question: string, korean: boolean) =>
     invoke<Answer>("ai_ask", { scan, node, question, korean }),
+  /** The latest release on GitHub, if it is newer than this app. */
+  updateCheck: () => invoke<Update | null>("update_check"),
+  /** Downloads it as job `job` (from `agentStart`), starts the installer and closes the app. */
+  updateInstall: (job: number, update: Update) => invoke<void>("update_install", { job, update }),
 };

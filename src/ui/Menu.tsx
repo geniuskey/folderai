@@ -3,8 +3,8 @@ import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import type { PathKey, Row } from "../api";
 import { t } from "../i18n";
 import {
-  askTrash, clipboard, copyPath, createFolder, createFolderIn, fail, favorites, getTab, history, inFolder, isFixed,
-  navigate, newTab, newWindow, openLocation, openRow, paste, placeAt, placeProperties, placeShellMenu, reload, shellMenu, showProperties, startRename,
+  askTrash, clipboard, compress, copyPath, copyPaths, createFolder, createFolderIn, createTextFile, extract, fail, favorites, getTab, history,
+  inFolder, isFixed, navigate, newTab, newWindow, openLocation, openRow, openTerminal, paste, placeAt, placeProperties, placeShellMenu, reload, shellMenu, showProperties, startRename,
   startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo,
 } from "../store";
 import type { Section } from "../store";
@@ -45,11 +45,12 @@ function historyItems(): Item[] {
   return items;
 }
 
-function folderItems(path: PathKey): Item[] {
+function folderItems(path: PathKey, id: number): Item[] {
   const starred = favorites.peek().some((f) => f.path === path);
   return [
     { label: t("openNewTab"), icon: "newTab", run: () => newTab(path) },
     { label: t("openNewWindow"), icon: "newWindow", run: () => newWindow(path) },
+    { label: t("openTerminal"), icon: "terminal", run: () => openTerminal(id, path) },
     {
       label: t(starred ? "removeFavorite" : "addFavorite"), icon: starred ? "unpin" : "pin",
       run: () => toggleFavorite(path), line: true,
@@ -101,7 +102,7 @@ export async function openPlaceMenu(
     ],
     items: [
       ...first,
-      ...folderItems(path),
+      ...folderItems(path, id),
       { label: t("newFolder"), icon: "add", run: () => createFolderIn(id, path), line: true },
       { label: t("copyPath"), icon: "path", run: () => copyPath(place) },
       ...last,
@@ -125,12 +126,14 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
       ...at,
       items: [
         { label: t("newFolder"), icon: "add", keys: "Ctrl+Shift+N", run: () => createFolder(id), disabled: !folder },
+        { label: t("newTextFile"), icon: "textFile", run: () => createTextFile(id), disabled: !folder },
         {
           label: t("paste"), icon: "paste", keys: "Ctrl+V", run: () => paste(id),
           disabled: !folder || !clipboard.peek(),
         },
         ...historyItems(),
-        { label: t("refresh"), icon: "refresh", keys: "F5", run: () => reload(id, undefined, true), line: true },
+        { label: t("openTerminal"), icon: "terminal", run: () => openTerminal(id), disabled: !folder, line: true },
+        { label: t("refresh"), icon: "refresh", keys: "F5", run: () => reload(id, undefined, true) },
         ...(folder ? last : []),
       ],
     };
@@ -150,7 +153,12 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
       ...(tab?.query && one
         ? [{ label: t("openLocation"), icon: "location" as const, run: () => openLocation(id, row.path).catch(fail) }]
         : []),
-      ...(row.folder ? folderItems(row.path) : []),
+      ...(row.folder ? folderItems(row.path, id) : []),
+      ...(one && !row.folder && row.ext === "zip"
+        ? [{ label: t("extractAll"), icon: "archive" as const, run: () => extract(id, row.path), line: true }]
+        : []),
+      { label: t("compress"), icon: "archive", run: () => compress(id), line: row.folder || row.ext !== "zip" || !one },
+      { label: t("copyPath"), icon: "path", keys: "Ctrl+Shift+C", run: () => copyPaths(id) },
       ...last,
     ],
   };

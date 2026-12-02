@@ -142,6 +142,11 @@ mod imp {
 
     /// Year, month and day where the user is, with the clock as it was then.
     pub fn local_date(ms: i64) -> Option<(u16, u16, u16)> {
+        local_clock(ms).map(|[y, m, d, ..]| (y, m, d))
+    }
+
+    /// Year, month, day, hour, minute and second where the user is.
+    pub fn local_clock(ms: i64) -> Option<[u16; 6]> {
         // Windows counts in 100 ns from 1601.
         let ticks = u64::try_from(ms.checked_add(11_644_473_600_000)?.checked_mul(10_000)?).ok()?;
         let time = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
@@ -150,7 +155,7 @@ mod imp {
             FileTimeToSystemTime(&time, &mut utc).ok()?;
             SystemTimeToTzSpecificLocalTimeEx(None, &utc, &mut local).ok()?;
         }
-        Some((local.wYear, local.wMonth, local.wDay))
+        Some([local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute, local.wSecond])
     }
 
     pub fn is_korean_system() -> Option<bool> {
@@ -1118,6 +1123,10 @@ mod imp {
     }
 
     pub fn local_date(_ms: i64) -> Option<(u16, u16, u16)> {
+        None
+    }
+
+    pub fn local_clock(_ms: i64) -> Option<[u16; 6]> {
         None
     }
 

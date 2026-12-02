@@ -9,6 +9,7 @@ import { DEFAULTS, layout, setLayout } from "../layout";
 import type { Layout } from "../layout";
 import { DEFAULT_TYPES, defaultsByKind, KINDS, parseExtensions, withType } from "../preview";
 import { Glyph } from "./Icon";
+import { UpdateSection } from "./Update";
 import { asError, confirmPlan, confirmUndo, dialog, discardPlan, saveSettings, settings } from "../store";
 import type { Dialog } from "../store";
 
@@ -35,7 +36,9 @@ export function Dialogs() {
 }
 
 /** Native modal: keeps focus inside, and Escape always means cancel. */
-function Modal(props: { title: string; onCancel: () => void; children: ComponentChildren; actions: ComponentChildren }) {
+function Modal(props: {
+  title: string; class?: string; onCancel: () => void; children: ComponentChildren; actions: ComponentChildren;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   // Layout effects run with the update itself. A late focus change could take
   // focus from whatever the user did right after closing the dialog.
@@ -50,6 +53,7 @@ function Modal(props: { title: string; onCancel: () => void; children: Component
   return (
     <dialog
       ref={ref}
+      class={props.class}
       aria-labelledby="dialog-title"
       onKeyDown={(e) => e.stopPropagation()}
       onCancel={(e) => {
@@ -256,7 +260,7 @@ function IssuesDialog({ d }: { d: Of<"issues"> }) {
 /** What "Restore defaults" sets on each page, as in the core. */
 const PAGES = {
   general: {
-    saved: { language: "system", start: "home", singleClick: false, confirmTrash: true },
+    saved: { language: "system", start: "home", singleClick: false, confirmTrash: false, autoUpdate: true },
     view: {},
   },
   view: {
@@ -337,6 +341,7 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
   return (
     <Modal
       title={t("settings")}
+      class="settings"
       onCancel={close}
       actions={
         <>
@@ -417,6 +422,7 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
             </select>
             {choice("singleClick", "clickItems", "doubleClick", "singleClick")}
             {option("confirmTrash")}
+            <UpdateSection>{option("autoUpdate")}</UpdateSection>
           </>
         )}
         {page === "view" && (
@@ -457,25 +463,27 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
         {page === "ai" && (
           <>
             {box("ai-enabled", "aiEnable", draft.ai.enabled, (enabled) => ai({ enabled }))}
-            <label for="ai-endpoint">{t("aiEndpoint")}</label>
-            <input
-              id="ai-endpoint" value={draft.ai.endpoint} spellcheck={false}
-              onInput={(e) => ai({ endpoint: e.currentTarget.value })}
-            />
-            <small class="muted">{t("aiEndpointHelp")}</small>
-            <label for="ai-model">{t("aiModel")}</label>
-            <div class="inline">
+            <fieldset class="dependent" disabled={!draft.ai.enabled}>
+              <label for="ai-endpoint">{t("aiEndpoint")}</label>
               <input
-                id="ai-model" list="models" value={draft.ai.model} spellcheck={false}
-                onInput={(e) => ai({ model: e.currentTarget.value })}
+                id="ai-endpoint" value={draft.ai.endpoint} spellcheck={false}
+                onInput={(e) => ai({ endpoint: e.currentTarget.value })}
               />
-              <datalist id="models">{models.map((m) => <option key={m} value={m} />)}</datalist>
-              <button id="load-models" class="standard" onClick={() => void loadModels()}>{t("aiLoadModels")}</button>
-            </div>
-            <div class="scope">
-              <strong>{t("aiScope")}</strong>
-              <p>{t("aiScopeText")}</p>
-            </div>
+              <small class="muted">{t("aiEndpointHelp")}</small>
+              <label for="ai-model">{t("aiModel")}</label>
+              <div class="inline">
+                <input
+                  id="ai-model" list="models" value={draft.ai.model} spellcheck={false}
+                  onInput={(e) => ai({ model: e.currentTarget.value })}
+                />
+                <datalist id="models">{models.map((m) => <option key={m} value={m} />)}</datalist>
+                <button id="load-models" class="standard" onClick={() => void loadModels()}>{t("aiLoadModels")}</button>
+              </div>
+              <div class="scope">
+                <strong>{t("aiScope")}</strong>
+                <p>{t("aiScopeText")}</p>
+              </div>
+            </fieldset>
           </>
         )}
         {message && page === "ai" && <p id="settings-message" role="status">{message}</p>}

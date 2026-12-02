@@ -9,7 +9,7 @@ import { COLUMNS, layout, moveColumn, setLayout } from "../layout";
 import type { Column, View } from "../layout";
 import {
   activeId, analyzing, chart, chartMatches, clearSelection, clipboard, endRename, getTab, goBack, held, inFolder,
-  openRow, placeName, renaming, select, selectedPaths, selectWithin, setSort, settings, startRename, tabTitle, tick,
+  openRow, placeName, renameNext, renaming, select, selectedPaths, selectWithin, setSort, settings, startRename, tabTitle, tick,
   topRow,
 } from "../store";
 import type { Tab } from "../store";
@@ -410,7 +410,9 @@ export function FileList({ tab }: { tab: Tab }) {
         <span key="name" class="cell name" role="gridcell" title={tooltips ? tip : undefined}>
           {row && <FileIcon icon={rowIcon(row)} size={shape.icon} />}
           {row && edit?.row.path === row.path ? (
-            <NameEditor key={edit.text} text={edit.text} whole={row.folder || edit.hidden !== ""} done={endRename} />
+            <NameEditor
+              key={edit.text} text={edit.text} whole={row.folder || edit.hidden !== ""} done={endRename} next={renameNext}
+            />
           ) : (
             <span class="text">{row ? splitName(row)[0] : "…"}</span>
           )}

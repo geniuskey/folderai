@@ -1,0 +1,86 @@
+import type { ComponentChildren } from "preact";
+import type { Status } from "../api";
+import { bytes } from "../format";
+import { errorText, t } from "../i18n";
+import { appVersion, checkUpdate, dismissUpdate, installUpdate, updateState } from "../store";
+
+function Downloading({ status }: { status: Status | null }) {
+  const total = status?.bytes ?? 0;
+  const copied = Math.min(status?.copied ?? 0, total);
+  return (
+    <>
+      <div
+        class={total ? "meter" : "meter counting"} role="progressbar" aria-valuemin={0} aria-valuemax={100}
+        aria-valuenow={total ? Math.floor((copied / total) * 100) : undefined}
+      >
+        <i style={{ width: total ? `${(copied / total) * 100}%` : "0" }} />
+      </div>
+      <small>{total ? t("jobBytes", bytes(copied), bytes(total)) : t("loading")}</small>
+    </>
+  );
+}
+
+/** A release found at startup, and its download. */
+export function UpdateNotice() {
+  const now = updateState.value;
+  if (now.state === "installing") {
+    return (
+      <section id="update-notice" class="job" aria-label={t("updates")}>
+        <strong>{t("updateDownloading", now.update.version)}</strong>
+        <Downloading status={now.status} />
+      </section>
+    );
+  }
+  if (now.state !== "available" || !now.notice) return null;
+  return (
+    <section id="update-notice" class="job" role="status" aria-label={t("updates")}>
+      <strong>{t("updateAvailable", now.update.version)}</strong>
+      <header style={{ justifyContent: "flex-end" }}>
+        <button class="standard" onClick={dismissUpdate}>{t("updateLater")}</button>
+        <button id="notice-install-update" class="primary" onClick={() => void installUpdate()}>
+          {t("updateInstall")}
+        </button>
+      </header>
+    </section>
+  );
+}
+
+/** The update part of the general settings. */
+export function UpdateSection({ children }: { children: ComponentChildren }) {
+  const now = updateState.value;
+  const message = {
+    idle: "",
+    checking: t("updateChecking"),
+    current: t("updateCurrent"),
+    available: now.state === "available" ? t("updateAvailable", now.update.version) : "",
+    installing: now.state === "installing" ? t("updateDownloading", now.update.version) : "",
+    failed: now.state === "failed" ? `${errorText(now.error.code)} ${now.error.detail}` : "",
+  }[now.state];
+  return (
+    <fieldset>
+      <legend>{t("updates")}</legend>
+      <span>{t("currentVersion", appVersion.value)}</span>
+      {children}
+      <div class="inline">
+        <button
+          id="check-update" class="standard" disabled={now.state === "checking" || now.state === "installing"}
+          onClick={() => void checkUpdate()}
+        >
+          {t("checkUpdate")}
+        </button>
+        {now.state === "available" && (
+          <button id="install-update" class="primary" onClick={() => void installUpdate()}>{t("updateInstall")}</button>
+        )}
+      </div>
+      {message && <p id="update-message" role="status">{message}</p>}
+      {now.state === "installing" && <Downloading status={now.status} />}
+      {now.state === "available" && now.update.notes && (
+        <details>
+          <summary>{t("updateNotes")}</summary>
+          <small style={{ whiteSpace: "pre-wrap" }}>{now.update.notes}</small>
+        </details>
+      )}
+      <small class="muted">{t("updateHelp")}</small>
+    </fieldset>
+  );
+}

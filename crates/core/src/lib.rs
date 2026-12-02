@@ -2,6 +2,8 @@
 //! exchanged with the local model. Nothing here depends on the UI.
 
 pub mod agent;
+pub mod archive;
+pub mod edit;
 pub mod ai;
 pub mod error;
 pub mod history;
@@ -21,6 +23,7 @@ pub mod search;
 pub mod settings;
 pub mod shell_menu;
 pub mod transfer;
+pub mod update;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod virtual_files;
 pub mod watch;

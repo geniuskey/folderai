@@ -31,6 +31,7 @@ pub enum Code {
     AiEndpoint,
     AiConnection,
     AiResponse,
+    Update,
     Io,
 }
 

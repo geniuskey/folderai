@@ -926,3 +926,27 @@ fn searches_handle_long_and_odd_paths() {
     assert_eq!(direct, below);
     assert!(by_name.is_empty());
 }
+
+#[test]
+fn a_replaced_image_can_be_undone_and_redone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let photo = tmp.path().join("편집 사진.png");
+    fs::write(&photo, "original").unwrap();
+    let m = fs::metadata(&photo).unwrap();
+    let modified = m.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    let mut report = folderai_core::edit::replace(&photo, b"edited", m.len(), modified).unwrap();
+    assert_eq!(fs::read(&photo).unwrap(), b"edited");
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+    let mut history = History::default();
+    history.record(1, history::Kind::Edit, &mut report);
+    let preview = history.preview(false).unwrap();
+    assert_eq!(preview.recycles, [key(&photo)]);
+    let (report, outcome) = history::reverse(history.take(preview.id, false).unwrap(), &Progress::default());
+    assert!(report.failures.is_empty(), "{report:?}");
+    assert_eq!(fs::read(&photo).unwrap(), b"original");
+    history.put(false, outcome, || 2);
+    let preview = history.preview(true).unwrap();
+    let (report, _) = history::reverse(history.take(preview.id, true).unwrap(), &Progress::default());
+    assert!(report.failures.is_empty(), "{report:?}");
+    assert_eq!(fs::read(&photo).unwrap(), b"edited");
+}

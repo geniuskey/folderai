@@ -166,6 +166,17 @@ pub fn run(_text: &str, _dir: &Path) -> Result<bool> {
     Ok(false)
 }
 
+/// Like Explorer's "Open in Terminal": Windows Terminal if it is installed,
+/// otherwise PowerShell, otherwise the command prompt.
+pub fn open_terminal(dir: &Path) -> Result<()> {
+    for command in ["wt -d .", "powershell", "cmd"] {
+        if run(command, dir)? {
+            return Ok(());
+        }
+    }
+    Err(Error::new(Code::OpenFailed, dir.display().to_string()))
+}
+
 #[cfg(windows)]
 fn start(text: &str, dir: &Path, show: windows::Win32::UI::WindowsAndMessaging::SHOW_WINDOW_CMD) -> Result<bool> {
     if text.contains('\0') {

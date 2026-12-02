@@ -1,15 +1,16 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { api } from "../api";
 import type { Crumb } from "../api";
-import { number } from "../format";
+import { bytes, number } from "../format";
 import { errorText, t } from "../i18n";
 import { layout, VIEWS } from "../layout";
 import type { View } from "../layout";
 import {
-  active, activeId, address, analyzing, askTrash, asError, busy, clipboard, closeTab, createFolder, cycleTab, dialog,
-  editAddress, favorites, goBack, goForward, goToText, goUp, inFolder, navigate, newTab, newWindow, onDrives, paste,
+  active, activeId, address, analyzing, askTrash, asError, busy, clipboard, closeTab, copyPaths, createFolder, cycleTab, dialog,
+  editAddress, favorites, goBack, goForward, goToText, goUp, inFolder, job, navigate, newTab, newWindow, onDrives, paste,
   placeName, reload, reopenTab, selectAll, settings, shellMenu, shownDrives, showProperties, startRename, tabs,
-  tabTitle, THIS_PC, toast, toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite, undo,
+  tabTitle, THIS_PC, toast, toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite, toggleFullscreen, undo,
 } from "../store";
 import type { Tab } from "../store";
 import { Analysis } from "./Analysis";
@@ -26,6 +27,7 @@ import { PreviewPane } from "./Preview";
 import { Drives, Sidebar } from "./Places";
 import { focusSearch, SearchBox } from "./SearchBox";
 import { TabBar } from "./Tabs";
+import { UpdateNotice } from "./Update";
 
 export function Shell() {
   const tab = active();
@@ -36,9 +38,11 @@ export function Shell() {
       if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) e.preventDefault();
     };
     window.addEventListener("contextmenu", menu);
+    window.addEventListener("mouseup", sideButtons);
     return () => {
       window.removeEventListener("keydown", shortcuts);
       window.removeEventListener("contextmenu", menu);
+      window.removeEventListener("mouseup", sideButtons);
     };
   }, []);
 
@@ -75,6 +79,7 @@ export function Shell() {
       {status && <StatusBar tab={tab} />}
       {toast.value && <div class="toast" role="alert">{toast.value}</div>}
       <JobPanel />
+      {!job.value && <UpdateNotice />}
       <Menu />
       {palette.value && <Palette key={`palette-${tab.id}`} tab={tab} />}
       <Dialogs />
@@ -89,6 +94,7 @@ function StatusBar({ tab }: { tab: Tab }) {
     <footer class="status">
       <span>{t("itemCount", number(pc ? shownDrives().length : tab.total))}</span>
       {tab.selected.size > 0 && <span>{t("selectedCount", number(tab.selected.size))}</span>}
+      <SelectedSize tab={tab} />
       {busy.value && <span role="status">{t("working")}</span>}
       {search?.running && <span role="status">{t("searching")}</span>}
       {search?.truncated && <span>{t("searchTruncated", number(search.found))}</span>}
@@ -102,6 +108,44 @@ function StatusBar({ tab }: { tab: Tab }) {
       )}
     </footer>
   );
+}
+
+/** At most this many selected rows are read to add up their sizes. */
+const SIZE_LIMIT = 5000;
+
+/** Like Explorer, the total size when only files are selected. */
+function SelectedSize({ tab }: { tab: Tab }) {
+  const [total, setTotal] = useState<number | null>(null);
+  const { listing, selected } = tab;
+  useEffect(() => {
+    setTotal(null);
+    if (listing === null || selected.size === 0 || selected.size > SIZE_LIMIT) return;
+    let dropped = false;
+    const timer = setTimeout(async () => {
+      const runs: [number, number][] = [];
+      for (const i of [...selected].sort((a, b) => a - b)) {
+        const last = runs.at(-1);
+        if (last && last[0] + last[1] === i) last[1]++;
+        else runs.push([i, 1]);
+      }
+      try {
+        const rows = (await Promise.all(runs.map(([at, n]) => api.listPage(listing, at, n, null)))).flat();
+        let sum = 0;
+        for (const row of rows) {
+          if (row.folder || row.size.state !== "known") return;
+          sum += row.size.bytes;
+        }
+        if (!dropped) setTotal(sum);
+      } catch {
+        // The listing was replaced, and the selection with it.
+      }
+    }, 100);
+    return () => {
+      dropped = true;
+      clearTimeout(timer);
+    };
+  }, [listing, selected]);
+  return total === null ? null : <span>{bytes(total)}</span>;
 }
 
 function ViewButton({ view }: { view: View }) {
@@ -327,6 +371,14 @@ function Crumbs({ tab }: { tab: Tab }) {
   );
 }
 
+/** The mouse's back and forward buttons, as in Explorer. */
+function sideButtons(e: MouseEvent) {
+  const tab = active();
+  if (!tab || (e.button !== 3 && e.button !== 4)) return;
+  e.preventDefault();
+  if (!dialog.peek()) void (e.button === 3 ? goBack(tab.id) : goForward(tab.id));
+}
+
 /** Windows Explorer's shortcuts. Text fields and dialogs keep their own. */
 function shortcuts(e: KeyboardEvent) {
   const tab = active();
@@ -357,6 +409,7 @@ function shortcuts(e: KeyboardEvent) {
     "A-d": () => editAddress(id),
     F4: () => editAddress(id),
     F5: () => reload(id, undefined, true),
+    F11: toggleFullscreen,
     "C-r": () => reload(id, undefined, true),
     "A-ArrowLeft": () => goBack(id),
     "A-ArrowRight": () => goForward(id),
@@ -379,6 +432,8 @@ function shortcuts(e: KeyboardEvent) {
   const onFiles: Record<string, () => unknown> = {
     F2: () => startRename(id),
     Delete: () => askTrash(id),
+    "C-d": () => askTrash(id),
+    "C-S-c": () => copyPaths(id),
     // Permanent deletion does not exist here, so this asks for the bin too.
     "S-Delete": () => askTrash(id),
     "C-c": () => toClipboard(id, "copy"),

@@ -44,6 +44,9 @@ pub enum Kind {
     Trash,
     Link,
     Organize,
+    Compress,
+    Extract,
+    Edit,
 }
 
 #[derive(Debug)]

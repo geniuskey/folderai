@@ -4,7 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
 import type {
   AgentReply, Answer, AppError, ArcData, ChartData, Chosen, Clip, Drive, History, Located, MenuCommand, MenuTarget, Mode, OnConflict, PastePlan, PathKey, Place, Preview, Report, Row,
-  SearchSummary, Settings, SortBy, Status, Summary, TrashPlan, Turn,
+  SearchSummary, Settings, SortBy, Status, Summary, TrashPlan, Turn, Update,
 } from "./api";
 import { splitName } from "./format";
 import { errorText, locale, t } from "./i18n";
@@ -231,6 +231,10 @@ export async function start() {
   void readClipboard();
   window.addEventListener("focus", () => void readClipboard());
   void poll();
+  appVersion.value = boot.version;
+  if (thisWindow() === "main") {
+    window.setTimeout(() => void (settings.peek()?.autoUpdate && checkUpdate(true)), 8000);
+  }
 }
 
 export async function saveSettings(next: Settings) {
@@ -771,6 +775,14 @@ export function selectAll(id: number) {
   patch(id, { selected: new Set(Array.from({ length: tab.total }, (_, i) => i)), contains: null, node: null });
 }
 
+export function invertSelection(id: number) {
+  const tab = getTab(id);
+  if (!tab) return;
+  const selected = new Set(Array.from({ length: tab.total }, (_, i) => i).filter((i) => !tab.selected.has(i)));
+  patch(id, { selected, contains: null });
+  void syncNodeFromList(id);
+}
+
 async function syncNodeFromList(id: number) {
   const current = begin(id, "node");
   const tab = getTab(id);
@@ -1096,16 +1108,40 @@ async function working(task: () => Promise<void>) {
   }
 }
 
-/** Like Explorer, creates the folder first and then asks for its name. */
-export async function createFolder(id: number) {
+/** Like Explorer, creates the item first and then asks for its name. */
+async function createItem(id: number, create: (parent: PathKey) => Promise<Report>) {
   const parent = openFolder(id);
   if (parent === undefined) return;
   let created = false;
   await working(async () => {
-    await finish(id, await api.createFolder(parent, t("newFolder")), parent);
+    await finish(id, await create(parent), parent);
     created = getTab(id)?.path === parent;
   });
   if (created) await startRename(id);
+}
+
+export const createFolder = (id: number) => createItem(id, (parent) => api.createFolder(parent, t("newFolder")));
+export const createTextFile = (id: number) => createItem(id, (parent) => api.createFile(parent, t("newTextFileName")));
+
+/** Like Explorer, names the new archive after the first item and asks for its name. */
+export async function compress(id: number) {
+  const items = await selectedPaths(id);
+  const dest = openFolder(id);
+  if (!items.length) return;
+  let created = false;
+  await working(async () => {
+    await finish(id, await api.compress(items), dest ?? null);
+    created = dest !== undefined && getTab(id)?.path === dest;
+  });
+  if (created) await startRename(id);
+}
+
+export const extract = (id: number, path: PathKey) =>
+  working(async () => finish(id, await api.extract(path), openFolder(id) ?? null));
+
+/** In the open folder, unless another one is given. */
+export async function openTerminal(id: number, dir = openFolder(id)) {
+  if (dir !== undefined) await api.openTerminal(dir).catch(fail);
 }
 
 /** Edits the name of the selected item in the list. */
@@ -1119,6 +1155,20 @@ export async function startRename(id: number) {
   patch(id, { cursor: index, still: false });
   const [text, hidden] = splitName(row);
   renaming.value = { tab: id, row, text, hidden };
+}
+
+/** Like Explorer, Tab keeps the name and goes on to the next item. */
+export async function renameNext(name: string, step: 1 | -1) {
+  const edit = renaming.peek();
+  const tab = edit && getTab(edit.tab);
+  if (!tab || tab.listing === null) return;
+  const index = tab.cursor + step;
+  const next = index >= 0 && index < tab.total ? api.listPage(tab.listing, index, 1, null).catch(() => []) : [];
+  await endRename(name);
+  const [row] = await next;
+  if (!row || getTab(tab.id)?.listing === null || activeId.peek() !== tab.id) return;
+  await reload(tab.id, [row.path]);
+  await startRename(tab.id);
 }
 
 /**
@@ -1189,6 +1239,25 @@ export async function copyPath({ display }: Place) {
   } catch (e) {
     fail(e);
   }
+}
+
+/** The selected items, or else the open folder, one per line as Explorer does. */
+export async function copyPaths(id: number) {
+  try {
+    const tab = getTab(id);
+    const paths = await selectedPaths(id);
+    const places = paths.length ? await Promise.all(paths.map(placeAt)) : tab?.place ? [tab.place] : [];
+    if (!places.length) return;
+    await navigator.clipboard.writeText(places.map(({ display }) => `"${display}"`).join("\r\n"));
+    await readClipboard();
+  } catch (e) {
+    fail(e);
+  }
+}
+
+export async function toggleFullscreen() {
+  const win = getCurrentWindow();
+  await win.setFullscreen(!(await win.isFullscreen())).catch(fail);
 }
 
 /** Into the open folder, unless another one is given. */
@@ -1555,4 +1624,65 @@ export function applyDraft(id: number, message: number) {
     // Selecting the new items would also limit the next request to them.
     await finish(id, report, null);
   });
+}
+
+/** Saves an image edited in the preview pane. False if it was not saved. */
+export async function saveEditedImage(id: number, path: PathKey, bytes: Uint8Array, as: Parameters<typeof api.saveImage>[2]) {
+  let saved = false;
+  await working(async () => {
+    await finish(id, await api.saveImage(path, bytes, as), openFolder(id) ?? null);
+    notify(t("imageSaved"));
+    saved = true;
+  });
+  return saved;
+}
+
+// ---- Updates
+
+export type UpdateState =
+  | { state: "idle" | "checking" | "current" }
+  /** `notice` shows it outside the settings, after the check at startup. */
+  | { state: "available"; update: Update; notice: boolean }
+  | { state: "installing"; update: Update; status: Status | null }
+  | { state: "failed"; error: AppError };
+export const updateState = signal<UpdateState>({ state: "idle" });
+export const appVersion = signal("");
+
+/** At startup, `quiet` ignores failures and shows a found release as a notice. */
+export async function checkUpdate(quiet = false) {
+  const { state } = updateState.peek();
+  if (state === "checking" || state === "installing") return;
+  updateState.value = { state: "checking" };
+  try {
+    const update = await api.updateCheck();
+    updateState.value = update ? { state: "available", update, notice: quiet } : { state: "current" };
+  } catch (e) {
+    updateState.value = quiet ? { state: "idle" } : { state: "failed", error: asError(e) };
+  }
+}
+
+export function dismissUpdate() {
+  const now = updateState.peek();
+  if (now.state === "available") updateState.value = { ...now, notice: false };
+}
+
+/** The app closes once the installer has started. */
+export async function installUpdate() {
+  const now = updateState.peek();
+  if (now.state !== "available") return;
+  const { update } = now;
+  updateState.value = { state: "installing", update, status: null };
+  let timer = 0;
+  try {
+    const id = await api.agentStart();
+    timer = window.setInterval(async () => {
+      const status = await api.jobStatus(id).catch(() => null);
+      if (status && updateState.peek().state === "installing") updateState.value = { state: "installing", update, status };
+    }, 300);
+    await api.updateInstall(id, update);
+  } catch (e) {
+    updateState.value = { state: "failed", error: asError(e) };
+  } finally {
+    clearInterval(timer);
+  }
 }

@@ -1,8 +1,10 @@
 import type { JSX } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import { api } from "../api";
 import type { PreviewKind, Row, TextPreview } from "../api";
 import { bytes, dateTime, number, sizeCell, typeName } from "../format";
+import { guessLanguage, plainCode } from "../highlight";
+import type { Code, Guess } from "../highlight";
 import { errorText, t } from "../i18n";
 import { layout, setLayout } from "../layout";
 import { DEFAULT_TYPES, KINDS, previewKind, previewSource, TEXT_LIMIT, withType } from "../preview";
@@ -11,6 +13,7 @@ import { asError, fail, onDrives, openRow, saveSettings, settings } from "../sto
 import type { Tab } from "../store";
 import { togglePreview } from "./commands";
 import { FileIcon, Glyph, rowIcon } from "./Icon";
+import { ImageEditor } from "./ImageEditor";
 import { Splitter } from "./Splitter";
 
 /** Arrow keys move quickly through a list, so wait for them to settle. */
@@ -32,7 +35,7 @@ export function PreviewPane({ tab }: { tab: Tab }) {
             id="preview-open" class="icon" aria-label={t("open")} title={t("open")}
             onClick={() => void openRow(tab.id, shown)}
           >
-            <Glyph name="open" />
+            <Glyph name="launch" />
           </button>
         )}
         <button
@@ -43,7 +46,7 @@ export function PreviewPane({ tab }: { tab: Tab }) {
         </button>
       </header>
       {shown ? (
-        <Body key={`${shown.path}|${shown.modified}|${size(shown)}`} row={shown} />
+        <Body key={`${shown.path}|${shown.modified}|${size(shown)}`} row={shown} tab={tab.id} />
       ) : (
         <p class="preview-empty muted">
           {tab.selected.size > 1 ? t("selectedCount", number(tab.selected.size)) : t("previewSelect")}
@@ -77,7 +80,7 @@ function useRow(listing: number | null, index: number | null): Row | null {
   return row;
 }
 
-function Body({ row }: { row: Row }) {
+function Body({ row, tab }: { row: Row; tab: number }) {
   const s = settings.value?.preview;
   const kind: Resolved | "folder" = row.folder ? "folder" : previewKind(row.ext, s);
   const [dimensions, setDimensions] = useState("");
@@ -93,10 +96,12 @@ function Body({ row }: { row: Row }) {
         return <TextView row={row} force={kind === "text"} />;
       case "image":
         return (
-          <Picture
-            row={row} src={previewSource("image", row.path, version)}
-            onSize={(w, h) => setDimensions(`${number(w)} × ${number(h)}`)}
-          />
+          <ImageEditor tab={tab} row={row}>
+            <Picture
+              row={row} src={previewSource("image", row.path, version)}
+              onSize={(w, h) => setDimensions(`${number(w)} × ${number(h)}`)}
+            />
+          </ImageEditor>
         );
       case "thumbnail":
         return <Picture row={row} src={thumbnailSource(row, version)} />;
@@ -162,10 +167,65 @@ function Playable({ row, children }: { row: Row; children: (broken: () => void) 
   return broken ? <Big row={row} note={t("previewUnavailable")} /> : children(() => setBroken(true));
 }
 
+let worker: Worker | null = null;
+let stop: (() => void) | null = null;
+
+/** Off the main thread, as a large file takes a while. A newer file stops the one before. */
+function highlight(text: string, guess: Guess): Promise<Code> {
+  if (stop) {
+    stop();
+    worker?.terminate();
+    worker = null;
+  }
+  const w = (worker ??= new Worker(new URL("../highlight.worker.ts", import.meta.url), { type: "module" }));
+  return new Promise((resolve, reject) => {
+    const done = () => {
+      stop = null;
+    };
+    stop = () => {
+      done();
+      reject(new Error("stopped"));
+    };
+    w.onmessage = (e: MessageEvent<Code>) => {
+      done();
+      resolve(e.data);
+    };
+    w.onerror = (e) => {
+      done();
+      w.terminate();
+      if (worker === w) worker = null;
+      reject(e);
+    };
+    w.postMessage({ text, guess });
+  });
+}
+
+/** Plain at first, colored once the worker is done. */
+function useCode(text: string | null, name: string, ext: string): Code | null {
+  const plain = useMemo(() => (text === null ? null : plainCode(text)), [text]);
+  const [colored, setColored] = useState<Code | null>(null);
+  useEffect(() => {
+    setColored(null);
+    if (text === null) return;
+    const guess = guessLanguage(name, ext, text);
+    if (!guess.lang && !guess.auto) return;
+    let dropped = false;
+    highlight(text, guess).then(
+      (code) => !dropped && setColored(code),
+      () => {},
+    );
+    return () => {
+      dropped = true;
+    };
+  }, [text, name, ext]);
+  return colored ?? plain;
+}
+
 function TextView({ row, force }: { row: Row; force: boolean }) {
   const [text, setText] = useState<TextPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { wrap } = layout.value;
+  const code = useCode(text && !text.binary ? text.text : null, row.name, row.ext);
   useEffect(() => {
     let dropped = false;
     api.previewText(row.path, force).then(
@@ -180,10 +240,11 @@ function TextView({ row, force }: { row: Row; force: boolean }) {
   if (error) return <Big row={row} note={error} />;
   if (!text) return <p class="preview-empty muted">{t("loading")}</p>;
   // It does not look like text, so it may be something Windows can draw.
-  if (text.binary) return <Picture row={row} src={thumbnailSource(row, String(row.modified ?? 0))} />;
+  if (text.binary || !code) return <Picture row={row} src={thumbnailSource(row, String(row.modified ?? 0))} />;
   return (
     <div class="preview-text">
       <div class="preview-bar">
+        {code.language && <span id="preview-language" class="muted">{code.language}</span>}
         {text.truncated && <span class="note">{t("previewTruncated", bytes(TEXT_LIMIT))}</span>}
         <span class="grow" />
         <button
@@ -193,7 +254,9 @@ function TextView({ row, force }: { row: Row; force: boolean }) {
           <Glyph name="wrap" />
         </button>
       </div>
-      <pre class={wrap ? "wrap" : ""} tabIndex={0}>{text.text}</pre>
+      <pre class={wrap ? "wrap" : ""} tabIndex={0} style={`--digits: ${String(code.lines).length}`}>
+        <code class="hl" dangerouslySetInnerHTML={{ __html: code.html }} />
+      </pre>
     </div>
   );
 }

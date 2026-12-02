@@ -118,7 +118,7 @@ impl Report {
         self.failures.push(failure(path, error));
     }
 
-    fn added(&mut self, path: &Path) {
+    pub(crate) fn added(&mut self, path: &Path) {
         self.chains.extend(added(path).map(|change| vec![change]));
     }
 
@@ -167,6 +167,25 @@ pub fn create_folder(parent: &Path, name: &str) -> Result<Report> {
         }
         path = free_name(&path)?;
         fs::create_dir(paths::io(&path))?;
+    }
+    let mut report = Report { done: 1, ..Report::default() };
+    report.touch(&path);
+    report.added(&path);
+    report.created.push(PathKey(path));
+    Ok(report)
+}
+
+/// An empty file, numbered like a folder if the name is taken.
+pub fn create_file(parent: &Path, name: &str) -> Result<Report> {
+    paths::validate_name(name)?;
+    let create = |path: &Path| fs::OpenOptions::new().write(true).create_new(true).open(paths::io(path));
+    let mut path = parent.join(name);
+    if let Err(e) = create(&path) {
+        if e.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(e.into());
+        }
+        path = free_name(&path)?;
+        create(&path)?;
     }
     let mut report = Report { done: 1, ..Report::default() };
     report.touch(&path);
@@ -300,7 +319,7 @@ fn plan_paste_item(source: &Path, dest: &Path, real_dest: &Path, mode: Mode) -> 
 }
 
 /// First unused `name (2).ext` style sibling.
-fn free_name(path: &Path) -> Result<PathBuf> {
+pub(crate) fn free_name(path: &Path) -> Result<PathBuf> {
     let is_dir = fs::symlink_metadata(paths::io(path)).is_ok_and(|m| m.is_dir());
     numbered(path, is_dir, |candidate| match fs::symlink_metadata(paths::io(candidate)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
@@ -620,6 +639,10 @@ mod tests {
             assert_eq!(create_folder(&f.a, "새 폴더").unwrap().created, [key(&f.a.join(name))]);
         }
         assert_eq!(create_folder(&f.a, "a/b").unwrap_err().code, Code::InvalidName);
+        for name in ["새 텍스트 문서.txt", "새 텍스트 문서 (2).txt"] {
+            assert_eq!(create_file(&f.a, "새 텍스트 문서.txt").unwrap().created, [key(&f.a.join(name))]);
+        }
+        assert_eq!(fs::read(f.a.join("새 텍스트 문서.txt")).unwrap(), b"");
         fs::write(f.a.join("other.txt"), "other").unwrap();
         let err = rename(&f.a.join("other.txt"), "문서.txt").unwrap_err();
         assert_eq!(err.code, Code::AlreadyExists);

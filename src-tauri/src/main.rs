@@ -8,6 +8,8 @@ mod shell_host;
 mod windows;
 
 use folderai_core::agent::{self, Draft, Turn};
+use folderai_core::archive;
+use folderai_core::edit;
 use folderai_core::ai::{self, Answer};
 use folderai_core::history::{self, Available, History, Preview};
 use folderai_core::icon::{self, Icon};
@@ -22,6 +24,7 @@ use folderai_core::search::{Options, Search, SearchSummary};
 use folderai_core::settings::Settings;
 use folderai_core::shell_menu::Target as MenuTarget;
 use folderai_core::transfer::{self, Clip, DropZone, Dropped, Labels, Staging};
+use folderai_core::update::{self, Update};
 use folderai_core::watch::Watcher;
 use folderai_core::{lock, paths, Code, Error, PathKey, Result};
 use serde::Serialize;
@@ -34,7 +37,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::http::{header, HeaderValue, Request, Response, StatusCode};
 use tauri::webview::PageLoadEvent;
-use tauri::{Emitter, Manager, RunEvent, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow};
 use windows::Windows;
 
 enum Plan {
@@ -145,6 +148,7 @@ struct Boot {
     korean_system: Option<bool>,
     home: PathKey,
     accent: Option<Accent>,
+    version: String,
     /// From the page that opened this window. Only its first page gets it.
     handoff: Option<Value>,
 }
@@ -214,6 +218,7 @@ struct Organized {
 #[tauri::command]
 async fn boot(app: State<'_, Shared>, window: WebviewWindow) -> Result<Boot> {
     windows::prepare(&window).await?;
+    let version = window.package_info().version.to_string();
     pool(app, move |app| {
         let mut settings = lock(&app.settings).clone();
         if settings.favorites.is_none() {
@@ -229,7 +234,7 @@ async fn boot(app: State<'_, Shared>, window: WebviewWindow) -> Result<Boot> {
         let (korean_system, accent) = (platform::is_korean_system(), platform::accent());
         // Last, so that it is not lost if anything above fails.
         let handoff = app.start(&window);
-        Ok(Boot { settings, drives, korean_system, home, accent, handoff })
+        Ok(Boot { settings, drives, korean_system, home, accent, version, handoff })
     })
     .await
 }
@@ -465,6 +470,63 @@ async fn search_release(app: State<'_, Shared>, search: u64) -> Result<()> {
 #[tauri::command]
 async fn create_folder(app: State<'_, Shared>, parent: PathKey, name: String) -> Result<Report> {
     pool(app, move |app| Ok(app.recorded(history::Kind::Create, ops::create_folder(&parent.0, &name)?))).await
+}
+
+#[tauri::command]
+async fn create_file(app: State<'_, Shared>, parent: PathKey, name: String) -> Result<Report> {
+    pool(app, move |app| Ok(app.recorded(history::Kind::Create, ops::create_file(&parent.0, &name)?))).await
+}
+
+#[tauri::command]
+async fn compress(app: State<'_, Shared>, items: Vec<PathKey>) -> Result<Report> {
+    pool(app, move |app| Ok(app.recorded(history::Kind::Compress, archive::compress(&items)?))).await
+}
+
+#[tauri::command]
+async fn extract(app: State<'_, Shared>, path: PathKey) -> Result<Report> {
+    pool(app, move |app| Ok(app.recorded(history::Kind::Extract, archive::extract(&path.0)?))).await
+}
+
+/// An image's bytes for the editor. Unlike `preview:` URLs, they do not
+/// taint the canvas that they are drawn on.
+#[tauri::command]
+async fn image_bytes(app: State<'_, Shared>, path: PathKey) -> Result<tauri::ipc::Response> {
+    pool(app, move |_| Ok(tauri::ipc::Response::new(file_preview::read(&path.0, Media::Image, None)?.bytes))).await
+}
+
+/// Saves an edited image, sent as the raw body. The `x-args` header holds
+/// `path`, and either `size` and `modified` to replace it, or `ext` and
+/// `label` to save a copy.
+#[tauri::command]
+async fn save_image(app: State<'_, Shared>, request: tauri::ipc::Request<'_>) -> Result<Report> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(Code::InvalidPath.into());
+    };
+    let bytes = bytes.clone();
+    let args: HashMap<String, String> = request
+        .headers()
+        .get("x-args")
+        .and_then(|v| v.to_str().ok())
+        .map(|q| url::form_urlencoded::parse(q.as_bytes()).into_owned().collect())
+        .unwrap_or_default();
+    let path = PathKey::decode(args.get("path").map_or("", |p| p))?;
+    pool(app, move |app| {
+        let arg = |name: &str| args.get(name).ok_or_else(|| Error::new(Code::InvalidPath, name.to_owned()));
+        let report = match args.get("ext") {
+            Some(ext) => edit::save_copy(&path.0, &bytes, ext, arg("label")?)?,
+            None => {
+                let number = |name: &str| arg(name)?.parse::<i64>().map_err(|_| Error::new(Code::InvalidPath, name.to_owned()));
+                edit::replace(&path.0, &bytes, number("size")?.max(0) as u64, number("modified")?)?
+            }
+        };
+        Ok(app.recorded(history::Kind::Edit, report))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn open_terminal(app: State<'_, Shared>, dir: PathKey) -> Result<()> {
+    pool(app, move |_| launch::open_terminal(&dir.0)).await
 }
 
 #[tauri::command]
@@ -799,6 +861,25 @@ async fn organize(app: State<'_, Shared>, token: u64, picked: Vec<usize>) -> Res
     .await
 }
 
+#[tauri::command]
+async fn update_check(app: State<'_, Shared>, handle: AppHandle) -> Result<Option<Update>> {
+    let current = handle.package_info().version.to_string();
+    pool(app, move |_| update::check(&current)).await
+}
+
+/// Downloads the installer as job `job`, starts it and closes the app.
+#[tauri::command]
+async fn update_install(app: State<'_, Shared>, handle: AppHandle, job: u64, update: Update) -> Result<()> {
+    pool(app, move |app| {
+        let dir = std::env::temp_dir().join("FolderAI-update");
+        let installer = app.job(job, |progress| update::download(&update, &dir, progress))?;
+        update::launch(&installer)?;
+        handle.exit(0);
+        Ok(())
+    })
+    .await
+}
+
 fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
@@ -971,6 +1052,12 @@ fn main() {
             search_summary,
             search_release,
             create_folder,
+            create_file,
+            compress,
+            extract,
+            image_bytes,
+            save_image,
+            open_terminal,
             rename,
             rebase,
             create_shortcuts,
@@ -1003,6 +1090,8 @@ fn main() {
             organize,
             ai_models,
             ai_ask,
+            update_check,
+            update_install,
         ])
         .build(tauri::generate_context!())
         .expect("failed to start FolderAI")

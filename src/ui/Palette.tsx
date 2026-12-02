@@ -4,11 +4,11 @@ import { t } from "../i18n";
 import type { Key } from "../i18n";
 import { layout } from "../layout";
 import {
-  activeId, analyzing, askTrash, busy, canReopenTab, cancelScan, clipboard, closeOtherTabs, closeTab, copyPath,
-  createFolder, dialog, driveName, duplicateTab, editAddress, fail, favorites, goBack, goForward, goToText, goUp,
-  history, inFolder, navigate, newTab, newWindow, onDrives, openAssistant, paste, placeName, reload, reopenTab, search,
+  activeId, analyzing, askTrash, busy, canReopenTab, cancelScan, clipboard, clearSelection, closeOtherTabs, compress, closeTab, copyPath,
+  copyPaths, createFolder, createTextFile, dialog, driveName, duplicateTab, editAddress, fail, favorites, goBack, goForward, goToText, goUp,
+  history, inFolder, invertSelection, navigate, newTab, newWindow, onDrives, openAssistant, openTerminal, paste, placeName, reload, reopenTab, search,
   selectAll, settings, shownDrives, showProperties, startRename, startScan, tabs, tabTitle, tabToNewWindow, THIS_PC,
-  toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite, undo,
+  toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite, toggleFullscreen, undo,
 } from "../store";
 import type { Dialog, Tab } from "../store";
 import { sortItems, viewItems } from "./commands";
@@ -100,6 +100,13 @@ function commands(tab: Tab): Entry[] {
     command("paste", "paste", "Ctrl+V", () => paste(id), { disabled: !folder || !clipboard.peek() || busy.peek() }),
     command("rename", "rename", "F2", () => startRename(id), { disabled: selected.size !== 1 }),
     command("selectAll", "checkboxes", "Ctrl+A", () => selectAll(id), { disabled: pc || tab.total === 0 }),
+    command("selectNone", "selectNone", "", () => clearSelection(id), { disabled: none }),
+    command("invertSelection", "checkboxes", "", () => invertSelection(id), { disabled: pc || tab.total === 0 }),
+    command("newTextFile", "textFile", "", () => createTextFile(id), { disabled: !folder }),
+    command("openTerminal", "terminal", "", () => openTerminal(id), { disabled: !folder }),
+    command("compress", "archive", "", () => compress(id), { disabled: none || busy.peek() }),
+    command("copyPath", "path", "Ctrl+Shift+C", () => copyPaths(id), { disabled: none }),
+    command("fullscreen", "fullscreen", "F11", toggleFullscreen),
     command("copyFolderPath", "path", "", () => place && copyPath(place), { disabled: !place || tab.path === THIS_PC }),
     command("properties", "wrench", "Alt+Enter", () => showProperties(id), { disabled: !folder && none }),
     command(star, starred ? "unpin" : "pin", "", () => toggleFavorite(tab.path), {

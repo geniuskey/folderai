@@ -56,6 +56,8 @@ pub struct Settings {
     pub confirm_trash: bool,
     pub search_subfolders: bool,
     pub search_contents: bool,
+    /// Looks for a new release on GitHub at startup.
+    pub auto_update: bool,
     /// `None` until first run has seeded the known folders, so that removing
     /// every favorite stays removed.
     pub favorites: Option<Vec<PathKey>>,
@@ -79,9 +81,10 @@ impl Default for Settings {
             tooltips: true,
             status_bar: true,
             type_to_search: false,
-            confirm_trash: true,
+            confirm_trash: false,
             search_subfolders: true,
             search_contents: false,
+            auto_update: true,
             favorites: None,
             ai: AiSettings::default(),
             preview: PreviewSettings::default(),
@@ -148,8 +151,8 @@ mod tests {
                 "language": "ko", "showHidden": true, "showSystem": false, "start": "home",
                 "singleClick": false, "fullPathTitle": false, "expandToFolder": false,
                 "driveLetters": true, "hideEmptyDrives": true, "colorSpecial": false,
-                "tooltips": true, "statusBar": true, "typeToSearch": false, "confirmTrash": true,
-                "searchSubfolders": true, "searchContents": false, "favorites": [],
+                "tooltips": true, "statusBar": true, "typeToSearch": false, "confirmTrash": false,
+                "searchSubfolders": true, "searchContents": false, "autoUpdate": true, "favorites": [],
                 "ai": { "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "model": "m" },
                 "preview": { "types": {}, "sniffText": true },
             })
