@@ -17,7 +17,8 @@ if (process.env.FOLDERAI_REAL_MOUSE !== "1") {
 
 const OUT = path.resolve("e2e/out");
 fs.mkdirSync(OUT, { recursive: true });
-const root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "folderai-drag-"));
+// Short, so that it still fits in the address bar next to app.
+const root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "drag-"));
 const at = (...p) => path.join(root, ...p);
 for (const dir of ["app", "app/받는 곳", "tab", "explorer"]) fs.mkdirSync(at(dir));
 for (const name of ["a", "b", "c", "d", "e", "f", "g", "h"]) fs.writeFileSync(at("app", `${name}.txt`), name);
@@ -173,6 +174,8 @@ try {
     await page.locator("dialog #keep-both").click();
     await exists("app", "받는 곳", "e (2).txt");
     assert.equal(fs.readFileSync(at("app", "받는 곳", "e.txt"), "utf8"), "original");
+    // The rows below move up, and later steps aim at them.
+    await row("e.txt").waitFor({ state: "detached" });
   });
 
   const menuShown = (shown) =>
