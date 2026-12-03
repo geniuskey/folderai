@@ -53,10 +53,9 @@ fn decode_with(bytes: &[u8], cut: bool, korean_first: bool) -> Option<String> {
     let korean = |b: &[u8]| EUC_KR.decode_without_bom_handling_and_without_replacement(b).map(|t| t.into_owned());
     let tries: [Decoder; 2] = [korean, platform::ansi_text];
     let tries = if korean_first { tries } else { [tries[1], tries[0]] };
-    let whole = tries.iter().find_map(|f| f(bytes));
     // CP949 characters are at most two bytes long.
-    let shorter = || cut.then(|| tries.iter().find_map(|f| f(&bytes[..bytes.len() - 1]))).flatten();
-    Some(whole.or_else(shorter).unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned()))
+    let text = tries.iter().find_map(|f| f(bytes).or_else(|| cut.then(|| f(&bytes[..bytes.len() - 1])).flatten()));
+    Some(text.unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned()))
 }
 
 /// The start of a text, cut to a number of characters.
