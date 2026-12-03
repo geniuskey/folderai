@@ -4,6 +4,7 @@
 use crate::windows;
 use folderai_core::platform;
 use folderai_core::settings::{Language, Settings};
+use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Result};
@@ -54,8 +55,30 @@ pub fn sync(app: &AppHandle, settings: &Settings) -> Result<()> {
                 windows::reveal(tray.app_handle());
             }
         });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
+    if let Some(icon) = small_icon().or_else(|| app.default_window_icon().cloned()) {
+        tray = tray.icon(icon);
     }
     tray.build(app).map(drop)
+}
+
+/// The layer of the app icon drawn for the notification area's size. The
+/// default window icon is the 256 px layer, which goes soft when shrunk.
+fn small_icon() -> Option<Image<'static>> {
+    let dir = ico::IconDir::read(std::io::Cursor::new(include_bytes!("../icons/icon.ico"))).ok()?;
+    let want = small_icon_size();
+    let entries = dir.entries().iter();
+    let entry = entries.clone().filter(|e| e.width() >= want).min_by_key(|e| e.width()).or_else(|| entries.max_by_key(|e| e.width()))?;
+    let image = entry.decode().ok()?;
+    Some(Image::new_owned(image.rgba_data().to_vec(), image.width(), image.height()))
+}
+
+#[cfg(windows)]
+fn small_icon_size() -> u32 {
+    use ::windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+    unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16) as u32
+}
+
+#[cfg(not(windows))]
+fn small_icon_size() -> u32 {
+    32
 }

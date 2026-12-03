@@ -1,12 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <defs>
-    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#1c9f98"/><stop offset=".35" stop-color="#0b7274"/><stop offset="1" stop-color="#053f49"/></linearGradient>
-    <linearGradient id="teal" x1="0" y1="0" x2=".85" y2="1"><stop stop-color="#63f2d0"/><stop offset=".5" stop-color="#23c3ae"/><stop offset="1" stop-color="#0c938d"/></linearGradient>
-    <linearGradient id="coral" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffab85"/><stop offset="1" stop-color="#f0506a"/></linearGradient>
-    <linearGradient id="amber" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffe588"/><stop offset="1" stop-color="#ffa629"/></linearGradient>
-  </defs>
-  <path d="M0 64a42.67 42.67 0 0 1 42.67-42.67H170.67L234.67 85.33H469.33a42.67 42.67 0 0 1 42.67 42.67V448a42.67 42.67 0 0 1-42.67 42.67H42.67a42.67 42.67 0 0 1-42.67-42.67z" fill="url(#back)"/>
-  <path d="M0 170.66a21.33 21.33 0 0 1 21.33-21.33H286.67a12 12 0 0 1 12 12V478.67a12 12 0 0 1-12 12H42.67a42.67 42.67 0 0 1-42.67-42.67z" fill="url(#teal)"/>
-  <path d="M320 161.33a12 12 0 0 1 12-12H490.67a21.33 21.33 0 0 1 21.33 21.33V308a12 12 0 0 1-12 12H332a12 12 0 0 1-12-12z" fill="url(#coral)"/>
-  <path d="M320 353.33a12 12 0 0 1 12-12H500a12 12 0 0 1 12 12V448a42.67 42.67 0 0 1-42.67 42.67H332a12 12 0 0 1-12-12z" fill="url(#amber)"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<defs><linearGradient id="fai-front" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd864"/><stop offset="1" stop-color="#f7b80d"/></linearGradient><linearGradient id="fai-panel" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#1a94e0"/><stop offset="1" stop-color="#0565ba"/></linearGradient></defs>
+<path d="M1 4.5A1.5 1.5 0 0 1 2.5 3H8L10 5H21.5A1.5 1.5 0 0 1 23 6.5V8.5H1Z" fill="#e09f00"/>
+<path d="M2.5 6H21.5A1.5 1.5 0 0 1 23 7.5V19.5A1.5 1.5 0 0 1 21.5 21H2.5A1.5 1.5 0 0 1 1 19.5V7.5A1.5 1.5 0 0 1 2.5 6Z" fill="url(#fai-front)"/>
+<path d="M6 10H18A1 1 0 0 1 19 11V15A1 1 0 0 1 18 16H6A1 1 0 0 1 5 15V11A1 1 0 0 1 6 10ZM9 16L6 19L6 15Z" fill="url(#fai-panel)"/>
+<rect x="7" y="12" width="2" height="2" rx="0.5" fill="#ffffff"/><rect x="11" y="12" width="2" height="2" rx="0.5" fill="#ffffff" fill-opacity="0.8"/><rect x="15" y="12" width="2" height="2" rx="0.5" fill="#ffffff" fill-opacity="0.6"/>
 </svg>
