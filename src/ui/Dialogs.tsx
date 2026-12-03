@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
-import type { Failure, IndexStatus, Issue, PlanItem, PreviewKind, Settings } from "../api";
+import type { Failure, IndexStatus, Issue, PathKey, PlanItem, PreviewKind, Settings } from "../api";
 import { bytes, number } from "../format";
 import { errorText, t } from "../i18n";
 import type { Key } from "../i18n";
@@ -274,7 +274,13 @@ const PAGES = {
       extensions: DEFAULTS.extensions, columns: DEFAULTS.columns, hiddenTools: DEFAULTS.hiddenTools,
     },
   },
-  search: { saved: { searchSubfolders: true, searchContents: false, searchIndex: true }, view: {} },
+  search: {
+    saved: {
+      searchSubfolders: true, searchContents: false, searchIndex: true, indexSkipDrives: [],
+      indexExclude: ["$Recycle.Bin", "System Volume Information"],
+    },
+    view: {},
+  },
   preview: { saved: { preview: { types: {}, sniffText: true } }, view: {} },
   ai: null,
 } satisfies Record<string, { saved: Partial<Settings>; view: Partial<Layout> } | null>;
@@ -378,7 +384,8 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
             class="primary"
             onClick={() => {
               // Favorites may have changed while this was open.
-              void saveSettings({ ...draft, favorites: settings.peek()!.favorites }).then(() => {
+              const indexExclude = draft.indexExclude.map((x) => x.trim()).filter(Boolean);
+              void saveSettings({ ...draft, indexExclude, favorites: settings.peek()!.favorites }).then(() => {
                 setLayout(view);
                 close();
               }, problem);
@@ -493,7 +500,13 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
             <small class="muted">{t("searchContentsHelp")}</small>
             {option("searchIndex")}
             <small class="muted">{t("searchIndexHelp")}</small>
-            <IndexState />
+            <fieldset class="dependent" disabled={!draft.searchIndex}>
+              <IndexState
+                skip={draft.indexSkipDrives}
+                change={(indexSkipDrives) => setDraft((s) => ({ ...s, indexSkipDrives }))}
+              />
+              <ExcludeList value={draft.indexExclude} change={(indexExclude) => setDraft((s) => ({ ...s, indexExclude }))} />
+            </fieldset>
             <small class="muted">{t("searchHelp")}</small>
             <small class="muted">{t("searchSyntax")}</small>
           </>
@@ -535,8 +548,31 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
 }
 
 /** Which extensions are previewed how. Changes stay in the draft until saved. */
-/** How far each drive's name index has come, while the settings are open. */
-function IndexState() {
+const SUGGESTED_EXCLUDES = ["node_modules", ".git", "target"];
+
+/** One folder per line; blank lines stay while typing and are dropped on save. */
+function ExcludeList({ value, change }: { value: string[]; change: (next: string[]) => void }) {
+  const has = (name: string) => value.some((x) => x.trim().toLowerCase() === name);
+  return (
+    <>
+      <label for="index-exclude">{t("indexExclude")}</label>
+      <textarea
+        id="index-exclude" rows={4} spellcheck={false} value={value.join("\n")}
+        onInput={(e) => change(e.currentTarget.value.split("\n"))}
+      />
+      <div class="inline">
+        {SUGGESTED_EXCLUDES.filter((name) => !has(name)).map((name) => (
+          <button key={name} class="chip" onClick={() => change([...value.filter((x) => x.trim()), name])}>+ {name}</button>
+        ))}
+      </div>
+      <small class="muted">{t("indexExcludeHelp")}</small>
+    </>
+  );
+}
+
+/** How far each drive's name index has come, while the settings are open,
+ *  and whether each is to be indexed. */
+function IndexState({ skip, change }: { skip: PathKey[]; change: (next: PathKey[]) => void }) {
   const [status, setStatus] = useState<IndexStatus | null>(null);
   useEffect(() => {
     let live = true;
@@ -549,10 +585,23 @@ function IndexState() {
     };
   }, []);
   if (!status?.enabled || !status.drives.length) return null;
-  const KEYS = { ready: "indexReady", building: "indexBuilding", loading: "indexLoading", failed: "indexFailed" } as const;
+  const KEYS = {
+    ready: "indexReady", building: "indexBuilding", loading: "indexLoading", failed: "indexFailed", off: "indexOff",
+  } as const;
+  const same = (a: string) => (b: string) => a.toLowerCase() === b.toLowerCase();
   return (
     <ul class="index-state muted">
-      {status.drives.map((d) => <li key={d.root}>{t(KEYS[d.state], d.root, number(d.entries))}</li>)}
+      {status.drives.map((d) => (
+        <li key={d.root}>
+          <label class="check">
+            <input
+              type="checkbox" checked={!skip.some(same(d.root))}
+              onChange={(e) => change(e.currentTarget.checked ? skip.filter((x) => !same(d.root)(x)) : [...skip, d.root])}
+            />
+            {t(KEYS[d.state], d.root, number(d.entries))}
+          </label>
+        </li>
+      ))}
     </ul>
   );
 }

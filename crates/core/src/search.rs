@@ -80,10 +80,16 @@ impl Search {
     /// has to be read; otherwise the folders are read.
     pub fn start(id: u64, roots: &[PathKey], text: &str, options: Options, index: Option<&Arc<Index>>) -> std::io::Result<Self> {
         let search = Self::create(id, roots, text, options);
-        let folders: Vec<PathBuf> = roots.iter().map(|PathKey(p)| p.clone()).collect();
+        let mut folders: Vec<PathBuf> = roots.iter().map(|PathKey(p)| p.clone()).collect();
+        // Searching several drives leaves out those the user left out of the index.
+        if let Some(index) = index.filter(|_| folders.len() > 1) {
+            folders.retain(|f| !index.skips(f));
+        }
         let indexed = index.filter(|index| {
             let job = &search.job;
-            !job.query.is_empty() && !job.query.reads_text(options.contents) && index.covers(&folders)
+            !job.query.is_empty() && !job.query.reads_text(options.contents)
+                && !folders.is_empty()
+                && index.covers(&folders)
         });
         if let Some(index) = indexed {
             let mut state = lock(&search.job.state);

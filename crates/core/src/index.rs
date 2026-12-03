@@ -44,6 +44,8 @@ pub enum DriveState {
     Building,
     Ready,
     Failed,
+    /// Left out by the user.
+    Off,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -66,7 +68,80 @@ pub struct Index {
     /// Folders indexed in place of the fixed drives.
     roots: Option<Vec<PathBuf>>,
     drives: Mutex<Vec<Arc<Drive>>>,
+    /// Drives that would be indexed but are left out.
+    off: Mutex<Vec<PathBuf>>,
+    exclude: Mutex<Exclude>,
     enabled: AtomicBool,
+}
+
+/// What the index leaves out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Exclude {
+    /// Drives, or indexed folders, not indexed at all.
+    roots: Vec<PathBuf>,
+    /// Folders whose contents are left out, by full path.
+    paths: Vec<PathBuf>,
+    /// Names of folders whose contents are left out wherever they are.
+    names: Vec<String>,
+}
+
+impl Exclude {
+    /// Each folder is a full path, or else a name that counts anywhere.
+    pub fn new(roots: Vec<PathBuf>, folders: &[String]) -> Self {
+        let (mut paths, mut names) = (Vec::new(), Vec::new());
+        for f in folders.iter().map(|f| f.trim()).filter(|f| !f.is_empty()) {
+            if f.contains(['\\', '/', ':']) {
+                paths.push(PathBuf::from(f));
+            } else {
+                names.push(lower(f));
+            }
+        }
+        Self { roots, paths, names }
+    }
+
+    fn skips_root(&self, root: &Path) -> bool {
+        self.roots.iter().any(|r| same_path(r, root))
+    }
+
+    /// The rules that matter below `root`.
+    fn below(&self, root: &Path) -> Self {
+        let paths = self.paths.iter().filter(|p| paths::is_within(p, root)).cloned().collect();
+        Self { roots: Vec::new(), paths, names: self.names.clone() }
+    }
+
+    /// Whether what is inside this folder is left out.
+    fn skips(&self, folder: &Path) -> bool {
+        folder.file_name().and_then(|n| n.to_str()).is_some_and(|n| self.names.contains(&lower(n)))
+            || self.paths.iter().any(|p| paths::is_within(folder, p))
+    }
+
+    /// Whether `path` lies inside a folder below `root` whose contents are
+    /// left out. The folder itself is still indexed.
+    fn hides(&self, path: &Path, root: &Path) -> bool {
+        path.ancestors()
+            .skip(1)
+            .take_while(|a| paths::is_within(a, root) && !paths::is_within(root, a))
+            .any(|a| self.skips(a))
+    }
+
+    /// Leaves the contents of the item at `path` out if it is excluded.
+    fn close(&self, path: &Path, f: &mut Found) {
+        if descends(f) && self.skips(path) {
+            f.descend = false;
+        }
+    }
+
+    /// Leaves the contents of excluded folders in `dir` out.
+    fn shut(&self, dir: &Path, mut found: Vec<Found>) -> Vec<Found> {
+        for f in &mut found {
+            self.close(&dir.join(&f.name), f);
+        }
+        found
+    }
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    paths::is_within(a, b) && paths::is_within(b, a)
 }
 
 impl Drop for Index {
@@ -80,13 +155,29 @@ impl Drop for Index {
 impl Index {
     /// Nothing is read until enabled. `dir` holds the saved copies.
     pub fn new(dir: PathBuf) -> Arc<Index> {
-        Arc::new(Self { dir, roots: None, drives: Mutex::default(), enabled: AtomicBool::new(false) })
+        Self::with(dir, None)
     }
 
     /// Indexes the given folders instead of the fixed drives. Each must be on
     /// a fixed local drive, where changes can be followed.
     pub fn for_roots(dir: PathBuf, roots: Vec<PathBuf>) -> Arc<Index> {
-        Arc::new(Self { dir, roots: Some(roots), drives: Mutex::default(), enabled: AtomicBool::new(false) })
+        Self::with(dir, Some(roots))
+    }
+
+    fn with(dir: PathBuf, roots: Option<Vec<PathBuf>>) -> Arc<Index> {
+        let (drives, off, exclude) = (Mutex::default(), Mutex::default(), Mutex::default());
+        Arc::new(Self { dir, roots, drives, off, exclude, enabled: AtomicBool::new(false) })
+    }
+
+    /// Takes effect at the next `set_enabled(true)`, which reads drives
+    /// whose rules changed again from the start.
+    pub fn set_exclude(&self, exclude: Exclude) {
+        *lock(&self.exclude) = exclude;
+    }
+
+    /// A drive, or indexed folder, that the user left out.
+    pub fn skips(&self, root: &Path) -> bool {
+        lock(&self.off).iter().any(|r| same_path(r, root))
     }
 
     /// On: loads saved copies at once (searchable immediately), then reads
@@ -100,11 +191,15 @@ impl Index {
             for d in drives.drain(..) {
                 d.close();
             }
+            lock(&self.off).clear();
             return;
         }
-        let wanted = self.roots.clone().unwrap_or_else(sys::fixed_drives);
+        let exclude = lock(&self.exclude).clone();
+        let (off, wanted): (Vec<_>, Vec<_>) =
+            self.roots.clone().unwrap_or_else(sys::fixed_drives).into_iter().partition(|r| exclude.skips_root(r));
+        *lock(&self.off) = off;
         drives.retain(|d| {
-            let keep = wanted.contains(&d.root) && d.state() != DriveState::Failed;
+            let keep = wanted.contains(&d.root) && d.state() != DriveState::Failed && d.exclude == exclude.below(&d.root);
             if !keep {
                 d.close();
             }
@@ -112,7 +207,8 @@ impl Index {
         });
         for root in wanted {
             if !drives.iter().any(|d| d.root == root) {
-                drives.extend(Drive::start(root, &self.dir));
+                let rules = exclude.below(&root);
+                drives.extend(Drive::start(root, &self.dir, rules));
             }
         }
     }
@@ -128,6 +224,11 @@ impl Index {
                     state: d.state(),
                     entries: d.read().as_ref().map_or(d.progress.load(Ordering::Relaxed), |t| t.live() as u64),
                 })
+                .chain(lock(&self.off).iter().map(|r| DriveStatus {
+                    root: r.to_string_lossy().into_owned(),
+                    state: DriveState::Off,
+                    entries: 0,
+                }))
                 .collect(),
         }
     }
@@ -322,11 +423,12 @@ struct Drive {
     changes: Mutex<Changes>,
     wake: Condvar,
     watcher: OnceLock<TreeWatcher>,
+    exclude: Exclude,
 }
 
 impl Drive {
     /// `None` where changes cannot be followed.
-    fn start(root: PathBuf, dir: &Path) -> Option<Arc<Self>> {
+    fn start(root: PathBuf, dir: &Path, exclude: Exclude) -> Option<Arc<Self>> {
         let text = root.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase();
         let key: String = Sha256::digest(text.as_bytes())[..12].iter().map(|b| format!("{b:02x}")).collect();
         let drive = Arc::new(Self {
@@ -340,6 +442,7 @@ impl Drive {
             changes: Mutex::default(),
             wake: Condvar::new(),
             watcher: OnceLock::new(),
+            exclude,
         });
         let sink: Weak<Self> = Arc::downgrade(&drive);
         let watcher = TreeWatcher::new(&drive.root, move |change| {
@@ -392,7 +495,9 @@ impl Drive {
             TreeChange::Paths(items) => {
                 let before = c.paths.len();
                 c.paths.extend(items.into_iter().filter(|p| {
-                    !paths::is_within(p, &self.own) && !p.file_name().is_some_and(crate::ops::is_own_temp)
+                    !paths::is_within(p, &self.own)
+                        && !p.file_name().is_some_and(crate::ops::is_own_temp)
+                        && !self.exclude.hides(p, &self.root)
                 }));
                 if c.paths.len() == before {
                     return;
@@ -447,7 +552,7 @@ impl Drive {
             self.set_state(DriveState::Building);
             // What changes from here on is seen by the reading itself.
             *lock(&self.changes) = Changes::default();
-            let Some(table) = build(&self.root, &self.stop, &self.progress) else {
+            let Some(table) = build(&self.root, &self.exclude, &self.stop, &self.progress) else {
                 if !self.stopped() {
                     self.replace(None);
                     self.set_state(DriveState::Failed);
@@ -500,7 +605,7 @@ impl Drive {
     /// This thread is the only one that changes the table.
     fn apply(&self, changed: Vec<PathBuf>) {
         let ops = match self.read().as_ref() {
-            Some(t) => plan(t, changed, &self.stop),
+            Some(t) => plan(t, changed, &self.exclude, &self.stop),
             None => return,
         };
         if ops.is_empty() {
@@ -539,7 +644,7 @@ enum Op {
 
 /// What the changed items mean for the table. Folders nearer the root come
 /// first; a folder added or removed as a whole covers everything inside it.
-fn plan(t: &Table, mut changed: Vec<PathBuf>, stop: &AtomicBool) -> Vec<Op> {
+fn plan(t: &Table, mut changed: Vec<PathBuf>, ex: &Exclude, stop: &AtomicBool) -> Vec<Op> {
     changed.sort_by_key(|p| p.components().count());
     let mut whole: Vec<PathBuf> = Vec::new();
     let mut ops = Vec::new();
@@ -554,6 +659,10 @@ fn plan(t: &Table, mut changed: Vec<PathBuf>, stop: &AtomicBool) -> Vec<Op> {
         let Some(parent) = t.locate(up).filter(|id| t.is_whole_dir(*id)) else { continue };
         let existing = t.child(parent, &lower(name));
         let Ok(now) = sys::stat(&path) else { continue };
+        let now = now.map(|mut f| {
+            ex.close(&path, &mut f);
+            f
+        });
         match (existing, now) {
             (None, None) => {}
             (Some(id), None) => {
@@ -565,7 +674,7 @@ fn plan(t: &Table, mut changed: Vec<PathBuf>, stop: &AtomicBool) -> Vec<Op> {
             }
             (existing, Some(f)) => {
                 ops.extend(existing.map(Op::Remove));
-                ops.push(Op::Add(parent, subtree(&path, f, stop)));
+                ops.push(Op::Add(parent, subtree(&path, f, ex, stop)));
                 whole.push(path);
             }
         }
@@ -578,7 +687,7 @@ fn descends(f: &Found) -> bool {
 }
 
 /// An added item and, for a folder, everything inside it.
-fn subtree(path: &Path, top: Found, stop: &AtomicBool) -> Vec<(usize, Found)> {
+fn subtree(path: &Path, top: Found, ex: &Exclude, stop: &AtomicBool) -> Vec<(usize, Found)> {
     let mut queue = std::collections::VecDeque::new();
     if descends(&top) {
         queue.push_back((0, path.to_path_buf()));
@@ -588,7 +697,7 @@ fn subtree(path: &Path, top: Found, stop: &AtomicBool) -> Vec<(usize, Found)> {
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        for f in sys::read_dir(&dir).unwrap_or_default() {
+        for f in ex.shut(&dir, sys::read_dir(&dir).unwrap_or_default()) {
             if descends(&f) {
                 queue.push_back((items.len(), dir.join(&f.name)));
             }
@@ -605,12 +714,13 @@ struct Queue {
 
 /// Reads everything below `root` on several threads. `None` if the root
 /// cannot be read or `stop` is set.
-fn build(root: &Path, stop: &AtomicBool, progress: &AtomicU64) -> Option<Table> {
+fn build(root: &Path, ex: &Exclude, stop: &AtomicBool, progress: &AtomicU64) -> Option<Table> {
     let first = sys::read_dir(root)?;
     let table = Mutex::new(Table::new(root.to_path_buf()));
     let queue = Mutex::new(Queue { dirs: vec![], active: 0 });
     let wake = Condvar::new();
     let take_in = |dir: u32, path: &Path, found: Vec<Found>| {
+        let found = ex.shut(path, found);
         let lows: Vec<String> = found.iter().map(|f| lower(&f.name)).collect();
         let ids: Vec<u32> = {
             let mut t = lock(&table);
@@ -844,7 +954,7 @@ mod tests {
     #[ignore = "reads all of C:"]
     fn a_whole_drive_is_read_and_searched_quickly() {
         let start = Instant::now();
-        let t = build(Path::new("C:\\"), &AtomicBool::new(false), &AtomicU64::new(0)).unwrap();
+        let t = build(Path::new("C:\\"), &Exclude::default(), &AtomicBool::new(false), &AtomicU64::new(0)).unwrap();
         let built = start.elapsed();
         let stop = AtomicBool::new(false);
         let shared =

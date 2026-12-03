@@ -24,7 +24,7 @@ use folderai_core::platform::{self, Accent, Drive};
 use folderai_core::preview::{self as file_preview, Media};
 use folderai_core::progress::{Progress, Status};
 use folderai_core::scan::{Chart, IssueRow, Located, NodeId, Page, Presence, Scan, Summary};
-use folderai_core::index::{Index, IndexStatus};
+use folderai_core::index::{Exclude, Index, IndexStatus};
 use folderai_core::scan_cache::{SavedScan, ScanCache};
 use folderai_core::scan_diff::Comparison;
 use folderai_core::scan_live;
@@ -271,6 +271,7 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
             tray::run_at_login(settings.autostart)?;
         }
         settings.save(&app.settings_file)?;
+        app.index.set_exclude(index_rules(&settings));
         app.index.set_enabled(settings.search_index);
         if current.tray != settings.tray || current.language != settings.language {
             let _ = tray::sync(window.app_handle(), &settings);
@@ -281,6 +282,10 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
         Ok(())
     })
     .await
+}
+
+fn index_rules(settings: &Settings) -> Exclude {
+    Exclude::new(settings.index_skip_drives.iter().map(|d| d.0.clone()).collect(), &settings.index_exclude)
 }
 
 #[tauri::command]
@@ -1179,6 +1184,7 @@ fn main() {
             let _ = tray::run_at_login(settings.autostart);
             let hidden = settings.tray && std::env::args().any(|a| a == tray::BACKGROUND);
             let index = Index::new(app.path().app_local_data_dir()?.join("index"));
+            index.set_exclude(index_rules(&settings));
             index.set_enabled(settings.search_index);
             app.manage(Arc::new(App {
                 settings: Mutex::new(settings),

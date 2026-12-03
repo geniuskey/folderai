@@ -84,6 +84,10 @@ export type Settings = {
   searchContents: boolean;
   /** Keeps every name on the fixed local drives in memory for instant search. */
   searchIndex: boolean;
+  /** Fixed drives the index leaves out. */
+  indexSkipDrives: PathKey[];
+  /** Folders whose contents the index leaves out: full paths, or names that count anywhere. */
+  indexExclude: string[];
   /** Stays in the notification area after the last window closes. */
   tray: boolean;
   /** Starts in the notification area at sign-in. */
@@ -94,7 +98,7 @@ export type Settings = {
   ai: AiSettings;
   preview: PreviewSettings;
 };
-export type IndexDrive = { root: string; state: "loading" | "building" | "ready" | "failed"; entries: number };
+export type IndexDrive = { root: string; state: "loading" | "building" | "ready" | "failed" | "off"; entries: number };
 export type IndexStatus = { enabled: boolean; drives: IndexDrive[] };
 export type Known = "profile" | "desktop" | "documents" | "downloads" | "pictures" | "music" | "videos";
 export type Crumb = { name: string; path: PathKey; known: Known | null };

@@ -64,6 +64,11 @@ pub struct Settings {
     /// Keeps the names on every fixed local drive in memory, so that
     /// searching them is instant.
     pub search_index: bool,
+    /// Fixed drives the index leaves out.
+    pub index_skip_drives: Vec<PathKey>,
+    /// Folders whose contents the index leaves out: full paths, or names
+    /// that count wherever they are.
+    pub index_exclude: Vec<String>,
     /// Stays in the notification area after the last window closes, so that
     /// the index keeps following changes.
     pub tray: bool,
@@ -99,6 +104,8 @@ impl Default for Settings {
             search_subfolders: true,
             search_contents: false,
             search_index: true,
+            index_skip_drives: Vec::new(),
+            index_exclude: ["$Recycle.Bin", "System Volume Information"].map(String::from).to_vec(),
             tray: true,
             autostart: false,
             auto_update: true,
@@ -169,7 +176,7 @@ mod tests {
                 "singleClick": false, "fullPathTitle": false, "expandToFolder": false,
                 "driveLetters": true, "hideEmptyDrives": true, "colorSpecial": false,
                 "tooltips": true, "iconsOnly": false, "statusBar": true, "typeToSearch": false, "confirmTrash": false,
-                "searchSubfolders": true, "searchContents": false, "searchIndex": true, "tray": true, "autostart": false, "autoUpdate": true, "favorites": [],
+                "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "tray": true, "autostart": false, "autoUpdate": true, "favorites": [],
                 "ai": { "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "model": "m", "sendContents": false },
                 "preview": { "types": {}, "sniffText": true },
             })

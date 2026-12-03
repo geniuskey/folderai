@@ -1,7 +1,7 @@
 //! The always-on name index: what it finds, and that it follows the disk.
 #![cfg(windows)]
 
-use folderai_core::index::{DriveState, Index};
+use folderai_core::index::{DriveState, Exclude, Index};
 use folderai_core::listing::Shown;
 use folderai_core::scan::Kind;
 use std::fs;
@@ -232,4 +232,62 @@ fn searches_below_an_indexed_folder_are_answered_from_it() {
     assert_eq!(found("<one|three> file:"), ["one.txt", "three.md"]);
     assert_eq!(found(r"deep\ case:TXT"), ["two.TXT"]);
     assert_eq!(found("folder: !other"), ["a", "b", "deep"]);
+}
+
+#[test]
+fn excluded_folders_keep_their_name_but_not_their_contents() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    tree(root);
+    for f in ["a/node_modules/pkg/index.js", "b/Node_Modules/x.js", "Other/keep/y.js"] {
+        fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
+        fs::write(root.join(f), "x").unwrap();
+    }
+    let saved = tempfile::tempdir().unwrap();
+    let index = Index::for_roots(saved.path().to_path_buf(), vec![root.to_path_buf()]);
+    let other = root.join("Other").join("keep").to_string_lossy().into_owned();
+    index.set_exclude(Exclude::new(vec![], &["node_modules".into(), other, " ".into()]));
+    index.set_enabled(true);
+    eventually("ready", || index.status().drives[0].state == DriveState::Ready);
+
+    assert_eq!(names(&index, &[root], true, ".js", root), Vec::<String>::new());
+    assert_eq!(names(&index, &[root], true, "node_modules", root), ["a/node_modules", "b/Node_Modules"]);
+    assert_eq!(names(&index, &[root], true, "keep", root), ["Other/keep"]);
+    // Searching inside one is left to the disk.
+    assert!(!index.covers(&[root.join("a/node_modules")]));
+    assert!(!index.covers(&[root.join("Other/keep")]));
+    assert!(index.covers(&[root.join("a")]));
+
+    // Changes inside are not taken in; the folders themselves are.
+    fs::write(root.join("a/node_modules/new.js"), "x").unwrap();
+    fs::create_dir_all(root.join("b/fresh/node_modules")).unwrap();
+    fs::write(root.join("b/fresh/node_modules/z.js"), "x").unwrap();
+    fs::write(root.join("b/fresh/seen.js"), "x").unwrap();
+    eventually("the new folder", || names(&index, &[root], true, "seen", root) == ["b/fresh/seen.js"]);
+    assert_eq!(names(&index, &[root], true, ".js", root), ["b/fresh/seen.js"]);
+    assert_eq!(names(&index, &[root], true, "node_modules", root).len(), 3);
+
+    // Taking a rule away reads the folder again.
+    index.set_exclude(Exclude::new(vec![], &[]));
+    index.set_enabled(true);
+    eventually("contents", || names(&index, &[root], true, "index.js", root) == ["a/node_modules/pkg/index.js"]);
+}
+
+#[test]
+fn a_left_out_root_is_not_indexed() {
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    tree(one.path());
+    tree(two.path());
+    let saved = tempfile::tempdir().unwrap();
+    let roots = vec![one.path().to_path_buf(), two.path().to_path_buf()];
+    let index = Index::for_roots(saved.path().to_path_buf(), roots);
+    index.set_exclude(Exclude::new(vec![two.path().to_path_buf()], &[]));
+    index.set_enabled(true);
+    eventually("ready", || index.status().drives.iter().any(|d| d.state == DriveState::Ready));
+    let states: Vec<DriveState> = index.status().drives.iter().map(|d| d.state).collect();
+    assert_eq!(states, [DriveState::Ready, DriveState::Off]);
+    assert!(index.skips(two.path()) && !index.skips(one.path()));
+    assert!(!index.covers(&[two.path().to_path_buf()]));
+    index.set_enabled(false);
+    assert!(!index.skips(two.path()));
 }
