@@ -84,7 +84,7 @@ export type Message = {
 
 export type Dialog =
   | { type: "settings"; page?: "general" | "view" | "search" | "preview" | "ai" }
-  | { type: "trash"; token: number; plan: TrashPlan }
+  | { type: "trash"; token: number; plan: TrashPlan; permanent: boolean }
   /** `cut` holds the files to take off the clipboard afterwards. */
   | { type: "paste"; token: number; plan: PastePlan; cut: PathKey[] | null }
   | { type: "undo"; preview: Preview; redo: boolean }
@@ -116,7 +116,7 @@ export const toast = signal<string | null>(null);
 export const busy = signal(false);
 export type Job = {
   id: number;
-  kind: Mode | "trash" | "undo" | "redo" | "organize" | "extract";
+  kind: Mode | "trash" | "delete" | "undo" | "redo" | "organize" | "extract";
   status: Status;
   /** Bytes per second lately. */
   speed: number | null;
@@ -1365,15 +1365,16 @@ export function createShortcuts(id: number, targets: PathKey[], dest: PathKey) {
 }
 
 /** The selected items, unless others are given. */
-export function askTrash(id: number, given?: PathKey[]) {
+/** `permanent` skips the Recycle Bin, and is always confirmed, as it cannot be undone. */
+export function askTrash(id: number, given?: PathKey[], permanent = false) {
   return working(async () => {
     const targets = given ?? (await selectedPaths(id));
     if (!targets.length) return;
-    const { token, plan } = await api.planTrash(targets);
-    if (settings.peek()?.confirmTrash === false && !plan.rejected.length) {
+    const { token, plan } = await api.planTrash(targets, permanent);
+    if (!permanent && settings.peek()?.confirmTrash === false && !plan.rejected.length) {
       return runPlan(id, token, "trash", "skip", null, null);
     }
-    dialog.value = { type: "trash", token, plan };
+    dialog.value = { type: "trash", token, plan, permanent };
   });
 }
 
@@ -1391,7 +1392,7 @@ async function runPlan(
 export function confirmPlan(d: Extract<Dialog, { type: "paste" | "trash" }>, onConflict: OnConflict) {
   dialog.value = null;
   const id = activeId.peek();
-  if (d.type === "trash") return working(() => runPlan(id, d.token, "trash", onConflict, null, null));
+  if (d.type === "trash") return working(() => runPlan(id, d.token, d.permanent ? "delete" : "trash", onConflict, null, null));
   return working(() => runPlan(id, d.token, d.plan.mode, onConflict, d.plan.dest, d.cut));
 }
 

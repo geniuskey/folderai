@@ -89,11 +89,11 @@ export function Sidebar({ tab }: { tab: Tab }) {
   );
 }
 
-async function trashPlace(id: number, path: PathKey) {
+async function trashPlace(id: number, path: PathKey, permanent: boolean) {
   const place = await placeAt(path).catch(fail);
   if (!place) return;
   if (isFixed(place)) notify(t("fixedPlace"));
-  else askTrash(id, [path]);
+  else askTrash(id, [path], permanent);
 }
 
 type BranchProps = { tab: Tab; path: PathKey; name: string; icon: Icon; level: number; drive?: Drive };
@@ -171,7 +171,7 @@ ${t("freeOf", bytes(drive!.free!), bytes(drive!.total!))}`}
               if (e.key === "Delete" && !e.altKey && !e.ctrlKey && level >= 2) {
                 e.preventDefault();
                 e.stopPropagation();
-                void trashPlace(tab.id, path);
+                void trashPlace(tab.id, path, e.shiftKey);
                 return;
               }
               if (e.altKey || e.ctrlKey || !expandable) return;

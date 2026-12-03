@@ -1,8 +1,8 @@
 import type { SortBy } from "../api";
 import { t } from "../i18n";
 import type { Key } from "../i18n";
-import { layout, setLayout, VIEWS } from "../layout";
-import type { View } from "../layout";
+import { layout, setLayout, TOOLS, VIEWS } from "../layout";
+import type { Tool, View } from "../layout";
 import {
   active, analyzing, appliesBelow, applyViewToAll, fail, getTab, inFolder, onDrives, resetFolderView, saveSettings, setTabView, settings,
   sortBy, toggleViewBelow,
@@ -113,4 +113,14 @@ export function viewItems(): Item[] {
       run: () => now && saveSettings({ ...now, showHidden: !now.showHidden }).catch(fail),
     },
   ];
+}
+
+/** The toolbar's buttons as items to show or hide, for its context menu and the settings. */
+export function toolChoices(): { tool: Tool; label: string }[] {
+  const labels: Record<Tool, Key> = {
+    back: "back", forward: "forward", up: "up", refresh: "refresh", favorite: "favoriteButton", "new-folder": "newFolder",
+    cut: "cut", copy: "copy", paste: "paste", rename: "rename", trash: "trash", sort: "sort", view: "view",
+    analyze: "analyze", "toggle-preview": "previewPane", "toggle-assistant": "assistant", palette: "palette", settings: "settings",
+  };
+  return TOOLS.map((tool) => ({ tool, label: t(labels[tool]) }));
 }

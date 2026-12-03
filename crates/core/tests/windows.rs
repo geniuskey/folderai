@@ -873,7 +873,7 @@ fn only_drives_without_a_medium_are_empty() {
 }
 
 fn search(root: &Path, text: &str, options: Options) -> (SearchSummary, Vec<PathBuf>) {
-    let s = Search::start(1, &[key(root)], text, options).unwrap();
+    let s = Search::start(1, &[key(root)], text, options, None).unwrap();
     while s.summary().running {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }

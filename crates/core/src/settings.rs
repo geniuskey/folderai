@@ -61,6 +61,9 @@ pub struct Settings {
     pub confirm_trash: bool,
     pub search_subfolders: bool,
     pub search_contents: bool,
+    /// Keeps the names on every fixed local drive in memory, so that
+    /// searching them is instant.
+    pub search_index: bool,
     /// Looks for a new release on GitHub at startup.
     pub auto_update: bool,
     /// `None` until first run has seeded the known folders, so that removing
@@ -90,6 +93,7 @@ impl Default for Settings {
             confirm_trash: false,
             search_subfolders: true,
             search_contents: false,
+            search_index: true,
             auto_update: true,
             favorites: None,
             ai: AiSettings::default(),
@@ -158,7 +162,7 @@ mod tests {
                 "singleClick": false, "fullPathTitle": false, "expandToFolder": false,
                 "driveLetters": true, "hideEmptyDrives": true, "colorSpecial": false,
                 "tooltips": true, "iconsOnly": false, "statusBar": true, "typeToSearch": false, "confirmTrash": false,
-                "searchSubfolders": true, "searchContents": false, "autoUpdate": true, "favorites": [],
+                "searchSubfolders": true, "searchContents": false, "searchIndex": true, "autoUpdate": true, "favorites": [],
                 "ai": { "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "model": "m", "sendContents": false },
                 "preview": { "types": {}, "sniffText": true },
             })

@@ -82,12 +82,16 @@ export type Settings = {
   confirmTrash: boolean;
   searchSubfolders: boolean;
   searchContents: boolean;
+  /** Keeps every name on the fixed local drives in memory for instant search. */
+  searchIndex: boolean;
   /** Looks for a new release at startup. */
   autoUpdate: boolean;
   favorites: PathKey[] | null;
   ai: AiSettings;
   preview: PreviewSettings;
 };
+export type IndexDrive = { root: string; state: "loading" | "building" | "ready" | "failed"; entries: number };
+export type IndexStatus = { enabled: boolean; drives: IndexDrive[] };
 export type Known = "profile" | "desktop" | "documents" | "downloads" | "pictures" | "music" | "videos";
 export type Crumb = { name: string; path: PathKey; known: Known | null };
 export type Boot = {
@@ -338,7 +342,8 @@ export const api = {
   },
   /** With `search`, lists what that has found so far instead. */
   listOpen: (path: PathKey, sort: SortBy, desc: boolean, scan: number | null, search: number | null = null) =>
-    invoke<{ listing: number; total: number }>("list_open", { path, sort, desc, scan, search }),
+    // This PC has no path of its own; its searches are listed by `search` alone.
+    invoke<{ listing: number; total: number }>("list_open", { path: path || null, sort, desc, scan, search }),
   listPage: (listing: number, offset: number, limit: number, scan: number | null) =>
     invoke<Row[]>("list_page", { listing, offset, limit, scan }),
   listPaths: (listing: number, indices: number[]) => invoke<PathKey[]>("list_paths", { listing, indices }),
@@ -355,6 +360,7 @@ export const api = {
   searchStart: (roots: PathKey[], text: string) => invoke<SearchSummary>("search_start", { roots, text }),
   searchSummary: (search: number) => invoke<SearchSummary>("search_summary", { search }),
   searchRelease: (search: number) => invoke<void>("search_release", { search }),
+  indexStatus: () => invoke<IndexStatus>("index_status"),
   /** `today` is the local date as YYYY-MM-DD. With `force`, the model is asked even if the rules see nothing. */
   searchInterpret: (text: string, today: string, force: boolean) =>
     invoke<Interpretation>("search_interpret", { text, today, force }),
@@ -389,7 +395,9 @@ export const api = {
     invoke<Report>("create_shortcuts", { targets, dest, label }),
   planPaste: (sources: PathKey[], dest: PathKey, mode: Mode) =>
     invoke<{ token: number; plan: PastePlan }>("plan_paste", { sources, dest, mode }),
-  planTrash: (targets: PathKey[]) => invoke<{ token: number; plan: TrashPlan }>("plan_trash", { targets }),
+  /** `permanent` skips the Recycle Bin. */
+  planTrash: (targets: PathKey[], permanent = false) =>
+    invoke<{ token: number; plan: TrashPlan }>("plan_trash", { targets, permanent }),
   runPlan: (token: number, onConflict: OnConflict) => invoke<Report>("run_plan", { token, onConflict }),
   discardPlan: (token: number) => invoke<void>("discard_plan", { token }),
   jobStatus: (job: number) => invoke<Status | null>("job_status", { job }),

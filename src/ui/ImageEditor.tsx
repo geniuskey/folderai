@@ -39,11 +39,28 @@ export function ImageEditor({ tab, row, children }: { tab: number; row: Row; chi
   const [start, setStart] = useState<{ tool: Tool | null; turn?: 1 | -1 } | null>(null);
   if (!EDITABLE.has(row.ext.toLowerCase())) return <>{children}</>;
   if (start) return <Editor tab={tab} row={row} start={start} onClose={() => setStart(null)} />;
+  const copy = () =>
+    copyImage(
+      api.imageBytes(row.path)
+        .then((bytes) => createImageBitmap(new Blob([bytes])))
+        .then((bitmap) => {
+          const canvas = render(bitmap, []);
+          bitmap.close();
+          return canvas;
+        }),
+    );
   return (
     <>
       <div class="preview-bar image-bar">
-        <ToolButtons tool={null} pick={(tool) => setStart({ tool })} />
-        <span class="sep" />
+        <button id="image-edit" class="text-button" title={t("editImage")} onClick={() => setStart({ tool: "pen" })}>
+          <Glyph name="edit" />
+          <span>{t("edit")}</span>
+        </button>
+        <button id="image-copy" class="text-button" title={t("copyImage")} onClick={() => void copy()}>
+          <Glyph name="copy" />
+          <span>{t("copy")}</span>
+        </button>
+        <span class="grow" />
         <RotateButtons rotate={(turn) => setStart({ tool: null, turn })} />
       </div>
       {children}
@@ -51,7 +68,20 @@ export function ImageEditor({ tab, row, children }: { tab: number; row: Row; chi
   );
 }
 
-function ToolButtons({ tool, pick }: { tool: Tool | null; pick: (tool: Tool) => void }) {
+/** As a PNG, the one image type every program can paste. */
+async function copyImage(canvas: Promise<HTMLCanvasElement>) {
+  try {
+    const done = await canvas;
+    const png = await new Promise<Blob | null>((resolve) => done.toBlob(resolve, "image/png"));
+    if (!png) throw new Error("encode");
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+    notify(t("imageCopied"));
+  } catch {
+    notify(t("copyImageFailed"));
+  }
+}
+
+function ToolButtons({ tool, pick }: { tool: Tool; pick: (tool: Tool) => void }) {
   return (
     <>
       {TOOLS.map(([name, glyph]) => (
@@ -449,6 +479,9 @@ function Editor({ tab, row, start, onClose }: {
         )}
         <button id="image-discard" class="icon" {...label("discardEdits")} onClick={onClose}>
           <Glyph name="close" />
+        </button>
+        <button id="image-copy-edited" class="icon" disabled={!image} {...label("copyImage")} onClick={() => image && void copyImage(Promise.resolve(image))}>
+          <Glyph name="copy" />
         </button>
         <button id="image-save-copy" class="icon" disabled={!ops.length || saving} {...label("saveCopy")} onClick={() => void save(true)}>
           <Glyph name="saveCopy" />

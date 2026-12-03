@@ -16,6 +16,7 @@ describe("search terms", () => {
     ]);
     expect(read('"ext:pdf" xsize:1gb')).toEqual([["name", "ext:pdf"], ["name", "xsize:1gb"]]);
     expect(read('  "" a')).toEqual([["name", "a"]]);
+    expect(read("dm:today DateModified:2024 dmx:1")).toEqual([["modified", "today"], ["modified", "2024"], ["name", "dmx:1"]]);
     expect(hasFilters("report 2024")).toBe(false);
     expect(hasFilters("report type:folder")).toBe(true);
   });

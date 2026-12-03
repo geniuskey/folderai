@@ -34,7 +34,7 @@ async function recycle(paths: PathKey[]) {
   if (!paths.length) return;
   try {
     const { token, plan } = await api.planTrash(paths);
-    dialog.value = { type: "trash", token, plan };
+    dialog.value = { type: "trash", token, plan, permanent: false };
   } catch (e) {
     fail(e);
   }

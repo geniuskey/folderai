@@ -138,6 +138,7 @@ function commands(tab: Tab): Entry[] {
     ...(before ? [change("undoOf", `change_${before}`, "undo", "Ctrl+Z", () => undo(false))] : []),
     ...(after ? [change("redoOf", `change_${after}`, "redo", "Ctrl+Y", () => undo(true))] : []),
     command("trash", "trash", "Delete", () => askTrash(id), { risky: true, disabled: none || busy.peek() }),
+    command("deleteConfirm", "trash", "Shift+Delete", () => askTrash(id, undefined, true), { risky: true, disabled: none || busy.peek() }),
     ...tagList.peek().map((tag): Entry => ({
       id: `tagSelection.${tag.name}`, label: `${t("tagSelection")}: ${tag.name}`, icon: "tag", disabled: none || pc,
       names: inAll("tagSelection").map((name) => `${name}: ${tag.name}`), run: () => toggleTag(id, tag.name),

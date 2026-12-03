@@ -1,11 +1,12 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { JSX } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import type { Crumb } from "../api";
 import { bytes, number } from "../format";
 import { errorText, t } from "../i18n";
-import { layout, VIEWS } from "../layout";
-import type { View } from "../layout";
+import { DEFAULTS, layout, setLayout, VIEWS } from "../layout";
+import type { Tool, View } from "../layout";
 import {
   active, activeId, address, panes, analyzing, askTrash, asError, busy, clipboard, closeTab, copyPaths, createFolder, cycleTab, dialog,
   editAddress, favorites, goBack, goForward, goToText, goUp, inFolder, job, navigate, newTab, newWindow, onDrives, paste,
@@ -15,13 +16,14 @@ import {
 import type { Tab } from "../store";
 import { Analysis } from "./Analysis";
 import { Assistant } from "./Assistant";
-import { setView, togglePreview } from "./commands";
+import { setView, toolChoices, togglePreview } from "./commands";
 import { Dialogs } from "./Dialogs";
 import { FileList } from "./FileList";
 import { dropOn, Glyph } from "./Icon";
 import type { GlyphName } from "./Icon";
 import { JobPanel } from "./JobPanel";
-import { dropDown, Menu, openSort, openView } from "./Menu";
+import { dropDown, Menu, openAt, openSort, openView } from "./Menu";
+import type { Item } from "./commands";
 import { Palette, palette, togglePalette } from "./Palette";
 import { PreviewPane } from "./Preview";
 import { Drives, Sidebar } from "./Places";
@@ -100,16 +102,19 @@ export function Shell() {
 function StatusBar({ tab }: { tab: Tab }) {
   const pc = onDrives(tab);
   const { search } = tab;
+  const working = busy.value || interpreting.value === tab.id || search?.running;
   return (
     <footer class="status">
-      <span>{t("itemCount", number(pc ? shownDrives().length : tab.total))}</span>
-      {tab.selected.size > 0 && <span>{t("selectedCount", number(tab.selected.size))}</span>}
+      <span class="fact">{t("itemCount", number(pc ? shownDrives().length : tab.total))}</span>
+      {tab.selected.size > 0 && <span class="fact">{t("selectedCount", number(tab.selected.size))}</span>}
       <SelectedSize tab={tab} />
-      {busy.value && <span role="status">{t("working")}</span>}
-      {interpreting.value === tab.id && <span role="status">{t("interpreting")}</span>}
-      {search?.running && <span role="status">{t("searching")}</span>}
-      {search?.truncated && <span>{t("searchTruncated", number(search.found))}</span>}
-      {search && search.denied > 0 && <span class="muted">{t("searchDenied", number(search.denied))}</span>}
+      {search?.truncated && <span class="fact">{t("searchTruncated", number(search.found))}</span>}
+      {search && search.denied > 0 && <span class="fact muted">{t("searchDenied", number(search.denied))}</span>}
+      {working && (
+        <span class="fact busy" role="status">
+          {t(busy.value ? "working" : interpreting.value === tab.id ? "interpreting" : "searching")}
+        </span>
+      )}
       <span class="grow" />
       {!pc && !analyzing(tab) && (
         <>
@@ -156,7 +161,7 @@ function SelectedSize({ tab }: { tab: Tab }) {
       clearTimeout(timer);
     };
   }, [listing, selected]);
-  return total === null ? null : <span>{bytes(total)}</span>;
+  return total === null ? null : <span class="fact">{bytes(total)}</span>;
 }
 
 function ViewButton({ tab, view }: { tab: Tab; view: View }) {
@@ -174,84 +179,90 @@ function ViewButton({ tab, view }: { tab: Tab; view: View }) {
   );
 }
 
+function showTool(tool: Tool, on: boolean) {
+  const hidden = layout.peek().hiddenTools.filter((x) => x !== tool);
+  setLayout({ hiddenTools: on ? hidden : [...hidden, tool] });
+}
+
+function customize(e: MouseEvent) {
+  if (e.target instanceof HTMLInputElement) return;
+  e.preventDefault();
+  const { hiddenTools } = layout.peek();
+  const items: Item[] = toolChoices().map(({ tool, label }) => ({
+    label, checked: !hiddenTools.includes(tool), run: () => showTool(tool, hiddenTools.includes(tool)),
+  }));
+  items.push({ label: t("resetToolbar"), run: () => setLayout({ hiddenTools: DEFAULTS.hiddenTools }), line: true });
+  openAt(e.clientX, e.clientY, items);
+}
+
 function Toolbar({ tab }: { tab: Tab }) {
   const pc = onDrives(tab);
   const folder = inFolder(tab);
   const none = tab.selected.size === 0;
-  const icon = (id: string, glyph: GlyphName, label: string, keys: string, run: () => unknown, disabled = false) => (
+  const hidden = new Set(layout.value.hiddenTools);
+  const icon = (id: Tool, glyph: GlyphName, label: string, keys: string, run: () => unknown, disabled = false) => (
     <button
-      id={id} class="icon" aria-label={label} title={keys ? `${label} (${keys})` : label} disabled={disabled}
+      key={id} id={id} class="icon" aria-label={label} title={keys ? `${label} (${keys})` : label} disabled={disabled}
       onClick={() => void run()}
     >
       <Glyph name={glyph} />
     </button>
   );
+  const toggle = (id: Tool, glyph: GlyphName, label: string, keys: string, on: boolean, run: () => unknown, disabled = false) => (
+    <button
+      key={id} id={id} class="icon command" aria-pressed={on} aria-label={label} title={`${label} (${keys})`} disabled={disabled}
+      onClick={() => void run()}
+    >
+      <Glyph name={glyph} />
+    </button>
+  );
+  const picker = (id: "sort" | "view", glyph: GlyphName, open: (anchor: HTMLElement) => void, disabled = false) => (
+    <button
+      key={id} id={id} class="icon picker" aria-label={t(id)} title={t(id)} aria-haspopup="menu" disabled={disabled}
+      onClick={(e) => open(e.currentTarget)}
+    >
+      <Glyph name={glyph} />
+      <Glyph name="down" />
+    </button>
+  );
+  const groups: [Tool, JSX.Element][][] = [
+    [["new-folder", icon("new-folder", "add", t("newFolder"), "Ctrl+Shift+N", () => createFolder(tab.id), !folder)]],
+    [
+      ["cut", icon("cut", "cut", t("cut"), "Ctrl+X", () => toClipboard(tab.id, "move"), none)],
+      ["copy", icon("copy", "copy", t("copy"), "Ctrl+C", () => toClipboard(tab.id, "copy"), none)],
+      ["paste", icon("paste", "paste", t("paste"), "Ctrl+V", () => paste(tab.id), !folder || !clipboard.value || busy.value)],
+      ["rename", icon("rename", "rename", t("rename"), "F2", () => startRename(tab.id), tab.selected.size !== 1)],
+      ["trash", icon("trash", "trash", t("trash"), "Delete", () => askTrash(tab.id), none || busy.value)],
+    ],
+    [
+      ["sort", picker("sort", "sort", (anchor) => openSort(anchor, tab.id), pc)],
+      ["view", picker("view", "details", openView)],
+    ],
+    [
+      ["analyze", toggle("analyze", "pie", t("analyze"), "Ctrl+Shift+U", analyzing(tab), () => toggleAnalysis(tab.id), !folder)],
+      ["toggle-preview", toggle("toggle-preview", "preview", t("previewPane"), "Alt+P", layout.value.previewPane, togglePreview)],
+      ["toggle-assistant", toggle("toggle-assistant", "chat", t("assistant"), "Ctrl+I", layout.value.assistant, toggleAssistant)],
+    ],
+    [
+      ["palette", icon("palette", "palette", t("palette"), "Ctrl+Shift+P", togglePalette)],
+      ["settings", icon("settings", "settings", t("settings"), "", () => (dialog.value = { type: "settings" }))],
+    ],
+  ];
+  const shown = groups.map((g) => g.filter(([tool]) => !hidden.has(tool)).map(([, el]) => el)).filter((g) => g.length);
   return (
-    <header class="toolbar">
+    <header class="toolbar" onContextMenu={customize}>
       <div class="line">
-        {icon("back", "back", t("back"), "Alt+←", () => goBack(tab.id), tab.back.length === 0)}
-        {icon("forward", "forward", t("forward"), "Alt+→", () => goForward(tab.id), tab.forward.length === 0)}
-        {icon("up", "up", t("up"), "Alt+↑", () => goUp(tab.id), !tab.place || pc)}
-        {icon("refresh", "refresh", t("refresh"), "F5", () => reload(tab.id, undefined, true))}
+        {!hidden.has("back") && icon("back", "back", t("back"), "Alt+←", () => goBack(tab.id), tab.back.length === 0)}
+        {!hidden.has("forward") && icon("forward", "forward", t("forward"), "Alt+→", () => goForward(tab.id), tab.forward.length === 0)}
+        {!hidden.has("up") && icon("up", "up", t("up"), "Alt+↑", () => goUp(tab.id), !tab.place || pc)}
+        {!hidden.has("refresh") && icon("refresh", "refresh", t("refresh"), "F5", () => reload(tab.id, undefined, true))}
         <Address key={tab.id} tab={tab} />
+        {shown.length > 0 && (
+          <div class="commands" role="toolbar" aria-label={t("commands")}>
+            {shown.flatMap((g, i) => (i ? [<span key={`divider-${i}`} class="divider" />, ...g] : g))}
+          </div>
+        )}
         <SearchBox key={`search-${tab.id}`} tab={tab} />
-      </div>
-      <div class="line commands">
-        <button
-          id="new-folder" class="command" title={`${t("newFolder")} (Ctrl+Shift+N)`} disabled={!folder}
-          onClick={() => createFolder(tab.id)}
-        >
-          <Glyph name="add" />
-          <span>{t("newFolder")}</span>
-        </button>
-        <span class="divider" />
-        {icon("cut", "cut", t("cut"), "Ctrl+X", () => toClipboard(tab.id, "move"), none)}
-        {icon("copy", "copy", t("copy"), "Ctrl+C", () => toClipboard(tab.id, "copy"), none)}
-        {icon("paste", "paste", t("paste"), "Ctrl+V", () => paste(tab.id), !folder || !clipboard.value || busy.value)}
-        {icon("rename", "rename", t("rename"), "F2", () => startRename(tab.id), tab.selected.size !== 1)}
-        {icon("trash", "trash", t("trash"), "Delete", () => askTrash(tab.id), none || busy.value)}
-        <span class="divider" />
-        <button
-          id="sort" class="command" title={t("sort")} aria-haspopup="menu" disabled={pc}
-          onClick={(e) => openSort(e.currentTarget, tab.id)}
-        >
-          <Glyph name="sort" />
-          <span>{t("sort")}</span>
-          <Glyph name="down" />
-        </button>
-        <button
-          id="view" class="command" title={t("view")} aria-haspopup="menu"
-          onClick={(e) => openView(e.currentTarget)}
-        >
-          <Glyph name="details" />
-          <span>{t("view")}</span>
-          <Glyph name="down" />
-        </button>
-        <span class="divider" />
-        {icon("palette", "palette", t("palette"), "Ctrl+Shift+P", togglePalette)}
-        {icon("settings", "settings", t("settings"), "", () => (dialog.value = { type: "settings" }))}
-        <span class="grow" />
-        <button
-          id="analyze" class="command" aria-pressed={analyzing(tab)} title="Ctrl+Shift+U" disabled={!folder}
-          onClick={() => void toggleAnalysis(tab.id)}
-        >
-          <Glyph name="pie" />
-          <span>{t("analyze")}</span>
-        </button>
-        <button
-          id="toggle-preview" class="command" aria-pressed={layout.value.previewPane} title={`${t("previewPane")} (Alt+P)`}
-          onClick={togglePreview}
-        >
-          <Glyph name="preview" />
-          <span>{t("preview")}</span>
-        </button>
-        <button
-          id="toggle-assistant" class="command" aria-pressed={layout.value.assistant} title="Ctrl+I"
-          onClick={toggleAssistant}
-        >
-          <Glyph name="chat" />
-          <span>{t("assistant")}</span>
-        </button>
       </div>
       {tab.query && <SearchChips tab={tab} />}
     </header>
@@ -375,13 +386,13 @@ function Crumbs({ tab }: { tab: Tab }) {
         ))}
         {last && <span class="crumb results"><Glyph name="right" /><span class="text">{last}</span></span>}
       </div>
-      <button
+      {!layout.value.hiddenTools.includes("favorite") && <button
         id="favorite" class="icon" disabled={pc} aria-pressed={starred}
         aria-label={t(starred ? "removeFavorite" : "addFavorite")} title={t(starred ? "removeFavorite" : "addFavorite")}
         onClick={() => void toggleFavorite(tab.path)}
       >
         <Glyph name={starred ? "unpin" : "pin"} />
-      </button>
+      </button>}
     </nav>
   );
 }
@@ -451,8 +462,7 @@ function shortcuts(e: KeyboardEvent) {
     Delete: () => askTrash(id),
     "C-d": () => askTrash(id),
     "C-S-c": () => copyPaths(id),
-    // Permanent deletion does not exist here, so this asks for the bin too.
-    "S-Delete": () => askTrash(id),
+    "S-Delete": () => askTrash(id, undefined, true),
     "C-c": () => toClipboard(id, "copy"),
     "C-x": () => toClipboard(id, "move"),
     "C-v": () => paste(id),

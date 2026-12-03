@@ -1,11 +1,13 @@
 //! Background search by name, and optionally by text, below some folders.
 
+use crate::index::{Entry, Index};
 use crate::listing::{Hit, Listing, Shown, SortBy};
-use crate::nlsearch::{self, Conditions};
+use crate::query::{unix_ms, Item, Query};
 use crate::scan::{kind_of, Kind};
 use crate::settings::Settings;
 use crate::{lock, ops, paths, platform, text, PathKey};
 use serde::Serialize;
+use std::fs::Metadata;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -73,9 +75,25 @@ struct Folder {
 }
 
 impl Search {
-    /// Starts searching in the background and returns immediately.
-    pub fn start(id: u64, roots: &[PathKey], text: &str, options: Options) -> std::io::Result<Self> {
+    /// Starts searching in the background and returns immediately. Names
+    /// are looked up in `index` when it covers every root and no file text
+    /// has to be read; otherwise the folders are read.
+    pub fn start(id: u64, roots: &[PathKey], text: &str, options: Options, index: Option<&Arc<Index>>) -> std::io::Result<Self> {
         let search = Self::create(id, roots, text, options);
+        let folders: Vec<PathBuf> = roots.iter().map(|PathKey(p)| p.clone()).collect();
+        let indexed = index.filter(|index| {
+            let job = &search.job;
+            !job.query.is_empty() && !job.query.reads_text(options.contents) && index.covers(&folders)
+        });
+        if let Some(index) = indexed {
+            let mut state = lock(&search.job.state);
+            state.queue.clear();
+            state.active = 1;
+            drop(state);
+            let (job, index) = (Arc::clone(&search.job), Arc::clone(index));
+            std::thread::Builder::new().name(format!("search-{id}")).spawn(move || job.look_up(&index, &folders))?;
+            return Ok(search);
+        }
         if !lock(&search.job.state).queue.is_empty() {
             let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8);
             for _ in 0..threads {
@@ -87,7 +105,7 @@ impl Search {
     }
 
     fn create(id: u64, roots: &[PathKey], text: &str, options: Options) -> Self {
-        let query = Query::with_filters(text);
+        let query = Query::parse(text);
         let mut queue = Vec::new();
         if !query.is_empty() {
             let covers = |a: &Path, b: &Path| paths::is_within(b, a) && (options.subfolders || paths::is_within(a, b));
@@ -191,6 +209,41 @@ impl Job {
         }
     }
 
+    fn look_up(&self, index: &Index, roots: &[PathBuf]) {
+        let visit = |entry: &Entry<'_>| {
+            if !entry.shown(self.options.shown) || ops::is_own_temp(entry.name().as_ref()) {
+                return false;
+            }
+            let path = || entry.path();
+            let item = Item {
+                name: entry.name(),
+                lower: entry.lower(),
+                kind: entry.kind(),
+                size: entry.size(),
+                modified_ms: entry.modified_ms(),
+                created_ms: entry.created_ms(),
+                attributes: entry.attributes(),
+                path: &path,
+            };
+            self.query.matches(&item, false, || None)
+        };
+        let (hits, truncated) = index.find(roots, self.options.subfolders, &self.stopped, MAX_HITS, visit);
+        let mut state = lock(&self.state);
+        state.active = 0;
+        if self.stopped() {
+            return;
+        }
+        let state = &mut *state;
+        state.hits = hits;
+        for (from, to) in &state.renames {
+            for hit in &mut state.hits {
+                hit.path = paths::rebase(&hit.path, from, to);
+            }
+        }
+        state.truncated = truncated;
+        self.wake.notify_all();
+    }
+
     fn read_folder(&self, folder: &Folder, renames: usize) {
         let entries = match std::fs::read_dir(paths::io(&folder.path)) {
             Ok(entries) => entries,
@@ -201,8 +254,8 @@ impl Job {
                 return;
             }
         };
-        let contents = self.options.contents || !self.query.filter.filter.content.is_empty();
-        let local = folder.local.unwrap_or_else(|| contents && platform::is_on_local_disk(&folder.path));
+        let reads = self.query.reads_text(self.options.contents);
+        let local = folder.local.unwrap_or_else(|| reads && platform::is_on_local_disk(&folder.path));
         let (mut hits, mut folders) = (Vec::new(), Vec::new());
         let mut added = Instant::now();
         for entry in entries {
@@ -225,12 +278,23 @@ impl Job {
                 None => entry.file_type().map_or(Kind::File, kind_of),
             };
             let readable = kind == Kind::File
-                && contents
+                && reads
                 && local
                 && meta.as_ref().is_some_and(|m| m.len() <= MAX_TEXT && platform::is_present(m));
-            let lowered = lower(&name.to_string_lossy());
-            let missing = self.query.missing_in(&lowered).filter(|_| self.query.filter.admits(&lowered, kind, meta.as_ref()));
-            if missing.is_some_and(|words| self.found(&path, words, readable)) {
+            let shown = name.to_string_lossy();
+            let full = || path.clone();
+            let item = Item {
+                name: &shown,
+                lower: &lower(&shown),
+                kind,
+                size: meta.as_ref().filter(|_| kind == Kind::File).map(Metadata::len),
+                modified_ms: meta.as_ref().and_then(|m| m.modified().ok()).map(unix_ms),
+                created_ms: meta.as_ref().and_then(|m| m.created().ok()).map(unix_ms),
+                attributes: meta.as_ref().map_or(0, attributes),
+                path: &full,
+            };
+            let text = || readable.then(|| self.read_text(&path)).flatten();
+            if self.query.matches(&item, self.options.contents, text) {
                 hits.push(Hit { path: path.clone(), kind });
             }
             let enter = kind == Kind::Dir && meta.as_ref().is_some_and(|m| !platform::needs_recall(m));
@@ -272,23 +336,6 @@ impl Job {
         self.wake.notify_all();
     }
 
-    /// Words that are not in the name may be in the text, if contents are
-    /// searched. `content:` terms always have to be in the text.
-    fn found<'a>(&'a self, path: &Path, mut words: Vec<&'a str>, readable: bool) -> bool {
-        if !words.is_empty() && !self.options.contents {
-            return false;
-        }
-        words.extend(self.query.filter.filter.content.iter().map(String::as_str));
-        words.is_empty() || (readable && self.file_contains(path, &words))
-    }
-
-    fn file_contains(&self, path: &Path, words: &[&str]) -> bool {
-        self.read_text(path).is_some_and(|text| {
-            let text = lower(&text);
-            words.iter().all(|w| text.contains(w))
-        })
-    }
-
     fn read_text(&self, path: &Path) -> Option<String> {
         let mut file = platform::open_present(path).ok()?.take(MAX_TEXT);
         let mut bytes = Vec::new();
@@ -316,71 +363,14 @@ pub(crate) fn lower(s: &str) -> String {
     s.chars().flat_map(char::to_lowercase).collect()
 }
 
-/// All of it has to match.
-pub(crate) struct Query {
-    /// Match the whole name, and have `*` or `?`.
-    wildcards: Vec<String>,
-    words: Vec<String>,
-    filter: Conditions,
+#[cfg(windows)]
+fn attributes(meta: &Metadata) -> u32 {
+    std::os::windows::fs::MetadataExt::file_attributes(meta)
 }
 
-impl Query {
-    /// Also reads `ext:`, `size:` and the other terms in `nlsearch`.
-    fn with_filters(text: &str) -> Self {
-        let (filter, rest) = nlsearch::split(text);
-        Self { filter, ..Self::parse(&rest) }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn words(&self) -> &[String] {
-        &self.words
-    }
-
-    pub(crate) fn parse(text: &str) -> Self {
-        let text = lower(text);
-        let quoted = |(i, part): (usize, &str)| {
-            if i % 2 == 1 { vec![part.to_owned()] } else { part.split_whitespace().map(String::from).collect() }
-        };
-        let terms = text.split('"').enumerate().flat_map(quoted).filter(|t| !t.trim().is_empty());
-        let (wildcards, words) = terms.partition(|t: &String| t.contains(['*', '?']));
-        Self { wildcards, words, filter: Conditions::default() }
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.wildcards.is_empty() && self.words.is_empty() && self.filter.is_empty()
-    }
-
-    pub(crate) fn matches(&self, name: &str) -> bool {
-        self.missing_in(&lower(name)).is_some_and(|words| words.is_empty())
-    }
-
-    /// The words that are not in this name, unless it is ruled out anyway.
-    fn missing_in(&self, name: &str) -> Option<Vec<&str>> {
-        let words = self.words.iter().map(String::as_str);
-        self.wildcards.iter().all(|w| fits(w, name)).then(|| words.filter(|w| !name.contains(w)).collect())
-    }
-}
-
-/// Only the last `*` is ever tried again, so this takes at most as many steps
-/// as the product of both lengths.
-fn fits(wildcard: &str, name: &str) -> bool {
-    let (mut pattern, mut rest) = (wildcard.chars(), name.chars());
-    let mut star = None;
-    loop {
-        let mut next = rest.clone();
-        match (pattern.next(), next.next()) {
-            (Some('*'), _) => star = Some((pattern.clone(), rest.clone())),
-            (Some(p), Some(c)) if p == '?' || p == c => rest = next,
-            (None, None) => return true,
-            _ => {
-                let Some((after, from)) = &mut star else { return false };
-                if from.next().is_none() {
-                    return false;
-                }
-                (pattern, rest) = (after.clone(), from.clone());
-            }
-        }
-    }
+#[cfg(not(windows))]
+fn attributes(_: &Metadata) -> u32 {
+    0
 }
 
 #[cfg(test)]
@@ -409,14 +399,14 @@ mod tests {
     }
 
     fn found(root: &Path, text: &str, options: Options) -> Vec<String> {
-        let s = Search::start(1, &[key(root)], text, options).unwrap();
+        let s = Search::start(1, &[key(root)], text, options, None).unwrap();
         finish(&s);
         rows(&s).into_iter().map(|r| r.name).collect()
     }
 
     fn matches(query: &str, name: &str) -> bool {
         let query = Query::parse(query);
-        !query.is_empty() && query.matches(name)
+        !query.is_empty() && query.matches_name(name)
     }
 
     #[test]
@@ -469,7 +459,7 @@ mod tests {
             fs::write(root.join(sub).join("보고서.txt"), sub).unwrap();
             fs::write(root.join(sub).join("other"), "보고서").unwrap();
         }
-        let s = Search::start(7, &[key(root)], "보고서", ALL).unwrap();
+        let s = Search::start(7, &[key(root)], "보고서", ALL, None).unwrap();
         let sum = finish(&s);
         assert_eq!((sum.search, sum.found, sum.truncated, sum.denied), (7, 4, false, 0));
 
@@ -505,7 +495,7 @@ mod tests {
 
         let names = |roots: &[&PathBuf], options| {
             let roots: Vec<_> = roots.iter().map(|r| key(r)).collect();
-            let s = Search::start(1, &roots, "x", options).unwrap();
+            let s = Search::start(1, &roots, "x", options, None).unwrap();
             let found = finish(&s).found;
             assert_eq!(found, rows(&s).len());
             rows(&s).into_iter().map(|r| r.name).collect::<Vec<_>>()
@@ -523,7 +513,7 @@ mod tests {
         let dir = tmp.path().join("dir");
         fs::create_dir(&dir).unwrap();
         fs::write(dir.join("x"), "").unwrap();
-        let s = Search::start(1, &[key(&tmp.path().join("gone")), key(&dir)], "x", ALL).unwrap();
+        let s = Search::start(1, &[key(&tmp.path().join("gone")), key(&dir)], "x", ALL, None).unwrap();
         let sum = finish(&s);
         assert_eq!((sum.found, sum.denied), (1, 1));
     }
@@ -536,7 +526,7 @@ mod tests {
         for name in ["hit 1", "hit 2"] {
             fs::write(dir.join(name), "x").unwrap();
         }
-        let s = Search::start(1, &[key(tmp.path())], "hit", ALL).unwrap();
+        let s = Search::start(1, &[key(tmp.path())], "hit", ALL, None).unwrap();
         assert_eq!(finish(&s).found, 3);
         fs::remove_file(dir.join("hit 1")).unwrap();
         fs::write(dir.join("hit 2"), "longer").unwrap();
@@ -597,7 +587,7 @@ mod tests {
             }
             job.strong_count() == 0
         };
-        let s = Search::start(1, &[key(tmp.path())], "x", ALL).unwrap();
+        let s = Search::start(1, &[key(tmp.path())], "x", ALL, None).unwrap();
         s.cancel();
         let sum = s.summary();
         assert!(!sum.running);

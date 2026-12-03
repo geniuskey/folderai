@@ -1,13 +1,14 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
-import type { Failure, Issue, PlanItem, PreviewKind, Settings } from "../api";
+import type { Failure, IndexStatus, Issue, PlanItem, PreviewKind, Settings } from "../api";
 import { bytes, number } from "../format";
 import { errorText, t } from "../i18n";
 import type { Key } from "../i18n";
 import { DEFAULTS, layout, setLayout } from "../layout";
 import type { Layout } from "../layout";
 import { DEFAULT_TYPES, defaultsByKind, KINDS, parseExtensions, withType } from "../preview";
+import { toolChoices } from "./commands";
 import { Glyph } from "./Icon";
 import { UpdateSection } from "./Update";
 import { asError, confirmPlan, confirmUndo, dialog, discardPlan, saveSettings, settings } from "../store";
@@ -147,7 +148,7 @@ function TrashDialog({ d }: { d: Of<"trash"> }) {
   const cancel = () => discardPlan(d.token);
   return (
     <Modal
-      title={t("trashTitle")}
+      title={t(d.permanent ? "deleteTitle" : "trashTitle")}
       onCancel={cancel}
       actions={
         <>
@@ -158,12 +159,12 @@ function TrashDialog({ d }: { d: Of<"trash"> }) {
             disabled={d.plan.items.length === 0}
             onClick={() => void confirmPlan(d, "skip")}
           >
-            {t("trashConfirm")}
+            {t(d.permanent ? "deleteConfirm" : "trashConfirm")}
           </button>
         </>
       }
     >
-      <p>{t("trashText", number(d.plan.items.length))}</p>
+      <p>{t(d.permanent ? "deleteText" : "trashText", number(d.plan.items.length))}</p>
       <Items items={d.plan.items} />
       <Failures list={d.plan.rejected} />
     </Modal>
@@ -270,10 +271,10 @@ const PAGES = {
     },
     view: {
       compact: DEFAULTS.compact, sidebar: DEFAULTS.sidebar, checkboxes: DEFAULTS.checkboxes,
-      extensions: DEFAULTS.extensions, columns: DEFAULTS.columns,
+      extensions: DEFAULTS.extensions, columns: DEFAULTS.columns, hiddenTools: DEFAULTS.hiddenTools,
     },
   },
-  search: { saved: { searchSubfolders: true, searchContents: false }, view: {} },
+  search: { saved: { searchSubfolders: true, searchContents: false, searchIndex: true }, view: {} },
   preview: { saved: { preview: { types: {}, sniffText: true } }, view: {} },
   ai: null,
 } satisfies Record<string, { saved: Partial<Settings>; view: Partial<Layout> } | null>;
@@ -461,6 +462,25 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
               {option("hideEmptyDrives")}
             </fieldset>
             {choice("typeToSearch", "whenTyping", "typeSelects", "typeSearches")}
+            <fieldset class="tool-choices">
+              <legend>{t("toolbarButtons")}</legend>
+              {toolChoices().map(({ tool, label }) => {
+                const hidden = view.hiddenTools ?? layout.peek().hiddenTools;
+                return (
+                  <label key={tool} class="check">
+                    <input
+                      id={`tool-${tool}`} type="checkbox" checked={!hidden.includes(tool)}
+                      onChange={(e) => {
+                        const rest = hidden.filter((x) => x !== tool);
+                        setView((v) => ({ ...v, hiddenTools: e.currentTarget.checked ? rest : [...rest, tool] }));
+                      }}
+                    />
+                    {label}
+                  </label>
+                );
+              })}
+              <small class="muted">{t("toolbarHelp")}</small>
+            </fieldset>
           </>
         )}
         {page === "search" && (
@@ -468,7 +488,11 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
             {option("searchSubfolders")}
             {option("searchContents")}
             <small class="muted">{t("searchContentsHelp")}</small>
+            {option("searchIndex")}
+            <small class="muted">{t("searchIndexHelp")}</small>
+            <IndexState />
             <small class="muted">{t("searchHelp")}</small>
+            <small class="muted">{t("searchSyntax")}</small>
           </>
         )}
         {page === "preview" && (
@@ -508,6 +532,28 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
 }
 
 /** Which extensions are previewed how. Changes stay in the draft until saved. */
+/** How far each drive's name index has come, while the settings are open. */
+function IndexState() {
+  const [status, setStatus] = useState<IndexStatus | null>(null);
+  useEffect(() => {
+    let live = true;
+    const read = () => api.indexStatus().then((s) => live && setStatus(s)).catch(() => {});
+    void read();
+    const timer = window.setInterval(read, 1000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, []);
+  if (!status?.enabled || !status.drives.length) return null;
+  const KEYS = { ready: "indexReady", building: "indexBuilding", loading: "indexLoading", failed: "indexFailed" } as const;
+  return (
+    <ul class="index-state muted">
+      {status.drives.map((d) => <li key={d.root}>{t(KEYS[d.state], d.root, number(d.entries))}</li>)}
+    </ul>
+  );
+}
+
 function PreviewPage({ value, change }: { value: Settings["preview"]; change: (next: Settings["preview"]) => void }) {
   const [exts, setExts] = useState("");
   const [kind, setKind] = useState<PreviewKind>("text");

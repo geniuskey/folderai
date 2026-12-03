@@ -606,6 +606,59 @@ pub fn run_trash(plan: TrashPlan, progress: &Progress) -> Report {
     report
 }
 
+/// Deletes for good, skipping the Recycle Bin, so nothing is kept to undo.
+/// Links are removed themselves; what they point to is left alone.
+pub fn run_delete(plan: TrashPlan, progress: &Progress) -> Report {
+    let mut report = Report { failures: plan.rejected, ..Report::default() };
+    progress.start(plan.items.len());
+    for item in &plan.items {
+        if progress.is_cancelled() {
+            report.cancelled = true;
+            break;
+        }
+        let path = &item.path.0;
+        progress.working_on(path);
+        let result = stamp(path).and_then(|now| {
+            if !now.is_still(&item.stamp) {
+                return Err(Error::new(Code::Changed, path.display().to_string()));
+            }
+            Ok(delete(path, now.kind)?)
+        });
+        match result {
+            Ok(()) => {
+                report.done += 1;
+                report.touch(path);
+            }
+            Err(e) => report.fail(path, e),
+        }
+        progress.item_done();
+    }
+    report
+}
+
+fn delete(path: &Path, kind: Kind) -> std::io::Result<()> {
+    let io = paths::io(path);
+    match kind {
+        // Does not follow links or junctions inside it.
+        Kind::Dir => fs::remove_dir_all(&io),
+        Kind::File => fs::remove_file(&io),
+        Kind::Link if is_folder_link(&io)? => fs::remove_dir(&io),
+        Kind::Link => fs::remove_file(&io),
+    }
+}
+
+#[cfg(windows)]
+fn is_folder_link(path: &Path) -> std::io::Result<bool> {
+    use std::os::windows::fs::MetadataExt;
+    const DIRECTORY: u32 = 0x10;
+    Ok(fs::symlink_metadata(path)?.file_attributes() & DIRECTORY != 0)
+}
+
+#[cfg(not(windows))]
+fn is_folder_link(_: &Path) -> std::io::Result<bool> {
+    Ok(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -633,6 +686,43 @@ mod tests {
         fs::write(a.join("문서.txt"), "new").unwrap();
         fs::write(b.join("문서.txt"), "old content").unwrap();
         Fixture { _tmp: tmp, a, b }
+    }
+
+    #[test]
+    fn deleted_items_are_gone_and_links_spare_their_targets() {
+        let f = fixture();
+        let dir = f.a.join("폴더");
+        fs::create_dir_all(dir.join("안")).unwrap();
+        fs::write(dir.join("안").join("x.txt"), "x").unwrap();
+        let file = f.a.join("문서.txt");
+        let mut targets = vec![key(&dir), key(&file)];
+        #[cfg(windows)]
+        let link = {
+            let link = f.a.join("링크");
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(&f.b)
+                .output()
+                .unwrap();
+            assert!(made.status.success());
+            targets.push(key(&link));
+            link
+        };
+        let report = run_delete(plan_trash(&targets), &Progress::default());
+        assert_eq!((report.done, report.failures.len()), (targets.len(), 0));
+        assert!(report.chains.is_empty());
+        assert!(!dir.exists() && !file.exists());
+        #[cfg(windows)]
+        assert!(fs::symlink_metadata(&link).is_err());
+        assert_eq!(read(&f.b.join("문서.txt")), "old content");
+
+        let changed = f.b.join("문서.txt");
+        let plan = plan_trash(&[key(&changed)]);
+        fs::write(&changed, "newer and longer").unwrap();
+        let report = run_delete(plan, &Progress::default());
+        assert_eq!((report.done, report.failures.len()), (0, 1));
+        assert!(changed.exists());
     }
 
     #[test]

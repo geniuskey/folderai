@@ -47,7 +47,7 @@ pub enum Mark {
 
 /// An item found by a search.
 #[derive(Clone)]
-pub(crate) struct Hit {
+pub struct Hit {
     pub path: PathBuf,
     pub kind: Kind,
 }

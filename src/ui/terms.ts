@@ -13,6 +13,12 @@ export type Term = {
   end: number;
 };
 
+/** Each key, and Everything's other names for it. */
+const ALIASES: [string, (typeof KEYS)[number]][] = [
+  ...KEYS.map((k) => [k, k] as [string, (typeof KEYS)[number]]),
+  ["datemodified", "modified"], ["dm", "modified"],
+];
+
 const space = (c: string | undefined) => c !== undefined && /\s/.test(c);
 
 /** Splits a search the way the core does: words, "quoted phrases" and key:value terms. */
@@ -25,11 +31,11 @@ export function terms(query: string): Term[] {
       continue;
     }
     const start = i;
-    const key = i === 0 || space(query[i - 1])
-      ? KEYS.find((k) => query.slice(i, i + k.length + 1).toLowerCase() === `${k}:`)
-      : undefined;
+    const [spelled, key] = (i === 0 || space(query[i - 1])
+      ? ALIASES.find(([k]) => query.slice(i, i + k.length + 1).toLowerCase() === `${k}:`)
+      : undefined) ?? [];
     let value: string;
-    if (key) i += key.length + 1;
+    if (spelled) i += spelled.length + 1;
     if (query[i] === '"') {
       const close = query.indexOf('"', i + 1);
       const stop = close < 0 ? query.length : close;

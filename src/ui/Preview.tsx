@@ -6,6 +6,7 @@ import { bytes, dateTime, number, sizeCell, typeName } from "../format";
 import { guessLanguage, plainCode } from "../highlight";
 import type { Code, Guess } from "../highlight";
 import { errorText, t } from "../i18n";
+import type { Key } from "../i18n";
 import { layout, setLayout } from "../layout";
 import { DEFAULT_TYPES, isArchive, KINDS, previewKind, previewSource, TEXT_LIMIT, withType } from "../preview";
 import type { Resolved } from "../preview";
@@ -265,31 +266,17 @@ function TextView({ row, force }: { row: Row; force: boolean }) {
   );
 }
 
+/** One line of facts; each names itself when pointed at. */
 function Details({ row, dimensions }: { row: Row; dimensions: string }) {
+  const fact = (label: Key, value: string) => <span class="fact" title={`${t(label)}: ${value}`}>{value}</span>;
   return (
     <footer class="preview-details">
-      <dl>
-        <dt>{t("type")}</dt>
-        <dd>{typeName(row)}</dd>
-        {!row.folder && (
-          <>
-            <dt>{t("size")}</dt>
-            <dd>{sizeCell(row.size)}</dd>
-          </>
-        )}
-        {dimensions && (
-          <>
-            <dt>{t("dimensions")}</dt>
-            <dd>{dimensions}</dd>
-          </>
-        )}
-        {row.modified !== null && (
-          <>
-            <dt>{t("modified")}</dt>
-            <dd>{dateTime(row.modified)}</dd>
-          </>
-        )}
-      </dl>
+      <p class="facts">
+        {fact("type", typeName(row))}
+        {!row.folder && fact("size", sizeCell(row.size))}
+        {dimensions && fact("dimensions", dimensions)}
+        {row.modified !== null && fact("modified", dateTime(row.modified))}
+      </p>
       {!row.folder && <KindChoice ext={row.ext} />}
     </footer>
   );

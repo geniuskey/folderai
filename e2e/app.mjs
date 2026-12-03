@@ -808,7 +808,9 @@ try {
     await page.locator("dialog").waitFor({ state: "detached" });
     assert.ok(fs.existsSync(at("문서", "발표 자료.pptx")), "cancel must not recycle");
     await page.focus("#list");
+    // Shift+Delete skips the Recycle Bin, and always asks.
     await page.keyboard.press("Shift+Delete");
+    await page.locator("dialog", { hasText: "영구" }).waitFor();
     await page.click("#confirm");
     await row("발표 자료.pptx").waitFor({ state: "detached" });
     assert.ok(!fs.existsSync(at("문서", "발표 자료.pptx")));

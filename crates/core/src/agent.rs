@@ -13,7 +13,8 @@ use crate::listing::{natural, Shown};
 use crate::ops::{self, Failure, Report, Stamp};
 use crate::progress::{Look, Progress};
 use crate::scan::{kind_of, modified_ms, Kind};
-use crate::search::{lower, Query};
+use crate::query::Query;
+use crate::search::lower;
 use crate::settings::AiSettings;
 use crate::{ai, hint, paths, platform, Code, Error, PathKey, Result};
 use serde::{Deserialize, Serialize};
@@ -721,7 +722,7 @@ impl<'a> View<'a> {
         self.progress.working_on(Path::new(pattern));
         let mut found = Vec::new();
         let mut visit = |entry: &Entry| {
-            if query.matches(&entry.name().to_string_lossy()) {
+            if query.matches_name(&entry.name().to_string_lossy()) {
                 found.push(entry.clone());
             }
             true
@@ -861,7 +862,7 @@ impl<'a> View<'a> {
         }
         let mut found = Vec::new();
         let mut visit = |entry: &Entry| {
-            let fits = entry.stamp.kind == Kind::File && query.matches(&entry.name().to_string_lossy());
+            let fits = entry.stamp.kind == Kind::File && query.matches_name(&entry.name().to_string_lossy());
             if fits && self.in_scope(&entry.path) {
                 found.push(entry.clone());
             }

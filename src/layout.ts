@@ -7,6 +7,12 @@ export type View = (typeof VIEWS)[number];
 export type ChartView = "sunburst" | "treemap";
 export const COLUMNS = ["name", "location", "modified", "type", "size", "tags"] as const;
 export type Column = (typeof COLUMNS)[number];
+/** Buttons on the toolbar and in the address bar, in the order they appear. */
+export const TOOLS = [
+  "back", "forward", "up", "refresh", "favorite", "new-folder", "cut", "copy", "paste", "rename", "trash", "sort", "view",
+  "analyze", "toggle-preview", "toggle-assistant", "palette", "settings",
+] as const;
+export type Tool = (typeof TOOLS)[number];
 export type Widths = Record<Column | "side" | "files" | "chat" | "preview", number>;
 export type Layout = Widths & {
   /** From left to right. The location is only shown in search results. */
@@ -20,12 +26,15 @@ export type Layout = Widths & {
   /** The preview pane, and whether its text wraps. */
   previewPane: boolean;
   wrap: boolean;
+  /** Toolbar buttons that are left out. Keys and menus still do what they do. */
+  hiddenTools: readonly Tool[];
 };
 
 const KEY = "layout";
 export const DEFAULTS: Layout = {
   side: 250, files: 540, chat: 380, preview: 360, name: 420, location: 300, modified: 160, type: 170, size: 120, tags: 160, columns: COLUMNS, view: "details", sort: "name", desc: false, chart: "sunburst",
   compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, wrap: false, tagColumn: false,
+  hiddenTools: ["cut", "copy", "paste", "rename", "trash"],
 };
 
 function restore(): Layout {
@@ -35,6 +44,10 @@ function restore(): Layout {
     const known = Array.isArray(columns) && columns.every((c) => (COLUMNS as readonly string[]).includes(c));
     // Columns added since then go last.
     saved.columns = known ? [...new Set([...columns, ...COLUMNS])] : COLUMNS;
+    const { hiddenTools } = saved;
+    saved.hiddenTools = Array.isArray(hiddenTools)
+      ? hiddenTools.filter((x) => (TOOLS as readonly string[]).includes(x))
+      : DEFAULTS.hiddenTools;
     // Version 0.1 had only one size of icons.
     return saved.view === "icons" ? { ...saved, view: "large" } : saved;
   } catch {

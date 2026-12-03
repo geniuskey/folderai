@@ -23,6 +23,7 @@ use folderai_core::platform::{self, Accent, Drive};
 use folderai_core::preview::{self as file_preview, Media};
 use folderai_core::progress::{Progress, Status};
 use folderai_core::scan::{Chart, IssueRow, Located, NodeId, Page, Presence, Scan, Summary};
+use folderai_core::index::{Index, IndexStatus};
 use folderai_core::scan_cache::{SavedScan, ScanCache};
 use folderai_core::scan_diff::Comparison;
 use folderai_core::scan_live;
@@ -51,6 +52,8 @@ enum Plan {
     /// Keeps the saved contents that the plan copies.
     Paste(PastePlan, Vec<Arc<Staging>>),
     Trash(TrashPlan),
+    /// Skips the Recycle Bin.
+    Delete(TrashPlan),
     Organize(Draft),
 }
 
@@ -59,6 +62,7 @@ struct App {
     settings: Mutex<Settings>,
     scans: Mutex<HashMap<u64, Arc<Scan>>>,
     scan_cache: Arc<ScanCache>,
+    index: Arc<Index>,
     searches: Mutex<HashMap<u64, Arc<Search>>>,
     listings: Mutex<HashMap<u64, Arc<Listing>>>,
     /// The window that each scan, search or list closes with, by its label.
@@ -263,6 +267,7 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
         }
         let mut current = lock(&app.settings);
         settings.save(&app.settings_file)?;
+        app.index.set_enabled(settings.search_index);
         *current = settings;
         // Still locked, so that the latest settings also arrive last.
         let _ = window.emit("settings", &*current);
@@ -303,19 +308,20 @@ async fn preview_text(app: State<'_, Shared>, path: PathKey, force: bool) -> Res
 async fn list_open(
     app: State<'_, Shared>,
     window: WebviewWindow,
-    path: PathKey,
+    path: Option<PathKey>,
     sort: SortBy,
     desc: bool,
     scan: Option<u64>,
     search: Option<u64>,
 ) -> Result<Opened> {
     pool(app, move |app| {
-        let listing = match search {
-            Some(search) => app.search(search)?.listing(sort, desc),
-            None => {
+        let listing = match (search, path) {
+            (Some(search), _) => app.search(search)?.listing(sort, desc),
+            (None, Some(path)) => {
                 let shown = lock(&app.settings).shown();
                 Listing::open(&path.0, shown, sort, desc, app.scan_if(scan).as_deref())?
             }
+            (None, None) => return Err(Code::InvalidPath.into()),
         };
         let opened = Opened { listing: app.id(), total: listing.len() };
         lock(&app.listings).insert(opened.listing, Arc::new(listing));
@@ -554,7 +560,7 @@ async fn search_start(
                 tagged.retain(|path| roots.iter().any(|root| inside(path, root)));
                 Search::of_items(app.id(), tagged, options)
             }
-            None => Search::start(app.id(), &roots, &text, options)?,
+            None => Search::start(app.id(), &roots, &text, options, Some(&app.index))?,
         };
         let summary = search.summary();
         lock(&app.searches).insert(summary.search, Arc::new(search));
@@ -562,6 +568,11 @@ async fn search_start(
         Ok(summary)
     })
     .await
+}
+
+#[tauri::command]
+async fn index_status(app: State<'_, Shared>) -> Result<IndexStatus> {
+    pool(app, move |app| Ok(app.index.status())).await
 }
 
 #[tauri::command]
@@ -707,11 +718,12 @@ async fn plan_paste(
 }
 
 #[tauri::command]
-async fn plan_trash(app: State<'_, Shared>, targets: Vec<PathKey>) -> Result<Planned<TrashPlan>> {
+async fn plan_trash(app: State<'_, Shared>, targets: Vec<PathKey>, permanent: bool) -> Result<Planned<TrashPlan>> {
     pool(app, move |app| {
         let plan = ops::plan_trash(&targets);
         let token = app.id();
-        lock(&app.plans).insert(token, Plan::Trash(plan.clone()));
+        let kept = if permanent { Plan::Delete(plan.clone()) } else { Plan::Trash(plan.clone()) };
+        lock(&app.plans).insert(token, kept);
         Ok(Planned { token, plan })
     })
     .await
@@ -729,6 +741,8 @@ async fn run_plan(app: State<'_, Shared>, token: u64, on_conflict: OnConflict) -
                 (kind, ops::run_paste(plan, on_conflict, progress))
             }
             Plan::Trash(plan) => (history::Kind::Trash, ops::run_trash(plan, progress)),
+            // Nothing is kept to undo, so nothing is recorded under this kind.
+            Plan::Delete(plan) => (history::Kind::Trash, ops::run_delete(plan, progress)),
             // Only `organize` knows which of its steps the user has picked.
             Plan::Organize(_) => (history::Kind::Organize, Report::default()),
         });
@@ -1149,11 +1163,15 @@ fn main() {
                 let folders: Vec<_> = folders.into_iter().map(PathKey).collect();
                 let _ = page.emit("changed", folders);
             });
+            let settings = Settings::load(&settings_file);
+            let index = Index::new(app.path().app_local_data_dir()?.join("index"));
+            index.set_enabled(settings.search_index);
             app.manage(Arc::new(App {
-                settings: Mutex::new(Settings::load(&settings_file)),
+                settings: Mutex::new(settings),
                 settings_file: settings_file.clone(),
                 scans: Mutex::default(),
                 scan_cache: Arc::new(ScanCache::new(app.path().app_local_data_dir()?.join("scans"))),
+                index,
                 searches: Mutex::default(),
                 listings: Mutex::default(),
                 owners: Mutex::default(),
@@ -1205,6 +1223,7 @@ fn main() {
             paths_present,
             search_start,
             search_summary,
+            index_status,
             search_interpret,
             search_release,
             create_folder,

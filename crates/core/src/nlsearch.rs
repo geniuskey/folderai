@@ -8,14 +8,13 @@
 //! and it can only ever become search terms.
 
 use crate::ai;
-use crate::scan::Kind;
 use crate::search::lower;
 use crate::settings::AiSettings;
 use crate::Result;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::fmt;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 const DAY_MS: i64 = 86_400_000;
 const MAX_REQUEST: usize = 300;
@@ -27,7 +26,6 @@ const MAX_BYTES: u64 = 1 << 50;
 /// What "big" and "small" mean without a size.
 const BIG: u64 = 100 << 20;
 const SMALL: u64 = 1 << 20;
-const KEYS: [&str; 5] = ["ext", "type", "size", "modified", "content"];
 
 /// A calendar day, counted from 1970-01-01.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -54,7 +52,7 @@ impl Day {
         Self(ms.div_euclid(DAY_MS))
     }
 
-    fn ymd(self) -> (i64, i64, i64) {
+    pub(crate) fn ymd(self) -> (i64, i64, i64) {
         let z = self.0 + 719_468;
         let era = z.div_euclid(146_097);
         let doe = z.rem_euclid(146_097);
@@ -66,16 +64,16 @@ impl Day {
         (yoe + era * 400 + i64::from(month <= 2), month, day)
     }
 
-    fn plus(self, days: i64) -> Self {
+    pub(crate) fn plus(self, days: i64) -> Self {
         Self(self.0 + days)
     }
 
     /// Monday is 0.
-    fn weekday(self) -> i64 {
+    pub(crate) fn weekday(self) -> i64 {
         (self.0 + 3).rem_euclid(7)
     }
 
-    fn months_back(self, n: i64) -> Self {
+    pub(crate) fn months_back(self, n: i64) -> Self {
         let (y, m, d) = self.ymd();
         let months = y * 12 + m - 1 - n;
         let (y, m) = (months.div_euclid(12), months.rem_euclid(12) + 1);
@@ -83,7 +81,7 @@ impl Day {
     }
 
     /// When the day starts in the local time zone, in ms since the epoch.
-    fn start_ms(self) -> i64 {
+    pub(crate) fn start_ms(self) -> i64 {
         local_start_ms(self)
     }
 }
@@ -120,11 +118,11 @@ fn civil_days(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
 }
 
-fn year_range(year: i64) -> Option<(Day, Day)> {
+pub(crate) fn year_range(year: i64) -> Option<(Day, Day)> {
     Some((Day::new(year, 1, 1)?, Day::new(year, 12, 31)?))
 }
 
-fn month_range(year: i64, month: i64) -> Option<(Day, Day)> {
+pub(crate) fn month_range(year: i64, month: i64) -> Option<(Day, Day)> {
     let first = Day::new(year, month, 1)?;
     Some((first, Day::new(year, month, days_in(year, month))?))
 }
@@ -182,7 +180,7 @@ impl Filter {
         !self.extensions.is_empty() || self.min_bytes.is_some() || self.max_bytes.is_some() || !self.content.is_empty()
     }
 
-    /// The search terms for it, which `split` reads back.
+    /// The search terms for it, which a search reads back.
     fn terms(&self) -> Vec<String> {
         let mut terms = Vec::new();
         if !self.extensions.is_empty() {
@@ -209,52 +207,13 @@ impl Filter {
         terms.extend(self.content.iter().map(|c| format!("content:{}", quoted(c))));
         terms
     }
-
-    /// Reads one search term. False if its value is not understood.
-    fn apply(&mut self, key: &str, value: &str) -> bool {
-        let value = lower(value.trim());
-        match key {
-            "ext" => {
-                let Some(found) = value.split(',').map(extension).collect::<Option<Vec<_>>>() else { return false };
-                for x in found {
-                    if !self.extensions.contains(&x) {
-                        self.extensions.push(x);
-                    }
-                }
-                true
-            }
-            "type" => {
-                self.only = match value.as_str() {
-                    "file" | "files" | "파일" => Some(Only::File),
-                    "folder" | "folders" | "dir" | "폴더" => Some(Only::Folder),
-                    _ => return false,
-                };
-                true
-            }
-            "size" => bounds(&value, |v| size_value(v).map(|n| (n, n)), true).is_some_and(|(a, b)| {
-                self.min_bytes = a.or(self.min_bytes);
-                self.max_bytes = b.or(self.max_bytes);
-                true
-            }),
-            "modified" => bounds(&value, day_value, false).is_some_and(|(a, b)| {
-                self.after = a.or(self.after);
-                self.before = b.or(self.before);
-                true
-            }),
-            "content" if !value.is_empty() => {
-                self.content.push(value.replace('"', ""));
-                true
-            }
-            _ => false,
-        }
-    }
 }
 
 fn quoted(text: &str) -> String {
     if text.contains(char::is_whitespace) { format!("\"{text}\"") } else { text.to_owned() }
 }
 
-fn extension(text: &str) -> Option<String> {
+pub(crate) fn extension(text: &str) -> Option<String> {
     let text = lower(text.trim());
     let x = text.trim_start_matches('*').trim_start_matches('.');
     let valid = !x.is_empty() && x.chars().count() <= 16 && x.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-');
@@ -270,7 +229,7 @@ fn size_text(bytes: u64) -> String {
     bytes.to_string()
 }
 
-fn size_value(text: &str) -> Option<u64> {
+pub(crate) fn size_value(text: &str) -> Option<u64> {
     let len = text.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(text.len());
     let n: f64 = text[..len].parse().ok()?;
     let shift = match &text[len..] {
@@ -286,141 +245,12 @@ fn size_value(text: &str) -> Option<u64> {
 }
 
 /// A year, a month or a day.
-fn day_value(text: &str) -> Option<(Day, Day)> {
+pub(crate) fn day_value(text: &str) -> Option<(Day, Day)> {
     match text.split('-').collect::<Vec<_>>()[..] {
         [y] if y.len() == 4 => year_range(number(y)?),
         [y, m] if y.len() == 4 && m.len() == 2 => month_range(number(y)?, number(m)?),
         _ => Day::parse(text).map(|d| (d, d)),
     }
-}
-
-/// `>=a`, `<=b`, `a..b`, `a..` or `..b`. A value alone is a lower bound for
-/// sizes, and covers its own range for dates.
-fn bounds<T: Copy + PartialOrd>(
-    text: &str,
-    one: impl Fn(&str) -> Option<(T, T)>,
-    alone_is_min: bool,
-) -> Option<(Option<T>, Option<T>)> {
-    let side = |s: &str, upper: bool| -> Option<Option<T>> {
-        if s.is_empty() {
-            return Some(None);
-        }
-        one(s).map(|(a, b)| Some(if upper { b } else { a }))
-    };
-    let (lo, hi) = if let Some(v) = text.strip_prefix(">=").or_else(|| text.strip_prefix('>')) {
-        (Some(one(v)?.0), None)
-    } else if let Some(v) = text.strip_prefix("<=").or_else(|| text.strip_prefix('<')) {
-        (None, Some(one(v)?.1))
-    } else if let Some((a, b)) = text.split_once("..") {
-        (side(a, false)?, side(b, true)?)
-    } else {
-        let (a, b) = one(text)?;
-        (Some(a), (!alone_is_min).then_some(b))
-    };
-    match (lo, hi) {
-        (None, None) => None,
-        (Some(a), Some(b)) if a > b => None,
-        pair => Some(pair),
-    }
-}
-
-/// What a search checks besides names.
-#[derive(Default)]
-pub(crate) struct Conditions {
-    pub(crate) filter: Filter,
-    after_ms: Option<i64>,
-    /// Exclusive.
-    before_ms: Option<i64>,
-}
-
-impl Conditions {
-    fn new(filter: Filter) -> Self {
-        let after_ms = filter.after.map(Day::start_ms);
-        let before_ms = filter.before.map(|d| d.plus(1).start_ms());
-        Self { filter, after_ms, before_ms }
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.filter.is_empty()
-    }
-
-    /// `name` is in lowercase.
-    pub(crate) fn admits(&self, name: &str, kind: Kind, meta: Option<&std::fs::Metadata>) -> bool {
-        let f = &self.filter;
-        let fits_kind = match f.only {
-            Some(Only::File) => kind == Kind::File,
-            Some(Only::Folder) => kind == Kind::Dir,
-            None => true,
-        };
-        if !fits_kind || (f.wants_files() && kind != Kind::File) {
-            return false;
-        }
-        if !f.extensions.is_empty() && !name.rsplit_once('.').is_some_and(|(_, x)| f.extensions.iter().any(|e| e == x)) {
-            return false;
-        }
-        if f.min_bytes.is_some() || f.max_bytes.is_some() {
-            let Some(len) = meta.map(std::fs::Metadata::len) else { return false };
-            if f.min_bytes.is_some_and(|n| len < n) || f.max_bytes.is_some_and(|n| len > n) {
-                return false;
-            }
-        }
-        if self.after_ms.is_some() || self.before_ms.is_some() {
-            let Some(ms) = meta.and_then(|m| m.modified().ok()).map(unix_ms) else { return false };
-            if self.after_ms.is_some_and(|a| ms < a) || self.before_ms.is_some_and(|b| ms >= b) {
-                return false;
-            }
-        }
-        true
-    }
-}
-
-fn unix_ms(time: SystemTime) -> i64 {
-    match time.duration_since(UNIX_EPOCH) {
-        Ok(d) => d.as_millis() as i64,
-        Err(e) => -(e.duration().as_millis() as i64),
-    }
-}
-
-/// Takes the `key:value` terms out of a search text. Terms that are not
-/// understood, or are inside quotes, stay in what is returned.
-pub(crate) fn split(text: &str) -> (Conditions, String) {
-    let mut filter = Filter::default();
-    let mut rest = String::with_capacity(text.len());
-    let mut quoted = false;
-    let mut i = 0;
-    while let Some(c) = text[i..].chars().next() {
-        let starts_word = !quoted && text[..i].chars().next_back().is_none_or(char::is_whitespace);
-        if let Some(key) = KEYS.iter().find(|k| starts_word && is_key(&text[i..], k)) {
-            let after = &text[i + key.len() + 1..];
-            let (value, used) = match after.strip_prefix('"') {
-                Some(inner) => {
-                    let end = inner.find('"').unwrap_or(inner.len());
-                    (&inner[..end], end + 1 + usize::from(end < inner.len()))
-                }
-                None => {
-                    let end = after.find(char::is_whitespace).unwrap_or(after.len());
-                    (&after[..end], end)
-                }
-            };
-            let end = i + key.len() + 1 + used;
-            if !filter.apply(key, value) {
-                rest.push_str(&text[i..end].replace('"', ""));
-            }
-            i = end;
-            continue;
-        }
-        if c == '"' {
-            quoted = !quoted;
-        }
-        rest.push(c);
-        i += c.len_utf8();
-    }
-    (Conditions::new(filter), rest)
-}
-
-fn is_key(text: &str, key: &str) -> bool {
-    let b = text.as_bytes();
-    b.len() > key.len() && b[..key.len()].eq_ignore_ascii_case(key.as_bytes()) && b[key.len()] == b':'
 }
 
 /// What a request asks for.
@@ -1030,6 +860,7 @@ mod tests {
     use std::fs;
     use std::io::{Read, Write};
     use std::net::TcpListener;
+    use std::time::SystemTime;
 
     fn day(s: &str) -> Day {
         Day::parse(s).unwrap()
@@ -1068,37 +899,11 @@ mod tests {
     }
 
     #[test]
-    fn terms_are_taken_out_of_a_search() {
-        let (c, rest) = split("보고서 EXT:PDF,.docx size:>=1.5gb modified:2024 content:\"예산 계획\" type:file \"ext:x\"");
-        let f = &c.filter;
-        assert_eq!(rest.split_whitespace().collect::<Vec<_>>(), ["보고서", "\"ext:x\""]);
-        assert_eq!(f.extensions, ["pdf", "docx"]);
-        assert_eq!((f.min_bytes, f.max_bytes), (Some(3 << 29), None));
-        assert_eq!((f.after, f.before), (Some(day("2024-01-01")), Some(day("2024-12-31"))));
-        assert_eq!((f.content.as_slice(), f.only), (&["예산 계획".to_owned()][..], Some(Only::File)));
-
-        let (c, _) = split("size:1mb..2mb modified:..2024-03 size:<=3k");
-        assert_eq!((c.filter.min_bytes, c.filter.max_bytes), (Some(1 << 20), Some(3 << 10)));
-        assert_eq!((c.filter.after, c.filter.before), (None, Some(day("2024-03-31"))));
-
-        for bad in ["size:abc", "size:2gb..1gb", "modified:2024-02-30", "type:link", "ext:a/b", "content:", "ext:"] {
-            let (c, rest) = split(bad);
-            assert!(c.is_empty(), "{bad}");
-            assert_eq!(rest, bad, "{bad}");
-        }
-        let (c, rest) = split("xsize:1gb 한ext:pdf");
-        assert!(c.is_empty());
-        assert_eq!(rest, "xsize:1gb 한ext:pdf");
-    }
-
-    #[test]
     fn queries_are_read_back_the_same() {
         for text in ["지난달에 받은 큰 PDF", "videos over 1GB from 2024", "\"my file\" containing \"budget plan\"", "빈 파일"] {
             let p = rules(text);
-            let (c, rest) = split(&p.query());
-            assert_eq!(c.filter, p.filter, "{text}");
-            let words: Vec<String> = crate::search::Query::parse(&rest).words().to_vec();
-            assert_eq!(words, p.words, "{text}");
+            // A term that was not understood would be a word.
+            assert_eq!(crate::query::Query::parse_on(&p.query(), today()).words(), p.words, "{text}");
         }
         let p = rules("\"my file\" 1.5GB 이상");
         assert_eq!(p.query(), "\"my file\" size:>=1536mb");
@@ -1285,7 +1090,7 @@ mod tests {
         }
         let found = |text: &str| {
             let options = Options { shown: Shown::ALL, subfolders: true, contents: false };
-            let s = Search::start(1, &[PathKey(root.into())], text, options).unwrap();
+            let s = Search::start(1, &[PathKey(root.into())], text, options, None).unwrap();
             while s.summary().running {
                 std::thread::sleep(Duration::from_millis(5));
             }
