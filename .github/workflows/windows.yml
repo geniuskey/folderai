@@ -112,4 +112,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.exe --verify-tag --title "FolderAI $GITHUB_REF_NAME" --generate-notes
+        # The copy without a version keeps the site's latest/download link working.
+        run: |
+          cp dist/FolderAI_*_x64-setup.exe dist/FolderAI_x64-setup.exe
+          gh release create "$GITHUB_REF_NAME" dist/*.exe --verify-tag --title "FolderAI $GITHUB_REF_NAME" --generate-notes
