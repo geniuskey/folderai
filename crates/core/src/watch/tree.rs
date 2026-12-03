@@ -221,7 +221,7 @@ mod imp {
             let word = |i: usize| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
             let (next, name_len) = (word(at) as usize, word(at + 8) as usize);
             let name = bytes.get(at + 12..at + 12 + name_len).unwrap_or_default();
-            let wide: Vec<u16> = name.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            let wide: Vec<u16> = name.as_chunks::<2>().0.iter().map(|&c| u16::from_le_bytes(c)).collect();
             let path = root.join(OsString::from_wide(&wide));
             if !out.contains(&path) {
                 out.push(path);
