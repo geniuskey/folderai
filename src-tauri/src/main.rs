@@ -7,6 +7,7 @@ mod preview;
 mod preview_lists;
 mod shell_host;
 mod thumb;
+mod tray;
 mod windows;
 
 use folderai_core::agent::{self, Draft, Turn};
@@ -266,8 +267,14 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
             ai::endpoint_base(&settings.ai.endpoint)?;
         }
         let mut current = lock(&app.settings);
+        if current.autostart != settings.autostart {
+            tray::run_at_login(settings.autostart)?;
+        }
         settings.save(&app.settings_file)?;
         app.index.set_enabled(settings.search_index);
+        if current.tray != settings.tray || current.language != settings.language {
+            let _ = tray::sync(window.app_handle(), &settings);
+        }
         *current = settings;
         // Still locked, so that the latest settings also arrive last.
         let _ = window.emit("settings", &*current);
@@ -1139,7 +1146,11 @@ fn main() {
         return shell_host::serve();
     }
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| windows::on_launch(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if !args.iter().any(|a| a == tray::BACKGROUND) {
+                windows::on_launch(app);
+            }
+        }))
         .on_page_load(|page, load| {
             if load.event() == PageLoadEvent::Started {
                 windows::on_load(page.app_handle(), page.label());
@@ -1164,6 +1175,9 @@ fn main() {
                 let _ = page.emit("changed", folders);
             });
             let settings = Settings::load(&settings_file);
+            let _ = tray::sync(app.handle(), &settings);
+            let _ = tray::run_at_login(settings.autostart);
+            let hidden = settings.tray && std::env::args().any(|a| a == tray::BACKGROUND);
             let index = Index::new(app.path().app_local_data_dir()?.join("index"));
             index.set_enabled(settings.search_index);
             app.manage(Arc::new(App {
@@ -1185,7 +1199,9 @@ fn main() {
                 watcher,
                 next: AtomicU64::new(1),
             }));
-            windows::open_main(app.handle())?;
+            if !hidden {
+                windows::open_main(app.handle())?;
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1278,6 +1294,12 @@ fn main() {
         .expect("failed to start FolderAI")
         .run(|app, event| match event {
             RunEvent::WindowEvent { label, event, .. } => windows::on_event(app, &label, &event),
+            // Closing the last window leaves the app in the notification area.
+            RunEvent::ExitRequested { code: None, api, .. } => {
+                if lock(&app.state::<Shared>().settings).tray {
+                    api.prevent_exit();
+                }
+            }
             RunEvent::Exit => {
                 // A plan that is still running keeps its files.
                 let app = app.state::<Shared>();

@@ -41,7 +41,7 @@ mod imp {
     use std::path::{Component, Prefix};
     use windows::core::{implement, ComObject, Interface, Ref, HRESULT, PCWSTR, PWSTR};
     use windows::Win32::Foundation::{
-        LocalFree, FILETIME, SYSTEMTIME, ERROR_CANCELLED, ERROR_NOT_READY, ERROR_NOT_SAME_DEVICE, ERROR_NO_MEDIA_IN_DRIVE, ERROR_SUCCESS,
+        LocalFree, FILETIME, SYSTEMTIME, ERROR_CANCELLED, ERROR_FILE_NOT_FOUND, ERROR_NOT_READY, ERROR_NOT_SAME_DEVICE, ERROR_NO_MEDIA_IN_DRIVE, ERROR_SUCCESS,
         E_ABORT, HANDLE, HLOCAL, SIZE,
     };
     use windows::Win32::Globalization::{
@@ -55,7 +55,8 @@ mod imp {
     use windows::Win32::System::Diagnostics::Debug::{SetThreadErrorMode, SEM_FAILCRITICALERRORS};
     use windows::Win32::System::Ioctl::IOCTL_STORAGE_CHECK_VERIFY2;
     use windows::Win32::System::Registry::{
-        RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+        RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_DWORD,
+        RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
     };
     use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx};
     use windows::Win32::System::IO::DeviceIoControl;
@@ -715,6 +716,27 @@ mod imp {
         (found == ERROR_SUCCESS).then_some(light == 0)
     }
 
+    /// Runs this command when the user signs in, or no longer does.
+    pub fn run_at_login(name: &str, command: Option<&str>) -> Result<()> {
+        let (key, name) = (wide(Path::new(r"Software\Microsoft\Windows\CurrentVersion\Run")), wide(Path::new(name)));
+        let done = match command {
+            Some(command) => {
+                let data = wide(Path::new(command));
+                unsafe {
+                    RegSetKeyValueW(
+                        HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()), REG_SZ.0,
+                        Some(data.as_ptr().cast()), (data.len() * 2) as u32,
+                    )
+                }
+            }
+            None => match unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr())) } {
+                ERROR_FILE_NOT_FOUND => ERROR_SUCCESS,
+                other => other,
+            },
+        };
+        Ok(done.ok().map_err(std::io::Error::from)?)
+    }
+
     /// Makes the shell take an item's attributes from here, not from the disk.
     #[implement(IFileSystemBindData)]
     struct Pretend(Cell<WIN32_FIND_DATAW>);
@@ -1036,6 +1058,23 @@ mod imp {
     mod tests {
         use super::*;
 
+        #[test]
+        fn runs_at_login_until_taken_away() {
+            let name = "FolderAI test run at login";
+            let read = || {
+                let out = std::process::Command::new("reg")
+                    .args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", name])
+                    .output()
+                    .unwrap();
+                String::from_utf8_lossy(&out.stdout).into_owned()
+            };
+            run_at_login(name, Some(r#""C:\폴더 이름pp.exe" --background"#)).unwrap();
+            assert!(read().contains("--background"));
+            run_at_login(name, None).unwrap();
+            run_at_login(name, None).unwrap();
+            assert!(!read().contains("--background"));
+        }
+
         /// Really encrypting a file would give the user a new certificate.
         #[test]
         fn encryption_is_marked_before_compression() {
@@ -1124,6 +1163,10 @@ mod imp {
 
     pub fn is_dark() -> Option<bool> {
         None
+    }
+
+    pub fn run_at_login(_name: &str, _command: Option<&str>) -> Result<()> {
+        Ok(())
     }
 
     pub fn icon(_icon: &Icon, _size: u32) -> Option<Pixels> {

@@ -298,8 +298,33 @@ pub fn on_event(app: &AppHandle, label: &str, event: &WindowEvent) {
 
 /// The app was started again, so it opens another window.
 pub fn on_launch(app: &AppHandle) {
+    open_new(app);
+}
+
+/// Opens another window, beside the one used last if there is one.
+pub fn open_new(app: &AppHandle) {
+    later(app, |app, shared, last| match last {
+        Some(from) => drop(open(shared, &from, None, None, None)),
+        None => drop(open_main(app)),
+    });
+}
+
+/// Brings back the window used last, or opens one if none is left.
+pub fn reveal(app: &AppHandle) {
+    later(app, |app, _, last| match last {
+        Some(window) => {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+        None => drop(open_main(app)),
+    });
+}
+
+/// No window can be created while Windows waits for an event handler to
+/// return, so this runs on its own thread once the app is up.
+fn later(app: &AppHandle, f: impl FnOnce(&AppHandle, &App, Option<WebviewWindow>) + Send + 'static) {
     let app = app.clone();
-    // No window can be created while Windows waits for this call to return.
     std::thread::spawn(move || {
         let (ready, wait) = std::sync::mpsc::channel::<()>();
         // The app itself may still be starting.
@@ -307,12 +332,10 @@ pub fn on_launch(app: &AppHandle) {
             return;
         }
         let _ = wait.recv();
-        let shared = app.state::<Shared>();
+        let shared = Arc::clone(&app.state::<Shared>());
         let last = lock(&shared.windows).last_focused.clone();
-        let from = app.get_webview_window(&last).or_else(|| app.webview_windows().into_values().next());
-        if let Some(from) = from {
-            let _ = open(&shared, &from, None, None, None);
-        }
+        let window = app.get_webview_window(&last).or_else(|| app.webview_windows().into_values().next());
+        f(&app, &shared, window);
     });
 }
 

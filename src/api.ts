@@ -84,6 +84,10 @@ export type Settings = {
   searchContents: boolean;
   /** Keeps every name on the fixed local drives in memory for instant search. */
   searchIndex: boolean;
+  /** Stays in the notification area after the last window closes. */
+  tray: boolean;
+  /** Starts in the notification area at sign-in. */
+  autostart: boolean;
   /** Looks for a new release at startup. */
   autoUpdate: boolean;
   favorites: PathKey[] | null;

@@ -261,7 +261,7 @@ function IssuesDialog({ d }: { d: Of<"issues"> }) {
 /** What "Restore defaults" sets on each page, as in the core. */
 const PAGES = {
   general: {
-    saved: { language: "system", start: "home", singleClick: false, confirmTrash: false, autoUpdate: true },
+    saved: { language: "system", start: "home", singleClick: false, confirmTrash: false, tray: true, autostart: false, autoUpdate: true },
     view: {},
   },
   view: {
@@ -436,6 +436,9 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
             </select>
             {choice("singleClick", "clickItems", "doubleClick", "singleClick")}
             {option("confirmTrash")}
+            {option("tray")}
+            <small class="muted">{t("trayHelp")}</small>
+            {option("autostart")}
             <UpdateSection>{option("autoUpdate")}</UpdateSection>
           </>
         )}
