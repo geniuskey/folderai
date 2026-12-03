@@ -55,7 +55,7 @@ mod imp {
     use windows::Win32::System::Diagnostics::Debug::{SetThreadErrorMode, SEM_FAILCRITICALERRORS};
     use windows::Win32::System::Ioctl::IOCTL_STORAGE_CHECK_VERIFY2;
     use windows::Win32::System::Registry::{
-        RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+        RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
     };
     use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx};
     use windows::Win32::System::IO::DeviceIoControl;
@@ -703,6 +703,18 @@ mod imp {
         Some(Accent { light: hex(UIColorType::AccentDark1)?, dark: hex(UIColorType::AccentLight2)? })
     }
 
+    /// Whether apps are set to the dark theme. Read from the registry, which
+    /// is quick enough to ask before the first window is made.
+    pub fn is_dark() -> Option<bool> {
+        let (key, value) = (wide(Path::new(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")), wide(Path::new("AppsUseLightTheme")));
+        let mut light = 0u32;
+        let mut len = size_of_val(&light) as u32;
+        let found = unsafe {
+            RegGetValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(value.as_ptr()), RRF_RT_REG_DWORD, None, Some((&raw mut light).cast()), Some(&mut len))
+        };
+        (found == ERROR_SUCCESS).then_some(light == 0)
+    }
+
     /// Makes the shell take an item's attributes from here, not from the disk.
     #[implement(IFileSystemBindData)]
     struct Pretend(Cell<WIN32_FIND_DATAW>);
@@ -1107,6 +1119,10 @@ mod imp {
     }
 
     pub fn accent() -> Option<Accent> {
+        None
+    }
+
+    pub fn is_dark() -> Option<bool> {
         None
     }
 

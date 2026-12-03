@@ -5,7 +5,7 @@
 use crate::preview::{Look, Preview};
 use crate::{failed, handle, pool, App, Shared};
 use folderai_core::transfer::{self, DropZone};
-use folderai_core::{lock, Code, PathKey, Result};
+use folderai_core::{lock, platform, Code, PathKey, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::utils::config::WindowConfig;
+use tauri::utils::config::{Color, WindowConfig};
 use tauri::{
     AppHandle, Emitter, EventTarget, Manager, PhysicalPosition, PhysicalSize, State, Theme, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
@@ -354,10 +354,29 @@ fn open(
     opened
 }
 
+/// The first window, made here rather than from the config so that it gets
+/// the same background as the others.
+pub fn open_main(app: &AppHandle) -> tauri::Result<()> {
+    build(app, &app.config().app.windows[0].label, true).map(drop)
+}
+
+/// Until its page paints, a window shows the color of the tab strip
+/// (`--strip` in the styles) rather than white.
+fn build(app: &AppHandle, label: &str, visible: bool) -> tauri::Result<WebviewWindow> {
+    let background = if platform::is_dark() == Some(true) { Color(0x20, 0x20, 0x20, 0xff) } else { Color(0xe8, 0xe8, 0xe8, 0xff) };
+    let config = WindowConfig {
+        label: label.into(),
+        visible,
+        create: true,
+        background_color: Some(background),
+        ..app.config().app.windows[0].clone()
+    };
+    WebviewWindowBuilder::from_config(app, &config)?.build()
+}
+
 fn create(from: &WebviewWindow, label: &str, at: Option<Point>) -> tauri::Result<()> {
     let app = from.app_handle();
-    let config = WindowConfig { label: label.into(), visible: false, ..app.config().app.windows[0].clone() };
-    let window = WebviewWindowBuilder::from_config(app, &config)?.build()?;
+    let window = build(app, label, false)?;
     // It exists now, so it must also appear, wherever that is.
     let _ = place_new(&window, from, at);
     let _ = window.show();

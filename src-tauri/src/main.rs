@@ -1157,6 +1157,7 @@ fn main() {
                 watcher,
                 next: AtomicU64::new(1),
             }));
+            windows::open_main(app.handle())?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
