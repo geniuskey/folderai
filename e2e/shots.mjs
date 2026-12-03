@@ -1,8 +1,9 @@
 // Takes the screenshots in docs/ from the real app, with invented files.
 // Nothing about this PC may appear in them: the sample folder is shown as
 // D:\Work, and drives and favorites are made up. It puts the app's settings
-// back, but is best used with a build that has its own identifier.
-// Usage: node e2e/shots.mjs <folderai.exe>
+// back, but is best used with a build that has its own identifier. The GIFs
+// need ffmpeg on the PATH. Names, such as analysis or ask-gif, take only those.
+// Usage: node e2e/shots.mjs <folderai.exe> [name,...]
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -41,31 +42,71 @@ for (const n of nodes.slice(1)) {
     for (let i = 1; i <= parts; i++) write(path.join(onDisk(n), `${n.name.toLowerCase()}-${i}.bin`), n.size / parts, date);
   }
 }
-for (const n of [...nodes].reverse()) {
-  if (n.folder) fs.utimesSync(onDisk(n), new Date("2026-11-24T10:30:00"), new Date("2026-11-24T10:30:00"));
+/** Folders get the same date, also after the assistant's changes are undone. */
+function stamp() {
+  for (const n of [...nodes].reverse()) {
+    if (n.folder) fs.utimesSync(onDisk(n), new Date("2026-11-24T10:30:00"), new Date("2026-11-24T10:30:00"));
+  }
 }
+stamp();
 
 const words = {
   en: {
     text: (a, b) => `Review [${a}] first, then [${b}].`, reasons: ["Largest old file", "Large and unchanged since 2023"],
     question: "Where are the large old files?",
+    search: "videos over 10 GB",
+    request: "Put the archives in one folder and the videos in another",
+    plan: "The two archives go into Archives and the video into Videos. The disk image stays where it is.",
+    folders: ["Archives", "Videos"],
+    next: ["Sort the rest by year", "Find what I haven't opened in a year"],
   },
   ko: {
     text: (a, b) => `[${a}]부터 확인하고, 그다음 [${b}]도 살펴보세요.`, reasons: ["가장 큰 오래된 파일", "2023년 이후 바뀌지 않은 큰 파일"],
     question: "오래된 대용량 파일은 어디 있어?",
+    search: "10GB 넘는 동영상",
+    request: "압축 파일은 한 폴더에 모으고 동영상은 따로 빼 줘",
+    plan: "압축 파일 2개는 ‘압축 파일’ 폴더로, 동영상은 ‘동영상’ 폴더로 옮깁니다. 디스크 이미지는 그대로 둡니다.",
+    folders: ["압축 파일", "동영상"],
+    next: ["나머지도 연도별로 정리해줘", "1년 넘게 안 연 파일을 찾아줘"],
   },
 };
 let language = "en";
+
+/** What the model says, by the instructions the app gives it. */
+function reply(system, rest) {
+  const w = words[language];
+  if (system.startsWith("You turn a request")) {
+    return {
+      name: [], extensions: ["mp4", "mov"], kind: "file", modifiedAfter: null, modifiedBefore: null,
+      minBytes: 10 * GB, maxBytes: null, scope: "here", content: null,
+    };
+  }
+  if (system.startsWith("You are the assistant")) {
+    const looked = rest.some((m) => m.role === "assistant" && m.content.includes('"survey"'));
+    const empty = { items: [], pattern: "", changes: [], plan: [], choices: [], next: [] };
+    if (!looked) return { ...empty, say: "", do: "survey" };
+    const move = (items, folder) => ({ op: "move", items, folder, name: "" });
+    return { ...empty, say: w.plan, do: "propose", changes: [move(["*.zip"], w.folders[0]), move(["*.mp4"], w.folders[1])], next: w.next };
+  }
+  const { candidates } = JSON.parse(rest[0].content);
+  const ids = ["win10-test.vhdx", "raw-001.mov"].map((name) => candidates.find((c) => c.path.endsWith(name)).id);
+  return { answer: w.text(...ids), items: ids.map((id, i) => ({ id, reason: w.reasons[i] })) };
+}
+
 const stub = http.createServer((req, res) => {
   let body = "";
   req.on("data", (d) => (body += d));
   req.on("end", () => {
-    const { candidates } = JSON.parse(JSON.parse(body).messages[1].content);
-    const ids = ["win10-test.vhdx", "raw-001.mov"].map((name) => candidates.find((c) => c.path.endsWith(name)).id);
-    const { text, reasons } = words[language];
-    const content = JSON.stringify({ answer: text(...ids), items: ids.map((id, i) => ({ id, reason: reasons[i] })) });
-    res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+    const { messages, stream } = JSON.parse(body);
+    const content = JSON.stringify(reply(messages[0].content, messages.slice(1)));
+    if (!stream) {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+      return;
+    }
+    res.setHeader("content-type", "text/event-stream");
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
+    res.end("data: [DONE]\n\n");
   });
 });
 await new Promise((r) => stub.listen(0, "127.0.0.1", r));
@@ -153,22 +194,124 @@ async function setScale(to) {
   await cdp.send("Emulation.setDeviceMetricsOverride", deviceMetrics);
 }
 
-async function shot(file, scheme = "light") {
+async function scheme(value) {
   // Playwright's own calls for this would undo the scale.
-  await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
-  await page.mouse.move(640, 799);
-  await sleep(400);
-  await page.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth > 0));
+  await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
+}
+
+async function noLeaks(file) {
   const shown = await page.evaluate(() =>
     [...document.querySelectorAll("body, body *")].flatMap((el) => [el.textContent, el.title, el.value, el.placeholder]),
   );
   const leaks = shown.filter((text) => secrets.some((s) => String(text).toLowerCase().includes(s.toLowerCase())));
   assert.deepEqual(leaks, [], `${path.basename(file)} shows something from this PC`);
+}
+
+async function shot(file, value = "light") {
+  await scheme(value);
+  await page.mouse.move(640, 799);
+  await sleep(400);
+  await page.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth > 0));
+  await noLeaks(file);
   const { data } = await cdp.send("Page.captureScreenshot", { format: "png" });
   const png = Buffer.from(data, "base64");
   assert.equal(png.readUInt32BE(16), 1280 * scale, "width");
   fs.writeFileSync(file, png);
   console.log(path.relative(process.cwd(), file));
+}
+
+/** Runs in the page: a mouse pointer and a label for keys, as screenshots show neither. */
+function overlay() {
+  const pointer = document.createElement("div");
+  pointer.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24"><path d="M3 2v17l4.6-4.2 3.1 7.1 3.2-1.4-3.1-7H17z" fill="#fff" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+  const keys = document.createElement("div");
+  for (const [el, style] of [
+    [pointer, "left:0;top:0;transform:translate(-99px,-99px);filter:drop-shadow(0 1px 2px #0006)"],
+    [keys, "left:50%;bottom:44px;translate:-50%;padding:8px 16px;border-radius:8px;background:#202020e6;color:#fff;font:600 17px 'Segoe UI';opacity:0;transition:opacity .2s"],
+  ]) {
+    el.style.cssText = `position:fixed;z-index:2147483647;pointer-events:none;${style}`;
+    document.documentElement.append(el);
+  }
+  addEventListener("mousemove", (e) => (pointer.style.transform = `translate(${e.clientX - 3}px,${e.clientY - 2}px)`), true);
+  let timer;
+  window.__showKeys = (text) => {
+    keys.textContent = text;
+    keys.style.opacity = "1";
+    clearTimeout(timer);
+    timer = setTimeout(() => (keys.style.opacity = "0"), 1400);
+  };
+}
+
+/** Moves the pointer to a part of the element that is really under it, as a person would. */
+async function point(locator) {
+  await locator.waitFor();
+  const { x, y } = await locator.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const hits = [];
+    for (let i = 1; i < 16; i++) {
+      for (let j = 1; j < 16; j++) {
+        const [x, y] = [box.left + (box.width * i) / 16, box.top + (box.height * j) / 16];
+        if (el.contains(document.elementFromPoint(x, y))) hits.push([x, y]);
+      }
+    }
+    const [cx, cy] = [0, 1].map((k) => hits.reduce((sum, h) => sum + h[k], 0) / hits.length);
+    const [x, y] = hits.sort((a, b) => Math.hypot(a[0] - cx, a[1] - cy) - Math.hypot(b[0] - cx, b[1] - cy))[0];
+    return { x, y };
+  });
+  await page.mouse.move(x, y, { steps: 18 });
+  await sleep(250);
+  return { x, y };
+}
+
+async function click(locator) {
+  await point(locator);
+  await page.mouse.down();
+  await sleep(90);
+  await page.mouse.up();
+}
+
+const keyName = (keys) =>
+  keys.split("+").map((k) => (k === "Control" ? "Ctrl" : k.length === 1 ? k.toUpperCase() : k)).join(" + ");
+
+async function press(keys, label = keyName(keys)) {
+  await page.evaluate((text) => window.__showKeys(text), label);
+  await sleep(350);
+  await page.keyboard.press(keys);
+}
+
+const typing = (text) => page.keyboard.type(text, { delay: 75 });
+
+/** Records the window while `act` runs, and makes a GIF of it. */
+async function record(file, act) {
+  await scheme("light");
+  await page.evaluate(overlay);
+  await page.mouse.move(980, 620);
+  await sleep(300);
+  const frames = [];
+  const onFrame = ({ data, metadata, sessionId }) => {
+    frames.push({ data, at: metadata.timestamp });
+    cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
+  };
+  cdp.on("Page.screencastFrame", onFrame);
+  await cdp.send("Page.startScreencast", { format: "png", maxWidth: 1280, maxHeight: 800 });
+  await sleep(700);
+  await act();
+  await sleep(1800);
+  await noLeaks(file);
+  await cdp.send("Page.stopScreencast");
+  cdp.off("Page.screencastFrame", onFrame);
+  const dir = fs.mkdtempSync(path.join(temp, "frames-"));
+  const list = frames.flatMap(({ data, at }, i) => {
+    const name = `${String(i).padStart(4, "0")}.png`;
+    fs.writeFileSync(path.join(dir, name), Buffer.from(data, "base64"));
+    const seconds = i + 1 < frames.length ? frames[i + 1].at - at : 1.8;
+    return [`file '${name}'`, `duration ${Math.max(seconds, 0.01).toFixed(3)}`];
+  });
+  // The last frame is otherwise shown only for an instant.
+  fs.writeFileSync(path.join(dir, "list.txt"), [...list, list.at(-2)].join("\n"));
+  const filter = "fps=15,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle";
+  execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-i", "list.txt", "-vf", filter, "-loop", "0", path.resolve(file)], { cwd: dir });
+  console.log(`${path.relative(process.cwd(), file)} (${frames.length} frames)`);
 }
 
 async function start(lang) {
@@ -220,11 +363,78 @@ const screens = {
   },
 };
 
+/** Recorded in Korean for the README, and in English for the site, which has its own chart demo. */
+const movies = {
+  async "analysis-gif"() {
+    await click(page.locator("#analyze"));
+    await page.waitForSelector('.scanbar[data-status="done"]');
+    await sleep(1500);
+    await click(page.locator('.plot .arc[data-name="Footage"]'));
+    await page.waitForFunction(() => document.querySelector("#chart-center .name")?.textContent === "Footage");
+    await sleep(1500);
+    await click(page.locator("#chart-center"));
+    await page.waitForFunction(() => document.querySelector("#chart-center .name")?.textContent === "Work");
+    await sleep(800);
+    await click(page.locator("#question"));
+    await typing(words[language].question);
+    await page.keyboard.press("Enter");
+    await sleep(900);
+    await click(page.locator("#answer .chip").first());
+    await page.waitForSelector(".arc.selected");
+  },
+  async "search-gif"() {
+    await press("Control+f");
+    await sleep(300);
+    await typing(words[language].search);
+    await press("Control+Enter");
+    await row("raw-001.mov").waitFor();
+    await page.waitForFunction(() => !document.querySelector(".tab.on .spinner"));
+    await sleep(800);
+    await point(row("raw-001.mov"));
+  },
+  async "assistant-gif"() {
+    const { x, y } = await point(row("Downloads").locator(".name"));
+    await page.mouse.dblclick(x, y);
+    await row("dataset.zip").waitFor();
+    await sleep(600);
+    await press("Control+i");
+    await click(page.locator("#prompt"));
+    await typing(words[language].request);
+    await page.keyboard.press("Enter");
+    const last = page.locator("#assistant .message").last();
+    await last.locator(".proposal").waitFor();
+    await sleep(2800);
+    await click(last.locator(".apply"));
+    await last.locator('.proposal[data-state="applied"]').waitFor();
+    await row(words[language].folders[0]).waitFor();
+  },
+};
+
+const only = process.argv[3]?.split(",");
+const wanted = (name) => !only || only.includes(name);
+
 try {
   await page.addInitScript(disguise, { real, WORK, HOME, KNOWN, icons });
 
+  await setScale(1);
+  for (const lang of ["en", "ko"]) {
+    for (const [name, act] of Object.entries(movies)) {
+      if (!wanted(name) || (lang === "en" && name === "analysis-gif")) continue;
+      await start(lang);
+      await sleep(500);
+      const file = lang === "en" ? path.join(site, `${name.replace("-gif", "")}.gif`) : path.join(images, `${name.replace("-gif", "")}-ko.gif`);
+      await record(file, act);
+      if (name === "assistant-gif") {
+        await page.keyboard.press("Control+z");
+        await row("dataset.zip").waitFor();
+        stamp();
+      }
+    }
+  }
+
   await setScale(2);
   for (const [name, open] of Object.entries(screens)) {
+    if (!wanted(name)) continue;
     await start("en");
     await open();
     for (const scheme of ["light", "dark"]) await shot(path.join(site, `${name}-${scheme}.png`), scheme);
@@ -232,22 +442,28 @@ try {
 
   await setScale(1.5);
   for (const [name, open] of Object.entries(screens)) {
+    if (!wanted(name)) continue;
     await start("ko");
     await open();
     await shot(path.join(images, `${name}-ko.png`));
   }
-  await start("ko");
-  await page.keyboard.press("Control+Shift+7");
-  await page.locator(".list.cards").waitFor();
-  await page.click("#view");
-  await page.locator(".menu").waitFor();
-  await shot(path.join(images, "views-ko.png"));
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Control+Shift+6");
-  await page.click("#settings");
-  await page.click("#page-view");
-  await shot(path.join(images, "settings-ko.png"));
-  await page.keyboard.press("Escape");
+  if (wanted("views")) {
+    await start("ko");
+    await page.keyboard.press("Control+Shift+7");
+    await page.locator(".list.cards").waitFor();
+    await page.click("#view");
+    await page.locator(".menu").waitFor();
+    await shot(path.join(images, "views-ko.png"));
+    await page.keyboard.press("Escape");
+  }
+  if (wanted("settings")) {
+    if (!wanted("views")) await start("ko");
+    await page.keyboard.press("Control+Shift+6");
+    await page.click("#settings");
+    await page.click("#page-view");
+    await shot(path.join(images, "settings-ko.png"));
+    await page.keyboard.press("Escape");
+  }
 } catch (e) {
   fs.mkdirSync("e2e/out", { recursive: true });
   await page.screenshot({ path: "e2e/out/failure.png" }).catch(() => {});

@@ -111,7 +111,7 @@
       <p class="lead">FolderAI looks and behaves like the File Explorer you know, down to its eight views, its shortcuts and its folder options.</p>
       <ul class="rules">
         <li><h3>Move tabs between windows</h3><p>Drag a tab to reorder it, out of the window to give it a new one, or into another window. Its size analysis goes with it. <span class="mono">Ctrl+Shift+T</span> reopens a closed tab.</p></li>
-        <li><h3>Search a folder or every drive</h3><p>Press <span class="mono">Ctrl+F</span> and type part of a name, or a pattern such as <span class="mono">*.mp4</span>. You can also choose to search inside text files.</p></li>
+        <li><h3>Search a folder or every drive</h3><p>Press <span class="mono">Ctrl+F</span> and type part of a name, a pattern such as <span class="mono">*.mp4</span>, or Everything-style filters such as <span class="mono">ext:pdf size:&gt;1gb</span>. Names on every fixed drive are indexed, so results appear as you type. The index keeps up with changes, also while FolderAI waits in the notification area.</p></li>
         <li><h3>Run commands from the address bar</h3><p>Type <span class="mono">cmd</span> to open a command prompt in the current folder. A fake <span class="mono">cmd.exe</span> in your Downloads can&rsquo;t take its place, because programs in the open folder only run if you type <span class="mono">.\</span> first.</p></li>
         <li><h3>Right-click, drag and undo</h3><p>The Windows menu, including entries from your other programs, is one click away. Drag files to and from other apps, and undo copies, moves, renames and recycling.</p></li>
       </ul>
@@ -122,6 +122,22 @@
         <img src="site/search-light.png" width="2560" height="1600" loading="lazy" alt="Three tabs, the last one showing search results for *.mp4. Each result shows its folder path, date, type and size.">
       </picture>
       <figcaption>FolderAI&rsquo;s real interface, with made-up files, folders and drives.</figcaption>
+    </figure>
+  </section>
+
+  <section class="wrap">
+    <div class="intro">
+      <h2>Say what you want, then check it first</h2>
+      <p class="lead">Type <span class="mono">videos over 10 GB</span> and press <span class="mono">Ctrl+Enter</span>. FolderAI turns your words into filters that you can see and remove. Common phrases work without AI.</p>
+      <p class="lead">Or press <span class="mono">Ctrl+I</span> and ask the assistant to tidy a folder. It looks around first, then proposes changes, folder by folder. Nothing moves until you apply them, and <span class="mono">Ctrl+Z</span> takes them all back.</p>
+    </div>
+    <figure class="shot">
+      <img src="site/search.gif" width="1280" height="800" loading="lazy" alt="Typing &ldquo;videos over 10 GB&rdquo; into the search box and pressing Ctrl+Enter. Chips for MP4 and MOV files of at least 10 GB appear, and the list shows eight matching videos.">
+      <figcaption>A search in plain words. The model&rsquo;s reply is scripted, and the same words also work with AI turned off.</figcaption>
+    </figure>
+    <figure class="shot">
+      <img src="site/assistant.gif" width="1280" height="800" loading="lazy" alt="In a Downloads folder, the assistant is asked to put the archives in one folder and the videos in another. It proposes three changes in two new folders, and after Apply the list shows the Archives and Videos folders next to the disk image.">
+      <figcaption>FolderAI&rsquo;s real interface, with made-up files. The assistant&rsquo;s replies are scripted.</figcaption>
     </figure>
   </section>
 
@@ -148,7 +164,7 @@
     <div class="wrap">
       <div class="intro">
         <h2>The app does the math. The model suggests where to look.</h2>
-        <p class="lead">Connect Ollama or LM Studio running on your PC. FolderAI only connects to a model server on the same computer. The AI can&rsquo;t move, delete or open anything.</p>
+        <p class="lead">Connect Ollama, LM Studio or another OpenAI-compatible server, on your PC or on a machine you reach over https or a private network. The AI can&rsquo;t move, delete or open anything. The assistant only suggests changes, and you choose which ones FolderAI makes.</p>
       </div>
       <div class="flow">
         <ol class="steps">
@@ -169,7 +185,7 @@
   "modified": "2022-01-20",
   "partial": false
 }</code></pre>
-          <p class="fine">It also gets your question, today&rsquo;s date, any age or size target in your question, and whether the results are partial. FolderAI doesn&rsquo;t add the current folder&rsquo;s full path. The text checks are rules, so they can&rsquo;t catch every mistake. Choose a model that runs on your PC, because FolderAI can&rsquo;t tell whether your model server sends data elsewhere.</p>
+          <p class="fine">It also gets your question, today&rsquo;s date, any age or size target in your question, and whether the results are partial. FolderAI doesn&rsquo;t add the current folder&rsquo;s full path. The text checks are rules, so they can&rsquo;t catch every mistake. Connect only servers you trust, because FolderAI can&rsquo;t tell whether a model server sends data elsewhere.</p>
         </div>
       </div>
     </div>
@@ -180,7 +196,7 @@
       <h2>It shows you the list before anything gets replaced or recycled</h2>
       <ul class="rules">
         <li><h3>Only what you confirmed</h3><p>You see every item before it goes to the Recycle Bin or gets replaced. You can turn off the Recycle Bin question in settings, but never the one about replacing files. If a file changes after the list appears, FolderAI leaves it alone.</p></li>
-        <li><h3>No delete-forever command</h3><p>If an item can&rsquo;t go to the Recycle Bin, it stays where it is and you see an error. <span class="mono">Shift+Delete</span> uses the Recycle Bin too.</p></li>
+        <li><h3>Deleting forever always asks</h3><p><span class="mono">Delete</span> uses the Recycle Bin, and if an item can&rsquo;t go there, it stays where it is and you see an error. Only <span class="mono">Shift+Delete</span> skips the Recycle Bin, and it always shows the list first.</p></li>
         <li><h3>Folders are never merged</h3><p>You can replace a file with another file if you confirm it. The old contents don&rsquo;t go to the Recycle Bin, and FolderAI tells you so first.</p></li>
       </ul>
     </div>
@@ -205,7 +221,7 @@
   <section class="wrap start" id="start">
     <div class="intro">
       <h2>Try it on your PC</h2>
-      <p class="lead">FolderAI 0.2 is an early version, so expect rough edges. <a href="https://github.com/geniuskey/folderai/releases/latest">Download the Windows installer</a> or build it from source.</p>
+      <p class="lead">FolderAI 0.3 is an early version, so expect rough edges. <a href="https://github.com/geniuskey/folderai/releases/latest">Download the Windows installer</a> or build it from source.</p>
       <a class="cta" href="https://github.com/geniuskey/folderai">Get the source code</a>
       <p>Found a problem? <a href="https://github.com/geniuskey/folderai/issues">Open an issue</a>.</p>
     </div>
@@ -216,7 +232,7 @@ pnpm install --frozen-lockfile
 pnpm tauri build</code></pre>
       <dl class="status">
         <div><dt>What you need</dt><dd>Windows 11 x64, Rust, Visual Studio Build Tools with C++, Node.js 22.12 or later, and pnpm 12. The <a href="https://github.com/geniuskey/folderai#readme">README</a> has the details (in Korean).</dd></div>
-        <div><dt>Not here yet</dt><dd>Finding files by describing them. The installer isn&rsquo;t signed, so Windows may show a SmartScreen warning.</dd></div>
+        <div><dt>Not here yet</dt><dd>A signed installer, so Windows may show a SmartScreen warning. Previews of archives other than ZIP.</dd></div>
         <div><dt>How sizes are counted</dt><dd>Totals add up file sizes, not the space used on disk. Deleting an item may free a different amount.</dd></div>
       </dl>
     </div>
