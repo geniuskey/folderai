@@ -131,9 +131,10 @@ try {
     assert.equal(requests.length, 2);
     assert.ok(!JSON.stringify(requests).includes(path.basename(path.dirname(root))), "a full path was sent");
     const text = await last.innerText();
-    for (const part of ["여행 1.jpg", "보고서 (2).pdf", "번호 추가", "살펴본 항목: 기존 폴더", "휴지통으로 1개"]) {
+    for (const part of ["여행 1.jpg", "보고서 (2).pdf", "번호 추가", "1단계 작업", "휴지통으로 1개"]) {
       assert.ok(text.includes(part), `${part} in ${text}`);
     }
+    assert.ok((await last.locator(".trail").textContent()).includes("폴더 살펴봄: 기존 폴더"));
     await shot("assistant-proposal");
     await last.locator(".group.trash input").first().click();
     await last.locator("li", { hasText: "IMG_2.jpg" }).locator("input").click();

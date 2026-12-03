@@ -239,6 +239,7 @@ small { font-size: 12px; }
 .usage { height: 14px; border: 1px solid var(--edge); background: var(--track); }
 .usage i { display: block; height: 100%; background: var(--accent); }
 .usage.full i { background: var(--danger); }
+.usage.side { flex: none; width: 36px; height: 6px; margin-left: auto; }
 
 .list { position: relative; display: grid; grid-template-rows: 26px minmax(0, 1fr); min-width: 0; min-height: 0; }
 .list .head, .list .row {
@@ -503,7 +504,7 @@ fieldset.dependent { margin: 0 0 0 26px; }
 fieldset.dependent:disabled { opacity: 0.5; }
 fieldset.dependent:disabled .check:has(:disabled) { opacity: 1; }
 .check, .inline { display: flex; align-items: center; gap: 8px; }
-.inline input { flex: 1; }
+.inline input, .inline select { flex: 1; min-width: 0; }
 .scope { margin-top: 6px; border: 1px solid var(--line); border-radius: 4px; padding: 10px 12px; background: var(--raised); }
 .scope strong { font-weight: 600; }
 dialog .scope p { margin: 4px 0 0; }
@@ -528,6 +529,19 @@ dialog .scope p { margin: 4px 0 0; }
 .asked, .answer { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .chat .asked { width: fit-content; max-width: 88%; margin-left: auto; border-radius: 8px; padding: 7px 11px; background: var(--select); }
 .thinking { display: flex; align-items: center; gap: 8px; }
+.steps { margin: 4px 0; padding: 0; list-style: none; font: 12px/18px ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--muted); }
+.steps li::before { content: "\2022  "; }
+.trail summary { width: fit-content; font-size: 12px; cursor: default; }
+.plan { margin: 8px 0; }
+.plan ul { margin: 4px 0 0; padding: 0; list-style: none; }
+.plan li { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; overflow-wrap: anywhere; }
+.plan input { flex: none; margin: 0; }
+.plan li.done span { color: var(--muted); text-decoration: line-through; }
+.plan li.current { font-weight: 600; }
+.choices { display: grid; gap: 6px; margin: 8px 0; }
+.choices button { justify-self: start; max-width: 100%; white-space: normal; text-align: left; }
+.next { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.next .chip { max-width: 100%; white-space: normal; text-align: left; }
 .proposal { margin-top: 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--surface); overflow: clip; }
 .proposal > .check, .proposal > footer, .proposal > .outcome { margin: 0; padding: 9px 12px; }
 .proposal .warning { margin: 0; border-radius: 0; }
@@ -697,7 +711,7 @@ pre.wrap .hl { width: auto; }
   .arc, .label, .bar, .usage, .file-icon { forced-color-adjust: none; }
 }
 
-.space { border-top: 1px solid var(--line); background: var(--raised); }
+.space-tools { border-top: 1px solid var(--line); background: var(--raised); }
 .space-tabs { display: flex; gap: 6px; padding: 6px 16px; }
 .space-tabs button[aria-pressed="true"] { background: var(--select); }
 .space-panel { max-height: min(320px, 34vh); overflow: auto; padding: 0 16px 10px; }

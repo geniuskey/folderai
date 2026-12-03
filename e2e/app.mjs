@@ -999,15 +999,15 @@ try {
     await row("메모.txt").waitFor();
   });
 
-  await step("AI settings accept only this computer", async () => {
+  await step("AI settings accept only http and https addresses", async () => {
     await page.click("#settings");
     await page.click("#page-ai");
     await page.check("#ai-enabled");
-    await page.fill("#ai-endpoint", "http://example.com/v1");
+    await page.fill("#ai-endpoint", "ftp://example.com/v1");
     await page.click("#save-settings");
-    await page.getByText("이 컴퓨터의 http 주소만").waitFor();
+    await page.getByText("http 또는 https 주소를").waitFor();
+    // The list loads by itself once the address is there.
     await page.fill("#ai-endpoint", endpoint);
-    await page.click("#load-models");
     await page.getByText("모델 1개를 찾았습니다.").waitFor();
     assert.equal(await page.inputValue("#ai-model"), "stub-model");
     await shot("settings-ko");

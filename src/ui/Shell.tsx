@@ -113,8 +113,8 @@ function StatusBar({ tab }: { tab: Tab }) {
       <span class="grow" />
       {!pc && !analyzing(tab) && (
         <>
-          <ViewButton view="details" />
-          <ViewButton view="large" />
+          <ViewButton tab={tab} view="details" />
+          <ViewButton tab={tab} view="large" />
         </>
       )}
     </footer>
@@ -159,12 +159,15 @@ function SelectedSize({ tab }: { tab: Tab }) {
   return total === null ? null : <span>{bytes(total)}</span>;
 }
 
-function ViewButton({ view }: { view: View }) {
+function ViewButton({ tab, view }: { tab: Tab; view: View }) {
   const label = t(`view_${view}`);
   return (
     <button
-      class="view-button" aria-label={label} title={label} aria-pressed={layout.value.view === view}
-      onClick={() => setView(view)}
+      class="view-button" aria-label={label} title={label} aria-pressed={tab.view === view}
+      onClick={() => {
+        activeId.value = tab.id;
+        setView(view);
+      }}
     >
       <Glyph name={view} />
     </button>

@@ -3,7 +3,7 @@
 //! `ext:pdf size:>=100mb modified:2026-11-01..2026-11-30`, so that it can be
 //! seen, changed and repeated like any other search.
 //!
-//! Rules understand common phrases. With AI turned on, the local model reads
+//! Rules understand common phrases. With AI turned on, the connected model reads
 //! the request instead. Its reply is untrusted: every value is checked here,
 //! and it can only ever become search terms.
 

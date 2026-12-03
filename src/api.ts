@@ -233,7 +233,12 @@ export type TrashPlan = { items: PlanItem[]; rejected: Failure[] };
 export type Change = Action | "rename" | "create" | "trash" | "organize" | "compress" | "extract" | "edit";
 export type History = { undo: Change | null; redo: Change | null };
 export type Preview = { id: number; kind: Change; recycles: PathKey[] };
-export type Status = { done: number; items: number; copied: number; bytes: number | null; current: string };
+/** A tool that the assistant used. An empty target is the open folder. `found` counts what it listed, found, read or surveyed. */
+export type Look = { action: "list" | "find" | "peek" | "survey"; target: string; found: number | null };
+/** `trail` only comes from the assistant. */
+export type Status = {
+  done: number; items: number; copied: number; bytes: number | null; current: string; trail?: Look[];
+};
 /** `computer` is This PC. */
 export type MenuTarget = { items: PathKey[] } | { background: PathKey } | "computer";
 export type MenuCommand = "open" | "cut" | "copy" | "paste" | "link" | "delete" | "rename" | "newFolder";
@@ -292,6 +297,13 @@ export type AgentReply = {
   proposed: boolean;
   /** Suggestions that the app has turned down. */
   rejected: Failure[];
+  trail: Look[];
+  /** Its to-do list for work in several steps. */
+  plan: { step: string; done: boolean }[];
+  /** The text is a question, and each choice is a request that answers it. */
+  choices: string[];
+  /** Requests that could come next. */
+  next: string[];
 };
 export type Organized = { report: Report; moved: [from: PathKey, to: PathKey][] };
 export type Update = {
@@ -411,6 +423,8 @@ export const api = {
   /** `job` comes from `agentStart`, and can be followed and cancelled like any other. */
   agentAsk: (job: number, root: PathKey, scope: PathKey[], text: string, korean: boolean, history: Turn[]) =>
     invoke<AgentReply>("agent_ask", { job, root, scope, text, korean, history }),
+  /** Requests that suit what is in the folder, made without the model. */
+  agentSuggest: (root: PathKey, korean: boolean) => invoke<string[]>("agent_suggest", { root, korean }),
   /** Only runs the steps at these positions. */
   organize: (token: number, picked: number[]) => invoke<Organized>("organize", { token, picked }),
   aiModels: (endpoint: string) => invoke<string[]>("ai_models", { endpoint }),

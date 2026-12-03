@@ -4,7 +4,7 @@ import { t } from "../i18n";
 import type { Key } from "../i18n";
 import { layout } from "../layout";
 import {
-  activeId, analyzing, askTrash, busy, canReopenTab, cancelScan, clipboard, clearSelection, closeOtherTabs, compress, closeTab, copyPath,
+  activeId, analyzing, askTrash, busy, canReopenTab, closedTabs, cancelScan, clipboard, clearSelection, closeOtherTabs, compress, closeTab, copyPath,
   copyPaths, createFolder, createTextFile, dialog, driveName, duplicateTab, editAddress, fail, favorites, goBack, goForward, goToText, goUp,
   history, inFolder, invertSelection, navigate, newTab, newWindow, onDrives, openAssistant, openTerminal, paste, placeName, reload, reopenTab, search,
   selectAll, settings, shownDrives, showProperties, startRename, startScan, tabs, tabTitle, tabToNewWindow, THIS_PC,
@@ -153,6 +153,11 @@ function places(tab: Tab): Entry[] {
       id: `tab.${x.id}`, label: tabTitle(x), names: [tabTitle(x)], path: x.place?.display, kind: t("openTab"),
       ...(x.query || !x.place ? { icon: "search" } : { file: placeIcon(x.place) }),
       run: () => (activeId.value = x.id),
+    })),
+    ...closedTabs().map((x, i): Entry => ({
+      id: `closed.${i}`, label: x.title, names: [x.title], path: x.place?.display, kind: t("closedTab"),
+      ...(x.place ? { file: placeIcon(x.place) } : { icon: "search" }),
+      run: () => reopenTab(x),
     })),
     ...favorites.peek().map((f): Entry => ({
       id: `favorite.${f.path}`, label: placeName(f), path: f.display, kind: t("favorites"), file: placeIcon(f),

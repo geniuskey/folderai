@@ -298,17 +298,30 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
   };
   const defaults = PAGES[page];
 
+  const loads = useRef(0);
   async function loadModels() {
+    const load = ++loads.current;
     setMessage(t("loading"));
     try {
       const found = await api.aiModels(draft.ai.endpoint);
+      if (load !== loads.current) return;
       setModels(found);
       setMessage(t("aiModelsFound", found.length));
-      if (!draft.ai.model && found[0]) ai({ model: found[0] });
+      setDraft((s) => (s.ai.model || !found[0] ? s : { ...s, ai: { ...s.ai, model: found[0] } }));
     } catch (e) {
-      problem(e);
+      if (load === loads.current) problem(e);
     }
   }
+
+  // While the address is being typed, it is asked only once typing pauses.
+  const loadOn = page === "ai" && draft.ai.enabled;
+  useEffect(() => {
+    if (!loadOn) return;
+    const timer = window.setTimeout(() => void loadModels(), 400);
+    return () => window.clearTimeout(timer);
+  }, [loadOn, draft.ai.endpoint]);
+  // A saved model stays selectable while the endpoint does not list it.
+  const choices = draft.ai.model && !models.includes(draft.ai.model) ? [draft.ai.model, ...models] : models;
 
   const box = (id: string, label: Key, checked: boolean, change: (on: boolean) => void, disabled = false) => (
     <label class="check">
@@ -473,11 +486,10 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
               <small class="muted">{t("aiEndpointHelp")}</small>
               <label for="ai-model">{t("aiModel")}</label>
               <div class="inline">
-                <input
-                  id="ai-model" list="models" value={draft.ai.model} spellcheck={false}
-                  onInput={(e) => ai({ model: e.currentTarget.value })}
-                />
-                <datalist id="models">{models.map((m) => <option key={m} value={m} />)}</datalist>
+                <select id="ai-model" value={draft.ai.model} onChange={(e) => ai({ model: e.currentTarget.value })}>
+                  {!choices.length && <option value="">{t("aiNoModels")}</option>}
+                  {choices.map((m) => <option key={m} value={m}>{m}</option>)}
+                </select>
                 <button id="load-models" class="standard" onClick={() => void loadModels()}>{t("aiLoadModels")}</button>
               </div>
               {box("ai-send-contents", "aiSendContents", draft.ai.sendContents, (sendContents) => ai({ sendContents }))}

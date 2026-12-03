@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { PathKey, Row } from "../api";
+import type { Drive, PathKey, Row } from "../api";
 import { dragFiles, follow } from "../drag";
 import { bytes } from "../format";
 import { t } from "../i18n";
 import {
-  activeId, driveName, endRenamePlace, favorites, foldersChanged, goBack, navigate, newTab, placeName, renamingPlace,
-  settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
+  activeId, askTrash, driveName, endRenamePlace, favorites, foldersChanged, goBack, navigate, newTab, placeName, renamingPlace,
+  fail, isFixed, notify, placeAt, settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
 } from "../store";
 import type { Section, Tab } from "../store";
 import { dropOn, FileIcon, Glyph, placeIcon, rowIcon } from "./Icon";
@@ -89,9 +89,17 @@ export function Sidebar({ tab }: { tab: Tab }) {
   );
 }
 
-type BranchProps = { tab: Tab; path: PathKey; name: string; icon: Icon; level: number };
+async function trashPlace(id: number, path: PathKey) {
+  const place = await placeAt(path).catch(fail);
+  if (!place) return;
+  if (isFixed(place)) notify(t("fixedPlace"));
+  else askTrash(id, [path]);
+}
 
-function Branch({ tab, path, name, icon, level }: BranchProps) {
+type BranchProps = { tab: Tab; path: PathKey; name: string; icon: Icon; level: number; drive?: Drive };
+
+function Branch({ tab, path, name, icon, level, drive }: BranchProps) {
+  const used = drive?.total && drive.free !== null ? 1 - drive.free / drive.total : null;
   const pc = path === THIS_PC;
   const [open, setOpen] = useState(pc);
   const [folders, setFolders] = useState<Row[] | null>(null);
@@ -143,7 +151,8 @@ function Branch({ tab, path, name, icon, level }: BranchProps) {
         </button>
         {editor(path, "tree", icon) ?? (
           <button
-            class="place" title={name}
+            class="place" title={used === null ? name : `${name}
+${t("freeOf", bytes(drive!.free!), bytes(drive!.total!))}`}
             aria-expanded={expandable ? open : undefined}
             aria-current={here ? "page" : undefined}
             onMouseDown={(e) => {
@@ -159,6 +168,12 @@ function Branch({ tab, path, name, icon, level }: BranchProps) {
             onAuxClick={(e) => e.button === 1 && void newTab(path)}
             onDblClick={() => expandable && setOpen(true)}
             onKeyDown={(e) => {
+              if (e.key === "Delete" && !e.altKey && !e.ctrlKey && level >= 2) {
+                e.preventDefault();
+                e.stopPropagation();
+                void trashPlace(tab.id, path);
+                return;
+              }
               if (e.altKey || e.ctrlKey || !expandable) return;
               if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
               e.preventDefault();
@@ -167,6 +182,11 @@ function Branch({ tab, path, name, icon, level }: BranchProps) {
           >
             <FileIcon icon={icon} />
             <span class="text">{name}</span>
+            {used !== null && (
+              <span class={used > 0.9 ? "usage side full" : "usage side"} aria-hidden="true">
+                <i style={{ width: `${used * 100}%` }} />
+              </span>
+            )}
           </button>
         )}
       </div>
@@ -175,7 +195,7 @@ function Branch({ tab, path, name, icon, level }: BranchProps) {
           {pc
             ? shownDrives().map((d) => (
                 <Branch
-                  key={d.path} tab={tab} path={d.path} name={driveName(d)} level={level + 1}
+                  key={d.path} tab={tab} path={d.path} name={driveName(d)} level={level + 1} drive={d}
                   icon={placeIcon({ path: d.path, known: null, parent: null })}
                 />
               ))

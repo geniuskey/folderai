@@ -1,4 +1,4 @@
-//! "Ask about this folder": read-only questions to a local model.
+//! "Ask about this folder": read-only questions to the connected model.
 //!
 //! The app picks, sorts and sums the candidates. The model only chooses among
 //! their short ids and words an answer. It has no tools, and its output is
@@ -12,9 +12,8 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
-use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
-use url::{Host, Url};
+use url::Url;
 
 const DAY_MS: i64 = 86_400_000;
 const MAX_CANDIDATES: usize = 20;
@@ -101,23 +100,12 @@ pub fn candidates(scan: &Scan, focus: NodeId, intent: &Intent, now_ms: i64) -> R
     Ok(sized.into_iter().map(|(_, id)| id).collect())
 }
 
-/// Accepts only `http` URLs whose host is this computer.
-///
-/// `localhost` is rewritten to 127.0.0.1 so that a changed hosts file or DNS
-/// answer cannot send folder metadata elsewhere.
-pub fn loopback_base(endpoint: &str) -> Result<Url> {
+/// The endpoint as a base URL to join paths to. Any `http` or `https` host.
+pub fn endpoint_base(endpoint: &str) -> Result<Url> {
     let bad = || Error::new(Code::AiEndpoint, endpoint.trim().chars().take(200).collect::<String>());
     let mut url = Url::parse(endpoint.trim()).map_err(|_| bad())?;
-    if url.scheme() != "http" || !url.username().is_empty() || url.password().is_some() {
+    if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
         return Err(bad());
-    }
-    match url.host() {
-        Some(Host::Ipv4(ip)) if ip.is_loopback() => {}
-        Some(Host::Ipv6(ip)) if ip.is_loopback() => {}
-        Some(Host::Domain(d)) if d.eq_ignore_ascii_case("localhost") => {
-            url.set_ip_host(IpAddr::V4(Ipv4Addr::LOCALHOST)).map_err(|()| bad())?;
-        }
-        _ => return Err(bad()),
     }
     url.set_query(None);
     url.set_fragment(None);
@@ -128,7 +116,7 @@ pub fn loopback_base(endpoint: &str) -> Result<Url> {
 
 fn agent(timeout: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
-        // A proxy or redirect could carry metadata off this computer.
+        // Folder data goes to the endpoint the user named, not to a proxy or a redirect.
         .proxy(None)
         .max_redirects(0)
         .http_status_as_error(false)
@@ -193,7 +181,7 @@ pub(crate) fn complete(
     if !settings.enabled {
         return Err(Code::AiDisabled.into());
     }
-    let url = loopback_base(&settings.endpoint)?.join("chat/completions").map_err(connection)?;
+    let url = endpoint_base(&settings.endpoint)?.join("chat/completions").map_err(connection)?;
     let http = agent(timeout);
     body["model"] = json!(settings.model);
     body["stream"] = json!(progress.is_some());
@@ -236,7 +224,7 @@ pub(crate) fn object(content: &str) -> Result<Value> {
 
 /// Model names offered by the endpoint. Sends no folder data.
 pub fn models(endpoint: &str) -> Result<Vec<String>> {
-    let url = loopback_base(endpoint)?.join("models").map_err(connection)?;
+    let url = endpoint_base(endpoint)?.join("models").map_err(connection)?;
     let response = agent(Duration::from_secs(10)).get(url.as_str()).call().map_err(connection)?;
     let (status, body) = read_json(response)?;
     if status != 200 {
@@ -294,7 +282,7 @@ pub fn ask(scan: &Scan, focus: NodeId, req: &Request<'_>) -> Result<Answer> {
     if !req.settings.enabled {
         return Err(Code::AiDisabled.into());
     }
-    loopback_base(&req.settings.endpoint)?;
+    endpoint_base(&req.settings.endpoint)?;
     let question: String = req.question.trim().chars().take(MAX_QUESTION).collect();
     let intent = parse_intent(&question);
     let ids = candidates(scan, focus, &intent, req.now_ms)?;
@@ -596,25 +584,13 @@ mod tests {
     }
 
     #[test]
-    fn only_loopback_http_endpoints_are_accepted() {
-        for ok in ["http://127.0.0.1:11434/v1", "http://localhost:1234/v1/", "http://[::1]:80", "http://127.8.8.8/"] {
-            assert!(loopback_base(ok).is_ok(), "{ok}");
+    fn http_and_https_endpoints_are_accepted() {
+        for ok in ["http://127.0.0.1:11434/v1", "https://macstudio.example.ts.net:1234/v1", "http://192.168.0.2"] {
+            assert!(endpoint_base(ok).is_ok(), "{ok}");
         }
-        assert_eq!(loopback_base("http://LOCALHOST:1234/v1").unwrap().as_str(), "http://127.0.0.1:1234/v1/");
-        for bad in [
-            "",
-            "localhost:1234",
-            "https://127.0.0.1",
-            "http://example.com",
-            "http://localhost.example.com",
-            "http://192.168.0.2",
-            "http://0.0.0.0",
-            "http://user@127.0.0.1",
-            "http://127.0.0.1@example.com",
-            "http://[::ffff:8.8.8.8]",
-            "file:///etc/passwd",
-        ] {
-            assert_eq!(loopback_base(bad).unwrap_err().code, Code::AiEndpoint, "{bad}");
+        assert_eq!(endpoint_base("https://host:1234/v1?x#y").unwrap().as_str(), "https://host:1234/v1/");
+        for bad in ["", "localhost:1234", "file:///etc/passwd", "ftp://example.com"] {
+            assert_eq!(endpoint_base(bad).unwrap_err().code, Code::AiEndpoint, "{bad}");
         }
     }
 

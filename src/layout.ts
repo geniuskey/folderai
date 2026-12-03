@@ -1,4 +1,5 @@
 import { signal } from "@preact/signals";
+import type { SortBy } from "./api";
 
 /** In Explorer's order, which its shortcuts and Ctrl with the wheel follow. */
 export const VIEWS = ["huge", "large", "medium", "small", "list", "details", "tiles", "content"] as const;
@@ -10,7 +11,9 @@ export type Widths = Record<Column | "side" | "files" | "chat" | "preview", numb
 export type Layout = Widths & {
   /** From left to right. The location is only shown in search results. */
   columns: readonly Column[];
-  view: View; chart: ChartView; compact: boolean; sidebar: boolean; checkboxes: boolean; extensions: boolean;
+  /** For folders that have not been given their own. */
+  view: View; sort: SortBy; desc: boolean;
+  chart: ChartView; compact: boolean; sidebar: boolean; checkboxes: boolean; extensions: boolean;
   /** Shows the tags column in the details view. */
   tagColumn: boolean;
   assistant: boolean;
@@ -21,7 +24,7 @@ export type Layout = Widths & {
 
 const KEY = "layout";
 export const DEFAULTS: Layout = {
-  side: 250, files: 540, chat: 380, preview: 360, name: 420, location: 300, modified: 160, type: 170, size: 120, tags: 160, columns: COLUMNS, view: "details", chart: "sunburst",
+  side: 250, files: 540, chat: 380, preview: 360, name: 420, location: 300, modified: 160, type: 170, size: 120, tags: 160, columns: COLUMNS, view: "details", sort: "name", desc: false, chart: "sunburst",
   compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, wrap: false, tagColumn: false,
 };
 

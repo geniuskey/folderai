@@ -3,7 +3,10 @@ import { t } from "../i18n";
 import type { Key } from "../i18n";
 import { layout, setLayout, VIEWS } from "../layout";
 import type { View } from "../layout";
-import { active, analyzing, fail, getTab, onDrives, saveSettings, settings, sortBy } from "../store";
+import {
+  active, analyzing, appliesBelow, applyViewToAll, fail, getTab, inFolder, onDrives, resetFolderView, saveSettings, setTabView, settings,
+  sortBy, toggleViewBelow,
+} from "../store";
 import type { GlyphName } from "./Icon";
 import { toggleSplit } from "../split";
 import { panes } from "../store";
@@ -46,26 +49,37 @@ function canChangeView() {
 }
 
 export function setView(view: View | undefined) {
-  if (view && canChangeView()) setLayout({ view });
+  const tab = active();
+  if (view && tab && canChangeView()) setTabView(tab.id, view);
 }
 
 export function togglePreview() {
   setLayout({ previewPane: !layout.peek().previewPane });
 }
 
-export const stepView = (step: number) => setView(VIEWS[VIEWS.indexOf(layout.peek().view) + step]);
+export const stepView = (step: number) => {
+  const tab = active();
+  if (tab) setView(VIEWS[VIEWS.indexOf(tab.view) + step]);
+};
 
 export function viewItems(): Item[] {
-  const { view, compact, sidebar, checkboxes, extensions, previewPane, tagColumn } = layout.peek();
+  const { compact, sidebar, checkboxes, extensions, previewPane, tagColumn } = layout.peek();
   const now = settings.peek();
   const tab = active();
-  const shown = !tab || onDrives(tab) ? null : analyzing(tab) ? "details" : view;
+  const shown = !tab || onDrives(tab) ? null : analyzing(tab) ? "details" : tab.view;
   const fixed = !canChangeView();
+  const ownable = tab !== undefined && inFolder(tab) && !fixed;
   return [
     ...VIEWS.map((v, i): Item => ({
       label: t(`view_${v}`), text: `view_${v}`, icon: v, keys: `Ctrl+Shift+${i + 1}`, checked: v === shown,
       disabled: fixed && v !== shown, run: () => setView(v),
     })),
+    {
+      label: t("viewBelow"), text: "viewBelow", checked: ownable && appliesBelow(tab), disabled: !ownable, line: true,
+      run: () => tab && toggleViewBelow(tab.id),
+    },
+    { label: t("viewToAll"), text: "viewToAll", disabled: !ownable, run: () => tab && applyViewToAll(tab.id) },
+    { label: t("viewReset"), text: "viewReset", disabled: !ownable, run: () => tab && resetFolderView(tab.id) },
     {
       label: t("compact"), text: "compact", icon: "compact", checked: compact, line: true,
       run: () => setLayout({ compact: !compact }),

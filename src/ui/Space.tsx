@@ -14,7 +14,7 @@ export function SpaceTools({ tab }: { tab: Tab }) {
   const [view, setView] = useState<View | null>(null);
   const toggle = (v: View) => setView(view === v ? null : v);
   return (
-    <div class="space">
+    <div class="space-tools">
       <div class="space-tabs" role="toolbar">
         <button id="space-dupes" class="standard" aria-pressed={view === "dupes"} onClick={() => toggle("dupes")}>
           {t("spaceDupes")}

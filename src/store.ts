@@ -3,12 +3,15 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
 import type {
-  AgentReply, Answer, AppError, ArcData, ChartData, Chosen, Clip, Drive, History, Located, MenuCommand, MenuTarget, Mode, OnConflict, PastePlan, PathKey, Place, Preview, Report, Row,
+  AgentReply, Answer, AppError, ArcData, ChartData, Chosen, Clip, Drive, History, Located, Look, MenuCommand, MenuTarget, Mode, OnConflict, PastePlan, PathKey, Place, Preview, Report, Row,
   SearchSummary, Settings, SortBy, Status, Summary, TrashPlan, Turn, Update,
 } from "./api";
 import { splitName } from "./format";
 import { errorText, locale, t } from "./i18n";
+import { forgetAllViews, forgetView, ownView, rememberView, viewFor } from "./folderViews";
+import type { FolderView } from "./folderViews";
 import { layout, setLayout } from "./layout";
+import type { View } from "./layout";
 import { describeStep } from "./ui/proposal";
 
 /** The "This PC" page. It holds no files, so no file command accepts it. */
@@ -31,6 +34,7 @@ export type Tab = Stop & {
   loading: boolean;
   sort: SortBy;
   desc: boolean;
+  view: View;
   selected: ReadonlySet<number>;
   anchor: number;
   cursor: number;
@@ -56,8 +60,8 @@ export type Tab = Stop & {
   chat: Message[];
   /** What is being typed to the assistant. */
   prompt: string;
-  /** The assistant's running job, and what it is looking at. */
-  agent: { job: number | null; current: string } | null;
+  /** The assistant's running job, what it is looking at, and what it has used so far. */
+  agent: { job: number | null; current: string; trail: Look[] } | null;
   /** Dropped on the chat, as the only items to work on. */
   attached: Place[];
   /** The assistant may only work on the selected items, if there are any. */
@@ -283,15 +287,16 @@ export async function toggleFavorite(path: PathKey) {
 
 /** What a tab keeps when it moves to another window, or comes back. */
 type Handoff = Partial<
-  Pick<Tab, "back" | "forward" | "sort" | "desc" | "analysis" | "order" | "scan" | "question" | "answer" | "chat" | "prompt" | "attached">
+  Pick<Tab, "back" | "forward" | "sort" | "desc" | "view" | "analysis" | "order" | "scan" | "question" | "answer" | "chat" | "prompt" | "attached">
 > & Stop & { selected?: PathKey[] };
 
 /** Opens a tab at `index`, or after the last one. */
 async function addTab({ selected, ...kept }: Handoff, index = tabs.peek().length) {
   const id = nextTab++;
+  const { view, sort, desc } = (!kept.query && viewFor(kept.path)) || defaultView();
   const tab: Tab = {
     id, place: null, back: [], forward: [], search: null, listing: null, total: 0, error: null, loading: true,
-    sort: "name", desc: false, selected: new Set(), anchor: 0, cursor: 0, still: false, contains: null,
+    sort, desc, view, selected: new Set(), anchor: 0, cursor: 0, still: false, contains: null,
     analysis: false,
     order: null, scan: null, focus: null, node: null, question: "", asking: false, answer: null, aiError: null,
     chat: [], prompt: "", agent: null, attached: [], onlySelected: true,
@@ -312,23 +317,25 @@ async function pack(id: number): Promise<Handoff | null> {
   const selected = await selectedPaths(id).catch(() => []);
   const tab = getTab(id);
   if (!tab) return null;
-  const { path, query, back, forward, sort, desc, analysis, order, scan, question, answer, prompt, attached } = tab;
+  const { path, query, back, forward, sort, desc, view, analysis, order, scan, question, answer, prompt, attached } = tab;
   // What is still running only reports back to this window.
   const chat = tab.chat.map((m): Message => {
     if (m.state === "waiting") return { ...m, state: "dismissed", error: { code: "cancelled", detail: "" } };
     return m.state === "running" ? { ...m, state: "dismissed" } : m;
   });
   return {
-    path, query, back, forward, sort, desc, analysis, order, scan, question, answer, chat, prompt, attached, selected,
+    path, query, back, forward, sort, desc, view, analysis, order, scan, question, answer, chat, prompt, attached, selected,
   };
 }
 
 /** Another tab cannot share the analysis, which ends with its own tab. */
-function withoutAnalysis({ path, query, back, forward, sort, desc, order }: Tab): Handoff {
-  return { path, query, back, forward, sort, desc, ...order };
+function withoutAnalysis({ path, query, back, forward, sort, desc, view, order }: Tab): Handoff {
+  return { path, query, back, forward, sort, desc, view, ...order };
 }
 
-const closed: { tab: Handoff; index: number }[] = [];
+type Closed = { tab: Handoff; index: number; title: string; place: Place | null };
+const closed: Closed[] = [];
+const MAX_CLOSED = 25;
 
 /** Takes a tab out of this window, which closes along with the last one. */
 function removeTab(id: number) {
@@ -353,7 +360,8 @@ export function closeTab(id: number) {
   const index = tabs.peek().findIndex((x) => x.id === id);
   const tab = tabs.peek()[index];
   if (!tab) return;
-  closed.push({ tab: withoutAnalysis(tab), index });
+  closed.push({ tab: withoutAnalysis(tab), index, title: tabTitle(tab), place: tab.query ? null : tab.place });
+  if (closed.length > MAX_CLOSED) closed.shift();
   if (tab.scan) void api.scanRelease(tab.scan.scan).catch(() => {});
   dropDrafts(tab);
   removeTab(id);
@@ -371,9 +379,14 @@ export function closeOtherTabs(id: number, side?: "left" | "right") {
 
 export const canReopenTab = () => closed.length > 0;
 
-export async function reopenTab() {
-  const last = closed.pop();
-  if (last) await addTab(last.tab, Math.min(last.index, tabs.peek().length));
+/** The last closed first. */
+export const closedTabs = (): readonly Closed[] => closed.toReversed();
+
+export async function reopenTab(which = closed.at(-1)) {
+  const at = which ? closed.indexOf(which) : -1;
+  if (at < 0) return;
+  closed.splice(at, 1);
+  await addTab(which!.tab, Math.min(which!.index, tabs.peek().length));
 }
 
 export async function duplicateTab(id: number) {
@@ -491,10 +504,13 @@ async function load(
   if (moved && tab.search) void api.searchRelease(tab.search.search);
   if (moved && address.peek()?.tab === id) address.value = null;
   if (moved && renaming.peek()?.tab === id) renaming.value = null;
+  // Each folder is shown the way it was last, or as folders above it ask.
+  const own = moved && !query && !tab.analysis ? (viewFor(path) ?? defaultView()) : null;
   // Only results can be sorted by their location.
-  const sort = tab.sort === "location" && !query ? "name" : tab.sort;
+  const sort = own?.sort ?? (tab.sort === "location" && !query ? "name" : tab.sort);
+  const desc = own?.desc ?? tab.desc;
   patch(id, {
-    path, query, sort, loading: true,
+    path, query, sort, desc, ...(own ? { view: own.view } : {}), loading: true,
     ...(moved ? { listing: null, total: 0, error: null, selected: new Set<number>(), cursor: 0, anchor: 0, contains: null, focus: null, place: null, search: null } : {}),
     ...(moved && !keepNode ? { node: null } : {}),
   });
@@ -522,7 +538,7 @@ async function load(
       if (old) void api.searchRelease(old.search);
     }
     const scan = query ? null : (getTab(id)?.scan?.scan ?? null);
-    opened = await api.listOpen(path, sort, tab.desc, scan, search?.search ?? null);
+    opened = await api.listOpen(path, sort, desc, scan, search?.search ?? null);
   } catch (e) {
     error = asError(e);
   }
@@ -691,12 +707,61 @@ export async function setSort(id: number, sort: SortBy) {
   await sortBy(id, sort, tab.sort === sort ? !tab.desc : sort === "size" || sort === "modified");
 }
 
+/** As the user chose, so the folder keeps it. */
 export async function sortBy(id: number, sort: SortBy, desc: boolean) {
+  const tab = getTab(id);
+  if (tab && remembersView(tab)) rememberView(tab.path, { view: tab.view, sort, desc });
+  await reorder(id, sort, desc);
+}
+
+async function reorder(id: number, sort: SortBy, desc: boolean) {
   const tab = getTab(id);
   if (!tab) return;
   const keep = await selectedPaths(id).catch(() => []);
   patch(id, { sort, desc });
   await load(id, tab, keep);
+}
+
+// ---- Folder views
+
+const defaultView = (): FolderView => {
+  const { view, sort, desc } = layout.peek();
+  return { view, sort, desc };
+};
+
+const remembersView = (tab: Tab) => inFolder(tab) && !tab.analysis;
+
+export function setTabView(id: number, view: View) {
+  const tab = getTab(id);
+  if (!tab) return;
+  patch(id, { view });
+  if (remembersView(tab)) rememberView(tab.path, { view, sort: tab.sort, desc: tab.desc });
+}
+
+export const appliesBelow = (tab: Tab) => ownView(tab.path)?.below ?? false;
+
+export function toggleViewBelow(id: number) {
+  const tab = getTab(id);
+  if (!tab || !remembersView(tab)) return;
+  rememberView(tab.path, { view: tab.view, sort: tab.sort, desc: tab.desc }, !appliesBelow(tab));
+}
+
+/** Makes this the view of every folder, as in Explorer. */
+export function applyViewToAll(id: number) {
+  const tab = getTab(id);
+  if (!tab || !remembersView(tab)) return;
+  forgetAllViews();
+  setLayout({ view: tab.view, sort: tab.sort, desc: tab.desc });
+  notify(t("viewAppliedToAll"));
+}
+
+export async function resetFolderView(id: number) {
+  const tab = getTab(id);
+  if (!tab || !remembersView(tab)) return;
+  forgetView(tab.path);
+  const { view, sort, desc } = viewFor(tab.path) ?? defaultView();
+  patch(id, { view });
+  await reorder(id, sort, desc);
 }
 
 export async function openRow(id: number, row: Row) {
@@ -917,12 +982,16 @@ export async function toggleAnalysis(id: number) {
   const { sort, desc, order } = tab;
   if (tab.analysis) {
     patch(id, { analysis: false, order: null });
+    const own = viewFor(tab.path);
+    if (own) {
+      patch(id, { view: own.view });
+      await reorder(id, own.sort, own.desc);
     // Unless the user has chosen another order since.
-    if (order && sort === "size" && desc) await sortBy(id, order.sort, order.desc);
+    } else if (order && sort === "size" && desc) await reorder(id, order.sort, order.desc);
     return;
   }
   patch(id, { analysis: true, order: { sort, desc } });
-  await Promise.all([sortBy(id, "size", true), tab.scan ? null : startScan(id)]);
+  await Promise.all([reorder(id, "size", true), tab.scan ? null : startScan(id)]);
 }
 
 /** Shows the first of the items that a chart combines, in its own folder. */
@@ -1536,7 +1605,9 @@ function remember({ user, reply, state, off }: Message): Turn {
   const skipped = new Set(off);
   const applied = state === "applied";
   const steps = reply?.draft?.plan.steps.filter((_, i) => !applied || !skipped.has(i)) ?? [];
-  return { user, reply: reply?.text ?? "", changes: steps.slice(0, 30).map(describeStep), applied };
+  const plan = reply?.plan.map((p) => `[${p.done ? "x" : " "}] ${p.step}`).join("; ");
+  const text = (reply?.text ?? "") + (plan ? `\nPlan: ${plan}` : "");
+  return { user, reply: text, changes: steps.slice(0, 30).map(describeStep), applied };
 }
 
 /** Asks about the open folder. A new request takes the place of open suggestions. */
@@ -1552,7 +1623,7 @@ export async function askAgent(id: number, text: string) {
   dropDrafts(tab);
   const chat = tab.chat.map((m): Message => (m.state === "open" && m.reply?.draft ? { ...m, state: "dismissed" } : m));
   const asked: Message = { id: message, root, user, reply: null, error: null, state: "waiting", off: [], done: 0 };
-  patch(id, { chat: [...chat, asked], prompt: "", agent: { job: null, current: "" } });
+  patch(id, { chat: [...chat, asked], prompt: "", agent: { job: null, current: "", trail: [] } });
   let timer = 0;
   try {
     let scope = tab.attached.map((p) => p.path);
@@ -1563,12 +1634,15 @@ export async function askAgent(id: number, text: string) {
     }
     const job = await api.agentStart();
     if (!current()) return;
-    patch(id, { agent: { job, current: "" } });
+    patch(id, { agent: { job, current: "", trail: [] } });
     timer = window.setInterval(() => {
       void api.jobStatus(job).then((status) => {
         const now = getTab(id)?.agent;
-        if (status && now?.job === job && now.current !== status.current) {
-          patch(id, { agent: { job, current: status.current } });
+        const trail = status?.trail ?? [];
+        const changed = now?.current !== status?.current || now?.trail.length !== trail.length ||
+          now?.trail.at(-1)?.found !== trail.at(-1)?.found;
+        if (status && now?.job === job && changed) {
+          patch(id, { agent: { job, current: status.current, trail } });
         }
       }, () => {});
     }, 300);
@@ -1609,9 +1683,10 @@ export function dismissDraft(id: number, message: number) {
   patchMessage(id, message, { state: "dismissed" });
 }
 
-/** Makes exactly the suggested changes that are still ticked. */
-export function applyDraft(id: number, message: number) {
-  return working(async () => {
+/** Makes exactly the suggested changes that are still ticked, and goes on with the plan if there is more. */
+export async function applyDraft(id: number, message: number) {
+  let applied = false;
+  await working(async () => {
     const asked = getTab(id)?.chat.find((m) => m.id === message);
     const draft = asked?.reply?.draft;
     if (asked?.state !== "open" || !draft) return;
@@ -1635,7 +1710,10 @@ export function applyDraft(id: number, message: number) {
     for (const [from, to] of moved) if (folders.has(from)) await followMove(from, to);
     // Selecting the new items would also limit the next request to them.
     await finish(id, report, null);
+    applied = true;
   });
+  const todo = getTab(id)?.chat.find((m) => m.id === message)?.reply?.plan ?? [];
+  if (applied && todo.some((p) => !p.done) && settings.peek()?.ai.enabled) void askAgent(id, t("agentContinue"));
 }
 
 /** Saves an image edited in the preview pane. False if it was not saved. */

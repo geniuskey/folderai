@@ -81,7 +81,8 @@ export function FileList({ tab }: { tab: Tab }) {
   const analysis = analyzing(tab);
   const { singleClick, typeToSearch, tooltips, colorSpecial } = settings.value!;
   const scan = inFolder(tab) ? (tab.scan?.scan ?? null) : null;
-  const { view, compact, checkboxes } = layout.value;
+  const { compact, checkboxes } = layout.value;
+  const { view } = tab;
   // Only the details have room for sizes, which an analysis is all about.
   const shape = SHAPES[analysis ? "details" : view];
   // A split view shows another tab beside the active one, under other names.

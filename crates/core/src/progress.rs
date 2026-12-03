@@ -17,6 +17,17 @@ pub struct Status {
     pub bytes: Option<u64>,
     /// Name of the file or folder being worked on.
     pub current: String,
+    /// What the assistant has looked at so far.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub trail: Vec<Look>,
+}
+
+/// One look around by the assistant. An empty target is the open folder.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Look {
+    pub action: &'static str,
+    pub target: String,
+    pub found: Option<usize>,
 }
 
 #[derive(Default)]
@@ -53,6 +64,10 @@ impl Progress {
 
     pub(crate) fn working_on(&self, path: &Path) {
         lock(&self.status).current = crate::paths::display_name(path);
+    }
+
+    pub(crate) fn looked(&self, look: Look) {
+        lock(&self.status).trail.push(look);
     }
 
     pub(crate) fn copied(&self, bytes: u64) {

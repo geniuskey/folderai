@@ -1,7 +1,9 @@
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { Draft, Step } from "../api";
+import { signal } from "@preact/signals";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { api } from "../api";
+import type { AgentReply, Draft, Look, PathKey, Step } from "../api";
 import { bytes, number } from "../format";
-import { errorText, t } from "../i18n";
+import { errorText, locale, t } from "../i18n";
 import {
   applyDraft, askAgent, busy, clearChat, dialog, dismissDraft, inFolder, patch, patchMessage, placeName, settings,
   stopAgent, toggleAssistant,
@@ -14,6 +16,26 @@ import { Splitter } from "./Splitter";
 
 /** How many steps of a group show at first. */
 const SHOWN = 20;
+const EXAMPLES = ["agentExample1", "agentExample2", "agentExample3", "agentExample4"] as const;
+/** Requests that suit a folder, by language and folder. */
+const starters = signal<ReadonlyMap<string, string[]>>(new Map());
+
+function useStarters(path: PathKey, ready: boolean): string[] {
+  const korean = locale.value === "ko";
+  const key = `${korean ? "ko" : "en"}|${path}`;
+  useEffect(() => {
+    if (!ready || starters.peek().has(key)) return;
+    const keep = (list: string[]) => (starters.value = new Map(starters.peek()).set(key, list));
+    api.agentSuggest(path, korean).then(keep, () => keep([]));
+  }, [key, ready]);
+  const found = starters.value.get(key);
+  return found?.length ? found : EXAMPLES.map((k) => t(k));
+}
+
+/** Whether a new request can be sent from this tab. */
+function usable(tab: Tab, on: boolean) {
+  return on && inFolder(tab) && !tab.error && !tab.agent;
+}
 
 /** Must be keyed by tab. Files dropped on it are only attached. */
 export function Assistant({ tab }: { tab: Tab }) {
@@ -46,6 +68,7 @@ export function Assistant({ tab }: { tab: Tab }) {
 function Log({ tab, on }: { tab: Tab; on: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const last = tab.chat.at(-1);
+  const examples = useStarters(tab.path, on && inFolder(tab) && !tab.chat.length);
   useLayoutEffect(() => {
     // An answer starts with what it says, even if its suggestions are long.
     box.current!.querySelector(".message:last-child")?.scrollIntoView({ block: last?.reply ? "start" : "end" });
@@ -63,20 +86,21 @@ function Log({ tab, on }: { tab: Tab; on: boolean }) {
       {on && !tab.chat.length && (
         <div class="intro">
           <p>{t("agentIntro")}</p>
-          {(["agentExample1", "agentExample2", "agentExample3", "agentExample4"] as const).map((k) => (
-            <button key={k} class="standard" disabled={!inFolder(tab)} onClick={() => void askAgent(tab.id, t(k))}>
-              {t(k)}
+          {examples.map((text) => (
+            <button key={text} class="standard" disabled={!usable(tab, on)} onClick={() => void askAgent(tab.id, text)}>
+              {text}
             </button>
           ))}
         </div>
       )}
-      {tab.chat.map((m) => <Exchange key={m.id} tab={tab} message={m} />)}
+      {tab.chat.map((m) => <Exchange key={m.id} tab={tab} message={m} on={on} last={m === last} />)}
     </div>
   );
 }
 
-function Exchange({ tab, message: m }: { tab: Tab; message: Message }) {
+function Exchange({ tab, message: m, on, last }: { tab: Tab; message: Message; on: boolean; last: boolean }) {
   const { reply, error } = m;
+  const ready = last && usable(tab, on);
   return (
     <div class="message">
       <p class="asked">{m.user}</p>
@@ -86,6 +110,7 @@ function Exchange({ tab, message: m }: { tab: Tab; message: Message }) {
           <span class="text">{tab.agent?.current ? t("agentLooking", tab.agent.current) : t("agentThinking")}</span>
         </p>
       )}
+      {m.state === "waiting" && !!tab.agent?.trail.length && <Trail trail={tab.agent.trail} />}
       {error && (
         <p class={error.code === "cancelled" ? "muted" : "warning"} role="alert">
           {errorText(error.code)} {error.code !== "cancelled" && <small>{error.detail}</small>}
@@ -93,12 +118,14 @@ function Exchange({ tab, message: m }: { tab: Tab; message: Message }) {
       )}
       {reply && (
         <>
-          {reply.looked.length > 0 && (
-            <p class="looked muted text" title={reply.looked.join("\n")}>
-              {t("agentLooked", reply.looked.map((x) => x || t("openFolder")).join(", "))}
-            </p>
+          {reply.trail.length > 0 && (
+            <details class="trail">
+              <summary class="muted">{t("agentSteps", number(reply.trail.length))}</summary>
+              <Trail trail={reply.trail} />
+            </details>
           )}
           {reply.text && <p class="answer">{reply.text}</p>}
+          {reply.plan.length > 0 && <Plan plan={reply.plan} />}
           {reply.draft && <Proposal tab={tab} message={m} plan={reply.draft.plan} />}
           {reply.proposed && !reply.draft && <p class="muted">{t("agentNothing")}</p>}
           {reply.rejected.length > 0 && (
@@ -114,9 +141,57 @@ function Exchange({ tab, message: m }: { tab: Tab; message: Message }) {
               </ul>
             </details>
           )}
+          {reply.choices.length > 0 && (
+            <div class="choices">
+              {reply.choices.map((c) => (
+                <button key={c} class="standard" disabled={!ready} onClick={() => void askAgent(tab.id, c)}>{c}</button>
+              ))}
+            </div>
+          )}
+          {last && reply.next.length > 0 && (
+            <div class="next" role="group" aria-label={t("agentNext")}>
+              {reply.next.map((c) => (
+                <button key={c} class="chip" disabled={!ready} onClick={() => void askAgent(tab.id, c)}>{c}</button>
+              ))}
+            </div>
+          )}
         </>
       )}
     </div>
+  );
+}
+
+function Trail({ trail }: { trail: Look[] }) {
+  return (
+    <ol class="steps">
+      {trail.map(({ action, target, found }, i) => {
+        const name = target || t("openFolder");
+        const count = found === null || action === "peek" ? "" : action === "survey" ? t("files", number(found)) : number(found);
+        return (
+          <li key={i} class="text" title={target}>
+            {t(`look_${action}`, name)}
+            {count && <span class="muted"> ({count})</span>}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function Plan({ plan }: { plan: AgentReply["plan"] }) {
+  const next = plan.findIndex((p) => !p.done);
+  return (
+    <section class="plan" aria-label={t("agentPlan")}>
+      <strong>{t("agentPlan")}</strong>
+      <ul>
+        {plan.map(({ step, done }, i) => (
+          <li key={i} class={done ? "done" : i === next ? "current" : undefined}>
+            <input type="checkbox" checked={done} disabled tabIndex={-1} aria-hidden="true" />
+            <span>{step}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -237,8 +312,8 @@ function Change({ step }: { step: Step }) {
 }
 
 function Prompt({ tab, on }: { tab: Tab; on: boolean }) {
-  const { id, agent, attached, prompt } = tab;
-  const ready = on && inFolder(tab) && !tab.error && !agent;
+  const { id, agent, attached, prompt, chat } = tab;
+  const ready = usable(tab, on);
   const send = () => ready && void askAgent(id, prompt);
   return (
     <form
@@ -257,6 +332,11 @@ function Prompt({ tab, on }: { tab: Tab; on: boolean }) {
           // Enter also confirms text that is still being composed.
           if (e.isComposing) return;
           if (e.key === "Escape") document.getElementById("list")?.focus();
+          const asked = chat.at(-1)?.user;
+          if (e.key === "ArrowUp" && !prompt && asked) {
+            e.preventDefault();
+            patch(id, { prompt: asked });
+          }
           if (e.key !== "Enter" || e.shiftKey) return;
           e.preventDefault();
           send();

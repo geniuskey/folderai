@@ -259,7 +259,7 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
     pool(app, move |app| {
         settings.preview = settings.preview.normalized();
         if settings.ai.enabled {
-            ai::loopback_base(&settings.ai.endpoint)?;
+            ai::endpoint_base(&settings.ai.endpoint)?;
         }
         let mut current = lock(&app.settings);
         settings.save(&app.settings_file)?;
@@ -975,6 +975,16 @@ async fn agent_ask(
     .await
 }
 
+/// Requests that fit the folder, without asking the model.
+#[tauri::command]
+async fn agent_suggest(app: State<'_, Shared>, root: PathKey, korean: bool) -> Result<Vec<String>> {
+    pool(app, move |app| {
+        let shown = lock(&app.settings).shown();
+        agent::suggest(&root.0, shown, korean, &Default::default())
+    })
+    .await
+}
+
 /// Runs those steps of a suggestion that the user has picked. It works once.
 #[tauri::command]
 async fn organize(app: State<'_, Shared>, token: u64, picked: Vec<usize>) -> Result<Organized> {
@@ -1233,6 +1243,7 @@ fn main() {
             clipboard_clear,
             agent_start,
             agent_ask,
+            agent_suggest,
             organize,
             ai_models,
             ai_ask,
