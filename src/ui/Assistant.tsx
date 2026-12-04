@@ -166,7 +166,10 @@ function Trail({ trail }: { trail: Look[] }) {
     <ol class="steps">
       {trail.map(({ action, target, found }, i) => {
         const name = target || t("openFolder");
-        const count = found === null || action === "peek" ? "" : action === "survey" ? t("files", number(found)) : number(found);
+        const count = found === null || action === "peek" ? ""
+          : action === "survey" ? t("files", number(found))
+          : action === "view" ? t("viewedPictures", number(found))
+          : number(found);
         return (
           <li key={i} class="text" title={target}>
             {t(`look_${action}`, name)}

@@ -329,6 +329,8 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
   }, [loadOn, draft.ai.endpoint]);
   // A saved model stays selectable while the endpoint does not list it.
   const choices = draft.ai.model && !models.includes(draft.ai.model) ? [draft.ai.model, ...models] : models;
+  const vision = draft.ai.visionModel;
+  const visionChoices = vision && !models.includes(vision) ? [vision, ...models] : models;
 
   const box = (id: string, label: Key, checked: boolean, change: (on: boolean) => void, disabled = false) => (
     <label class="check">
@@ -534,6 +536,19 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
               </div>
               {box("ai-send-contents", "aiSendContents", draft.ai.sendContents, (sendContents) => ai({ sendContents }))}
               <small class="muted">{t("aiSendContentsHelp")}</small>
+              {box("ai-send-images", "aiSendImages", draft.ai.sendImages, (sendImages) => ai({ sendImages }))}
+              <small class="muted">{t("aiSendImagesHelp")}</small>
+              <fieldset class="dependent" disabled={!draft.ai.sendImages}>
+                <label for="ai-vision-model">{t("aiVisionModel")}</label>
+                <select
+                  id="ai-vision-model" value={vision}
+                  onChange={(e) => ai({ visionModel: e.currentTarget.value })}
+                >
+                  <option value="">{t("aiVisionSame")}</option>
+                  {visionChoices.map((m) => <option key={m} value={m}>{m}</option>)}
+                </select>
+                <small class="muted">{t("aiVisionModelHelp")}</small>
+              </fieldset>
               <div class="scope">
                 <strong>{t("aiScope")}</strong>
                 <p>{t("aiScopeText")}</p>

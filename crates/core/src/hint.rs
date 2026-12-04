@@ -25,7 +25,7 @@ pub(crate) fn of(path: &Path, limit: usize) -> Option<String> {
     let mut file = platform::open_present(path).ok()?;
     let mut head = Vec::new();
     file.by_ref().take(HEAD).read_to_end(&mut head).ok()?;
-    if head.starts_with(&[0xff, 0xd8, 0xff]) {
+    if is_jpeg(&head) {
         file.take(JPEG_HEAD - HEAD).read_to_end(&mut head).ok()?;
         return photo(&head);
     }
@@ -34,6 +34,26 @@ pub(crate) fn of(path: &Path, limit: usize) -> Option<String> {
     }
     let start = start(&head, (head.len() as u64) < meta.len())?;
     Some(format!("text: {}", quoted(&start, limit)))
+}
+
+fn is_jpeg(head: &[u8]) -> bool {
+    head.starts_with(&[0xff, 0xd8, 0xff])
+}
+
+/// The day a JPEG photo was taken, as `2024-05-01`, from what the camera
+/// wrote into it. Read on this computer only.
+pub(crate) fn taken(path: &Path) -> Option<String> {
+    let meta = fs::symlink_metadata(paths::io(path)).ok()?;
+    if !meta.is_file() || !platform::is_present(&meta) {
+        return None;
+    }
+    let mut head = Vec::new();
+    platform::open_present(path).ok()?.take(JPEG_HEAD).read_to_end(&mut head).ok()?;
+    let exif = Exif::find(&head).filter(|_| is_jpeg(&head))?;
+    let day: String = exif.taken()?.chars().take(10).collect::<String>().replace(':', "-");
+    let digits = |r: std::ops::Range<usize>| day.get(r).is_some_and(|d| d.bytes().all(|b| b.is_ascii_digit()));
+    let valid = day.len() == 10 && digits(0..4) && digits(5..7) && digits(8..10) && !day.starts_with("0000");
+    valid.then_some(day)
 }
 
 /// The text a file starts with, on one line, or `None` if it is not text.
@@ -52,7 +72,7 @@ fn photo(jpeg: &[u8]) -> Option<String> {
     let exif = Exif::find(jpeg)?;
     let ifd0 = exif.u32(4)? as usize;
     let field = |ifd, tag| exif.ascii(ifd, tag).filter(|s| !s.is_empty());
-    let taken = exif.pointer(ifd0, 0x8769).and_then(|sub| field(sub, 0x9003)).or_else(|| field(ifd0, 0x0132));
+    let taken = exif.taken();
     let model = field(ifd0, 0x0110);
     let camera = match (field(ifd0, 0x010f), model) {
         (Some(make), Some(model)) if !model.to_lowercase().starts_with(&make.to_lowercase()) => Some(format!("{make} {model}")),
@@ -101,6 +121,13 @@ impl<'a> Exif<'a> {
             }
             at += 2 + len;
         }
+    }
+
+    /// DateTimeOriginal, or else DateTime, such as `2024:05:01 12:30:00`.
+    fn taken(&self) -> Option<String> {
+        let ifd0 = self.u32(4)? as usize;
+        let field = |ifd, tag| self.ascii(ifd, tag).filter(|s| !s.is_empty());
+        self.pointer(ifd0, 0x8769).and_then(|sub| field(sub, 0x9003)).or_else(|| field(ifd0, 0x0132))
     }
 
     fn u16(&self, at: usize) -> Option<u16> {
@@ -155,12 +182,12 @@ fn title(file: File) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::Write;
 
     /// A JPEG with EXIF in big- or little-endian order.
-    fn jpeg(le: bool, make: &str, model: &str, taken: &str) -> Vec<u8> {
+    pub(crate) fn jpeg(le: bool, make: &str, model: &str, taken: &str) -> Vec<u8> {
         let u16b = |v: u16| if le { v.to_le_bytes() } else { v.to_be_bytes() };
         let u32b = |v: u32| if le { v.to_le_bytes() } else { v.to_be_bytes() };
         let mut tiff = Vec::new();
@@ -251,6 +278,19 @@ mod tests {
         let len = broken.len();
         broken.truncate(len - 30);
         assert!(photo(&broken).is_none_or(|p| p.starts_with("photo")));
+    }
+
+    #[test]
+    fn the_day_a_photo_was_taken_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(dir.path(), "p.jpg", &jpeg(false, "Canon", "R5", "2019:04:30 23:59:00"));
+        assert_eq!(taken(&path).as_deref(), Some("2019-04-30"));
+        for bad in ["", "0000:00:00 00:00:00", "    :  :     :  :  ", "2019"] {
+            let path = write(dir.path(), "q.jpg", &jpeg(true, "Canon", "R5", bad));
+            assert_eq!(taken(&path), None, "{bad:?}");
+        }
+        assert_eq!(taken(&write(dir.path(), "a.txt", b"2019:04:30")), None);
+        assert_eq!(taken(dir.path()), None);
     }
 
     #[test]

@@ -22,11 +22,23 @@ pub struct AiSettings {
     /// Lets the assistant read the start of texts, photo dates and document
     /// titles of the files it looks at.
     pub send_contents: bool,
+    /// Lets the assistant show small copies of photos, screenshots and video
+    /// frames to a model that understands images.
+    pub send_images: bool,
+    /// The model that looks at pictures. Empty means `model`.
+    pub vision_model: String,
 }
 
 impl Default for AiSettings {
     fn default() -> Self {
-        Self { enabled: false, endpoint: "http://127.0.0.1:11434/v1".into(), model: String::new(), send_contents: false }
+        Self {
+            enabled: false,
+            endpoint: "http://127.0.0.1:11434/v1".into(),
+            model: String::new(),
+            send_contents: false,
+            send_images: false,
+            vision_model: String::new(),
+        }
     }
 }
 
@@ -177,7 +189,7 @@ mod tests {
                 "driveLetters": true, "hideEmptyDrives": true, "colorSpecial": false,
                 "tooltips": true, "iconsOnly": false, "statusBar": true, "typeToSearch": false, "confirmTrash": false,
                 "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "tray": true, "autostart": false, "autoUpdate": true, "favorites": [],
-                "ai": { "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "model": "m", "sendContents": false },
+                "ai": { "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "model": "m", "sendContents": false, "sendImages": false, "visionModel": "" },
                 "preview": { "types": {}, "sniffText": true },
             })
         );

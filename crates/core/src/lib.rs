@@ -41,6 +41,7 @@ pub mod transfer;
 pub mod update;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod virtual_files;
+mod vision;
 pub mod watch;
 
 pub use error::{Code, Error, Result};

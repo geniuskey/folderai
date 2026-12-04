@@ -1113,8 +1113,11 @@ async fn agent_ask(
 #[tauri::command]
 async fn agent_suggest(app: State<'_, Shared>, root: PathKey, korean: bool) -> Result<Vec<String>> {
     pool(app, move |app| {
-        let shown = lock(&app.settings).shown();
-        agent::suggest(&root.0, shown, korean, &Default::default())
+        let (shown, images) = {
+            let settings = lock(&app.settings);
+            (settings.shown(), settings.ai.enabled && settings.ai.send_images)
+        };
+        agent::suggest(&root.0, shown, korean, images, &Default::default())
     })
     .await
 }
