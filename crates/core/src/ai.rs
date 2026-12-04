@@ -181,6 +181,9 @@ pub(crate) fn complete(
     if !settings.enabled {
         return Err(Code::AiDisabled.into());
     }
+    if let Some(progress) = progress {
+        progress.check()?;
+    }
     let url = endpoint_base(&settings.endpoint)?.join("chat/completions").map_err(connection)?;
     let http = agent(timeout);
     body["model"] = json!(settings.model);

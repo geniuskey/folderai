@@ -12,6 +12,19 @@ const PAUSE = 400;
 
 /** The tab whose request in plain words is being read. */
 export const interpreting = signal<number | null>(null);
+/** The job that waits for the model, by tab. */
+const waiting = new Map<number, number>();
+
+/** Stops waiting for the model to read the tab's request. The search stays as it was. */
+export function stopSmartSearch(id: number): boolean {
+  const job = waiting.get(id);
+  const reading = interpreting.peek() === id;
+  if (job === undefined && !reading) return false;
+  waiting.delete(id);
+  if (reading) interpreting.value = null;
+  if (job !== undefined) void api.jobCancel(job).catch(() => {});
+  return true;
+}
 
 export function focusSearch() {
   const input = document.getElementById("search") as HTMLInputElement | null;
@@ -30,9 +43,16 @@ const special = (text: string) => hasFilters(text) || /(^|\s)[a-z]+:/i.test(text
 export async function smartSearch(id: number, text: string, force = false): Promise<boolean> {
   const request = text.trim();
   if (!request || special(request)) return false;
+  stopSmartSearch(id);
   interpreting.value = id;
+  let job: number | undefined;
   try {
-    const found = await api.searchInterpret(request, localToday(), force);
+    job = await api.agentStart();
+    if (interpreting.peek() !== id) return true;
+    waiting.set(id, job);
+    const found = await api.searchInterpret(job, request, localToday(), force);
+    // Stopped, or another request took its place.
+    if (waiting.get(id) !== job || found.cancelled) return true;
     if (!found.understood && !force) return false;
     if (found.modelFailed) notify(t("smartFallback"));
     const tab = getTab(id);
@@ -42,7 +62,10 @@ export async function smartSearch(id: number, text: string, force = false): Prom
   } catch (e) {
     fail(e);
   } finally {
-    if (interpreting.peek() === id) interpreting.value = null;
+    if (job !== undefined && waiting.get(id) === job) {
+      waiting.delete(id);
+      if (interpreting.peek() === id) interpreting.value = null;
+    }
   }
   return true;
 }
@@ -93,6 +116,8 @@ export function SearchBox({ tab }: { tab: Tab }) {
         onInput={(e) => {
           const { value } = e.currentTarget;
           setText(value);
+          // What was being read is no longer what is asked.
+          stopSmartSearch(tab.id);
           clearTimeout(timer.current);
           timer.current = window.setTimeout(() => send(value), PAUSE);
         }}
@@ -100,16 +125,19 @@ export function SearchBox({ tab }: { tab: Tab }) {
           // Enter also confirms text that is still being composed.
           if (e.isComposing || (e.key !== "Enter" && e.key !== "Escape")) return;
           e.preventDefault();
+          // Stopping keeps the text to change it.
+          if (e.key === "Escape" && stopSmartSearch(tab.id)) return;
           if (e.key === "Enter") void ask(e.currentTarget.value, e.ctrlKey);
           else clear();
           document.getElementById("list")?.focus();
         }}
       />
-      {smart && (
-        <button
-          class="icon smart" aria-label={t("smartSearch")} title={`${t("smartSearch")} (Ctrl+Enter)`} disabled={busy}
-          onClick={() => void ask(text, true)}
-        >
+      {busy ? (
+        <button class="icon smart" aria-label={t("stopInterpreting")} title={`${t("stopInterpreting")} (Esc)`} onClick={() => stopSmartSearch(tab.id)}>
+          <Glyph name="stop" />
+        </button>
+      ) : smart && (
+        <button class="icon smart" aria-label={t("smartSearch")} title={`${t("smartSearch")} (Ctrl+Enter)`} onClick={() => void ask(text, true)}>
           <Glyph name="smart" />
         </button>
       )}

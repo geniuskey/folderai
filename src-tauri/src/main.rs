@@ -601,10 +601,12 @@ async fn search_summary(app: State<'_, Shared>, search: u64) -> Result<SearchSum
 }
 
 /// Turns a request in plain words into search terms. `today` is the local
-/// date, as `YYYY-MM-DD`.
+/// date, as `YYYY-MM-DD`. Waiting for the model is job `job`, which can be
+/// cancelled.
 #[tauri::command]
 async fn search_interpret(
     app: State<'_, Shared>,
+    job: u64,
     text: String,
     today: String,
     force: bool,
@@ -612,7 +614,8 @@ async fn search_interpret(
     pool(app, move |app| {
         let settings = lock(&app.settings).ai.clone();
         let today = nlsearch::Day::parse(&today).unwrap_or_else(|| nlsearch::Day::of_ms(now_ms()));
-        Ok(nlsearch::interpret(&nlsearch::Request { settings: &settings, text: &text, today, force }))
+        let req = nlsearch::Request { settings: &settings, text: &text, today, force };
+        Ok(app.job(job, |progress| nlsearch::interpret(&req, Some(progress))))
     })
     .await
 }

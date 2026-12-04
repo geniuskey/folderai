@@ -171,6 +171,8 @@ export type Interpretation = {
   byModel: boolean;
   /** The model was asked, but the rules were used instead. */
   modelFailed: boolean;
+  /** Waiting for the model was cancelled. */
+  cancelled: boolean;
 };
 export type Point = { x: number; y: number };
 /** What became of a dragged tab. A position means that it stays in this window. */
@@ -402,8 +404,9 @@ export const api = {
   searchRelease: (search: number) => invoke<void>("search_release", { search }),
   indexStatus: () => invoke<IndexStatus>("index_status"),
   /** `today` is the local date as YYYY-MM-DD. With `force`, the model is asked even if the rules see nothing. */
-  searchInterpret: (text: string, today: string, force: boolean) =>
-    invoke<Interpretation>("search_interpret", { text, today, force }),
+  /** Waiting for the model is job `job` (from `agentStart`), which can be cancelled. */
+  searchInterpret: (job: number, text: string, today: string, force: boolean) =>
+    invoke<Interpretation>("search_interpret", { job, text, today, force }),
   scanStart: (path: PathKey) => invoke<Summary>("scan_start", { path }),
   scanCancel: (scan: number) => invoke<Summary>("scan_cancel", { scan }),
   scanRelease: (scan: number) => invoke<void>("scan_release", { scan }),
