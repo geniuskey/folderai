@@ -248,7 +248,7 @@ struct Sees {
 fn instructions(korean: bool, Sees { contents, images }: Sees) -> String {
     let language = if korean { "Korean" } else { "English" };
     let mut sees = String::from(if contents {
-        "You see names, sizes and dates. You can also peek at the start of text files, when and with what camera photos were taken, and document titles."
+        "You see names, sizes and dates. You can also peek at the start of text files, when and with what camera photos and videos were taken, and document titles."
     } else if images {
         "You see names, sizes and dates."
     } else {
@@ -292,7 +292,7 @@ Each entry in "changes" is {{"op": ..., "items": [...], "folder": "", "name": ""
 "items" can hold ids ("i3"), ranges of ids ("i3-i20"), or wildcards. "*.jpg" means all such files directly in the open folder, including those that are not listed. "**/*.jpg" also includes all subfolders. "Photos/*" and "i3/**/*" look inside one folder. Wildcards only match files. Prefer wildcards and placeholders for many files.
 "folder" is relative to the open folder, with / between levels. "." is the open folder itself. Reuse existing folders that fit.
 "name" never includes the extension, which always stays as it is.
-Placeholders for "folder" and "name": {{name}} the current name without its extension, {{ext}} the extension, {{type}} the kind of file (such as images or documents), {{year}} {{month}} {{day}} {{date}} from when a photo was taken if it tells, or else from the date modified, {{parent}} the name of the folder it is in, {{n}} a running number.
+Placeholders for "folder" and "name": {{name}} the current name without its extension, {{ext}} the extension, {{type}} the kind of file (such as images or documents), {{year}} {{month}} {{day}} {{date}} from when a photo or video was taken if it tells, or else from the date modified, {{parent}} the name of the folder it is in, {{n}} a running number.
 
 Examples of changes:
 {{"op":"move","items":["*"],"folder":"{{type}}","name":""}}
@@ -1389,10 +1389,11 @@ fn date(ms: i64) -> String {
     }
 }
 
-/// The day a photo was taken, if it is on the disk and tells.
+/// The day a photo was taken or a video recorded, if it is on the disk and
+/// tells.
 fn taken(entry: &Entry) -> Option<String> {
-    let jpeg = entry.ext().is_some_and(|e| ["jpg", "jpeg", "jfif"].iter().any(|j| e.eq_ignore_ascii_case(j)));
-    if !jpeg || entry.recall || entry.stamp.kind != Kind::File {
+    let picture = entry.ext().is_some_and(|e| vision::is_picture(&e));
+    if !picture || entry.recall || entry.stamp.kind != Kind::File {
         return None;
     }
     hint::taken(&entry.path)

@@ -5,6 +5,11 @@
 //! Only when the settings allow it, and never for files that are only in the
 //! cloud. The copy is made anew from the pixels, so nothing else in the file,
 //! such as where a photo was taken, goes along.
+//!
+//! Descriptions are kept on this computer, so that the same pictures are not
+//! looked at again after the app restarts. Each is kept with the file's name,
+//! size and time, and not where it is, so a picture moved to another folder
+//! keeps its description. They are removed when pictures stop being shown.
 
 use crate::icon::Pixels;
 use crate::progress::Progress;
@@ -12,9 +17,10 @@ use crate::settings::AiSettings;
 use crate::thumbs::Lru;
 use crate::{ai, lock, paths, platform, Code, Error, Result};
 use serde_json::{json, Value};
-use std::fs;
-use std::io::BufReader;
+use std::fs::{self, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -155,15 +161,134 @@ pub(crate) struct Caption {
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Key {
-    path: PathBuf,
+    name: String,
     modified: i64,
     len: u64,
     model: String,
     korean: bool,
 }
 
-/// Seen pictures, so that asking again about the same folder is quick.
-static SEEN: Mutex<Option<Lru<Key, Caption>>> = Mutex::new(None);
+const MAX_SEEN_BYTES: usize = 8 << 20;
+const MAX_SEEN: usize = 50_000;
+
+/// Seen pictures, so that asking again about the same ones is quick.
+struct Seen {
+    memory: Lru<Key, Caption>,
+    /// Where they are kept, once read.
+    file: Option<PathBuf>,
+    loaded: bool,
+    /// Lines in the file, which has one for each picture seen since it was
+    /// last written whole.
+    lines: usize,
+}
+
+static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+static FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// Counts `forget`, so that a picture being looked at then is not kept.
+static FORGOTTEN: AtomicU64 = AtomicU64::new(0);
+
+/// Descriptions are kept in `file` from now on.
+pub fn keep_in(file: PathBuf) {
+    *lock(&FILE) = Some(file);
+    *lock(&SEEN) = None;
+}
+
+/// Removes the descriptions kept, in memory and on the disk.
+pub fn forget() {
+    let mut seen = lock(&SEEN);
+    FORGOTTEN.fetch_add(1, Ordering::SeqCst);
+    *seen = None;
+    if let Some(file) = lock(&FILE).as_ref() {
+        let _ = fs::remove_file(file);
+    }
+}
+
+impl Seen {
+    fn new() -> Self {
+        let file = lock(&FILE).clone();
+        Self { memory: Lru::new(MAX_SEEN_BYTES, MAX_SEEN), file, loaded: false, lines: 0 }
+    }
+
+    fn get(&mut self, key: &Key) -> Option<Caption> {
+        if !self.loaded {
+            self.loaded = true;
+            self.load();
+        }
+        self.memory.get(key)
+    }
+
+    fn load(&mut self) {
+        let Some(file) = &self.file else { return };
+        let Ok(read) = fs::File::open(file) else { return };
+        for line in BufReader::new(read).lines() {
+            let Ok(line) = line else { break };
+            self.lines += 1;
+            if let Some((key, caption)) = serde_json::from_str(&line).ok().as_ref().and_then(parse) {
+                let weight = weight(&key, &caption);
+                self.memory.insert(key, caption, weight);
+            }
+        }
+        if self.lines > 2 * self.memory.len() + 1000 {
+            self.rewrite();
+        }
+    }
+
+    fn insert(&mut self, key: Key, caption: Caption) {
+        let line = line(&key, &caption);
+        let weight = weight(&key, &caption);
+        self.memory.insert(key, caption, weight);
+        let Some(file) = &self.file else { return };
+        if self.lines >= 2 * MAX_SEEN {
+            return self.rewrite();
+        }
+        let _ = fs::create_dir_all(file.parent().unwrap_or(Path::new(".")));
+        let appended = OpenOptions::new().create(true).append(true).open(file).and_then(|mut f| writeln!(f, "{line}"));
+        if appended.is_ok() {
+            self.lines += 1;
+        }
+    }
+
+    /// Only what is still remembered, least recently used first.
+    fn rewrite(&mut self) {
+        let Some(file) = &self.file else { return };
+        let mut text = String::new();
+        for (key, caption) in self.memory.oldest_first() {
+            text.push_str(&line(key, caption));
+            text.push('\n');
+        }
+        let new = file.with_extension("new");
+        let written = fs::write(&new, text).and_then(|()| fs::rename(&new, file));
+        if written.is_ok() {
+            self.lines = self.memory.len();
+        }
+    }
+}
+
+fn weight(key: &Key, caption: &Caption) -> usize {
+    caption.shows.len() + key.name.len() + key.model.len() + 64
+}
+
+fn line(key: &Key, caption: &Caption) -> String {
+    let Key { name, modified, len, model, korean } = key;
+    let Caption { kind, shows, poor } = caption;
+    json!({ "name": name, "modified": modified, "len": len, "model": model, "korean": korean,
+            "kind": kind, "shows": shows, "poor": poor })
+    .to_string()
+}
+
+fn parse(line: &Value) -> Option<(Key, Caption)> {
+    let text = |name: &str| line[name].as_str().map(str::to_owned);
+    let key = Key {
+        name: text("name")?,
+        modified: line["modified"].as_i64()?,
+        len: line["len"].as_u64()?,
+        model: text("model")?,
+        korean: line["korean"].as_bool()?,
+    };
+    let kind = KINDS.iter().find(|k| line["kind"].as_str() == Some(**k)).copied()?;
+    let shows = text("shows").filter(|s| !s.is_empty() && s.len() <= MAX_SHOWS * 4)?;
+    Some((key, Caption { kind, shows, poor: line["poor"].as_bool()? }))
+}
 
 /// The model that looks at pictures.
 pub(crate) fn model(settings: &AiSettings) -> &str {
@@ -180,8 +305,10 @@ pub(crate) fn describe(
     progress: &Progress,
 ) -> Result<Option<Caption>> {
     let model = model(settings).to_owned();
-    let key = Key { path: path.to_path_buf(), modified, len, model: model.clone(), korean };
-    if let Some(seen) = lock(&SEEN).as_mut().and_then(|c| c.get(&key)) {
+    let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+    let key = Key { name, modified, len, model: model.clone(), korean };
+    let forgotten = FORGOTTEN.load(Ordering::SeqCst);
+    if let Some(seen) = lock(&SEEN).get_or_insert_with(Seen::new).get(&key) {
         return Ok(Some(seen));
     }
     let Some(jpeg) = jpeg(path) else { return Ok(None) };
@@ -190,8 +317,10 @@ pub(crate) fn describe(
     let settings = AiSettings { model, ..settings.clone() };
     let content = ai::complete(&settings, body(&jpeg, video, korean), Duration::from_secs(300), Some(progress))?;
     let caption = caption(&content)?;
-    let weight = caption.shows.len() + key.path.as_os_str().len() + 64;
-    lock(&SEEN).get_or_insert_with(|| Lru::new(8 << 20, 50_000)).insert(key, caption.clone(), weight);
+    let mut seen = lock(&SEEN);
+    if FORGOTTEN.load(Ordering::SeqCst) == forgotten {
+        seen.get_or_insert_with(Seen::new).insert(key, caption.clone());
+    }
     Ok(Some(caption))
 }
 
@@ -322,6 +451,44 @@ pub(crate) mod tests {
         assert!(is_picture("JPG") && is_picture("heic") && is_picture("mp4"));
         assert!(!is_picture("pdf") && !is_picture(""));
         assert!(is_video("MOV") && !is_video("png"));
+    }
+
+    #[test]
+    fn descriptions_are_kept_on_the_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("data").join("pictures.jsonl");
+        let open = || Seen { memory: Lru::new(MAX_SEEN_BYTES, MAX_SEEN), file: Some(file.clone()), loaded: false, lines: 0 };
+        let key = |name: &str, modified| Key { name: name.into(), modified, len: 10, model: "vl".into(), korean: true };
+        let beach = Caption { kind: "photo", shows: "해변의 두 아이".into(), poor: false };
+        let receipt = Caption { kind: "document", shows: "영수증".into(), poor: true };
+
+        let mut seen = open();
+        assert_eq!(seen.get(&key("IMG_1.HEIC", 1)), None);
+        seen.insert(key("IMG_1.HEIC", 1), beach.clone());
+        seen.insert(key("scan.png", 2), receipt.clone());
+        seen.insert(key("IMG_1.HEIC", 1), beach.clone());
+
+        let mut seen = open();
+        assert_eq!(seen.get(&key("IMG_1.HEIC", 1)), Some(beach));
+        assert_eq!(seen.get(&key("scan.png", 2)), Some(receipt));
+        // Changed since, or seen by another model.
+        assert_eq!(seen.get(&key("IMG_1.HEIC", 3)), None);
+        assert_eq!(seen.get(&Key { model: "other".into(), ..key("scan.png", 2) }), None);
+        assert_eq!(seen.lines, 3);
+
+        // Lines that cannot be read are left out, and the file is written
+        // whole again once most of it is old.
+        let mut text = fs::read_to_string(&file).unwrap();
+        text.push_str("{\"name\":\"x\"}\nnot json\n");
+        text.push_str(&line(&key("a.jpg", 4), &Caption { kind: "selfie", shows: "a".into(), poor: false }));
+        text.push('\n');
+        text.push_str(&"{}\n".repeat(1000));
+        fs::write(&file, text).unwrap();
+        let mut seen = open();
+        assert_eq!(seen.get(&key("a.jpg", 4)), None);
+        assert_eq!(seen.memory.len(), 2);
+        assert_eq!(fs::read_to_string(&file).unwrap().lines().count(), 2);
+        assert_eq!(seen.lines, 2);
     }
 
     #[test]

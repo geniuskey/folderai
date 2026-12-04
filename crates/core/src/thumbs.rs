@@ -61,6 +61,11 @@ impl<K: Clone + Eq + Hash, V: Clone> Lru<K, V> {
         self.entries.len()
     }
 
+    /// Least recently used first.
+    pub fn oldest_first(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.order.values().filter_map(|k| self.entries.get_key_value(k).map(|(k, (v, ..))| (k, v)))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }

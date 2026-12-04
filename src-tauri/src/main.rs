@@ -37,6 +37,7 @@ use folderai_core::shell_new::{self, NewType};
 use folderai_core::tags::{self, Color, Tag, TagCount, TagStore};
 use folderai_core::transfer::{self, Clip, DropZone, Dropped, Labels, Staging};
 use folderai_core::update::{self, Update};
+use folderai_core::vision;
 use folderai_core::watch::Watcher;
 use folderai_core::{lock, paths, Code, Error, PathKey, Result};
 use serde::Serialize;
@@ -276,6 +277,9 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
             tray::run_at_login(settings.autostart)?;
         }
         settings.save(&app.settings_file)?;
+        if !settings.ai.send_images {
+            vision::forget();
+        }
         app.index.set_exclude(index_rules(&settings));
         app.index.set_enabled(settings.search_index);
         if current.tray != settings.tray || current.language != settings.language {
@@ -1294,6 +1298,10 @@ fn main() {
             let _ = tray::sync(app.handle(), &settings);
             let _ = tray::run_at_login(settings.autostart);
             let hidden = settings.tray && std::env::args().any(|a| a == tray::BACKGROUND);
+            vision::keep_in(app.path().app_local_data_dir()?.join("pictures.jsonl"));
+            if !settings.ai.send_images {
+                vision::forget();
+            }
             let index = Index::new(app.path().app_local_data_dir()?.join("index"));
             index.set_exclude(index_rules(&settings));
             index.set_enabled(settings.search_index);

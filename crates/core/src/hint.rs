@@ -2,7 +2,7 @@
 //! when and with what a photo was taken, or a document's title. Only read
 //! when the settings allow it, and never from the cloud.
 
-use crate::{paths, platform, text};
+use crate::{paths, platform, text, vision};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
@@ -29,6 +29,13 @@ pub(crate) fn of(path: &Path, limit: usize) -> Option<String> {
         file.take(JPEG_HEAD - HEAD).read_to_end(&mut head).ok()?;
         return photo(&head);
     }
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()).filter(|e| vision::is_picture(e)) {
+        let shot = platform::shot(path, vision::is_video(ext))?;
+        let taken = shot.taken.and_then(platform::local_clock).map(|[y, mo, d, h, mi, s]| {
+            format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}")
+        });
+        return described(if vision::is_video(ext) { "video" } else { "photo" }, taken, camera(shot.make, shot.model));
+    }
     if head.starts_with(b"PK\x03\x04") {
         return title(file).map(|t| format!("document title: {}", quoted(&t, limit)));
     }
@@ -40,17 +47,25 @@ fn is_jpeg(head: &[u8]) -> bool {
     head.starts_with(&[0xff, 0xd8, 0xff])
 }
 
-/// The day a JPEG photo was taken, as `2024-05-01`, from what the camera
-/// wrote into it. Read on this computer only.
+/// The day a photo was taken or a video recorded, as `2024-05-01`, from
+/// what the camera wrote into it. JPEG files are read here, others by
+/// Windows if it can. Read on this computer only.
 pub(crate) fn taken(path: &Path) -> Option<String> {
     let meta = fs::symlink_metadata(paths::io(path)).ok()?;
+    let ext = path.extension().and_then(|e| e.to_str()).filter(|e| vision::is_picture(e))?;
     if !meta.is_file() || !platform::is_present(&meta) {
         return None;
     }
     let mut head = Vec::new();
     platform::open_present(path).ok()?.take(JPEG_HEAD).read_to_end(&mut head).ok()?;
-    let exif = Exif::find(&head).filter(|_| is_jpeg(&head))?;
-    let day: String = exif.taken()?.chars().take(10).collect::<String>().replace(':', "-");
+    let exif = Exif::find(&head).filter(|_| is_jpeg(&head)).and_then(|e| e.taken());
+    let day = match exif {
+        Some(exif) => exif.chars().take(10).collect::<String>().replace(':', "-"),
+        None => {
+            let (y, m, d) = platform::local_date(platform::shot(path, vision::is_video(ext))?.taken?)?;
+            format!("{y:04}-{m:02}-{d:02}")
+        }
+    };
     let digits = |r: std::ops::Range<usize>| day.get(r).is_some_and(|d| d.bytes().all(|b| b.is_ascii_digit()));
     let valid = day.len() == 10 && digits(0..4) && digits(5..7) && digits(8..10) && !day.starts_with("0000");
     valid.then_some(day)
@@ -72,21 +87,28 @@ fn photo(jpeg: &[u8]) -> Option<String> {
     let exif = Exif::find(jpeg)?;
     let ifd0 = exif.u32(4)? as usize;
     let field = |ifd, tag| exif.ascii(ifd, tag).filter(|s| !s.is_empty());
-    let taken = exif.taken();
-    let model = field(ifd0, 0x0110);
-    let camera = match (field(ifd0, 0x010f), model) {
+    // "2024:05:01 12:30:00" has colons in the date, too.
+    let taken = exif.taken().map(|t| t.replacen(':', "-", 2));
+    described("photo", taken, camera(field(ifd0, 0x010f), field(ifd0, 0x0110)))
+}
+
+/// "Apple iPhone 15", but "Canon EOS R5" where the model already says it.
+fn camera(make: Option<String>, model: Option<String>) -> Option<String> {
+    match (make, model) {
         (Some(make), Some(model)) if !model.to_lowercase().starts_with(&make.to_lowercase()) => Some(format!("{make} {model}")),
         (make, model) => model.or(make),
-    };
+    }
+}
+
+fn described(what: &str, taken: Option<String>, camera: Option<String>) -> Option<String> {
     let mut parts = Vec::new();
     if let Some(taken) = taken {
-        // "2024:05:01 12:30:00" has colons in the date, too.
-        parts.push(format!("taken {}", taken.replacen(':', "-", 2)));
+        parts.push(format!("taken {taken}"));
     }
     if let Some(camera) = camera {
-        parts.push(format!("camera {}", serde_json::to_string(&camera).ok()?));
+        parts.push(format!("camera {}", serde_json::to_string(text::head(&camera, MAX_FIELD * 2)).ok()?));
     }
-    (!parts.is_empty()).then(|| format!("photo {}", parts.join(", ")))
+    (!parts.is_empty()).then(|| format!("{what} {}", parts.join(", ")))
 }
 
 /// The TIFF structure in a JPEG's APP1 segment.
@@ -291,6 +313,51 @@ pub(crate) mod tests {
         }
         assert_eq!(taken(&write(dir.path(), "a.txt", b"2019:04:30")), None);
         assert_eq!(taken(dir.path()), None);
+    }
+
+    /// A JPEG that decoders can read, with the EXIF of `jpeg`.
+    fn real_jpeg(make: &str, model: &str, taken: &str) -> Vec<u8> {
+        let fake = jpeg(true, make, model, taken);
+        let len = usize::from(u16::from_be_bytes([fake[10], fake[11]]));
+        let mut out = Vec::new();
+        let mut encoder = jpeg_encoder::Encoder::new(&mut out, 80);
+        encoder.add_app_segment(1, fake[12..10 + len].to_vec()).unwrap();
+        encoder.encode(&[90; 16 * 16 * 3], 16, 16, jpeg_encoder::ColorType::Rgb).unwrap();
+        out
+    }
+
+    #[test]
+    fn real_jpegs_tell_when_and_with_what_they_were_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(dir.path(), "사진.jpg", &real_jpeg("Apple", "iPhone 15", "2019:04:30 23:59:00"));
+        assert_eq!(taken(&path).as_deref(), Some("2019-04-30"));
+        assert_eq!(of(&path, 500).unwrap(), r#"photo taken 2019-04-30 23:59:00, camera "Apple iPhone 15""#);
+    }
+
+    /// What Windows' own property handlers read, which is what HEIC, RAW
+    /// and video files are left to.
+    #[cfg(windows)]
+    #[test]
+    fn windows_tells_when_and_with_what_pictures_were_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(dir.path(), "사진.jpg", &real_jpeg("Apple", "iPhone 15", "2019:04:30 23:59:00"));
+        let shot = platform::shot(&path, false).unwrap();
+        assert_eq!(shot.taken.and_then(platform::local_clock), Some([2019, 4, 30, 23, 59, 0]));
+        assert_eq!((shot.make.as_deref(), shot.model.as_deref()), (Some("Apple"), Some("iPhone 15")));
+        let plain = write(dir.path(), "plain.jpg", &real_jpeg("", "", ""));
+        assert_eq!(platform::shot(&plain, false), None);
+        assert_eq!(platform::shot(dir.path(), false), None);
+        assert_eq!(camera(shot.make, shot.model).as_deref(), Some("Apple iPhone 15"));
+    }
+
+    #[test]
+    fn cameras_are_named_once() {
+        let some = |s: &str| Some(s.to_owned());
+        assert_eq!(camera(some("Canon"), some("Canon EOS R5")).as_deref(), Some("Canon EOS R5"));
+        assert_eq!(camera(some("SONY"), some("ILCE-7M4")).as_deref(), Some("SONY ILCE-7M4"));
+        assert_eq!(camera(None, some("X100V")).as_deref(), Some("X100V"));
+        assert_eq!(camera(some("Apple"), None).as_deref(), Some("Apple"));
+        assert_eq!(camera(None, None), None);
     }
 
     #[test]

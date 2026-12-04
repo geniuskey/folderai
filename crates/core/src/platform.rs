@@ -20,6 +20,14 @@ pub struct Drive {
     pub kind: DriveKind,
 }
 
+/// When, and with what camera, a picture or video says it was taken.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Shot {
+    pub taken: Option<i64>,
+    pub make: Option<String>,
+    pub model: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DriveKind {
@@ -53,7 +61,7 @@ mod imp {
     use windows::core::{implement, ComObject, Interface, Ref, HRESULT, PCWSTR, PWSTR};
     use windows::Win32::Foundation::{
         LocalFree, FILETIME, SYSTEMTIME, ERROR_CANCELLED, ERROR_FILE_NOT_FOUND, ERROR_NOT_READY, ERROR_NOT_SAME_DEVICE, ERROR_NO_MEDIA_IN_DRIVE, ERROR_SUCCESS,
-        E_ABORT, HANDLE, HLOCAL, SIZE,
+        E_ABORT, HANDLE, HLOCAL, PROPERTYKEY, SIZE,
     };
     use windows::Win32::Globalization::{
         GetUserDefaultUILanguage, MultiByteToWideChar, CP_ACP, MB_ERR_INVALID_CHARS,
@@ -990,6 +998,41 @@ mod imp {
         .ok()
     }
 
+    /// When, and with what, a picture or video was taken, as Windows' own
+    /// property handlers read it, such as from HEIC, RAW or MP4 files. Only
+    /// for files on a local disk, as `thumbnail`.
+    pub(crate) fn shot(path: &Path, video: bool) -> Option<Shot> {
+        const PHOTO: windows::core::GUID = windows::core::GUID::from_u128(0x14b81da1_0135_4d31_96d9_6cbfc9671a99);
+        const TAKEN: PROPERTYKEY = PROPERTYKEY { fmtid: PHOTO, pid: 36867 };
+        const MAKE: PROPERTYKEY = PROPERTYKEY { fmtid: PHOTO, pid: 271 };
+        const MODEL: PROPERTYKEY = PROPERTYKEY { fmtid: PHOTO, pid: 272 };
+        const ENCODED: PROPERTYKEY =
+            PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0x2e4b640d_5019_46d8_8881_55414cc5caa0), pid: 100 };
+        if strict_attributes(path)? & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
+            return None;
+        }
+        let path = wide(path);
+        on_sta(move || {
+            let shell = |e: windows::core::Error| Error::new(Code::Io, e.to_string());
+            unsafe {
+                let item: IShellItem2 = SHCreateItemFromParsingName(PCWSTR(path.as_ptr()), None).map_err(shell)?;
+                let text = |key: &PROPERTYKEY| {
+                    let raw = item.GetString(key).ok()?;
+                    let text = String::from_utf16_lossy(raw.as_wide());
+                    CoTaskMemFree(Some(raw.0 as *const _));
+                    Some(text.trim().to_owned()).filter(|t| !t.is_empty())
+                };
+                let time = item.GetFileTime(if video { &ENCODED } else { &TAKEN }).ok();
+                let taken = time.map(|t| (u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime)) as i64);
+                // Windows counts in 100 ns from 1601.
+                let taken = taken.filter(|&t| t > 0).map(|t| t / 10_000 - 11_644_473_600_000);
+                Ok(Shot { taken, make: text(&MAKE), model: text(&MODEL) })
+            }
+        })
+        .ok()
+        .filter(|shot| *shot != Shot::default())
+    }
+
     /// The icon of a real item. Its path never reaches the shell, which would
     /// follow whatever the item refers to. See `icon_source`.
     fn item_icon(path: &Path, size: u32) -> Option<Pixels> {
@@ -1328,6 +1371,10 @@ mod imp {
     }
 
     pub fn thumbnail(_path: &Path, _size: u32) -> Option<Pixels> {
+        None
+    }
+
+    pub(crate) fn shot(_path: &Path, _video: bool) -> Option<Shot> {
         None
     }
 
