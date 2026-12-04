@@ -440,6 +440,11 @@ small { font-size: 12px; }
 .items .lined { position: relative; margin-top: 9px; }
 .items .lined::before { content: ""; position: absolute; inset: -6px -6px auto; border-top: 1px solid var(--line); }
 .items .main-item { font-weight: 600; }
+.menu-picture { display: grid; gap: 4px; margin-bottom: 4px; border-bottom: 1px solid var(--line); padding: 4px 4px 6px; }
+.menu-picture button { display: grid; place-items: center; height: 160px; border-radius: 4px; padding: 0; cursor: pointer; }
+.menu-picture button:hover { background: var(--hover); }
+.menu-picture img { max-width: 100%; max-height: 160px; object-fit: contain; }
+.menu-picture span { text-align: center; font-variant-numeric: tabular-nums; }
 .palette {
   position: fixed; z-index: 20; top: 48px; left: 50%; display: flex; flex-direction: column; width: min(600px, calc(100vw - 32px));
   max-height: min(480px, calc(100vh - 64px)); transform: translateX(-50%); border: 1px solid var(--edge); border-radius: 8px;

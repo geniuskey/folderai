@@ -1,5 +1,5 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
-import type { PathKey, PreviewKind, PreviewSettings } from "./api";
+import type { ImageInfo, PathKey, PreviewKind, PreviewSettings } from "./api";
 
 /** As much of a file as is shown as text, as in the core. */
 export const TEXT_LIMIT = 512 * 1024;
@@ -67,4 +67,13 @@ export function previewSource(kind: "image" | "pdf" | "video" | "audio" | "thumb
   const args: Record<string, string> = { kind, path, v: version };
   if (size) args.size = String(size);
   return `${convertFileSrc("", "preview")}?${new URLSearchParams(args)}`;
+}
+
+/**
+ * As an image viewer puts it: `1024x572 24b webp`. Without a header the core
+ * could read, the size the webview drew it at, and the extension.
+ */
+export function imageLabel(info: ImageInfo | null, drawn: [number, number] | null, ext: string): string {
+  if (info) return [`${info.width}x${info.height}`, info.bits && `${info.bits}b`, info.format].filter(Boolean).join(" ");
+  return drawn && drawn[0] > 0 ? `${drawn[0]}x${drawn[1]} ${ext}` : ext;
 }

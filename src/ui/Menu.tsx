@@ -1,18 +1,20 @@
 import { signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { PathKey, Row } from "../api";
+import { api } from "../api";
+import type { ImageInfo, PathKey, Row } from "../api";
 import { t } from "../i18n";
 import {
   askTrash, clipboard, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
   inFolder, isFixed, mapDrive, navigate, newTab, newWindow, openLocation, openRow, openTargetLocation, openTerminal, openWith, paste,
-  pasteShortcut, placeAt, placeProperties, placeShellMenu, reload, runAsAdmin, setWallpaper, shellMenu, shortcutsHere, showProperties,
+  pasteShortcut, placeAt, settings, placeProperties, placeShellMenu, reload, runAsAdmin, setWallpaper, shellMenu, shortcutsHere, showProperties,
   startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo,
 } from "../store";
 import type { Section } from "../store";
 import { groupItems, newItems, sortItems, viewItems } from "./commands";
 import type { Item } from "./commands";
-import { FileIcon, Glyph } from "./Icon";
-import { ARCHIVES } from "../preview";
+import { FileIcon, Glyph, rowIcon } from "./Icon";
+import { ARCHIVES, imageLabel, previewKind, previewSource } from "../preview";
+import { setLayout } from "../layout";
 import { tagItems } from "../tags";
 
 type Open = {
@@ -20,6 +22,8 @@ type Open = {
   y: number;
   items: Item[];
   strip?: Item[];
+  /** A picture to show above the items, with what it is. */
+  picture?: { row: Row; open: () => void };
   /** The button that toggles the menu. */
   anchor?: HTMLElement;
   /** What was clicked. It is marked, and gets the focus back. */
@@ -200,8 +204,16 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
   if (file && row.ext === "lnk") open.push({ label: t("openTargetLocation"), icon: "location", run: () => openTargetLocation(id, row.path) });
   if (file) open.push({ label: t("openWith"), icon: "openWith", run: () => openWith(id, row.path) });
   if (file && RUNNABLE.has(row.ext)) open.push({ label: t("runAsAdmin"), icon: "shield", run: () => runAsAdmin(id, row.path) });
+  // A picture the preview pane can draw is shown here too, as image viewers do.
+  const picture = file && previewKind(row.ext, settings.peek()?.preview) === "image";
+  if (picture) {
+    open.unshift({
+      label: t("preview"), icon: "preview", keys: "Alt+P", run: () => setLayout({ previewPane: true, detailsPane: false }),
+    });
+  }
   menu.value = {
     ...at,
+    picture: picture ? { row, open: () => void openRow(id, row) } : undefined,
     strip: [
       { label: t("cut"), icon: "cut", keys: "Ctrl+X", run: () => toClipboard(id, "move") },
       { label: t("copy"), icon: "copy", keys: "Ctrl+C", run: () => toClipboard(id, "copy") },
@@ -258,7 +270,9 @@ export function Menu() {
     el.style.left = `${Math.max(4, Math.min(open.x, innerWidth - el.offsetWidth - 4))}px`;
     el.style.top = `${Math.max(4, Math.min(open.y, innerHeight - el.offsetHeight - 4))}px`;
     // Never start on the strip: Enter must not cut or delete by accident.
-    el.querySelector<HTMLButtonElement>(".items button:not(:disabled)")?.focus();
+    const first = el.querySelector<HTMLButtonElement>(".items button[data-main]:not(:disabled)")
+      ?? el.querySelector<HTMLButtonElement>(".items button:not(:disabled)");
+    first?.focus();
   }, [open]);
 
   // Beside its item, or on the other side if there is no room.
@@ -333,6 +347,7 @@ export function Menu() {
             aria-haspopup={item.sub ? "menu" : undefined}
             aria-expanded={item.sub ? !nested && sub?.index === i : undefined}
             disabled={item.disabled}
+            data-main={item.main || undefined}
             onClick={(e) => (item.sub ? showSub(i, item, e.currentTarget, e.detail === 0) : choose(item))}
             onMouseEnter={(e) => {
               if (nested) return;
@@ -409,6 +424,16 @@ export function Menu() {
           ))}
         </div>
       )}
+      {open.picture && (
+        <Picture
+          key={`${open.picture.row.path}|${open.picture.row.modified}`} row={open.picture.row}
+          open={() => {
+            const go = open.picture!.open;
+            close();
+            go();
+          }}
+        />
+      )}
       {list(open.items, false)}
       {sub && (
         <div
@@ -420,6 +445,44 @@ export function Menu() {
           {list(sub.items, true)}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * The picture, and its size, bits and format from the file's header. Its box
+ * keeps its height while it loads, so the menu does not move.
+ */
+function Picture({ row, open }: { row: Row; open: () => void }) {
+  const [info, setInfo] = useState<ImageInfo | null | undefined>(undefined);
+  const [drawn, setDrawn] = useState<[number, number] | null>(null);
+  const [broken, setBroken] = useState(false);
+  useEffect(() => {
+    let dropped = false;
+    api.imageInfo(row.path).then(
+      (found) => !dropped && setInfo(found),
+      () => !dropped && setInfo(null),
+    );
+    return () => {
+      dropped = true;
+    };
+  }, [row.path]);
+  // Until the header is read, nothing rather than a guess that then changes.
+  const label = info === undefined ? "" : imageLabel(info, drawn, row.ext);
+  return (
+    <div class="menu-picture">
+      <button tabIndex={-1} title={t("openInApp")} aria-label={t("openInApp")} onClick={open}>
+        {broken ? (
+          <FileIcon icon={rowIcon(row)} size={64} />
+        ) : (
+          <img
+            src={previewSource("image", row.path, String(row.modified ?? 0))} alt="" draggable={false}
+            onLoad={(e) => setDrawn([e.currentTarget.naturalWidth, e.currentTarget.naturalHeight])}
+            onError={() => setBroken(true)}
+          />
+        )}
+      </button>
+      <span class="muted">{label || "\u00a0"}</span>
     </div>
   );
 }

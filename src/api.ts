@@ -57,6 +57,8 @@ export type PreviewSettings = {
   sniffText: boolean;
 };
 export type TextPreview = { text: string; truncated: boolean; binary: boolean };
+/** Read from the file's header. `bits` is per pixel, over all channels. */
+export type ImageInfo = { width: number; height: number; bits: number | null; format: string };
 export type ArchiveEntry = {
   /** Parts joined by `/`, or the name as it is if it has a problem. */
   path: string;
@@ -371,6 +373,8 @@ export const api = {
   openFile: (path: PathKey) => invoke<void>("open_file", { path }),
   /** With `force`, shows even a file that does not look like text. */
   previewText: (path: PathKey, force: boolean) => invoke<TextPreview>("preview_text", { path, force }),
+  /** Nothing if the bytes are not an image that the core can read the header of. */
+  imageInfo: (path: PathKey) => invoke<ImageInfo | null>("image_info", { path }),
   imageBytes: (path: PathKey) => invoke<ArrayBuffer>("image_bytes", { path }),
   /** Replaces the file if it is still as listed, or saves a copy next to it. */
   saveImage: (path: PathKey, bytes: Uint8Array, as: { size: number; modified: number } | { ext: string; label: string }) => {

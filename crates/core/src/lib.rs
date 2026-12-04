@@ -13,6 +13,7 @@ pub mod error;
 mod hint;
 pub mod history;
 pub mod icon;
+pub mod image_info;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod icon_source;
 pub mod index;

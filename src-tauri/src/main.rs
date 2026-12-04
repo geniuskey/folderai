@@ -16,6 +16,7 @@ use folderai_core::edit;
 use folderai_core::ai::{self, Answer};
 use folderai_core::history::{self, Available, History, Preview};
 use folderai_core::icon::{self, Icon};
+use folderai_core::image_info::{self, ImageInfo};
 use folderai_core::launch::{self, Target};
 use folderai_core::complete::{self, Completion};
 use folderai_core::details::{self, ItemInfo};
@@ -319,6 +320,12 @@ async fn open_file(app: State<'_, Shared>, path: PathKey) -> Result<()> {
         platform::open_default(&path.0)
     })
     .await
+}
+
+/// For the menu of a picture: its size, bits per pixel and format.
+#[tauri::command]
+async fn image_info(app: State<'_, Shared>, path: PathKey) -> Result<Option<ImageInfo>> {
+    pool(app, move |_| image_info::read(&path.0)).await
 }
 
 #[tauri::command]
@@ -1339,6 +1346,7 @@ fn main() {
             resolve,
             open_file,
             preview_text,
+            image_info,
             list_open,
             list_page,
             list_paths,
