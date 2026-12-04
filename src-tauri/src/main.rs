@@ -1134,8 +1134,20 @@ async fn agent_start(app: State<'_, Shared>) -> Result<u64> {
     pool(app, |app| Ok(app.id())).await
 }
 
+/// Sums up earlier exchanges of a conversation, with the summary of those
+/// before them, so that later requests can start from it.
+#[tauri::command]
+async fn agent_compact(app: State<'_, Shared>, job: u64, summary: String, turns: Vec<Turn>, korean: bool) -> Result<String> {
+    pool(app, move |app| {
+        let settings = lock(&app.settings).ai.clone();
+        app.job(job, |progress| agent::compact(&settings, &summary, &turns, korean, progress))
+    })
+    .await
+}
+
 /// Only reads. What the assistant suggests is kept until the user decides.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn agent_ask(
     app: State<'_, Shared>,
     job: u64,
@@ -1144,6 +1156,7 @@ async fn agent_ask(
     text: String,
     korean: bool,
     history: Vec<Turn>,
+    summary: Option<String>,
 ) -> Result<Suggested> {
     pool(app, move |app| {
         let (settings, shown) = {
@@ -1156,6 +1169,7 @@ async fn agent_ask(
             scope: &scope,
             text: &text,
             history: &history,
+            summary: summary.as_deref().unwrap_or(""),
             shown,
             korean,
             now_ms: now_ms(),
@@ -1524,6 +1538,7 @@ fn main() {
             clipboard_write,
             clipboard_clear,
             agent_start,
+            agent_compact,
             agent_ask,
             agent_suggest,
             organize,

@@ -66,6 +66,10 @@ export type Tab = Stop & {
   answer: Answer | null;
   aiError: AppError | null;
   chat: Message[];
+  /** The earlier part of the chat in a folder, summed up by the model. */
+  summary: ChatSummary | null;
+  /** The assistant is summing up the earlier chat before it answers. */
+  compacting: boolean;
   /** What is being typed to the assistant. */
   prompt: string;
   /** The assistant's running job, what it is looking at, and what it has used so far. */
@@ -88,6 +92,14 @@ export type Message = {
   off: number[];
   /** How many changes were made. */
   done: number;
+};
+
+export type ChatSummary = {
+  /** The folder whose exchanges it sums up. */
+  root: PathKey;
+  text: string;
+  /** The last message it covers. */
+  upTo: number;
 };
 
 export type Dialog =
@@ -313,7 +325,7 @@ export async function toggleFavorite(path: PathKey) {
 
 /** What a tab keeps when it moves to another window, or comes back. */
 type Handoff = Partial<
-  Pick<Tab, "back" | "forward" | "sort" | "desc" | "view" | "iconSize" | "group" | "analysis" | "order" | "scan" | "question" | "answer" | "chat" | "prompt" | "attached">
+  Pick<Tab, "back" | "forward" | "sort" | "desc" | "view" | "iconSize" | "group" | "analysis" | "order" | "scan" | "question" | "answer" | "chat" | "summary" | "prompt" | "attached">
 > & Stop & { selected?: PathKey[] };
 
 /** Opens a tab at `index`, or after the last one. */
@@ -325,7 +337,7 @@ async function addTab({ selected, ...kept }: Handoff, index = tabs.peek().length
     sort, desc, view, iconSize: iconSizeIn(view, size), group, groups: [], selected: new Set(), anchor: 0, cursor: 0, still: false, contains: null,
     analysis: false,
     order: null, scan: null, focus: null, node: null, question: "", asking: false, answer: null, aiError: null,
-    chat: [], prompt: "", agent: null, attached: [], onlySelected: true,
+    chat: [], summary: null, compacting: false, prompt: "", agent: null, attached: [], onlySelected: true,
     ...kept,
   };
   batch(() => {
@@ -343,15 +355,15 @@ async function pack(id: number): Promise<Handoff | null> {
   const selected = await selectedPaths(id).catch(() => []);
   const tab = getTab(id);
   if (!tab) return null;
-  const { path, query, back, forward, sort, desc, view, iconSize, group, analysis, order, scan, question, answer, prompt, attached } = tab;
+  const { path, query, back, forward, sort, desc, view, iconSize, group, analysis, order, scan, question, answer, summary, prompt, attached } = tab;
   // What is still running only reports back to this window.
   const chat = tab.chat.map((m): Message => {
     if (m.state === "waiting") return { ...m, state: "dismissed", error: { code: "cancelled", detail: "" } };
     return m.state === "running" ? { ...m, state: "dismissed" } : m;
   });
   return {
-    path, query, back, forward, sort, desc, view, iconSize, group, analysis, order, scan, question, answer, chat, prompt, attached,
-    selected,
+    path, query, back, forward, sort, desc, view, iconSize, group, analysis, order, scan, question, answer, chat, summary, prompt,
+    attached, selected,
   };
 }
 
@@ -1863,15 +1875,84 @@ function remember({ user, reply, state, off }: Message): Turn {
   return { user, reply: text, changes: steps.slice(0, 30).map(describeStep), applied };
 }
 
+/** Past this many exchanges not yet summed up, the older ones are summed up first. */
+export const COMPACT_AT = 8;
+/** Exchanges that stay as they are when the rest is summed up. */
+export const KEEP_RECENT = 4;
+
+/**
+ * The exchanges in `root` that the summary does not cover yet, and those of
+ * them to sum up now: the older ones once there are too many, or all but
+ * the last when asked.
+ */
+export function toCompact(chat: Message[], summary: ChatSummary | null, root: PathKey, all = false) {
+  const upTo = summary?.root === root ? summary.upTo : 0;
+  const open = chat.filter((m) => m.reply && m.root === root && m.id > upTo);
+  const keep = all ? 1 : KEEP_RECENT;
+  return { open, old: all || open.length > COMPACT_AT ? open.slice(0, Math.max(0, open.length - keep)) : [] };
+}
+
+/** Sums up `old` with the summary before it. On failure the chat goes on without. */
+async function compact(id: number, job: number, root: PathKey, old: Message[]): Promise<ChatSummary | null> {
+  const before = getTab(id)?.summary;
+  const prior = before?.root === root ? before.text : "";
+  patch(id, { compacting: true });
+  try {
+    const text = await api.agentCompact(job, prior, old.map(remember), locale.peek() === "ko");
+    const summary = { root, text, upTo: old.at(-1)!.id };
+    patch(id, { summary });
+    return summary;
+  } catch (e) {
+    if (asError(e).code === "cancelled") throw e;
+    return before?.root === root ? before : null;
+  } finally {
+    patch(id, { compacting: false });
+  }
+}
+
+/** `/clear` and `/new` start over, `/compact` sums up the chat so far. */
+function chatCommand(id: number, text: string): boolean {
+  const word = text.trim().toLowerCase();
+  if (word === "/clear" || word === "/new") {
+    clearChat(id);
+    return true;
+  }
+  if (word === "/compact") {
+    patch(id, { prompt: "" });
+    void compactChat(id).catch(fail);
+    return true;
+  }
+  return false;
+}
+
+/** Sums up the chat in the open folder so far, all but the last exchange. */
+export async function compactChat(id: number) {
+  const tab = getTab(id);
+  if (!tab || tab.agent || tab.chat.some((m) => m.state === "running")) return;
+  const { old } = toCompact(tab.chat, tab.summary, tab.path, true);
+  if (!old.length) return notify(t("agentNothingToCompact"));
+  const current = begin(id, "agent");
+  patch(id, { agent: { job: null, current: "", trail: [] } });
+  try {
+    const job = await api.agentStart();
+    if (!current()) return;
+    patch(id, { agent: { job, current: "", trail: [] } });
+    if (!(await compact(id, job, tab.path, old))) notify(t("agentCompactFailed"));
+  } finally {
+    if (current()) patch(id, { agent: null });
+  }
+}
+
 /** Asks about the open folder. A new request takes the place of open suggestions. */
 export async function askAgent(id: number, text: string) {
   const user = text.trim();
+  if (chatCommand(id, user)) return;
   const tab = getTab(id);
   if (!tab || tab.agent || !user || !inFolder(tab) || tab.error) return;
   if (tab.chat.some((m) => m.state === "running")) return;
   const current = begin(id, "agent");
   const root = tab.path;
-  const turns = tab.chat.filter((m) => m.reply && m.root === root).map(remember);
+  const { open, old } = toCompact(tab.chat, tab.summary, root);
   const message = (tab.chat.at(-1)?.id ?? 0) + 1;
   dropDrafts(tab);
   const chat = tab.chat.map((m): Message => (m.state === "open" && m.reply?.draft ? { ...m, state: "dismissed" } : m));
@@ -1888,6 +1969,10 @@ export async function askAgent(id: number, text: string) {
     const job = await api.agentStart();
     if (!current()) return;
     patch(id, { agent: { job, current: "", trail: [] } });
+    const summary = old.length ? await compact(id, job, root, old) : getTab(id)?.summary;
+    if (!current()) return;
+    const known = summary?.root === root ? summary : null;
+    const turns = open.filter((m) => m.id > (known?.upTo ?? 0)).map(remember);
     timer = window.setInterval(() => {
       void api.jobStatus(job).then((status) => {
         const now = getTab(id)?.agent;
@@ -1899,7 +1984,7 @@ export async function askAgent(id: number, text: string) {
         }
       }, () => {});
     }, 300);
-    const reply = await api.agentAsk(job, root, scope, user, locale.peek() === "ko", turns);
+    const reply = await api.agentAsk(job, root, scope, user, locale.peek() === "ko", turns, known?.text ?? null);
     if (current()) patchMessage(id, message, { reply, state: "open" });
     else if (reply.draft) void api.discardPlan(reply.draft.token);
   } catch (e) {
@@ -1925,7 +2010,7 @@ export function clearChat(id: number) {
   if (!tab || tab.chat.some((m) => m.state === "running")) return;
   stopAgent(id);
   dropDrafts(tab);
-  patch(id, { chat: [] });
+  patch(id, { chat: [], summary: null, prompt: "" });
   document.getElementById("prompt")?.focus();
 }
 

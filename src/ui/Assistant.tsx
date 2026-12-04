@@ -1,11 +1,12 @@
 import { signal } from "@preact/signals";
+import { Fragment } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import type { AgentReply, Draft, Look, PathKey, Step } from "../api";
 import { bytes, number } from "../format";
 import { errorText, locale, t } from "../i18n";
 import {
-  applyDraft, askAgent, busy, clearChat, dialog, dismissDraft, inFolder, patch, patchMessage, placeName, settings,
+  applyDraft, askAgent, busy, clearChat, compactChat, dialog, dismissDraft, inFolder, patch, patchMessage, placeName, settings,
   stopAgent, toggleAssistant,
 } from "../store";
 import type { Message, Tab } from "../store";
@@ -49,7 +50,13 @@ export function Assistant({ tab }: { tab: Tab }) {
         <Glyph name="chat" />
         <strong class="grow">{t("assistant")}</strong>
         <button
-          id="new-chat" class="icon" aria-label={t("newChat")} title={t("newChat")} disabled={!tab.chat.length}
+          id="compact-chat" class="icon" aria-label={t("compactChat")} title={`${t("compactChat")} (/compact)`}
+          disabled={!tab.chat.length || !!tab.agent} onClick={() => void compactChat(tab.id)}
+        >
+          <Glyph name="chat" />
+        </button>
+        <button
+          id="new-chat" class="icon" aria-label={t("newChat")} title={`${t("newChat")} (/clear)`} disabled={!tab.chat.length}
           onClick={() => clearChat(tab.id)}
         >
           <Glyph name="add" />
@@ -73,7 +80,7 @@ function Log({ tab, on }: { tab: Tab; on: boolean }) {
   const examples = useStarters(tab.path, on && inFolder(tab) && !tab.chat.length);
   useLayoutEffect(() => {
     // An answer starts with what it says, even if its suggestions are long.
-    box.current!.querySelector(".message:last-child")?.scrollIntoView({ block: last?.reply ? "start" : "end" });
+    box.current!.querySelector(".message:last-of-type")?.scrollIntoView({ block: last?.reply ? "start" : "end" });
   }, [last?.id, last?.reply, last?.error]);
   return (
     <div ref={box} class="chat" role="log" aria-live="polite" tabIndex={0}>
@@ -95,7 +102,20 @@ function Log({ tab, on }: { tab: Tab; on: boolean }) {
           ))}
         </div>
       )}
-      {tab.chat.map((m) => <Exchange key={m.id} tab={tab} message={m} on={on} last={m === last} />)}
+      {tab.chat.map((m) => (
+        <Fragment key={m.id}>
+          <Exchange tab={tab} message={m} on={on} last={m === last} />
+          {tab.summary?.upTo === m.id && tab.summary.root === m.root && (
+            <details class="compacted">
+              <summary class="muted">{t("agentCompacted")}</summary>
+              <p>{tab.summary.text}</p>
+            </details>
+          )}
+        </Fragment>
+      ))}
+      {tab.compacting && last?.state !== "waiting" && (
+        <p class="thinking muted"><span class="spinner" /><span class="text">{t("agentCompacting")}</span></p>
+      )}
     </div>
   );
 }
@@ -109,7 +129,9 @@ function Exchange({ tab, message: m, on, last }: { tab: Tab; message: Message; o
       {m.state === "waiting" && (
         <p class="thinking muted">
           <span class="spinner" />
-          <span class="text">{tab.agent?.current ? t("agentLooking", tab.agent.current) : t("agentThinking")}</span>
+          <span class="text">
+            {tab.compacting ? t("agentCompacting") : tab.agent?.current ? t("agentLooking", tab.agent.current) : t("agentThinking")}
+          </span>
         </p>
       )}
       {m.state === "waiting" && !!tab.agent?.trail.length && <Trail trail={tab.agent.trail} />}

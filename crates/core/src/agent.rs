@@ -34,6 +34,8 @@ const MAX_ROUNDS: usize = 14;
 const MAX_FIXES: usize = 2;
 const MAX_TEXT: usize = 2000;
 const MAX_TURNS: usize = 6;
+/// Characters kept of the earlier conversation once it is summed up.
+const MAX_SUMMARY: usize = 1500;
 /// Local models often have a small context, so lists stay short. Wildcards
 /// also reach what is not listed.
 const MAX_LISTED: usize = 120;
@@ -74,6 +76,8 @@ pub struct Request<'a> {
     pub scope: &'a [PathKey],
     pub text: &'a str,
     pub history: &'a [Turn],
+    /// What `compact` made of the exchanges before `history`; may be empty.
+    pub summary: &'a str,
     pub shown: Shown,
     pub korean: bool,
     pub now_ms: i64,
@@ -148,7 +152,12 @@ pub struct PlanStep {
 pub fn ask(req: &Request<'_>, progress: &Progress) -> Result<Reply> {
     let mut view = View::new(req, progress)?;
     let sees = Sees { contents: req.settings.send_contents, images: req.settings.send_images };
-    let mut messages = vec![json!({ "role": "system", "content": instructions(req.korean, sees) })];
+    let mut system = instructions(req.korean, sees);
+    let summary = clip_summary(req.summary);
+    if !summary.is_empty() {
+        system.push_str(&format!("\n\nWhat happened earlier in this conversation, in short:\n{summary}"));
+    }
+    let mut messages = vec![json!({ "role": "system", "content": system })];
     for turn in &req.history[req.history.len().saturating_sub(MAX_TURNS)..] {
         messages.push(json!({ "role": "user", "content": clip(&turn.user) }));
         messages.push(json!({ "role": "assistant", "content": recall(turn) }));
@@ -357,6 +366,44 @@ fn body(messages: &[Value], sees: Sees) -> Value {
 }
 
 /// Ids mean something else by now, so earlier changes are told by name.
+fn clip_summary(text: &str) -> String {
+    text.trim().chars().take(MAX_SUMMARY).collect()
+}
+
+/// Folds earlier exchanges, and the summary of those before them, into one
+/// short summary that later requests start from, so that a long
+/// conversation keeps what matters without sending all of it each time.
+pub fn compact(settings: &AiSettings, summary: &str, turns: &[Turn], korean: bool, progress: &Progress) -> Result<String> {
+    let language = if korean { "Korean" } else { "English" };
+    let system = format!(
+        "You keep the memory of a conversation between a person and a file assistant short. Write in {language}, as plain text \
+         of at most {MAX_SUMMARY} characters: what the person wants, preferences and decisions they stated, which suggested changes \
+         they accepted or not, folders and names that matter, and plan steps still to do. Leave out greetings, and finished work \
+         that no longer matters. Reply with the summary only."
+    );
+    let mut text = String::new();
+    let before = clip_summary(summary);
+    if !before.is_empty() {
+        text.push_str(&format!("Summary so far:\n{before}\n\n"));
+    }
+    text.push_str("Exchanges since then:");
+    for turn in turns {
+        text.push_str(&format!("\n\nPerson: {}\nAssistant: {}", clip(&turn.user), recall(turn)));
+    }
+    let body = json!({
+        "temperature": 0,
+        "max_tokens": 2000,
+        "reasoning_effort": "none",
+        "messages": [{ "role": "system", "content": system }, { "role": "user", "content": text }],
+    });
+    let out = ai::complete(settings, body, Duration::from_secs(300), Some(progress))?;
+    let out = clip_summary(&out);
+    if out.is_empty() {
+        return Err(Error::new(Code::AiResponse, "empty summary"));
+    }
+    Ok(out)
+}
+
 fn recall(turn: &Turn) -> String {
     let mut text = clip(&turn.reply);
     if !turn.changes.is_empty() {
@@ -1742,7 +1789,7 @@ mod tests {
     }
 
     fn request<'a>(settings: &'a AiSettings, root: &'a Path, scope: &'a [PathKey]) -> Request<'a> {
-        Request { settings, root, scope, text: "정리해줘", history: &[], shown: SHOWN, korean: true, now_ms: NOW }
+        Request { settings, root, scope, text: "정리해줘", history: &[], summary: "", shown: SHOWN, korean: true, now_ms: NOW }
     }
 
     fn folder(files: &[&str]) -> tempfile::TempDir {
@@ -1806,6 +1853,33 @@ mod tests {
         Walk { shown: Shown::ALL, progress: &progress, left: 1000 }.run(root, true, &mut walk).unwrap();
         found.sort();
         found
+    }
+
+    #[test]
+    fn earlier_exchanges_are_summed_up_and_start_later_requests() {
+        let long = "가".repeat(MAX_SUMMARY + 50);
+        let (settings, server) = model(vec![format!("  {long}  "), "".into()]);
+        let turns = [
+            Turn { user: "사진을 연도별로".into(), reply: "옮길까요?".into(), changes: vec!["a.jpg > 2024/a.jpg".into()], applied: true },
+            Turn { user: "문서는 그대로 둬".into(), reply: "알겠습니다.".into(), changes: vec![], applied: false },
+        ];
+        let summary = compact(&settings, "이전 요약", &turns, true, &Progress::default()).unwrap();
+        assert_eq!(summary.chars().count(), MAX_SUMMARY, "trimmed and cut to size");
+        // A model that says nothing gives no summary.
+        assert!(compact(&settings, "", &turns, true, &Progress::default()).is_err());
+        let seen = server.join().unwrap();
+        let sent = seen[0]["messages"][1]["content"].as_str().unwrap();
+        assert!(sent.contains("이전 요약") && sent.contains("문서는 그대로 둬") && sent.contains("a.jpg > 2024/a.jpg"));
+        assert!(sent.contains("The person accepted") && !sent.contains("Not accepted"));
+        assert!(seen[0]["messages"][0]["content"].as_str().unwrap().contains("Korean"));
+
+        // The summary goes along with the next request.
+        let tmp = folder(&["a.txt"]);
+        let (settings, server) = model(vec![json!({"say":"네", "do":"answer", "items":[], "pattern":"", "changes":[]}).to_string()]);
+        let req = Request { summary: "문서는 옮기지 않기로 함", ..request(&settings, tmp.path(), &[]) };
+        ask(&req, &Progress::default()).unwrap();
+        let system = server.join().unwrap()[0]["messages"][0]["content"].as_str().unwrap().to_owned();
+        assert!(system.contains("문서는 옮기지 않기로 함"));
     }
 
     #[test]

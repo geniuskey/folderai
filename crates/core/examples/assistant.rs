@@ -32,6 +32,7 @@ fn main() {
         scope: &[],
         text: &text,
         history: &[],
+        summary: "",
         shown: Shown { hidden: false, system: false },
         korean: true,
         now_ms,

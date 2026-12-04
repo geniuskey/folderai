@@ -518,8 +518,13 @@ export const api = {
   tabCancel: (drag: number, step: number) => invoke<void>("tab_cancel", { drag, step }),
   agentStart: () => invoke<number>("agent_start"),
   /** `job` comes from `agentStart`, and can be followed and cancelled like any other. */
-  agentAsk: (job: number, root: PathKey, scope: PathKey[], text: string, korean: boolean, history: Turn[]) =>
-    invoke<AgentReply>("agent_ask", { job, root, scope, text, korean, history }),
+  /** `summary` sums up the exchanges before `history`, as `agentCompact` made it. */
+  agentAsk: (
+    job: number, root: PathKey, scope: PathKey[], text: string, korean: boolean, history: Turn[], summary: string | null,
+  ) => invoke<AgentReply>("agent_ask", { job, root, scope, text, korean, history, summary }),
+  /** Sums up `turns` with the summary of those before them. */
+  agentCompact: (job: number, summary: string, turns: Turn[], korean: boolean) =>
+    invoke<string>("agent_compact", { job, summary, turns, korean }),
   /** Requests that suit what is in the folder, made without the model. */
   agentSuggest: (root: PathKey, korean: boolean) => invoke<string[]>("agent_suggest", { root, korean }),
   /** Only runs the steps at these positions. */

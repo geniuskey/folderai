@@ -542,6 +542,8 @@ dialog .scope p { margin: 4px 0 0; }
 .asked, .answer { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .chat .asked { width: fit-content; max-width: 88%; margin-left: auto; border-radius: 8px; padding: 7px 11px; background: var(--select); }
 .thinking { display: flex; align-items: center; gap: 8px; }
+.compacted { border-top: 1px dashed var(--edge); padding-top: 6px; }
+.compacted p { white-space: pre-wrap; font-size: 0.9em; }
 .steps { margin: 4px 0; padding: 0; list-style: none; font: 12px/18px ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--muted); }
 .steps li::before { content: "\2022  "; }
 .trail summary { width: fit-content; font-size: 12px; cursor: default; }

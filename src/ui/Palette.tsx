@@ -9,7 +9,7 @@ import {
   history, inFolder, invertSelection, mapDrive, navigate, newTab, newTypes, newWindow, onDrives, openAssistant, openTerminal, openWith, paste,
   pasteShortcut, placeName, reload, reopenTab, revealInTree, runAsAdmin, search, selectAll, settings, setWallpaper, shortcutsHere, shownDrives,
   showProperties, startRename, startScan, tabs, tabTitle, tabToNewWindow, THIS_PC, toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite,
-  toggleFullscreen, undo, createNew,
+  toggleFullscreen, undo, createNew, clearChat, compactChat,
 } from "../store";
 import type { Dialog, Tab } from "../store";
 import { groupItems, newItems, sortItems, viewItems } from "./commands";
@@ -134,6 +134,8 @@ function commands(tab: Tab): Entry[] {
       ? command("stopScan", "close", "", () => cancelScan(id), { disabled: !analyzing(tab) })
       : command("rescan", "refresh", "", () => startScan(id, scan?.root), { disabled: !scan || !analyzing(tab) }),
     command("toggleAssistant", "chat", "Ctrl+I", toggleAssistant, { checked: layout.peek().assistant }),
+    command("newChat", "add", "/clear", () => clearChat(id), { disabled: !tab.chat.length || !!tab.agent }),
+    command("compactChat", "chat", "/compact", () => void compactChat(id).catch(fail), { disabled: !tab.chat.length || !!tab.agent }),
     command("switchPane", "splitView", "F6", switchPane, { disabled: !panes.peek() }),
     command("duplicateTab", "copy", "", () => duplicateTab(id)),
     command("tabToNewWindow", "newWindow", "", () => tabToNewWindow(id), { disabled: last === 0 }),
