@@ -13,6 +13,7 @@ import { forgetAllViews, forgetView, ownView, rememberView, viewFor } from "./fo
 import type { FolderView } from "./folderViews";
 import { iconSizeIn, layout, setLayout } from "./layout";
 import type { View } from "./layout";
+import { splashStep } from "./splash";
 import { describeStep } from "./ui/proposal";
 import { dateGroupStarts } from "./ui/groups";
 
@@ -248,9 +249,11 @@ export async function start() {
     settings.value = boot.settings;
     drives.value = boot.drives;
   });
+  splashStep("places");
   favorites.value = await api.places(boot.settings.favorites ?? []);
   void api.newTypes().then((found) => (newTypes.value = found), () => {});
   await followOtherWindows();
+  splashStep("tabs");
   await openFirstTabs(boot.handoff as Handoff | null, boot.settings.start);
   keepSession();
   await watchFolders();
