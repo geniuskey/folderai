@@ -6,6 +6,7 @@
 mod preview;
 mod preview_lists;
 mod shell_host;
+mod splash;
 mod thumb;
 mod tray;
 mod windows;
@@ -173,6 +174,8 @@ struct Boot {
     portable: bool,
     /// From the page that opened this window. Only its first page gets it.
     handoff: Option<Value>,
+    /// Whether the window is hidden under the splash until `window_ready`.
+    splash: bool,
 }
 
 #[derive(Serialize)]
@@ -259,7 +262,8 @@ async fn boot(app: State<'_, Shared>, window: WebviewWindow) -> Result<Boot> {
         // Last, so that it is not lost if anything above fails.
         let handoff = app.start(&window);
         let portable = is_portable(window.app_handle());
-        Ok(Boot { portable, settings, drives, korean_system, home, accent, version, handoff })
+        let splash = splash::covers(window.label());
+        Ok(Boot { portable, settings, drives, korean_system, home, accent, version, handoff, splash })
     })
     .await
 }
@@ -1435,6 +1439,7 @@ fn main() {
             drag_release,
             watch,
             windows::window_open,
+            splash::window_ready,
             windows::tab_hover,
             windows::tab_drop,
             windows::tab_cancel,

@@ -129,6 +129,8 @@ export type Boot = {
   version: string;
   /** What `windowOpen` was given, if it opened this window. */
   handoff: unknown;
+  /** The window stays hidden under the app's own splash until `windowReady`. */
+  splash: boolean;
 };
 export type Place = {
   path: PathKey;
@@ -363,6 +365,7 @@ export type Update = {
 
 export const api = {
   boot: () => invoke<Boot>("boot"),
+  windowReady: () => invoke<void>("window_ready"),
   drives: () => invoke<Drive[]>("drives"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
   places: (paths: PathKey[]) => invoke<Place[]>("places", { paths }),

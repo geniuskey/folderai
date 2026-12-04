@@ -30,6 +30,11 @@ export function hideSplash() {
   window.setTimeout(remove, 400);
 }
 
+/** At once, while the window is still hidden. */
+export function removeSplash() {
+  splash()?.remove();
+}
+
 /** Startup failed, so the splash says why instead of going away. */
 export function splashError(text: string) {
   const el = splash();

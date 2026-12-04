@@ -1,6 +1,7 @@
 import { render } from "preact";
+import { api } from "./api";
 import { receiveDrops } from "./drag";
-import { hideSplash, splashError, splashStep } from "./splash";
+import { hideSplash, removeSplash, splashError, splashStep } from "./splash";
 import { errorText } from "./i18n";
 import { asError, start } from "./store";
 import "./styles.css";
@@ -12,15 +13,22 @@ splashStep("boot");
 
 // Other windows can hand over tabs as soon as this one has started.
 receiveTabs().then(start).then(
-  () => {
+  (covered) => {
     render(<Shell />, root);
-    // After the first paint, so the splash never uncovers an empty window.
-    requestAnimationFrame(() => requestAnimationFrame(hideSplash));
+    if (covered) {
+      // The window is still hidden, or was shown with this splash if it took too long.
+      removeSplash();
+    } else {
+      // After the first paint, so the splash never uncovers an empty window.
+      requestAnimationFrame(() => requestAnimationFrame(hideSplash));
+    }
+    void api.windowReady();
     void receiveDrops();
   },
   (e) => {
     const { code, detail } = asError(e);
     const text = `${errorText(code)} ${detail}`;
     if (!splashError(text)) root.textContent = text;
+    void api.windowReady();
   },
 );

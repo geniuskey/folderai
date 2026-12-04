@@ -235,6 +235,7 @@ function applyLanguage(s: Settings) {
   document.documentElement.lang = locale.value;
 }
 
+/** Whether the app's own splash hides this window until `windowReady`. */
 export async function start() {
   const boot = await api.boot();
   koreanSystem = boot.koreanSystem;
@@ -264,6 +265,7 @@ export async function start() {
   if (!boot.portable && thisWindow() === "main") {
     window.setTimeout(() => void (settings.peek()?.autoUpdate && checkUpdate(true)), 8000);
   }
+  return boot.splash;
 }
 
 export async function saveSettings(next: Settings) {
