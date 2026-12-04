@@ -71,11 +71,10 @@ jobs:
           exit $LASTEXITCODE
 
   installer:
-    needs: [plan, check]
-    # check is skipped on manual runs, but must pass before a release.
+    # Builds alongside check; release is what waits for check to pass.
+    needs: plan
     if: >-
-      !cancelled() && needs.plan.result == 'success' && (github.event_name == 'workflow_dispatch' ||
-      (needs.plan.outputs.release == 'true' && needs.check.result == 'success'))
+      needs.plan.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -84,6 +83,7 @@ jobs:
         with: { node-version: 24 }
       - run: npm install -g pnpm@12.6.0
       - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile
       - run: pnpm tauri build
       # Nothing but a real mouse can show that Windows drags files as it should.
@@ -126,8 +126,10 @@ jobs:
           retention-days: 14
 
   release:
-    needs: [plan, installer]
-    if: ${{ !cancelled() && needs.plan.outputs.release == 'true' && needs.installer.result == 'success' }}
+    needs: [plan, check, installer]
+    if: >-
+      !cancelled() && needs.plan.outputs.release == 'true' &&
+      needs.check.result == 'success' && needs.installer.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
