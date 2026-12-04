@@ -10,7 +10,7 @@ import {
 } from "../store";
 import type { GlyphName, Icon } from "./Icon";
 import { toggleSplit } from "../split";
-import { panes } from "../store";
+import { openPreview, panes } from "../store";
 
 export type Item = {
   label: string;
@@ -91,7 +91,8 @@ export function setView(view: View | undefined) {
 
 /** The preview and details panes take the same place, as in Explorer. */
 export function togglePreview() {
-  setLayout({ previewPane: !layout.peek().previewPane, detailsPane: false });
+  if (!layout.peek().previewPane) return openPreview();
+  setLayout({ previewPane: false, detailsPane: false });
 }
 
 export function toggleDetails() {

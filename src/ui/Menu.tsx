@@ -5,7 +5,7 @@ import type { ImageInfo, PathKey, Row } from "../api";
 import { t } from "../i18n";
 import {
   askTrash, clipboard, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
-  inFolder, isFixed, mapDrive, navigate, newTab, newWindow, openLocation, openRow, openTargetLocation, openTerminal, openWith, paste,
+  inFolder, isFixed, mapDrive, navigate, newTab, newWindow, openLocation, openPreview, openRow, openTargetLocation, openTerminal, openWith, paste,
   pasteShortcut, placeAt, settings, placeProperties, placeShellMenu, reload, runAsAdmin, setWallpaper, shellMenu, shortcutsHere, showProperties,
   startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo,
 } from "../store";
@@ -14,7 +14,7 @@ import { groupItems, newItems, sortItems, viewItems } from "./commands";
 import type { Item } from "./commands";
 import { FileIcon, Glyph, rowIcon } from "./Icon";
 import { ARCHIVES, imageLabel, isArchive, previewKind, previewSource } from "../preview";
-import { layout, setLayout } from "../layout";
+import { layout } from "../layout";
 import { tagItems } from "../tags";
 
 type Open = {
@@ -211,7 +211,7 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
   // A picture the preview pane can draw is shown here too, as image viewers do.
   if (canPreview) {
     open.unshift({
-      label: t("preview"), icon: "preview", keys: "Alt+P", run: () => setLayout({ previewPane: true, detailsPane: false }),
+      label: t("preview"), icon: "preview", keys: "Alt+P", run: openPreview,
     });
   }
   menu.value = {

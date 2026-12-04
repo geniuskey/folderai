@@ -12,7 +12,7 @@ import { errorText, locale, t } from "./i18n";
 import { forgetAllViews, forgetView, ownView, rememberView, viewFor } from "./folderViews";
 import type { FolderView } from "./folderViews";
 import { iconSizeIn, layout, setLayout } from "./layout";
-import type { View } from "./layout";
+import type { Layout, View } from "./layout";
 import { splashStep } from "./splash";
 import { describeStep } from "./ui/proposal";
 import { dateGroupStarts } from "./ui/groups";
@@ -257,6 +257,7 @@ export async function start() {
   splashStep("tabs");
   await openFirstTabs(boot.handoff as Handoff | null, boot.settings.start);
   keepSession();
+  keepOnePanel();
   await watchFolders();
   void readClipboard();
   window.addEventListener("focus", () => void readClipboard());
@@ -1068,6 +1069,7 @@ export async function toggleAnalysis(id: number) {
     } else if (order && sort === "size" && desc) await reorder(id, order.sort, order.desc);
     return;
   }
+  if (id === activeId.peek()) closeOtherPanels("analysis");
   patch(id, { analysis: true, order: { sort, desc } });
   await Promise.all([reorder(id, "size", true), tab.scan ? null : startScan(id)]);
 }
@@ -1094,6 +1096,39 @@ export async function showOther(id: number, { parent, offset }: Pick<ArcData, "p
   } catch (e) {
     fail(e);
   }
+}
+
+// ---- Side panels
+
+/**
+ * The analysis, the preview pane and the assistant take turns: opening one
+ * closes the others. The analysis belongs to its tab, so it ends in the active one.
+ */
+export function closeOtherPanels(keep: "analysis" | "preview" | "assistant") {
+  const change: Partial<Layout> = {};
+  if (keep !== "preview" && layout.peek().previewPane) change.previewPane = false;
+  if (keep !== "assistant" && layout.peek().assistant) change.assistant = false;
+  if (Object.keys(change).length) setLayout(change);
+  const tab = getTab(activeId.peek());
+  if (keep !== "analysis" && tab?.analysis) void toggleAnalysis(tab.id);
+}
+
+/** Opens the preview pane in place of the details pane, closing the other panels. */
+export function openPreview() {
+  closeOtherPanels("preview");
+  setLayout({ previewPane: true, detailsPane: false });
+}
+
+/** A tab still analyzing when it is shown again closes the panels opened meanwhile. */
+function keepOnePanel() {
+  let shown = -1;
+  effect(() => {
+    const id = activeId.value;
+    if (id === shown) return;
+    shown = id;
+    const tab = getTab(id);
+    if (tab && analyzing(tab)) closeOtherPanels("analysis");
+  });
 }
 
 /** Follows running scans in every tab. Replies for replaced scans are dropped. */
@@ -1661,7 +1696,7 @@ export async function shellMenu(id: number, x: number, y: number, extended = fal
     if (chosen === "preview" && preview && "items" in target) {
       const now = await selectedPaths(id);
       if (now.length !== 1 || now[0] !== target.items[0]) return notify(t("selectionChanged"));
-      return setLayout({ previewPane: true, detailsPane: false });
+      return openPreview();
     }
     await afterMenu(id, target, chosen);
   } catch (e) {
@@ -1777,6 +1812,7 @@ export async function showAnswerItem(id: number, scan: number, node: number) {
 /** Shows the assistant, and starts typing or sends `text` if there is one. */
 export function openAssistant(text?: string) {
   const id = activeId.peek();
+  closeOtherPanels("assistant");
   setLayout({ assistant: true });
   if (text && settings.peek()?.ai.enabled) void askAgent(id, text);
   else {
