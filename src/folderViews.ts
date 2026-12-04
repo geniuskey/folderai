@@ -3,7 +3,11 @@ import { GROUPS, VIEWS } from "./layout";
 import type { View } from "./layout";
 
 /** How a folder is shown. `below` also applies it to the folders inside, unless they have their own. */
-export type FolderView = { view: View; sort: SortBy; desc: boolean; group?: GroupBy | null; below?: boolean };
+export type FolderView = {
+  view: View; sort: SortBy; desc: boolean; group?: GroupBy | null; below?: boolean;
+  /** Of the icons, if not the view's own. See `iconSizeIn`. */
+  size?: number | null;
+};
 
 const KEY = "folderViews";
 const MAX = 5000;
@@ -62,8 +66,9 @@ export function rememberView(path: PathKey, change: Omit<FolderView, "below">, b
   const all = load();
   const key = keyOf(path);
   const kept = all[key]?.below;
+  const { size, ...rest } = change;
   delete all[key];
-  all[key] = { ...change, ...((below ?? kept) ? { below: true } : {}) };
+  all[key] = { ...rest, ...(size ? { size } : {}), ...((below ?? kept) ? { below: true } : {}) };
   if (below) {
     const inside = `${key}\\`;
     for (const other of Object.keys(all)) if (other.startsWith(inside)) delete all[other];

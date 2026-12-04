@@ -48,10 +48,13 @@ type Shape = {
   down?: boolean;
 };
 
+/** Icons of any size, with room below for two lines of the name. */
+const iconShape = (icon: number): Shape => ({ look: "icons", icon, width: Math.max(100, icon + 28), height: icon + 58 });
+
 const SHAPES: Record<View, Shape> = {
-  huge: { look: "icons", icon: 256, width: 284, height: 314 },
-  large: { look: "icons", icon: 96, width: 124, height: 154 },
-  medium: { look: "icons", icon: 48, width: 100, height: 106 },
+  huge: iconShape(256),
+  large: iconShape(96),
+  medium: iconShape(48),
   small: { look: "names", icon: 16, width: 240 },
   list: { look: "names", icon: 16, width: 240, down: true },
   details: { look: "table", icon: 16 },
@@ -91,7 +94,7 @@ export function FileList({ tab }: { tab: Tab }) {
   const { compact, checkboxes } = layout.value;
   const { view } = tab;
   // Only the details have room for sizes, which an analysis is all about.
-  const shape = SHAPES[analysis ? "details" : view];
+  const shape = analysis ? SHAPES.details : tab.iconSize ? iconShape(tab.iconSize) : SHAPES[view];
   // A split view shows another tab beside the active one, under other names.
   const own = activeId.value === tab.id;
   const rowId = (i: number) => (own ? `row-${i}` : `row-${tab.id}-${i}`);

@@ -59,4 +59,11 @@ describe("folder views", () => {
     items.set("folderViews", items.get("folderViews")!.replace('"modified"}', '"colour"}'));
     expect(viewFor("C:\\Photos")).toBeNull();
   });
+
+  it("keeps the size of the icons only when it is not the view's own", () => {
+    rememberView("C:\\Photos", { view: "large", sort: "name", desc: false, size: 128 });
+    expect(viewFor("C:\\Photos")).toMatchObject({ view: "large", size: 128 });
+    rememberView("C:\\Photos", { view: "large", sort: "name", desc: false, size: null });
+    expect(viewFor("C:\\Photos")).not.toHaveProperty("size");
+  });
 });

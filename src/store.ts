@@ -10,7 +10,7 @@ import { splitName } from "./format";
 import { errorText, locale, t } from "./i18n";
 import { forgetAllViews, forgetView, ownView, rememberView, viewFor } from "./folderViews";
 import type { FolderView } from "./folderViews";
-import { layout, setLayout } from "./layout";
+import { iconSizeIn, layout, setLayout } from "./layout";
 import type { View } from "./layout";
 import { describeStep } from "./ui/proposal";
 import { dateGroupStarts } from "./ui/groups";
@@ -36,6 +36,8 @@ export type Tab = Stop & {
   sort: SortBy;
   desc: boolean;
   view: View;
+  /** Of the icons, when Ctrl with the wheel has made them other than the view's own. */
+  iconSize: number | null;
   /** Explorer's "Group by", and the groups of the list as it is now. */
   group: GroupBy | null;
   groups: Group[];
@@ -303,16 +305,16 @@ export async function toggleFavorite(path: PathKey) {
 
 /** What a tab keeps when it moves to another window, or comes back. */
 type Handoff = Partial<
-  Pick<Tab, "back" | "forward" | "sort" | "desc" | "view" | "group" | "analysis" | "order" | "scan" | "question" | "answer" | "chat" | "prompt" | "attached">
+  Pick<Tab, "back" | "forward" | "sort" | "desc" | "view" | "iconSize" | "group" | "analysis" | "order" | "scan" | "question" | "answer" | "chat" | "prompt" | "attached">
 > & Stop & { selected?: PathKey[] };
 
 /** Opens a tab at `index`, or after the last one. */
 async function addTab({ selected, ...kept }: Handoff, index = tabs.peek().length) {
   const id = nextTab++;
-  const { view, sort, desc, group = null } = (!kept.query && viewFor(kept.path)) || defaultView();
+  const { view, size, sort, desc, group = null } = (!kept.query && viewFor(kept.path)) || defaultView();
   const tab: Tab = {
     id, place: null, back: [], forward: [], search: null, listing: null, total: 0, error: null, loading: true,
-    sort, desc, view, group, groups: [], selected: new Set(), anchor: 0, cursor: 0, still: false, contains: null,
+    sort, desc, view, iconSize: iconSizeIn(view, size), group, groups: [], selected: new Set(), anchor: 0, cursor: 0, still: false, contains: null,
     analysis: false,
     order: null, scan: null, focus: null, node: null, question: "", asking: false, answer: null, aiError: null,
     chat: [], prompt: "", agent: null, attached: [], onlySelected: true,
@@ -333,20 +335,21 @@ async function pack(id: number): Promise<Handoff | null> {
   const selected = await selectedPaths(id).catch(() => []);
   const tab = getTab(id);
   if (!tab) return null;
-  const { path, query, back, forward, sort, desc, view, group, analysis, order, scan, question, answer, prompt, attached } = tab;
+  const { path, query, back, forward, sort, desc, view, iconSize, group, analysis, order, scan, question, answer, prompt, attached } = tab;
   // What is still running only reports back to this window.
   const chat = tab.chat.map((m): Message => {
     if (m.state === "waiting") return { ...m, state: "dismissed", error: { code: "cancelled", detail: "" } };
     return m.state === "running" ? { ...m, state: "dismissed" } : m;
   });
   return {
-    path, query, back, forward, sort, desc, view, group, analysis, order, scan, question, answer, chat, prompt, attached, selected,
+    path, query, back, forward, sort, desc, view, iconSize, group, analysis, order, scan, question, answer, chat, prompt, attached,
+    selected,
   };
 }
 
 /** Another tab cannot share the analysis, which ends with its own tab. */
-function withoutAnalysis({ path, query, back, forward, sort, desc, view, group, order }: Tab): Handoff {
-  return { path, query, back, forward, sort, desc, view, group, ...order };
+function withoutAnalysis({ path, query, back, forward, sort, desc, view, iconSize, group, order }: Tab): Handoff {
+  return { path, query, back, forward, sort, desc, view, iconSize, group, ...order };
 }
 
 type Closed = { tab: Handoff; index: number; title: string; place: Place | null };
@@ -529,7 +532,7 @@ async function load(
   const desc = own?.desc ?? (fresh ? false : tab.desc);
   const group = own ? (own.group ?? null) : tab.group;
   patch(id, {
-    path, query, sort, desc, group, ...(own ? { view: own.view } : {}), loading: true,
+    path, query, sort, desc, group, ...(own ? shownAs(own) : {}), loading: true,
     ...(moved ? { listing: null, total: 0, groups: [], error: null, selected: new Set<number>(), cursor: 0, anchor: 0, contains: null, focus: null, place: null, search: null } : {}),
     ...(moved && !keepNode ? { node: null } : {}),
   });
@@ -747,7 +750,7 @@ export async function setSort(id: number, sort: SortBy) {
 /** As the user chose, so the folder keeps it. */
 export async function sortBy(id: number, sort: SortBy, desc: boolean) {
   const tab = getTab(id);
-  if (tab && remembersView(tab)) rememberView(tab.path, { view: tab.view, sort, desc, group: tab.group });
+  if (tab && remembersView(tab)) rememberView(tab.path, { ...viewOf(tab), sort, desc });
   await reorder(id, sort, desc);
 }
 
@@ -757,7 +760,7 @@ export async function setGroup(id: number, group: GroupBy | null) {
   if (!tab || tab.group === group) return;
   // The old groups would get the new headings until the list comes back.
   patch(id, { group, groups: [] });
-  if (remembersView(tab)) rememberView(tab.path, { view: tab.view, sort: tab.sort, desc: tab.desc, group });
+  if (remembersView(tab)) rememberView(tab.path, { ...viewOf(tab), group });
   await reorder(id, tab.sort, tab.desc);
 }
 
@@ -772,17 +775,25 @@ async function reorder(id: number, sort: SortBy, desc: boolean) {
 // ---- Folder views
 
 const defaultView = (): FolderView => {
-  const { view, sort, desc, group } = layout.peek();
-  return { view, sort, desc, group };
+  const { view, iconSize, sort, desc, group } = layout.peek();
+  return { view, size: iconSize, sort, desc, group };
 };
+
+const viewOf = (tab: Tab): FolderView =>
+  ({ view: tab.view, size: tab.iconSize, sort: tab.sort, desc: tab.desc, group: tab.group });
+
+/** What a tab takes from a saved view, apart from its order. */
+const shownAs = ({ view, size, group }: FolderView) => ({ view, iconSize: iconSizeIn(view, size), group: group ?? null });
 
 const remembersView = (tab: Tab) => inFolder(tab) && !tab.analysis;
 
-export function setTabView(id: number, view: View) {
+/** Without a size, the icons are the view's own size. */
+export function setTabView(id: number, view: View, size: number | null = null) {
   const tab = getTab(id);
   if (!tab) return;
-  patch(id, { view });
-  if (remembersView(tab)) rememberView(tab.path, { view, sort: tab.sort, desc: tab.desc, group: tab.group });
+  const iconSize = iconSizeIn(view, size);
+  patch(id, { view, iconSize });
+  if (remembersView(tab)) rememberView(tab.path, { ...viewOf(tab), view, size: iconSize });
 }
 
 export const appliesBelow = (tab: Tab) => ownView(tab.path)?.below ?? false;
@@ -790,7 +801,7 @@ export const appliesBelow = (tab: Tab) => ownView(tab.path)?.below ?? false;
 export function toggleViewBelow(id: number) {
   const tab = getTab(id);
   if (!tab || !remembersView(tab)) return;
-  rememberView(tab.path, { view: tab.view, sort: tab.sort, desc: tab.desc, group: tab.group }, !appliesBelow(tab));
+  rememberView(tab.path, viewOf(tab), !appliesBelow(tab));
 }
 
 /** Makes this the view of every folder, as in Explorer. */
@@ -798,7 +809,7 @@ export function applyViewToAll(id: number) {
   const tab = getTab(id);
   if (!tab || !remembersView(tab)) return;
   forgetAllViews();
-  setLayout({ view: tab.view, sort: tab.sort, desc: tab.desc, group: tab.group });
+  setLayout({ view: tab.view, iconSize: tab.iconSize, sort: tab.sort, desc: tab.desc, group: tab.group });
   notify(t("viewAppliedToAll"));
 }
 
@@ -806,9 +817,9 @@ export async function resetFolderView(id: number) {
   const tab = getTab(id);
   if (!tab || !remembersView(tab)) return;
   forgetView(tab.path);
-  const { view, sort, desc, group } = viewFor(tab.path) ?? defaultView();
-  patch(id, { view, group: group ?? null });
-  await reorder(id, sort, desc);
+  const saved = viewFor(tab.path) ?? defaultView();
+  patch(id, shownAs(saved));
+  await reorder(id, saved.sort, saved.desc);
 }
 
 export async function openRow(id: number, row: Row) {
@@ -1031,7 +1042,7 @@ export async function toggleAnalysis(id: number) {
     patch(id, { analysis: false, order: null });
     const own = viewFor(tab.path);
     if (own) {
-      patch(id, { view: own.view, group: own.group ?? null });
+      patch(id, shownAs(own));
       await reorder(id, own.sort, own.desc);
     // Unless the user has chosen another order since.
     } else if (order && sort === "size" && desc) await reorder(id, order.sort, order.desc);

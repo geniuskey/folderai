@@ -1,7 +1,7 @@
 import type { GroupBy, SortBy } from "../api";
 import { t } from "../i18n";
 import type { Key } from "../i18n";
-import { GROUPS, layout, setLayout, TOOLS, VIEWS } from "../layout";
+import { GROUPS, layout, setLayout, stepFrom, TOOLS, VIEWS } from "../layout";
 import type { Tool, View } from "../layout";
 import {
   active, analyzing, appliesBelow, hasRecentTerm, applyViewToAll, clearSelection, createFolder, createNew, dialog, fail, favorites, getTab, history,
@@ -98,9 +98,11 @@ export function toggleDetails() {
   setLayout({ detailsPane: !layout.peek().detailsPane, previewPane: false });
 }
 
+/** Ctrl with the wheel, which grows or shrinks the icons before it moves to another view. */
 export const stepView = (step: number) => {
   const tab = active();
-  if (tab) setView(VIEWS[VIEWS.indexOf(tab.view) + step]);
+  const to = tab && canChangeView() ? stepFrom(tab.view, tab.iconSize, step) : null;
+  if (tab && to) setTabView(tab.id, to.view, to.size);
 };
 
 export function viewItems(): Item[] {

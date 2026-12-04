@@ -4,6 +4,31 @@ import type { GroupBy, SortBy } from "./api";
 /** In Explorer's order, which its shortcuts and Ctrl with the wheel follow. */
 export const VIEWS = ["huge", "large", "medium", "small", "list", "details", "tiles", "content"] as const;
 export type View = (typeof VIEWS)[number];
+/** The size of the icons in each view that shows them large, which Ctrl with the wheel then changes. */
+const ICON_VIEWS: Partial<Record<View, number>> = { medium: 48, large: 96, huge: 256 };
+/** What Ctrl with the wheel goes through in those views, smallest first, before it moves to another view. */
+const ICON_SIZES = [48, 56, 64, 72, 80, 96, 112, 128, 160, 192, 224, 256] as const;
+
+/** The size it was given, if the view shows icons and that is one it can be given. */
+export const iconSizeIn = (view: View, size: unknown): number | null =>
+  ICON_SIZES.includes(size as never) && viewOfSize(size as number) === view && size !== ICON_VIEWS[view] ? (size as number) : null;
+
+/** The view a size of icons belongs to, as in Explorer's menu. */
+const viewOfSize = (size: number): View => (size >= 256 ? "huge" : size >= 96 ? "large" : "medium");
+
+/**
+ * Where Ctrl with the wheel goes from a view, one notch toward smaller items if
+ * `step` is positive. The icons first grow or shrink a little at a time.
+ */
+export function stepFrom(view: View, size: number | null, step: number): { view: View; size: number | null } | null {
+  const base = ICON_VIEWS[view];
+  if (base !== undefined) {
+    const to = ICON_SIZES[ICON_SIZES.indexOf((size ?? base) as never) - Math.sign(step)];
+    if (to !== undefined) return { view: viewOfSize(to), size: iconSizeIn(viewOfSize(to), to) };
+  }
+  const next = VIEWS[VIEWS.indexOf(view) + Math.sign(step)];
+  return next ? { view: next, size: null } : null;
+}
 export type ChartView = "sunburst" | "treemap";
 export const COLUMNS = ["name", "location", "modified", "type", "size", "created", "tags"] as const;
 export type Column = (typeof COLUMNS)[number];
@@ -20,6 +45,8 @@ export type Layout = Widths & {
   columns: readonly Column[];
   /** For folders that have not been given their own. */
   view: View; sort: SortBy; desc: boolean; group: GroupBy | null;
+  /** Of the icons, when Ctrl with the wheel has made them other than the view's own. */
+  iconSize: number | null;
   /** Columns that Explorer leaves out until they are asked for. Name and location are always there. */
   hiddenColumns: readonly Column[];
   chart: ChartView; compact: boolean; sidebar: boolean; checkboxes: boolean; extensions: boolean;
@@ -37,7 +64,7 @@ export type Layout = Widths & {
 const KEY = "layout";
 export const DEFAULTS: Layout = {
   side: 250, files: 540, chat: 380, preview: 360, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, columns: COLUMNS, view: "details", sort: "name", desc: false, group: null,
-  hiddenColumns: ["created"], chart: "sunburst",
+  iconSize: null, hiddenColumns: ["created"], chart: "sunburst",
   compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, wrap: false, tagColumn: false,
   hiddenTools: ["cut", "copy", "paste", "rename", "trash"],
 };
@@ -55,6 +82,7 @@ function restore(): Layout {
       : DEFAULTS.hiddenColumns;
     if (saved.previewPane && saved.detailsPane) saved.detailsPane = false;
     if (!(GROUPS as readonly unknown[]).includes(saved.group)) saved.group = null;
+    saved.iconSize = iconSizeIn(saved.view, saved.iconSize);
     const { hiddenTools } = saved;
     saved.hiddenTools = Array.isArray(hiddenTools)
       ? hiddenTools.filter((x) => (TOOLS as readonly string[]).includes(x))
