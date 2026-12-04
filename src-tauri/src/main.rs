@@ -49,7 +49,7 @@ use serde_json::Value;
 use shell_host::{Action, At, ShellHost};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::http::{header, HeaderValue, Request, Response, StatusCode};
@@ -73,6 +73,8 @@ struct App {
     scan_cache: Arc<ScanCache>,
     index: Arc<Index>,
     trend: Arc<Recorder>,
+    /// Whether the key in the settings that brings the app up is registered.
+    hotkey: AtomicBool,
     searches: Mutex<HashMap<u64, Arc<Search>>>,
     listings: Mutex<HashMap<u64, Arc<Listing>>>,
     /// The window that each scan, search or list closes with, by its label.
@@ -286,6 +288,12 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
         if !is_portable(window.app_handle()) && current.autostart != settings.autostart {
             tray::run_at_login(settings.autostart)?;
         }
+        if !is_portable(window.app_handle()) && current.win_e != settings.win_e {
+            tray::take_explorer(settings.win_e)?;
+        }
+        if current.hotkey != settings.hotkey {
+            app.hotkey.store(tray::set_hotkey(window.app_handle(), &settings.hotkey), Ordering::SeqCst);
+        }
         settings.save(&app.settings_file)?;
         if !settings.ai.send_images {
             vision::forget();
@@ -485,6 +493,12 @@ async fn scan_compare(app: State<'_, Shared>, scan: u64, saved: Option<i64>) -> 
         Ok(())
     })
     .await
+}
+
+/// Whether the key that brings the app up could be registered.
+#[tauri::command]
+async fn hotkey_ok(app: State<'_, Shared>) -> Result<bool> {
+    pool(app, |app| Ok(app.hotkey.load(Ordering::SeqCst))).await
 }
 
 /// Forgets every daily size record.
@@ -1321,6 +1335,15 @@ fn main() {
                 windows::on_launch(app);
             }
         }))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _, event| {
+                    if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        windows::summon(app);
+                    }
+                })
+                .build(),
+        )
         .on_page_load(|page, load| {
             if load.event() == PageLoadEvent::Started {
                 windows::on_load(page.app_handle(), page.label());
@@ -1354,7 +1377,9 @@ fn main() {
             let _ = tray::sync(app.handle(), &settings);
             if !is_portable(app.handle()) {
                 let _ = tray::run_at_login(settings.autostart);
+                let _ = tray::take_explorer(settings.win_e);
             }
+            let hotkey = AtomicBool::new(tray::set_hotkey(app.handle(), &settings.hotkey));
             let hidden = settings.tray && std::env::args().any(|a| a == tray::BACKGROUND);
             vision::keep_in(data_dir.join("pictures.jsonl"));
             if !settings.ai.send_images {
@@ -1371,6 +1396,7 @@ fn main() {
                 scan_cache: Arc::new(ScanCache::new(data_dir.join("scans"))),
                 index,
                 trend,
+                hotkey,
                 searches: Mutex::default(),
                 listings: Mutex::default(),
                 owners: Mutex::default(),
@@ -1420,6 +1446,7 @@ fn main() {
             scan_saved,
             scan_compare,
             trend_clear,
+            hotkey_ok,
             scan_diff,
             scan_duplicates,
             scan_cleanup,

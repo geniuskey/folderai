@@ -111,6 +111,12 @@ export type Settings = {
   tray: boolean;
   /** Starts in the notification area at sign-in. */
   autostart: boolean;
+  /** Whether the user was asked once about `autostart`. */
+  autostartAsked: boolean;
+  /** Win+E and the taskbar's File Explorer open this app instead. */
+  winE: boolean;
+  /** Brings the app up from anywhere with the search box ready, such as "Alt+Space"; empty for none. */
+  hotkey: string;
   /** Looks for a new release at startup. */
   autoUpdate: boolean;
   favorites: PathKey[] | null;
@@ -414,6 +420,7 @@ export const api = {
   searchRelease: (search: number) => invoke<void>("search_release", { search }),
   indexStatus: () => invoke<IndexStatus>("index_status"),
   trendClear: () => invoke<void>("trend_clear"),
+  hotkeyOk: () => invoke<boolean>("hotkey_ok"),
   /** `today` is the local date as YYYY-MM-DD. With `force`, the model is asked even if the rules see nothing. */
   /** Waiting for the model is job `job` (from `agentStart`), which can be cancelled. */
   searchInterpret: (job: number, text: string, today: string, force: boolean) =>

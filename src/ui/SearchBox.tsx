@@ -1,4 +1,5 @@
 import { signal } from "@preact/signals";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { t } from "../i18n";
@@ -26,6 +27,11 @@ export function stopSmartSearch(id: number): boolean {
   finishRequest(id);
   if (pending.job !== undefined) void api.jobCancel(pending.job).catch(() => {});
   return true;
+}
+
+/** The key that brings the app up from anywhere lands in the search box. */
+export async function followSummons() {
+  await getCurrentWebviewWindow().listen("summon", focusSearch);
 }
 
 export function focusSearch() {

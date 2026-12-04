@@ -261,7 +261,7 @@ function IssuesDialog({ d }: { d: Of<"issues"> }) {
 /** What "Restore defaults" sets on each page, as in the core. */
 const PAGES = {
   general: {
-    saved: { language: "system", start: "home", singleClick: false, confirmTrash: false, tray: true, autostart: false, autoUpdate: true },
+    saved: { language: "system", start: "home", singleClick: false, confirmTrash: false, tray: true, autostart: false, winE: false, hotkey: "Alt+Space", autoUpdate: true },
     view: {},
   },
   view: {
@@ -448,6 +448,9 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
             {option("tray")}
             <small class="muted">{t("trayHelp")}</small>
             {!portable.value && option("autostart")}
+            {!portable.value && option("winE")}
+            {!portable.value && <small class="muted">{t("winEHelp")}</small>}
+            <HotkeyPick value={draft.hotkey} change={(hotkey) => setDraft((s) => ({ ...s, hotkey }))} />
             <UpdateSection>{option("autoUpdate")}</UpdateSection>
           </>
         )}
@@ -590,6 +593,30 @@ function ExcludeList({ value, change }: { value: string[]; change: (next: string
 
 /** How far each drive's name index has come, while the settings are open,
  *  and whether each is to be indexed. */
+const HOTKEYS = ["Alt+Space", "Ctrl+Alt+Space", "Ctrl+Alt+F", ""];
+
+function HotkeyPick({ value, change }: { value: string; change: (next: string) => void }) {
+  const [ok, setOk] = useState(true);
+  const saved = settings.value?.hotkey;
+  useEffect(() => {
+    let live = true;
+    api.hotkeyOk().then((o) => live && setOk(o), () => {});
+    return () => {
+      live = false;
+    };
+  }, [saved]);
+  const choices = HOTKEYS.includes(value) ? HOTKEYS : [value, ...HOTKEYS];
+  return (
+    <>
+      <label for="hotkey">{t("hotkey")}</label>
+      <select id="hotkey" value={value} onChange={(e) => change(e.currentTarget.value)}>
+        {choices.map((k) => <option key={k} value={k}>{k || t("hotkeyOff")}</option>)}
+      </select>
+      <small class="muted">{!ok && value === saved && value ? t("hotkeyTaken", value) : t("hotkeyHelp")}</small>
+    </>
+  );
+}
+
 function ClearRecords() {
   const [cleared, setCleared] = useState(false);
   return (

@@ -74,7 +74,7 @@ mod imp {
     use windows::Win32::System::Diagnostics::Debug::{SetThreadErrorMode, SEM_FAILCRITICALERRORS};
     use windows::Win32::System::Ioctl::IOCTL_STORAGE_CHECK_VERIFY2;
     use windows::Win32::System::Registry::{
-        RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_DWORD,
+        RegDeleteKeyW, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_DWORD,
         RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
     };
     use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx};
@@ -885,6 +885,52 @@ mod imp {
         Ok(done.ok().map_err(std::io::Error::from)?)
     }
 
+    /// What Win+E and the taskbar's File Explorer open, for this user only.
+    const EXPLORER: &str = r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
+    const EXPLORER_COMMAND: &str = r"shell\opennewwindow\command";
+    /// Marks the command as this app's, so that only its own is taken away.
+    const EXPLORER_MARK: &str = "FolderAI";
+
+    /// Makes Win+E and the taskbar's File Explorer run `command`, or gives
+    /// them back to File Explorer. Another program's command is left alone
+    /// when giving back.
+    pub fn take_explorer(command: Option<&str>) -> Result<()> {
+        let key = wide(Path::new(&format!(r"{EXPLORER}\{EXPLORER_COMMAND}")));
+        let set = |name: &str, value: &str| {
+            let (name, data) = (wide(Path::new(name)), wide(Path::new(value)));
+            let name = if name.len() <= 1 { PCWSTR::null() } else { PCWSTR(name.as_ptr()) };
+            unsafe {
+                RegSetKeyValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), name, REG_SZ.0, Some(data.as_ptr().cast()), (data.len() * 2) as u32)
+            }
+            .ok()
+            .map_err(std::io::Error::from)
+        };
+        if let Some(command) = command {
+            set("", command)?;
+            // Empty, so that the command above runs instead of the shell's own handler.
+            set("DelegateExecute", "")?;
+            set(EXPLORER_MARK, "1")?;
+            return Ok(());
+        }
+        let mark = wide(Path::new(EXPLORER_MARK));
+        let mut buf = [0u16; 8];
+        let mut len = size_of_val(&buf) as u32;
+        let found = unsafe {
+            RegGetValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(mark.as_ptr()), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len))
+        };
+        if found != ERROR_SUCCESS {
+            return Ok(());
+        }
+        let verb = wide(Path::new(&format!(r"{EXPLORER}\shell\opennewwindow")));
+        unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(verb.as_ptr())) }.ok().map_err(std::io::Error::from)?;
+        // The keys above go too if nothing else is in them.
+        for empty in [format!(r"{EXPLORER}\shell\opennewwindow"), format!(r"{EXPLORER}\shell"), EXPLORER.to_owned()] {
+            let k = wide(Path::new(&empty));
+            let _ = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr())) };
+        }
+        Ok(())
+    }
+
     /// Makes the shell take an item's attributes from here, not from the disk.
     #[implement(IFileSystemBindData)]
     struct Pretend(Cell<WIN32_FIND_DATAW>);
@@ -1399,6 +1445,10 @@ mod imp {
     }
 
     pub fn run_at_login(_name: &str, _command: Option<&str>) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn take_explorer(_command: Option<&str>) -> Result<()> {
         Ok(())
     }
 

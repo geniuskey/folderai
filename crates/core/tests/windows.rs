@@ -950,3 +950,42 @@ fn a_replaced_image_can_be_undone_and_redone() {
     assert!(report.failures.is_empty(), "{report:?}");
     assert_eq!(fs::read(&photo).unwrap(), b"edited");
 }
+
+/// What `reg query` prints for a value, or `None` if it is not there.
+fn reg_value(key: &str, value: &str) -> Option<String> {
+    let mut args = vec!["query", key];
+    if value.is_empty() {
+        args.push("/ve");
+    } else {
+        args.extend(["/v", value]);
+    }
+    let out = Command::new("reg").args(&args).output().unwrap();
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+#[test]
+fn win_e_is_taken_and_given_back_but_never_someone_elses() {
+    const KEY: &str = r"HKCU\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
+    let command = format!(r"{KEY}\shell\opennewwindow\command");
+    // Leave the machine as found, whatever happens below.
+    let had = reg_value(&command, "").is_some();
+    assert!(!had, "this runner already has a Win+E command");
+
+    platform::take_explorer(Some(r#""C:\Apps\FolderAI\folderai.exe""#)).unwrap();
+    assert!(reg_value(&command, "").unwrap().contains(r"C:\Apps\FolderAI\folderai.exe"));
+    let delegate = reg_value(&command, "DelegateExecute").unwrap();
+    assert!(delegate.contains("DelegateExecute") && delegate.contains("REG_SZ"));
+    assert!(reg_value(&command, "FolderAI").is_some());
+
+    platform::take_explorer(None).unwrap();
+    assert!(reg_value(&command, "").is_none());
+    assert!(reg_value(KEY, "").is_none(), "empty keys go too");
+    // Giving back twice is fine.
+    platform::take_explorer(None).unwrap();
+
+    // Another program's command, without the mark, stays.
+    run("reg", &["add", &command, "/ve", "/d", "other.exe", "/f"]);
+    platform::take_explorer(None).unwrap();
+    assert!(reg_value(&command, "").unwrap().contains("other.exe"));
+    run("reg", &["delete", KEY, "/f"]);
+}

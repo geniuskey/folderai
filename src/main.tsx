@@ -6,6 +6,7 @@ import { errorText } from "./i18n";
 import { asError, start } from "./store";
 import "./styles.css";
 import { Shell } from "./ui/Shell";
+import { followSummons } from "./ui/SearchBox";
 import { receiveTabs } from "./ui/Tabs";
 
 const root = document.getElementById("app")!;
@@ -24,6 +25,7 @@ receiveTabs().then(start).then(
     }
     void api.windowReady();
     void receiveDrops();
+    void followSummons();
   },
   (e) => {
     const { code, detail } = asError(e);

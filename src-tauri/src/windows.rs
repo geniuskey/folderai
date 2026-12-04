@@ -310,6 +310,20 @@ pub fn open_new(app: &AppHandle) {
     });
 }
 
+/// Brings back the window used last with its search box ready, or opens one
+/// if none is left.
+pub fn summon(app: &AppHandle) {
+    later(app, |app, _, last| match last {
+        Some(window) => {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+            let _ = app.emit_to(to(window.label()), "summon", ());
+        }
+        None => drop(open_main(app)),
+    });
+}
+
 /// Brings back the window used last, or opens one if none is left.
 pub fn reveal(app: &AppHandle) {
     later(app, |app, _, last| match last {

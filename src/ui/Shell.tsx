@@ -33,6 +33,7 @@ import { SplitView } from "./SplitView";
 import { TagPrompt } from "./Tags";
 import { TabBar } from "./Tabs";
 import { followSplit, switchPane, toggleSplit } from "../split";
+import { StartNotice } from "./StartNotice";
 import { UpdateNotice } from "./Update";
 
 export function Shell() {
@@ -94,6 +95,7 @@ export function Shell() {
       {toast.value && <div class="toast" role="alert">{toast.value}</div>}
       <JobPanel />
       {!job.value && <UpdateNotice />}
+      {!job.value && <StartNotice />}
       <Menu />
       <TagPrompt />
       {palette.value && <Palette key={`palette-${tab.id}`} tab={tab} />}

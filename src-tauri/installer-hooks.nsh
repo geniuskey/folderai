@@ -17,6 +17,19 @@
   Pop $0
 !macroend
 
+; The app writes both again at every start, so an update that runs this
+; loses nothing.
+!define EXPLORER_CLSID "Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}"
+
 !macro NSIS_HOOK_POSTUNINSTALL
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "FolderAI"
+  ; Gives Win+E back to File Explorer, unless another program has it now.
+  Push $0
+  ReadRegStr $0 HKCU "${EXPLORER_CLSID}\shell\opennewwindow\command" "FolderAI"
+  ${If} $0 == "1"
+    DeleteRegKey HKCU "${EXPLORER_CLSID}\shell\opennewwindow"
+    DeleteRegKey /ifempty HKCU "${EXPLORER_CLSID}\shell"
+    DeleteRegKey /ifempty HKCU "${EXPLORER_CLSID}"
+  ${EndIf}
+  Pop $0
 !macroend

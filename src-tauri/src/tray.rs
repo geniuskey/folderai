@@ -20,6 +20,24 @@ pub fn run_at_login(on: bool) -> folderai_core::Result<()> {
     platform::run_at_login("FolderAI", on.then_some(&*command))
 }
 
+/// Makes Win+E and the taskbar's File Explorer open this app, or gives them
+/// back. Written at every start, so that it follows the app if it moves.
+pub fn take_explorer(on: bool) -> folderai_core::Result<()> {
+    let command = std::env::current_exe().map(|exe| format!("\"{}\"", exe.display()))?;
+    platform::take_explorer(on.then_some(&*command))
+}
+
+/// Registers the key that brings the app up from anywhere, in place of any
+/// registered before. False if another program has it, or it is not a key.
+pub fn set_hotkey(app: &AppHandle, keys: &str) -> bool {
+    use std::str::FromStr;
+    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+    let shortcuts = app.global_shortcut();
+    let _ = shortcuts.unregister_all();
+    let keys = keys.trim();
+    keys.is_empty() || Shortcut::from_str(keys).is_ok_and(|s| shortcuts.register(s).is_ok())
+}
+
 /// Shows the icon, in the language of the settings, or takes it away.
 pub fn sync(app: &AppHandle, settings: &Settings) -> Result<()> {
     app.remove_tray_by_id(ID);

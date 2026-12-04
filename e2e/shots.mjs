@@ -318,7 +318,7 @@ async function start(lang) {
   language = lang;
   await invoke("save_settings", {
     settings: {
-      ...before, language: lang, start: "home", showHidden: false, statusBar: true, tooltips: true,
+      ...before, autostartAsked: true, language: lang, start: "home", showHidden: false, statusBar: true, tooltips: true,
       favorites: [WORK, ...["desktop", "downloads", "documents", "pictures"].map((k) => `${HOME}\\${KNOWN[k]}`)],
       ai: { enabled: true, endpoint: `http://127.0.0.1:${stub.address().port}/v1`, model: "sample" },
     },

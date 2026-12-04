@@ -89,6 +89,13 @@ pub struct Settings {
     pub tray: bool,
     /// Starts in the notification area when the user signs in.
     pub autostart: bool,
+    /// Whether the user was asked once about `autostart`.
+    pub autostart_asked: bool,
+    /// Win+E and the taskbar's File Explorer open this app instead.
+    pub win_e: bool,
+    /// Brings the app up from anywhere with the search box ready, such as
+    /// `Alt+Space`. Empty for none.
+    pub hotkey: String,
     /// Looks for a new release on GitHub at startup.
     pub auto_update: bool,
     /// `None` until first run has seeded the known folders, so that removing
@@ -124,6 +131,9 @@ impl Default for Settings {
             size_records: true,
             tray: true,
             autostart: false,
+            autostart_asked: false,
+            win_e: false,
+            hotkey: "Alt+Space".into(),
             auto_update: true,
             favorites: None,
             ai: AiSettings::default(),
@@ -192,7 +202,7 @@ mod tests {
                 "singleClick": false, "fullPathTitle": false, "expandToFolder": false,
                 "driveLetters": true, "hideEmptyDrives": true, "colorSpecial": false,
                 "tooltips": true, "iconsOnly": false, "statusBar": true, "typeToSearch": false, "confirmTrash": false,
-                "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "sizeRecords": true, "tray": true, "autostart": false, "autoUpdate": true, "favorites": [],
+                "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "sizeRecords": true, "tray": true, "autostart": false, "autostartAsked": false, "winE": false, "hotkey": "Alt+Space", "autoUpdate": true, "favorites": [],
                 "ai": { "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "model": "m", "sendContents": false, "sendImages": false, "visionModel": "" },
                 "preview": { "types": {}, "sniffText": true },
             })

@@ -29,10 +29,14 @@ export async function launch(exe, { port = 9333, env = {} } = {}) {
       const page = browser.contexts()[0]?.pages()[0];
       if (page) {
         await page.waitForSelector("#app > *", { timeout: 30000 });
+        const startupMs = Math.round(performance.now() - started);
+        // A fresh profile asks once about starting with Windows, in a corner
+        // where it would cover rows and drop targets.
+        await page.locator("#start-notice button.standard").click({ timeout: 3000 }).catch(() => {});
         return {
           page,
           child,
-          startupMs: Math.round(performance.now() - started),
+          startupMs,
           async close() {
             await browser.close().catch(() => {});
             if (exited === null) child.kill();
