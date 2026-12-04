@@ -10,7 +10,7 @@ import {
 } from "../store";
 import type { GlyphName, Icon } from "./Icon";
 import { toggleSplit } from "../split";
-import { openPreview, panes } from "../store";
+import { openDetails, openPreview, panes } from "../store";
 
 export type Item = {
   label: string;
@@ -96,7 +96,8 @@ export function togglePreview() {
 }
 
 export function toggleDetails() {
-  setLayout({ detailsPane: !layout.peek().detailsPane, previewPane: false });
+  if (!layout.peek().detailsPane) return openDetails();
+  setLayout({ detailsPane: false, previewPane: false });
 }
 
 /** Ctrl with the wheel, which grows or shrinks the icons before it moves to another view. */

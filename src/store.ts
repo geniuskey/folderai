@@ -1101,22 +1101,28 @@ export async function showOther(id: number, { parent, offset }: Pick<ArcData, "p
 // ---- Side panels
 
 /**
- * The analysis, the preview pane and the assistant take turns: opening one
- * closes the others. The analysis belongs to its tab, so it ends in the active one.
+ * The analysis, the preview or details pane and the assistant take turns: opening
+ * one closes the others. The analysis belongs to its tab, so it ends in the active one.
  */
-export function closeOtherPanels(keep: "analysis" | "preview" | "assistant") {
+export function closeOtherPanels(keep: "analysis" | "preview" | "details" | "assistant") {
   const change: Partial<Layout> = {};
   if (keep !== "preview" && layout.peek().previewPane) change.previewPane = false;
+  if (keep !== "details" && layout.peek().detailsPane) change.detailsPane = false;
   if (keep !== "assistant" && layout.peek().assistant) change.assistant = false;
   if (Object.keys(change).length) setLayout(change);
   const tab = getTab(activeId.peek());
   if (keep !== "analysis" && tab?.analysis) void toggleAnalysis(tab.id);
 }
 
-/** Opens the preview pane in place of the details pane, closing the other panels. */
+/** The preview and details panes take the same place, as in Explorer. */
 export function openPreview() {
   closeOtherPanels("preview");
-  setLayout({ previewPane: true, detailsPane: false });
+  setLayout({ previewPane: true });
+}
+
+export function openDetails() {
+  closeOtherPanels("details");
+  setLayout({ detailsPane: true });
 }
 
 /** A tab still analyzing when it is shown again closes the panels opened meanwhile. */

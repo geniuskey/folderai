@@ -81,8 +81,8 @@ function restore(): Layout {
       ? hiddenColumns.filter((c) => (COLUMNS as readonly string[]).includes(c) && c !== "name")
       : DEFAULTS.hiddenColumns;
     if (saved.previewPane && saved.detailsPane) saved.detailsPane = false;
-    // The preview pane and the assistant take turns, as the analysis does with both.
-    if (saved.previewPane && saved.assistant) saved.assistant = false;
+    // The preview or details pane and the assistant take turns, as the analysis does with them.
+    if ((saved.previewPane || saved.detailsPane) && saved.assistant) saved.assistant = false;
     if (!(GROUPS as readonly unknown[]).includes(saved.group)) saved.group = null;
     saved.iconSize = iconSizeIn(saved.view, saved.iconSize);
     const { hiddenTools } = saved;
