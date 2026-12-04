@@ -145,8 +145,9 @@ small { font-size: 12px; }
 .toolbar .icon.picker .glyph + .glyph { font-size: 7px; color: var(--muted); }
 .command[aria-pressed="true"] { background: var(--press); }
 .divider { flex: none; height: 18px; margin: 0 3px; border-left: 1px solid var(--line); }
+/* As in Explorer, the search box gives way before the address does. */
 .address {
-  position: relative; display: flex; align-items: center; flex: 1; min-width: 0; height: 28px; margin-left: 4px;
+  position: relative; display: flex; align-items: center; flex: 1 1 400px; min-width: 0; height: 28px; margin-left: 4px;
   border-radius: 4px; background: var(--field); cursor: text;
 }
 .address .where { display: grid; place-items: center; width: 30px; flex: none; pointer-events: none; }
@@ -156,7 +157,7 @@ small { font-size: 12px; }
   background: var(--warn-bg); color: var(--warn-ink); box-shadow: var(--shadow);
 }
 .search {
-  position: relative; display: flex; align-items: center; flex: 0 1 240px; min-width: 120px; height: 28px; margin-left: 4px;
+  position: relative; display: flex; align-items: center; flex: 0 4 240px; min-width: 140px; height: 28px; margin-left: 4px;
 }
 .search input { width: 100%; height: 100%; padding-right: 36px; text-overflow: ellipsis; }
 .search .icon, .search .hint { position: absolute; right: 2px; display: grid; place-items: center; width: 30px; height: 28px; }
