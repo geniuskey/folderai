@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
 <defs><linearGradient id="fai-front" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd864"/><stop offset="1" stop-color="#f7b80d"/></linearGradient><linearGradient id="fai-panel" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#1a94e0"/><stop offset="1" stop-color="#0565ba"/></linearGradient></defs>
-<path d="M1 6A3 3 0 0 1 4 3H15L19 7H44A3 3 0 0 1 47 10V13H1Z" fill="#e09f00"/>
-<path d="M3 8H45A2 2 0 0 1 47 10V43A2 2 0 0 1 45 45H3A2 2 0 0 1 1 43V10A2 2 0 0 1 3 8Z" fill="url(#fai-front)"/>
+<path d="M0 6A3 3 0 0 1 3 3H15L19 7H45A3 3 0 0 1 48 10V13H0Z" fill="#e09f00"/>
+<path d="M2 8H46A2 2 0 0 1 48 10V43A2 2 0 0 1 46 45H2A2 2 0 0 1 0 43V10A2 2 0 0 1 2 8Z" fill="url(#fai-front)"/>
 <path d="M15.5 20H32.5A2.5 2.5 0 0 1 35 22.5V29.5A2.5 2.5 0 0 1 32.5 32H15.5A2.5 2.5 0 0 1 13 29.5V22.5A2.5 2.5 0 0 1 15.5 20ZM23 31L16 38L16 31Z" fill="url(#fai-panel)"/>
 <rect x="16" y="24" width="4" height="4" rx="1" fill="#ffffff"/><rect x="22" y="24" width="4" height="4" rx="1" fill="#ffffff" fill-opacity="0.8"/><rect x="28" y="24" width="4" height="4" rx="1" fill="#ffffff" fill-opacity="0.6"/>
 </svg>

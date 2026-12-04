@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
 <defs><linearGradient id="fai-front" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd864"/><stop offset="1" stop-color="#f7b80d"/></linearGradient><linearGradient id="fai-panel" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#1a94e0"/><stop offset="1" stop-color="#0565ba"/></linearGradient></defs>
-<path d="M16 72A32 32 0 0 1 48 40H160A24 24 0 0 1 178 48L202 74H464A32 32 0 0 1 496 106V129H16Z" fill="#e09f00"/>
-<path d="M40 96H472A24 24 0 0 1 496 120V456A24 24 0 0 1 472 480H40A24 24 0 0 1 16 456V120A24 24 0 0 1 40 96Z" fill="url(#fai-front)"/>
+<path d="M0 72A32 32 0 0 1 32 40H160A24 24 0 0 1 178 48L202 74H480A32 32 0 0 1 512 106V129H0Z" fill="#e09f00"/>
+<path d="M24 96H488A24 24 0 0 1 512 120V456A24 24 0 0 1 488 480H24A24 24 0 0 1 0 456V120A24 24 0 0 1 24 96Z" fill="url(#fai-front)"/>
 <g transform="translate(256 284) scale(1.1) translate(-256 -284)">
 <path d="M164 216H348A28 28 0 0 1 376 244V324A28 28 0 0 1 348 352H164A28 28 0 0 1 136 324V244A28 28 0 0 1 164 216ZM236 348L168 408L168 344Z" fill="url(#fai-panel)"/>
 <circle cx="190" cy="284" r="24" fill="#ffffff"/><circle cx="256" cy="284" r="24" fill="#ffffff" fill-opacity="0.8"/><circle cx="322" cy="284" r="24" fill="#ffffff" fill-opacity="0.6"/>
