@@ -5,6 +5,9 @@
 //! (hard links) count once, links are not followed, empty files are left
 //! out and contents that are only in the cloud are never read.
 //!
+//! A cancelled search still tells the groups that it is sure of: files that
+//! were read completely and found the same as some other one.
+//!
 //! SHA-256 is already a dependency, and reading the disk is slower than
 //! hashing on any CPU with SHA extensions, so no other hash is needed.
 
@@ -59,6 +62,10 @@ pub struct Duplicates {
     /// Files that could not be read, had changed or are only in the cloud.
     pub unread: u64,
     pub truncated: bool,
+    /// Cancelled: the groups are those found until then.
+    pub stopped: bool,
+    /// Files that were not read, or not completely, because of that.
+    pub skipped: u64,
 }
 
 #[derive(Clone)]
@@ -76,6 +83,11 @@ type Digest32 = [u8; 32];
 struct FileId(u64, u64);
 
 pub fn find(scan: &Scan, focus: NodeId, progress: &Progress) -> Result<Duplicates> {
+    find_with(scan, focus, progress, || {})
+}
+
+/// `sampled` runs once the ends of all files have been read.
+fn find_with(scan: &Scan, focus: NodeId, progress: &Progress, sampled: impl FnOnce()) -> Result<Duplicates> {
     let mut by_size: HashMap<u64, Vec<Found>> = HashMap::new();
     scan.walk(focus, &mut |e| {
         if e.kind == Kind::File && e.size > 0 {
@@ -88,22 +100,24 @@ pub fn find(scan: &Scan, focus: NodeId, progress: &Progress) -> Result<Duplicate
     progress.start(same_size.len());
     let mut out = Duplicates { scan: scan.id, focus, compared: same_size.len() as u64, ..Duplicates::default() };
 
-    let sampled = par_map(&same_size, progress, |f| {
+    let samples = par_map(&same_size, progress, |f| {
         progress.working_on(&f.path);
         let r = sample(&f.path, f.size);
         progress.item_done();
         r
     });
-    progress.check()?;
+    sampled();
+    out.stopped = progress.is_cancelled();
 
     // Names of one file are merged before anything is compared.
     let mut files: HashMap<(u64, FileId), Read1> = HashMap::new();
-    for (f, r) in same_size.into_iter().zip(sampled) {
+    for (f, r) in same_size.into_iter().zip(samples) {
         match r {
             Some(Ok(Sample { id, ends, whole })) => {
                 files.entry((f.size, id)).and_modify(|k| k.links += 1).or_insert(Read1 { f, ends, whole, links: 0 });
             }
-            _ => out.unread += 1,
+            Some(Err(_)) => out.unread += 1,
+            None => out.skipped += 1,
         }
     }
     let mut by_ends: HashMap<(u64, Digest32), Vec<Read1>> = HashMap::new();
@@ -114,18 +128,20 @@ pub fn find(scan: &Scan, focus: NodeId, progress: &Progress) -> Result<Duplicate
 
     let left: Vec<&Found> = alike.iter().filter(|r| r.whole.is_none()).map(|r| &r.f).collect();
     progress.expect(left.iter().map(|f| f.size).sum());
+    // After a cancel, par_map hashes nothing.
     let hashed = par_map(&left, progress, |f| {
         progress.working_on(&f.path);
         hash(&f.path, f.size, progress)
     });
-    progress.check()?;
+    out.stopped |= progress.is_cancelled();
     let mut full: HashMap<PathBuf, Digest32> = HashMap::new();
     for (f, r) in left.iter().zip(hashed) {
         match r {
             Some(Ok(d)) => {
                 full.insert(f.path.clone(), d);
             }
-            _ => out.unread += 1,
+            Some(Err(e)) if e.kind() != std::io::ErrorKind::Interrupted => out.unread += 1,
+            _ => out.skipped += 1,
         }
     }
 
@@ -370,15 +386,33 @@ mod tests {
     }
 
     #[test]
-    fn cancelling_stops_the_search() {
+    fn cancelling_keeps_the_groups_found_until_then() {
         let tmp = tempfile::tempdir().unwrap();
         let d = tmp.path();
         fs::write(d.join("a"), b"x").unwrap();
         fs::write(d.join("b"), b"x").unwrap();
+        let big = vec![7u8; (CHUNK * 3) as usize];
+        fs::write(d.join("big1"), &big).unwrap();
+        fs::write(d.join("big2"), &big).unwrap();
+        let scan = scanned(d);
+
         let progress = Progress::default();
         progress.cancel();
-        let e = find(&scanned(d), crate::scan::ROOT, &progress).unwrap_err();
-        assert_eq!(e.code, crate::Code::Cancelled);
+        let found = find(&scan, crate::scan::ROOT, &progress).unwrap();
+        assert!(found.stopped && found.groups.is_empty());
+        assert_eq!((found.skipped, found.unread), (4, 0));
+
+        // Small files are read whole at first, large ones only later.
+        let progress = Progress::default();
+        let found = find_with(&scan, crate::scan::ROOT, &progress, || progress.cancel()).unwrap();
+        assert!(found.stopped);
+        assert_eq!(found.groups.len(), 1);
+        assert_eq!(names(&found.groups[0]), ["a", "b"]);
+        assert_eq!((found.skipped, found.unread, found.wasted), (2, 0, 1));
+
+        let found = find(&scan, crate::scan::ROOT, &Progress::default()).unwrap();
+        assert!(!found.stopped && found.skipped == 0);
+        assert_eq!(found.groups.len(), 2);
     }
 
     #[cfg(windows)]

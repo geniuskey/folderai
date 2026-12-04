@@ -10,6 +10,8 @@ export type DuplicateGroup = { size: number; copies: Twin[]; wasted: number };
 export type Duplicates = {
   scan: number; focus: number; groups: DuplicateGroup[]; wasted: number; compared: number; unread: number;
   truncated: boolean;
+  /** Cancelled: these are the groups found until then, and `skipped` files were not compared. */
+  stopped: boolean; skipped: number;
 };
 export type CleanupReason = "installer" | "build" | "temp" | "cache";
 export type CleanupItem = {

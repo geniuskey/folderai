@@ -165,9 +165,10 @@ function DupesView({ tab }: { tab: Tab }) {
             <span role="status">
               {groups.length
                 ? t("dupesSummary", number(groups.length), bytes(groups.reduce((a, g) => a + g.size * (g.copies.length - 1), 0)))
-                : t("dupesNone")}
+                : t(result.stopped ? "dupesNoneYet" : "dupesNone")}
               {result.unread > 0 && <span class="muted"> · {t("dupesUnread", number(result.unread))}</span>}
               {result.truncated && <span class="muted"> · {t("dupesTruncated")}</span>}
+              {result.stopped && <span class="muted"> · {t("dupesStopped", number(result.skipped))}</span>}
             </span>
             {groups.length > 0 && (
               <>
