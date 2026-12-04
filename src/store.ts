@@ -1,3 +1,4 @@
+import { selectedRows } from "./selectedRows";
 import { batch, computed, effect, signal } from "@preact/signals";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -518,6 +519,7 @@ async function load(
   if (!tab) return;
   const current = begin(id, "list");
   const moved = tab.path !== path || tab.query !== query;
+  if (moved) begin(id, "address");
   // Rows of the old folder must not be usable under the new address.
   if (moved && tab.listing !== null) void api.listClose(tab.listing);
   if (moved && tab.search) void api.searchRelease(tab.search.search);
@@ -726,10 +728,22 @@ async function refreshOutdated() {
 }
 
 export async function goToText(id: number, text: string) {
-  if (text.trim().toLowerCase() === t("thisPc").toLowerCase()) return navigate(id, THIS_PC);
+  const current = begin(id, "address");
+  if (text.trim().toLowerCase() === t("thisPc").toLowerCase()) {
+    await navigate(id, THIS_PC);
+    return true;
+  }
   const path = getTab(id)?.path;
-  const target = await api.resolve(text, path || null);
+  let target;
+  try {
+    target = await api.resolve(text, path || null);
+  } catch (error) {
+    if (!current()) return false;
+    throw error;
+  }
+  if (!current()) return false;
   if (target) await navigate(id, target.folder, { select: target.select ? [target.select] : [] });
+  return true;
 }
 
 export function editAddress(id: number) {
@@ -1674,8 +1688,7 @@ async function openSelected(id: number) {
   const tab = getTab(id);
   if (!tab || tab.listing === null) return;
   const { listing } = tab;
-  const pages = await Promise.all([...tab.selected].map((i) => api.listPage(listing, i, 1, null)));
-  const rows = pages.flat();
+  const rows = await selectedRows([...tab.selected], (start, count) => api.listPage(listing, start, count, null));
   if (rows.length === 1) return openRow(id, rows[0]);
   for (const row of rows) await (row.folder ? newTab(row.path) : openRow(id, row));
 }
@@ -1737,9 +1750,11 @@ export async function showAnswerItem(id: number, scan: number, node: number) {
   if (getTab(id)?.scan?.scan !== scan) return notify(t("aiOutdated"));
   try {
     const presence = await api.scanPresence(scan, node);
+    if (getTab(id)?.scan?.scan !== scan) return;
     if (presence === "missing") notify(t("aiMissing"));
     else if (presence === "changed") notify(t("aiChanged"));
   } catch (e) {
+    if (getTab(id)?.scan?.scan !== scan) return;
     fail(e);
   }
   await selectNode(id, node);

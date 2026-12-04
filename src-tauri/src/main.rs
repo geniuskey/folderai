@@ -781,7 +781,7 @@ async fn rename_many(app: State<'_, Shared>, paths: Vec<PathKey>, name: String) 
     pool(app, move |app| {
         let report = ops::rename_many(&paths, &name)?;
         for change in report.chains.iter().flatten() {
-            if let history::Change::Moved { from, to } = change {
+            if let history::Change::Moved { from, to, .. } = change {
                 lock(&app.searches).values().for_each(|search| search.rebase(from, to));
             }
         }

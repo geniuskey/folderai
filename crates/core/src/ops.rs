@@ -11,10 +11,12 @@ use crate::progress::Progress;
 use crate::scan::{kind_of, modified_ms, Kind};
 use crate::{paths, platform, Code, Error, PathKey, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,6 +54,35 @@ pub(crate) fn stamp(path: &Path) -> Result<Stamp> {
     Ok(Stamp { kind, size: if kind == Kind::File { m.len() } else { 0 }, modified: modified_ms(&m) })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileState {
+    kind: Kind,
+    id: Option<crate::tags::FileId>,
+    created: Option<SystemTime>,
+    modified: Option<SystemTime>,
+    size: u64,
+}
+
+impl FileState {
+    pub(crate) fn read(path: &Path) -> Result<Self> {
+        let meta = fs::symlink_metadata(paths::io(path))?;
+        Ok(Self {
+            kind: kind_of(meta.file_type()),
+            id: crate::tags::file_id(path),
+            created: meta.created().ok(),
+            modified: meta.modified().ok(),
+            size: meta.len(),
+        })
+    }
+
+    pub(crate) fn same_item(self, other: Self) -> bool {
+        self.kind == other.kind
+            && self.id == other.id
+            && self.created == other.created
+            && (self.id.is_some() || self == other)
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanItem {
@@ -67,7 +98,7 @@ pub struct PlanItem {
     #[serde(skip)]
     stamp: Stamp,
     #[serde(skip)]
-    target: Option<(PathBuf, Option<Stamp>)>,
+    target: Option<(PathBuf, Option<FileState>)>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -218,8 +249,9 @@ pub fn rename(path: &Path, name: &str) -> Result<Report> {
     let target = parent.join(name);
     let mut report = Report { done: 1, ..Report::default() };
     if target != path {
+        let state = FileState::read(path)?;
         platform::rename_noreplace(&paths::io(path), &paths::io(&target))?;
-        report.chains.push(vec![Change::Moved { from: path.into(), to: target.clone() }]);
+        report.chains.push(vec![Change::Moved { from: path.into(), to: target.clone(), state }]);
     }
     report.touch(path);
     report.created.push(PathKey(target));
@@ -266,8 +298,9 @@ pub fn rename_many(items: &[PathKey], name: &str) -> Result<Report> {
         let renamed = target.and_then(|target| {
             paths::validate_name(&target.file_name().unwrap_or_default().to_string_lossy())?;
             if &target != path {
+                let state = FileState::read(path)?;
                 platform::rename_noreplace(&paths::io(path), &paths::io(&target))?;
-                report.chains.push(vec![Change::Moved { from: path.clone(), to: target.clone() }]);
+                report.chains.push(vec![Change::Moved { from: path.clone(), to: target.clone(), state }]);
             }
             Ok(target)
         });
@@ -381,7 +414,7 @@ fn plan_paste_item(source: &Path, dest: &Path, real_dest: &Path, mode: Mode) -> 
         }
         target = free_name(&target)?;
     }
-    let existing = match stamp(&target) {
+    let existing = match FileState::read(&target) {
         Ok(s) => Some(s),
         Err(e) if e.code == Code::NotFound => None,
         Err(e) => return Err(e),
@@ -509,7 +542,7 @@ fn paste_one(
         return Err(Error::new(Code::Changed, source.display().to_string()));
     }
     let mut target = target.clone();
-    let mut replace = false;
+    let mut replacement = None;
     if let Some(seen) = existing {
         match on_conflict {
             OnConflict::Skip => return Ok(None),
@@ -517,16 +550,11 @@ fn paste_one(
             OnConflict::Replace if !item.replaceable => {
                 return Err(Error::new(Code::AlreadyExists, target.display().to_string()));
             }
-            OnConflict::Replace => {
-                if stamp(&target)? != *seen {
-                    return Err(Error::new(Code::Changed, target.display().to_string()));
-                }
-                replace = true;
-            }
+            OnConflict::Replace => replacement = Some(*seen),
         }
     }
     let put = |from: &Path| -> std::io::Result<()> {
-        if replace {
+        if replacement.is_some() {
             fs::rename(paths::io(from), paths::io(&target))
         } else {
             platform::rename_noreplace(&paths::io(from), &paths::io(&target))
@@ -534,11 +562,13 @@ fn paste_one(
     };
 
     if mode == Mode::Move {
+        let state = FileState::read(source)?;
+        check_replacement(&target, replacement)?;
         match put(source) {
             Ok(()) => {
                 report.touch(source);
-                if !replace {
-                    report.chains.push(vec![Change::Moved { from: source.clone(), to: target.clone() }]);
+                if replacement.is_none() {
+                    report.chains.push(vec![Change::Moved { from: source.clone(), to: target.clone(), state }]);
                 }
                 return Ok(Some(target));
             }
@@ -551,18 +581,27 @@ fn paste_one(
     // only ever appears with finished content and nothing is half-replaced.
     let temp = temp_name(&target);
     let before = report.failures.len();
-    if let Err(e) = copy_tree(source, &temp, report, progress) {
+    let mut copied = (mode == Mode::Move).then(HashMap::new);
+    if let Err(e) = copy_tree(source, &temp, report, progress, &mut copied) {
         discard_temp(&temp);
         return Err(e);
     }
-    if let Err(e) = put(&temp) {
+    let publish = progress
+        .check()
+        .and_then(|()| check_replacement(&target, replacement))
+        .and_then(|()| put(&temp).map_err(Error::from));
+    if let Err(error) = publish {
         discard_temp(&temp);
-        return Err(e.into());
+        return Err(error);
     }
     let mut chain: Chain = added(&target).into_iter().collect();
-    if mode == Mode::Move {
+    if let Some(mut copied) = copied {
         // Keep the original unless every part of it arrived.
-        let complete = report.failures.len() == before;
+        let complete = report.failures.len() == before
+            && verify_tree(source, &mut copied, progress).is_ok()
+            && copied.is_empty()
+            && !progress.is_cancelled();
+        report.cancelled |= progress.is_cancelled();
         if !complete {
             report.fail(source, Code::SourceKept.into());
         } else {
@@ -575,7 +614,7 @@ fn paste_one(
             }
         }
     }
-    if !replace && !chain.is_empty() {
+    if replacement.is_none() && !chain.is_empty() {
         report.chains.push(chain);
     }
     Ok(Some(target))
@@ -606,10 +645,49 @@ fn discard_temp(temp: &Path) {
     }
 }
 
-/// Copies one item. Problems below the top level are reported and skipped.
-fn copy_tree(from: &Path, to: &Path, report: &mut Report, progress: &Progress) -> Result<()> {
+fn check_replacement(path: &Path, expected: Option<FileState>) -> Result<()> {
+    if let Some(expected) = expected {
+        if FileState::read(path)? != expected {
+            return Err(Error::new(Code::Changed, path.display().to_string()));
+        }
+    }
+    Ok(())
+}
+
+fn verify_tree(path: &Path, copied: &mut HashMap<PathBuf, FileState>, progress: &Progress) -> Result<()> {
     progress.check()?;
-    match stamp(from)?.kind {
+    let state = FileState::read(path)?;
+    if copied.remove(path) != Some(state) {
+        return Err(Error::new(Code::Changed, path.display().to_string()));
+    }
+    if state.kind == Kind::Dir {
+        for entry in fs::read_dir(paths::io(path))? {
+            verify_tree(&path.join(entry?.file_name()), copied, progress)?;
+        }
+        if FileState::read(path)? != state {
+            return Err(Error::new(Code::Changed, path.display().to_string()));
+        }
+    }
+    Ok(())
+}
+
+/// Copies one item. Problems below the top level are reported and skipped.
+fn copy_tree(
+    from: &Path,
+    to: &Path,
+    report: &mut Report,
+    progress: &Progress,
+    copied: &mut Option<HashMap<PathBuf, FileState>>,
+) -> Result<()> {
+    progress.check()?;
+    let kind = if let Some(copied) = copied {
+        let state = FileState::read(from)?;
+        copied.insert(from.to_owned(), state);
+        state.kind
+    } else {
+        stamp(from)?.kind
+    };
+    match kind {
         Kind::Link => Err(Error::new(Code::LinkUnsupported, from.display().to_string())),
         Kind::File => {
             progress.working_on(from);
@@ -625,7 +703,7 @@ fn copy_tree(from: &Path, to: &Path, report: &mut Report, progress: &Progress) -
                 match entry {
                     Ok(entry) => {
                         let (from, to) = (from.join(entry.file_name()), to.join(entry.file_name()));
-                        match copy_tree(&from, &to, report, progress) {
+                        match copy_tree(&from, &to, report, progress, copied) {
                             Err(e) if e.code == Code::Cancelled => return Err(e),
                             Err(e) => report.fail(&from, e),
                             Ok(()) => {}
@@ -787,6 +865,59 @@ mod tests {
         fs::write(a.join("문서.txt"), "new").unwrap();
         fs::write(b.join("문서.txt"), "old content").unwrap();
         Fixture { _tmp: tmp, a, b }
+    }
+
+    #[test]
+    fn replacement_checks_the_file_at_publication() {
+        let f = fixture();
+        let target = f.b.join("문서.txt");
+        let seen = FileState::read(&target).unwrap();
+        fs::rename(&target, f.b.join("saved")).unwrap();
+        fs::write(&target, "old content").unwrap();
+        assert_eq!(check_replacement(&target, Some(seen)).unwrap_err().code, Code::Changed);
+        assert_eq!(read(&target), "old content");
+    }
+
+    #[test]
+    fn source_tree_must_still_match_the_copy() {
+        for change in ["add", "edit", "remove"] {
+            let f = fixture();
+            let nested = f.a.join("nested");
+            fs::create_dir(&nested).unwrap();
+            let file = nested.join("file");
+            fs::write(&file, "before").unwrap();
+            let mut copied = Some(HashMap::new());
+            let progress = Progress::default();
+            copy_tree(&f.a, &f.b.join("copy"), &mut Report::default(), &progress, &mut copied).unwrap();
+            let mut seen = copied.unwrap();
+            let mut unchanged = seen.clone();
+            verify_tree(&f.a, &mut unchanged, &progress).unwrap();
+            assert!(unchanged.is_empty());
+            match change {
+                "add" => fs::write(nested.join("new"), "new").unwrap(),
+                "edit" => fs::write(file, "new contents").unwrap(),
+                _ => fs::remove_file(file).unwrap(),
+            }
+            assert!(verify_tree(&f.a, &mut seen, &progress).is_err() || !seen.is_empty());
+        }
+    }
+
+    #[test]
+    fn undo_preserves_an_item_that_replaced_the_moved_file() {
+        use crate::history::{History, Kind as HistoryKind};
+        let f = fixture();
+        let from = f.a.join("문서.txt");
+        let to = f.a.join("renamed");
+        let mut report = rename(&from, "renamed").unwrap();
+        fs::rename(&to, f.a.join("original")).unwrap();
+        fs::write(&to, "new").unwrap();
+        let mut history = History::default();
+        history.record(1, HistoryKind::Rename, &mut report);
+        let entry = history.take(1, false).unwrap();
+        let (result, _) = crate::history::reverse(entry, &Progress::default());
+        assert_eq!(result.failures[0].error.code, Code::Changed);
+        assert!(!from.exists());
+        assert_eq!(read(&to), "new");
     }
 
     #[test]
@@ -969,7 +1100,7 @@ mod tests {
         assert!(r.cancelled && r.done == 0 && r.failures.is_empty() && r.chains.is_empty());
         assert!(is_own_temp(temp_name(&big).file_name().unwrap()));
         assert!(!is_own_temp(OsStr::new(".folderai-0-1-0.partial")));
-        assert!(copy_tree(&big, &f.b.join("part"), &mut Report::default(), &progress).is_err());
+        assert!(copy_tree(&big, &f.b.join("part"), &mut Report::default(), &progress, &mut None).is_err());
         assert_eq!(fs::read_dir(&f.b).unwrap().count(), before, "something was left behind");
     }
 

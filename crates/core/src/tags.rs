@@ -48,7 +48,7 @@ pub struct TagCount {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-struct FileId {
+pub struct FileId {
     volume: u64,
     file: u64,
 }
@@ -293,7 +293,7 @@ impl TagStore {
                 .filter_map(|change| match change {
                     Change::Added { path, .. } => Some(Step::Added(path)),
                     Change::Recycled { original, .. } => Some(Step::Recycled(original)),
-                    Change::Moved { from, to } => Some(Step::Moved(from, to)),
+                    Change::Moved { from, to, .. } => Some(Step::Moved(from, to)),
                     Change::MadeDir(_) | Change::RemovedDir(_) => None,
                 })
                 .collect();
@@ -357,7 +357,7 @@ fn now_ms() -> i64 {
 /// Only for volumes that can open files by ID, whose IDs last. FAT makes them
 /// up from where an entry is in its folder.
 #[cfg(windows)]
-fn file_id(path: &Path) -> Option<FileId> {
+pub(crate) fn file_id(path: &Path) -> Option<FileId> {
     use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Storage::FileSystem::{
@@ -383,14 +383,14 @@ fn file_id(path: &Path) -> Option<FileId> {
 }
 
 #[cfg(unix)]
-fn file_id(path: &Path) -> Option<FileId> {
+pub(crate) fn file_id(path: &Path) -> Option<FileId> {
     use std::os::unix::fs::MetadataExt;
     let meta = fs::symlink_metadata(path).ok()?;
     Some(FileId { volume: meta.dev(), file: meta.ino() })
 }
 
 #[cfg(not(any(windows, unix)))]
-fn file_id(_: &Path) -> Option<FileId> {
+pub(crate) fn file_id(_: &Path) -> Option<FileId> {
     None
 }
 

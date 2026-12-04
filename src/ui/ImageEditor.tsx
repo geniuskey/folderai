@@ -96,13 +96,13 @@ function ToolButtons({ tool, pick }: { tool: Tool; pick: (tool: Tool) => void })
   );
 }
 
-function RotateButtons({ rotate }: { rotate: (turn: 1 | -1) => void }) {
+function RotateButtons({ rotate, disabled }: { disabled?: boolean; rotate: (turn: 1 | -1) => void }) {
   return (
     <>
-      <button id="image-rotate-left" class="icon mirror" aria-label={t("rotateLeft")} title={t("rotateLeft")} onClick={() => rotate(-1)}>
+      <button disabled={disabled} id="image-rotate-left" class="icon mirror" aria-label={t("rotateLeft")} title={t("rotateLeft")} onClick={() => rotate(-1)}>
         <Glyph name="rotate" />
       </button>
-      <button id="image-rotate-right" class="icon" aria-label={t("rotateRight")} title={t("rotateRight")} onClick={() => rotate(1)}>
+      <button disabled={disabled} id="image-rotate-right" class="icon" aria-label={t("rotateRight")} title={t("rotateRight")} onClick={() => rotate(1)}>
         <Glyph name="rotate" />
       </button>
     </>
@@ -329,7 +329,7 @@ function Editor({ tab, row, start, onClose }: {
   };
 
   const commit = (op: Op) => {
-    if (!image) return;
+    if (!image || saving) return;
     setImage(apply(image, op));
     setOps([...ops, op]);
     setUndone([]);
@@ -406,6 +406,12 @@ function Editor({ tab, row, start, onClose }: {
     }
   };
 
+  const onPointerCancel = () => {
+    draft.current = null;
+    setCrop(null);
+    repaint();
+  };
+
   const applyCrop = () => crop && commit({ type: "crop", ...crop });
 
   const pick = (next: Tool) => {
@@ -452,12 +458,12 @@ function Editor({ tab, row, start, onClose }: {
       <div class="preview-bar image-bar">
         <ToolButtons tool={tool} pick={pick} />
         <span class="sep" />
-        <RotateButtons rotate={(turn) => commit({ type: "rotate", turn })} />
+        <RotateButtons disabled={saving} rotate={(turn) => commit({ type: "rotate", turn })} />
         <span class="sep" />
-        <button id="image-undo" class="icon" disabled={!ops.length} {...label("editUndo")} onClick={() => step(true)}>
+        <button id="image-undo" class="icon" disabled={!ops.length || saving} {...label("editUndo")} onClick={() => step(true)}>
           <Glyph name="undo" />
         </button>
-        <button id="image-redo" class="icon" disabled={!undone.length} {...label("editRedo")} onClick={() => step(false)}>
+        <button id="image-redo" class="icon" disabled={!undone.length || saving} {...label("editRedo")} onClick={() => step(false)}>
           <Glyph name="redo" />
         </button>
       </div>
@@ -473,7 +479,7 @@ function Editor({ tab, row, start, onClose }: {
         </select>
         <span class="grow" />
         {crop && (
-          <button id="image-apply-crop" class="icon" {...label("applyCrop")} onClick={applyCrop}>
+          <button disabled={saving} id="image-apply-crop" class="icon" {...label("applyCrop")} onClick={applyCrop}>
             <Glyph name="check" />
           </button>
         )}
@@ -513,7 +519,7 @@ function Editor({ tab, row, start, onClose }: {
           <canvas
             ref={view} width={image.width} height={image.height} class={tool}
             style={{ width: `${fit[0]}px`, height: `${fit[1]}px` }}
-            onMouseDown={(e) => e.preventDefault()} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
+            onMouseDown={(e) => e.preventDefault()} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel}
           />
         ) : (
           <p class="preview-empty muted">{t("loading")}</p>

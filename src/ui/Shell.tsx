@@ -349,7 +349,8 @@ function Address({ tab }: { tab: Tab }) {
     const now = address.peek();
     const again = () => address.peek() !== null && address.peek() !== now;
     goToText(tab.id, to).then(
-      () => {
+      (accepted) => {
+        if (!accepted) return;
         rememberTyped(to);
         if (again()) return;
         stop();

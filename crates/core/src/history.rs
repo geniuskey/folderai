@@ -21,7 +21,7 @@ const LIMIT: usize = 50;
 pub enum Change {
     /// Created or copied here. The stamp shows whether it was edited since.
     Added { path: PathBuf, stamp: Stamp },
-    Moved { from: PathBuf, to: PathBuf },
+    Moved { from: PathBuf, to: PathBuf, state: ops::FileState },
     Recycled { original: PathBuf, item: Recycled },
     /// A folder made only to hold other items. Unlike with `Added`, undoing
     /// this removes it for good, but only while it is empty.
@@ -194,10 +194,13 @@ fn reverse_one(change: Change, report: &mut Report) -> Result<Change> {
             report.touch(&path);
             Ok(Change::Recycled { original: path, item })
         }
-        Change::Moved { from, to } => {
+        Change::Moved { from, to, state } => {
+            if !state.same_item(ops::FileState::read(&to)?) {
+                return Err(Error::new(Code::Changed, to.display().to_string()));
+            }
             platform::rename_noreplace(&paths::io(&to), &paths::io(&from))?;
             moved(&to, &from, report);
-            Ok(Change::Moved { from: to, to: from })
+            Ok(Change::Moved { from: to, to: from, state })
         }
         Change::Recycled { original, item } => {
             platform::restore(&item, &original)?;
