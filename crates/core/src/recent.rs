@@ -67,8 +67,11 @@ mod tests {
         platform::create_shortcut(&gone, &recent.join("gone.lnk")).unwrap();
         fs::remove_file(&gone).unwrap();
 
-        assert_eq!(in_folder(&recent, 10), [a.clone(), c, b]);
-        assert_eq!(in_folder(&recent, 1), [a]);
+        // Windows may expand an 8.3 path when it resolves a shortcut.
+        let resolved = |limit| in_folder(&recent, limit).into_iter().map(|p| p.canonicalize().unwrap()).collect::<Vec<_>>();
+        let expected = [a, c, b].map(|p| p.canonicalize().unwrap());
+        assert_eq!(resolved(10), expected);
+        assert_eq!(resolved(1), expected[..1]);
         assert!(in_folder(&dir.path().join("none"), 10).is_empty());
     }
 }

@@ -99,15 +99,18 @@ fn is_device(path: &Path) -> bool {
 /// names such as `report.` that Win32 normalization would change.
 #[cfg(windows)]
 pub fn io(path: &Path) -> PathBuf {
-    let units = raw_units(path.as_os_str());
+    let mut units = raw_units(path.as_os_str());
     let starts = |p: &str| units.iter().copied().take(p.len()).eq(p.encode_utf16());
-    let (prefix, skip) = if starts(r"\\?\") || starts(r"\\.\") {
+    if starts(r"\\?\") || starts(r"\\.\") {
         return path.to_path_buf();
-    } else if starts(r"\\") {
-        (r"\\?\UNC\", 2)
-    } else {
-        (r"\\?\", 0)
-    };
+    }
+    // Ordinary Windows paths accept both separators. Verbatim paths only accept backslashes.
+    for unit in &mut units {
+        if *unit == u16::from(b'/') {
+            *unit = u16::from(b'\\');
+        }
+    }
+    let (prefix, skip) = if units.starts_with(&[u16::from(b'\\'); 2]) { (r"\\?\UNC\", 2) } else { (r"\\?\", 0) };
     let mut out = OsString::from(prefix);
     out.push(from_raw_units(&units[skip..]));
     PathBuf::from(out)
