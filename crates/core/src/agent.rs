@@ -158,6 +158,9 @@ pub fn ask(req: &Request<'_>, progress: &Progress) -> Result<Reply> {
 
     let mut fixes = 0;
     let mut plan = Vec::new();
+    // Looks already taken. Their results do not change within a request,
+    // but small models sometimes ask for them again and again.
+    let mut taken = HashSet::new();
     for round in 1..=MAX_ROUNDS {
         progress.check()?;
         let content = ai::complete(req.settings, body(&messages, sees), Duration::from_secs(900), Some(progress))?;
@@ -184,7 +187,15 @@ pub fn ask(req: &Request<'_>, progress: &Progress) -> Result<Reply> {
                     let View { looked, trail, .. } = view;
                     Reply { text, looked, trail, draft, proposed, rejected, plan, choices, next }
                 };
-                match (reply["do"].as_str().unwrap_or("propose"), changes) {
+                let action = reply["do"].as_str().unwrap_or("propose");
+                let pattern = reply["pattern"].as_str().unwrap_or("").trim();
+                // Viewing the same pictures again goes on with the next ones.
+                let repeated = matches!(action, "list" | "find" | "peek" | "survey")
+                    && !taken.insert(format!("{action}\n{pattern}\n{}", wanted.join("\n")));
+                match (action, changes) {
+                    _ if repeated => {
+                        again.push_str("You did exactly this already, and its result is above. Do not repeat it: look at something else, or use propose, ask or answer.");
+                    }
                     ("list", _) if !wanted.is_empty() => again = view.list(&wanted),
                     ("find", _) => again = view.find(reply["pattern"].as_str().unwrap_or(""))?,
                     ("peek", _) if !wanted.is_empty() => again = view.peek(&wanted)?,
@@ -926,11 +937,13 @@ impl<'a> View<'a> {
             if self.views_left == 0 {
                 text.push_str(&format!("{more} more pictures cannot be viewed for this request.\n"));
             } else {
-                text.push_str(&format!("{more} more pictures were not viewed yet. View the same items again for the next ones.\n"));
+                text.push_str(&format!("{more} more pictures were not viewed yet. View the same items again now, before you propose or answer, to see the next ones.\n"));
             }
         }
         if text.is_empty() {
             text.push_str("There are no pictures in these items that were not viewed yet.\n");
+        } else if shown > 0 && more == 0 && self.blind.is_none() {
+            text.push_str("All pictures in these items are viewed now. If the person wants them sorted, named or cleaned up, propose those changes now, by id: a folder for each kind of thing they show, with the pictures that show it.\n");
         }
         Ok(text)
     }
@@ -1894,7 +1907,12 @@ mod tests {
         let (settings, server) = model(vec![look; MAX_ROUNDS]);
         let error = ask(&request(&settings, tmp.path(), &[]), &Progress::default()).unwrap_err();
         assert_eq!(error.code, Code::AiResponse);
-        assert!(server.join().unwrap().last().unwrap().to_string().contains("Do not look any further"));
+        let requests = server.join().unwrap();
+        assert!(requests.last().unwrap().to_string().contains("Do not look any further"));
+        // The same look again only gets a reminder, not the same result.
+        let told: Vec<_> = requests[1..].iter().map(|r| r["messages"].as_array().unwrap().last().unwrap()["content"].to_string()).collect();
+        assert!(told[0].contains("Found 1:"), "{}", told[0]);
+        assert!(told[1..].iter().all(|t| t.contains("You did exactly this already") && !t.contains("Found")), "{told:?}");
 
         let off = AiSettings::default();
         let error = ask(&request(&off, tmp.path(), &[]), &Progress::default()).unwrap_err();
