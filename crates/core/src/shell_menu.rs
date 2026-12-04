@@ -95,8 +95,14 @@ mod imp {
     use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
-    use windows::core::{s, w, Interface, PCSTR, PCWSTR, PSTR};
-    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use crate::details::Property;
+    use windows::core::{s, w, Interface, GUID, PCSTR, PCWSTR, PSTR, PWSTR};
+    use windows::Win32::Foundation::{ERROR_CANCELLED, HWND, LPARAM, LRESULT, POINT, PROPERTYKEY, WPARAM};
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::PropertiesSystem::{
+        IPropertyDescription, IPropertyDescriptionList, IPropertyStore, PSFormatPropertyValue, GPS_BESTEFFORT, GPS_DEFAULT,
+        PDFF_DEFAULT,
+    };
     use windows::Win32::System::Ole::OleInitialize;
     use windows::Win32::System::SystemServices::{SFGAO_FOLDER, SFGAO_STREAM};
     use windows::Win32::System::Threading::GetCurrentProcessId;
@@ -226,6 +232,29 @@ mod imp {
             unsafe { self.commands.GetCommandString((id - FIRST) as usize, GCS_VERBW, None, text, 260) }.ok()?;
             let len = buf.iter().position(|c| *c == 0)?;
             (len > 0).then(|| String::from_utf16_lossy(&buf[..len]))
+        }
+
+        /// The entry with this verb, also in submenus, which are filled first.
+        unsafe fn entry_for(&self, popup: HMENU, verb: &str) -> Option<u32> {
+            for i in 0..GetMenuItemCount(Some(popup)).max(0) {
+                let mut info = MENUITEMINFOW {
+                    cbSize: size_of::<MENUITEMINFOW>() as u32,
+                    fMask: MIIM_ID | MIIM_SUBMENU,
+                    ..Default::default()
+                };
+                if GetMenuItemInfoW(popup, i as u32, true, &mut info).is_err() {
+                    continue;
+                }
+                if !info.hSubMenu.is_invalid() {
+                    let _ = self.message(WM_INITMENUPOPUP, WPARAM(info.hSubMenu.0 as usize), LPARAM(i as isize));
+                    if let Some(id) = self.entry_for(info.hSubMenu, verb) {
+                        return Some(id);
+                    }
+                } else if self.verb(info.wID).is_some_and(|v| v.eq_ignore_ascii_case(verb)) {
+                    return Some(info.wID);
+                }
+            }
+            None
         }
 
         fn handling(&self, id: u32) -> Handling {
@@ -549,6 +578,116 @@ mod imp {
         })
     }
 
+    /// Verbs that the app may run by name: what Explorer offers for drives
+    /// and is not a command of the app's own.
+    const VERBS: [&str; 1] = ["eject"];
+    const VERB_LIMIT: Duration = Duration::from_secs(30);
+
+    /// Runs an entry of the menu by its language-independent name, as if it had
+    /// been chosen. Must not run on the thread that owns `window`.
+    pub fn invoke_verb(window: isize, target: Target, verb: &str) -> Result<()> {
+        let verb = verb.to_ascii_lowercase();
+        if !VERBS.contains(&verb.as_str()) {
+            return Err(Error::new(Code::Unsupported, verb));
+        }
+        let items = find(&target)?;
+        run(VERB_LIMIT, move |_, _| {
+            let menu = Menu::with_items(window, target, items, false)?;
+            let id = unsafe { menu.entry_for(menu.popup, &verb) }.ok_or_else(|| Error::new(Code::Unsupported, verb.clone()))?;
+            let offset = (id - FIRST) as usize;
+            let verb = (PCSTR(offset as _), PCWSTR(offset as _));
+            // As when chosen: the extension tells the user if it failed.
+            let _ = unsafe { invoke(&menu.commands, menu.window, &menu.target, verb, None) };
+            Ok(())
+        })
+    }
+
+    fn wide(path: &Path) -> Vec<u16> {
+        path.as_os_str().encode_wide().chain([0]).collect()
+    }
+
+    fn one(target: &Target) -> Result<&Path> {
+        let [PathKey(path)] = target.paths() else { return Err(Code::InvalidPath.into()) };
+        crate::platform::check_shell_name(path, Code::OpenFailed)?;
+        Ok(path)
+    }
+
+    /// Windows' window to choose the app that opens a file, which may also
+    /// make it the default. Waits until it closes.
+    pub fn open_with(window: isize, target: &Target) -> Result<()> {
+        let file = wide(one(target)?);
+        // It is modal, so it gets a thread of its own rather than the host's.
+        crate::platform::on_sta(move || unsafe {
+            let flags = OPEN_AS_INFO_FLAGS(OAIF_ALLOW_REGISTRATION.0 | OAIF_REGISTER_EXT.0 | OAIF_EXEC.0);
+            let info = OPENASINFO { pcszFile: PCWSTR(file.as_ptr()), pcszClass: PCWSTR::null(), oaifInFlags: flags };
+            match SHOpenWithDialog(Some(HWND(window as _)), &info) {
+                Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => Ok(()),
+                done => done.map_err(failed),
+            }
+        })
+    }
+
+    /// The list of details that Explorer's details pane shows for a type.
+    const PREVIEW_DETAILS: PROPERTYKEY =
+        PROPERTYKEY { fmtid: GUID::from_u128(0xc9944a21_a406_48fe_8225_aec7e24c211b), pid: 8 };
+    /// What the app shows on its own.
+    const OWN_DETAILS: [&str; 10] = [
+        "System.ItemNameDisplay",
+        "System.ItemTypeText",
+        "System.ItemType",
+        "System.DateModified",
+        "System.DateCreated",
+        "System.DateAccessed",
+        "System.Size",
+        "System.FileAttributes",
+        "System.ItemFolderPathDisplay",
+        "System.Link.TargetParsingPath",
+    ];
+    const DETAILS_LIMIT: usize = 40;
+
+    fn take(raw: PWSTR) -> String {
+        if raw.is_null() {
+            return String::new();
+        }
+        unsafe {
+            let text = String::from_utf16_lossy(raw.as_wide());
+            CoTaskMemFree(Some(raw.0 as *const _));
+            text
+        }
+    }
+
+    /// Windows' own details of an item, such as a picture's dimensions or a
+    /// song's artist, in the user's language. They come from other programs'
+    /// property handlers.
+    pub fn details(target: &Target) -> Result<Vec<Property>> {
+        let file = wide(one(target)?);
+        crate::platform::on_sta(move || unsafe {
+            let item: IShellItem2 = SHCreateItemFromParsingName(PCWSTR(file.as_ptr()), None).map_err(failed)?;
+            let list: IPropertyDescriptionList = item.GetPropertyDescriptionList(&PREVIEW_DETAILS).map_err(failed)?;
+            let store: IPropertyStore =
+                item.GetPropertyStore(GPS_DEFAULT).or_else(|_| item.GetPropertyStore(GPS_BESTEFFORT)).map_err(failed)?;
+            let mut found = Vec::new();
+            for i in 0..list.GetCount().map_err(failed)? {
+                let Ok(description) = list.GetAt::<IPropertyDescription>(i) else { continue };
+                let Ok(name) = description.GetCanonicalName().map(take) else { continue };
+                if OWN_DETAILS.contains(&name.as_str()) {
+                    continue;
+                }
+                let Ok(value) = PSFormatPropertyValue(&store, &description, PDFF_DEFAULT).map(take) else { continue };
+                let value = value.trim();
+                if value.is_empty() {
+                    continue;
+                }
+                let label = description.GetDisplayName().map(take).ok().filter(|l| !l.trim().is_empty());
+                found.push(Property { label: label.unwrap_or(name), value: value.to_owned() });
+                if found.len() == DETAILS_LIMIT {
+                    break;
+                }
+            }
+            Ok(found)
+        })
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -587,6 +726,18 @@ mod imp {
 
     pub fn properties(_window: isize, _target: &Target) -> Result<()> {
         Err(Code::OpenFailed.into())
+    }
+
+    pub fn invoke_verb(_window: isize, _target: Target, _verb: &str) -> Result<()> {
+        Err(Code::Unsupported.into())
+    }
+
+    pub fn open_with(_window: isize, _target: &Target) -> Result<()> {
+        Err(Code::OpenFailed.into())
+    }
+
+    pub fn details(_target: &Target) -> Result<Vec<crate::details::Property>> {
+        Ok(vec![])
     }
 }
 

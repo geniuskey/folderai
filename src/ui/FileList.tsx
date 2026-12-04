@@ -8,16 +8,18 @@ import { errorText, t } from "../i18n";
 import { COLUMNS, layout, moveColumn, setLayout } from "../layout";
 import type { Column, View } from "../layout";
 import {
-  activeId, analyzing, chart, chartMatches, clearSelection, clipboard, endRename, getTab, goBack, held, inFolder,
-  openRow, placeName, renameNext, renaming, select, selectedPaths, selectWithin, setSort, settings, startRename, tabTitle, tick,
-  topRow,
+  activeId, analyzing, chart, chartMatches, clearSelection, clipboard, endRename, getTab, goBack, held, inFolder, newTab,
+  openRow, placeName, renameNext, renaming, select, selectAll, selectedPaths, selectWithin, setSort, settings, startRename, tabTitle,
+  tick, topRow,
 } from "../store";
 import type { Tab } from "../store";
 import { touched } from "./band";
 import type { Band } from "./band";
+import type { Item } from "./commands";
 import { stepView } from "./commands";
+import { groupLabel, headersIn, itemsIn, linesOf, placeOf, stepLines, touchedIn } from "./groups";
 import { dropOn, FileIcon, Glyph, rowIcon } from "./Icon";
-import { openMenu } from "./Menu";
+import { openAt, openMenu } from "./Menu";
 import { NameEditor } from "./NameEditor";
 import { Splitter } from "./Splitter";
 import { showsThumbnails } from "../thumbs";
@@ -28,6 +30,11 @@ import { colorSlots } from "./sunburst";
 
 const ROW = 28;
 const COMPACT_ROW = 22;
+/** The height of a group's heading. */
+const GROUP_HEAD = 34;
+const COMPACT_GROUP_HEAD = 28;
+/** Room beside a column's text when it is sized to fit. */
+const FIT_ROOM = 12;
 
 type Shape = {
   /** Views that share a class look the same, apart from their sizes. */
@@ -91,9 +98,13 @@ export function FileList({ tab }: { tab: Tab }) {
   const thumbnails = !analysis && showsThumbnails(view, settings.value?.iconsOnly ?? false);
   const down = shape.down ?? false;
   const grid = shape.width !== undefined;
-  const shownColumns = (shape.look === "table" ? layout.value.columns : COLUMNS)
+  const table = shape.look === "table";
+  const { hiddenColumns } = layout.value;
+  // Only the details have room for every column.
+  const shownColumns = (table ? layout.value.columns.filter((c) => !hiddenColumns.includes(c)) : COLUMNS)
     .filter((c) => (analysis ? c === "name" || c === "size" : c !== "location" || tab.query))
-    .filter((c) => c !== "tags" || (shape.look === "table" && layout.value.tagColumn));
+    .filter((c) => c !== "tags" || (table && layout.value.tagColumn))
+    .filter((c) => c !== "created" || table);
   const tagDots = !shownColumns.includes("tags");
   const margin = grid ? MARGIN.grid : MARGIN.rows;
   const cell = {
@@ -104,11 +115,13 @@ export function FileList({ tab }: { tab: Tab }) {
   const across = down ? Math.floor((height - margin.y) / cell.height) : grid ? Math.floor(width / cell.width) : 1;
   const perLine = Math.max(1, across);
   const line = down ? cell.width : cell.height;
-  const lines = Math.ceil(total / perLine);
+  // Items that run down have no room for headings; they keep the groups' order.
+  const grouping = !down && tab.group !== null ? tab.group : null;
+  const lines = linesOf(grouping ? tab.groups : [], total, perLine, line, compact ? COMPACT_GROUP_HEAD : GROUP_HEAD);
   const [from, extent] = down ? [scroll.x, width] : [scroll.y, height];
-  const spare = line > ROW ? 2 : 6;
-  const first = Math.max(0, Math.floor(from / line) - spare) * perLine;
-  const last = Math.min(total, (Math.ceil((from + extent) / line) + spare) * perLine);
+  const spare = (line > ROW ? 2 : 6) * line;
+  const [first, last] = itemsIn(lines, from - spare, from + extent + spare);
+  const heads = headersIn(lines, from - spare, from + extent + spare);
   const firstPage = Math.floor(first / PAGE);
   const lastPage = Math.floor(Math.max(first, last - 1) / PAGE);
   const live = tick.value;
@@ -153,16 +166,17 @@ export function FileList({ tab }: { tab: Tab }) {
     const el = box.current!;
     const side = down ? "scrollLeft" : "scrollTop";
     const room = down ? el.clientWidth : el.clientHeight;
-    const start = Math.floor(tab.cursor / perLine) * line;
+    const { head, start, end } = reach(tab.cursor);
     const above = down ? 0 : margin.y;
-    if (start < el[side]) el[side] = start;
-    else if (start + line + above > el[side] + room) el[side] = Math.min(start, start + line + above - room);
-  }, [tab.id, listing, tab.cursor, down, perLine, line]);
+    // An item in view stays where it is, or a double click could miss it.
+    if (start < el[side]) el[side] = head;
+    else if (end + above > el[side] + room) el[side] = Math.min(head, end + above - room);
+  }, [tab.id, listing, tab.cursor, down, perLine, line, tab.groups]);
 
   const jump = topRow.value;
   useLayoutEffect(() => {
     if (jump?.tab !== tab.id) return;
-    box.current![down ? "scrollLeft" : "scrollTop"] = Math.floor(jump.row / perLine) * line;
+    box.current![down ? "scrollLeft" : "scrollTop"] = reach(jump.row).head;
     topRow.value = null;
   }, [jump]);
 
@@ -176,11 +190,17 @@ export function FileList({ tab }: { tab: Tab }) {
 
   const rowAt = (i: number) => pages.get(Math.floor(i / PAGE))?.[i % PAGE];
 
+  /** Where an item's line starts and ends along the list, and `head` where its group's heading starts if it is the first line. */
+  function reach(i: number) {
+    const { at: start, first: opens } = placeOf(lines, i);
+    return { head: opens ? start - lines.header : start, start, end: start + line };
+  }
+
   /** Draws a selection rectangle until the button is released. */
   function selectByRectangle(start: MouseEvent, base: ReadonlySet<number>, toggle: boolean) {
     const el = box.current!;
-    const right = () => Math.max(el.clientWidth, down ? lines * line : 0);
-    const bottom = () => Math.max(el.clientHeight, down ? 0 : lines * line + margin.y);
+    const right = () => Math.max(el.clientWidth, down ? lines.extent : 0);
+    const bottom = () => Math.max(el.clientHeight, down ? 0 : lines.extent + margin.y);
     const limit = (n: number, max: number) => Math.max(0, Math.min(max, n));
     const place = (e: MouseEvent) => {
       const { left, top } = el.getBoundingClientRect();
@@ -197,7 +217,8 @@ export function FileList({ tab }: { tab: Tab }) {
       setBand(next);
       // Another listing may have arrived meanwhile.
       if (getTab(tab.id)?.listing !== listing) return;
-      selectWithin(tab.id, touched(next, cell, perLine, total, down), base, toggle);
+      const hits = down ? touched(next, cell, perLine, total, true) : touchedIn(lines, next, cell.width);
+      selectWithin(tab.id, hits, base, toggle);
     };
     const timer = setInterval(() => {
       const { scrollLeft, scrollTop } = el;
@@ -224,7 +245,15 @@ export function FileList({ tab }: { tab: Tab }) {
     const el = box.current!;
     const target = e.target as HTMLElement;
     const scrollbar = target === el && (e.offsetX >= el.clientWidth || e.offsetY >= el.clientHeight);
+    // The middle button opens folders in new tabs, and must not start scrolling.
+    if (e.button === 1) e.preventDefault();
     if (scrollbar || target.closest("input") || (e.button !== 0 && e.button !== 2)) return;
+    const head = target.closest<HTMLElement>("[data-group]");
+    if (head && e.button === 0) {
+      e.preventDefault();
+      el.focus();
+      return selectGroup(Number(head.dataset.group), e.ctrlKey || e.metaKey);
+    }
     const on = target.closest<HTMLElement>("[data-row]");
     const i = on ? Number(on.dataset.row) : null;
     const toggle = e.ctrlKey || e.metaKey;
@@ -289,13 +318,19 @@ export function FileList({ tab }: { tab: Tab }) {
     clearTimeout(renameTimer.current);
     clearTimeout(hoverTimer.current);
     if (e.altKey || total === 0 || e.target instanceof HTMLInputElement) return;
-    const perPage = Math.max(1, Math.floor(extent / line) - 1) * perLine;
-    const [vertical, horizontal] = down ? [1, perLine] : [perLine, 1];
-    const steps: Record<string, number> = {
-      ArrowDown: tab.cursor + vertical, ArrowUp: tab.cursor - vertical, PageDown: tab.cursor + perPage,
-      PageUp: tab.cursor - perPage, Home: 0, End: total - 1,
-      ...(grid ? { ArrowRight: tab.cursor + horizontal, ArrowLeft: tab.cursor - horizontal } : {}),
-    };
+    const page = Math.max(1, Math.floor(extent / line) - 1);
+    const { cursor } = tab;
+    // Lines run across groups, which may leave the last one short.
+    const steps: Record<string, number> = down
+      ? {
+        ArrowDown: cursor + 1, ArrowUp: cursor - 1, PageDown: cursor + page * perLine, PageUp: cursor - page * perLine,
+        ArrowRight: cursor + perLine, ArrowLeft: cursor - perLine, Home: 0, End: total - 1,
+      }
+      : {
+        ArrowDown: stepLines(lines, cursor, 1), ArrowUp: stepLines(lines, cursor, -1), PageDown: stepLines(lines, cursor, page, true),
+        PageUp: stepLines(lines, cursor, -page, true), Home: 0, End: total - 1,
+        ...(grid ? { ArrowRight: cursor + 1, ArrowLeft: cursor - 1 } : {}),
+      };
     if (e.key in steps) {
       e.preventDefault();
       // With nothing selected yet, the first arrow key selects the cursor row.
@@ -366,6 +401,64 @@ export function FileList({ tab }: { tab: Tab }) {
     });
   }
 
+  /** Selects the items of a group, as clicking its heading does in Explorer. */
+  function selectGroup(k: number, add: boolean) {
+    const run = lines.runs[k];
+    if (!run) return;
+    const items = Array.from({ length: run.count }, (_, i) => run.start + i);
+    selectWithin(tab.id, items, add ? tab.selected : new Set(), false);
+  }
+
+  /** The width that shows the whole of what the column holds, in the items now in view. */
+  function fitWidth(column: Column): number | null {
+    const head = box.current?.parentElement?.querySelector<HTMLElement>(`.head .cell.${column}`);
+    const cells = [...(box.current?.querySelectorAll<HTMLElement>(`.row .cell.${column}`) ?? [])];
+    if (!head) return null;
+    const range = document.createRange();
+    const need = (cell: HTMLElement, content: Node) => {
+      range.selectNodeContents(content);
+      const { paddingRight } = getComputedStyle(cell);
+      return range.getBoundingClientRect().right - cell.getBoundingClientRect().left + parseFloat(paddingRight) + FIT_ROOM;
+    };
+    const widths = [need(head, head.querySelector("button") ?? head), ...cells.map((c) => need(c, c))];
+    return Math.ceil(Math.max(...widths));
+  }
+
+  function fit(columns: readonly Column[]) {
+    const widths: Partial<Record<Column, number>> = {};
+    for (const c of columns) {
+      const w = fitWidth(c);
+      if (w !== null) widths[c] = Math.max(60, Math.min(innerWidth, w));
+    }
+    setLayout(widths);
+  }
+
+  /** As in Explorer: which columns to show, and sizing them to fit. */
+  function onHeaderMenu(e: MouseEvent, column: Column | null) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (analysis || !table) return;
+    const { hiddenColumns: hidden, tagColumn } = layout.peek();
+    const toggle = (c: Column): Item => {
+      if (c === "tags") {
+        return { label: t("tags"), checked: tagColumn, run: () => setLayout({ tagColumn: !tagColumn }) };
+      }
+      const shown = !hidden.includes(c);
+      return {
+        label: t(c), checked: shown, disabled: c === "name",
+        run: () => setLayout({ hiddenColumns: shown ? [...hidden, c] : hidden.filter((x) => x !== c) }),
+      };
+    };
+    const choices = COLUMNS.filter((c) => c !== "location" || tab.query).map(toggle);
+    openAt(e.clientX, e.clientY, [
+      ...(column ? [{ label: t("fitColumn"), icon: "fit" as const, run: () => fit([column]) }] : []),
+      { label: t("fitColumns"), icon: "fit", run: () => fit(shownColumns) },
+      ...choices.map((item, i) => ({ ...item, line: i === 0 })),
+    ]);
+  }
+
+  const allSelected = total > 0 && tab.selected.size === total;
+
   function header(column: Column) {
     const on = tab.sort === column;
     const moved = moving?.column === column;
@@ -376,7 +469,18 @@ export function FileList({ tab }: { tab: Tab }) {
         style={{ transform: moved ? `translateX(${moving.by}px)` : "" }}
         role="columnheader"
         aria-sort={on ? (tab.desc ? "descending" : "ascending") : "none"}
+        onContextMenu={(e) => onHeaderMenu(e, column)}
       >
+        {column === "name" && checkboxes && !analysis && (
+          <span
+            class={`checkbox all${allSelected ? " on" : ""}`} role="checkbox" aria-checked={allSelected}
+            aria-label={t("selectAll")} title={t("selectAll")}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={() => (allSelected ? clearSelection(tab.id) : selectAll(tab.id))}
+          >
+            {allSelected && <Glyph name="check" />}
+          </span>
+        )}
         <button
           onMouseDown={(e) => onHeaderDown(e, column)}
           onClick={() => {
@@ -388,7 +492,7 @@ export function FileList({ tab }: { tab: Tab }) {
           {on && <Glyph name={tab.desc ? "down" : "ascending"} />}
           <span class="text">{t(column)}</span>
         </button>
-        <Splitter size={column} />
+        <Splitter size={column} onFit={table && !analysis ? () => fit([column]) : undefined} />
       </div>
     );
   }
@@ -406,11 +510,12 @@ export function FileList({ tab }: { tab: Tab }) {
     // Without an analysis every folder is uncomputed. Explorer leaves those
     // cells empty, so only screen readers and the tooltip say it.
     const quiet = scan === null && row?.size.state === "uncomputed";
-    const along = Math.floor(i / perLine);
-    const [column, at] = down ? [along, i % perLine] : [i % perLine, along];
+    const spot = down
+      ? { top: (i % perLine) * cell.height, left: Math.floor(i / perLine) * cell.width }
+      : (({ at: top, column }) => ({ top, left: column * cell.width }))(placeOf(lines, i));
     const place = {
-      top: px(at * cell.height), height: px(cell.height),
-      ...(grid ? { left: px(column * cell.width), width: px(cell.width) } : {}),
+      top: px(spot.top), height: px(cell.height),
+      ...(grid ? { left: px(spot.left), width: px(cell.width) } : {}),
     };
     const tip = row && [
       row.name, `${t("type")}: ${typeName(row)}`, `${t("modified")}: ${dateTime(row.modified)}`,
@@ -436,6 +541,7 @@ export function FileList({ tab }: { tab: Tab }) {
       ),
       modified: <span key="modified" class="cell modified" role="gridcell">{row && dateTime(row.modified)}</span>,
       type: <span key="type" class="cell type" role="gridcell">{row && typeName(row)}</span>,
+      created: <span key="created" class="cell created" role="gridcell">{row && dateTime(row.created)}</span>,
       size: (
         <span key="size" class={`cell size ${row?.size.state ?? ""}`} role="gridcell" title={size}>
           <span class={quiet ? "sr-only" : ""}>{size}</span>
@@ -485,7 +591,11 @@ export function FileList({ tab }: { tab: Tab }) {
           e.stopPropagation();
           if (row && !(e.target instanceof HTMLInputElement)) openMenu(e, tab.id, row);
         }}
-        onAuxClick={(e) => e.button === 1 && e.preventDefault()}
+        onAuxClick={(e) => {
+          if (e.button !== 1) return;
+          e.preventDefault();
+          if (row?.folder) void newTab(row.path);
+        }}
       >
         {checkboxes && <span class="checkbox" aria-hidden="true">{selected && <Glyph name="check" />}</span>}
         {analysis ? [cells.name, shareCell, cells.size] : shownColumns.map((c) => cells[c])}
@@ -503,7 +613,7 @@ export function FileList({ tab }: { tab: Tab }) {
       }}
       aria-label={tab.place ? tabTitle(tab) : ""}
     >
-      <div class="head" role="row">
+      <div class="head" role="row" onContextMenu={(e) => onHeaderMenu(e, null)}>
         {analysis ? (
           <>
             {header("name")}
@@ -541,7 +651,23 @@ export function FileList({ tab }: { tab: Tab }) {
             {t(tab.search?.running ? "searching" : tab.loading ? "loading" : tab.query ? "noResults" : "emptyFolder")}
           </p>
         ) : (
-          <div class="space" style={down ? { width: px(lines * line) } : { height: px(lines * line) }}>
+          <div class="space" style={down ? { width: px(lines.extent) } : { height: px(lines.extent) }}>
+            {grouping && heads.map((k) => {
+              const run = lines.runs[k];
+              const group = tab.groups[k];
+              const label = group ? groupLabel(grouping, group) : "";
+              return (
+                <div
+                  key={`g${k}`} class="group-head" data-group={k} aria-hidden="true"
+                  style={{ top: px(run.top - lines.header), height: px(lines.header) }}
+                  title={t("selectGroup", label)}
+                >
+                  <span class="group-name">{label}</span>
+                  <span class="count">{run.count.toLocaleString()}</span>
+                  <span class="rule" />
+                </div>
+              );
+            })}
             {rows}
             {band && (
               <div

@@ -1,13 +1,13 @@
-import type { PathKey, SortBy } from "./api";
-import { VIEWS } from "./layout";
+import type { GroupBy, PathKey, SortBy } from "./api";
+import { GROUPS, VIEWS } from "./layout";
 import type { View } from "./layout";
 
 /** How a folder is shown. `below` also applies it to the folders inside, unless they have their own. */
-export type FolderView = { view: View; sort: SortBy; desc: boolean; below?: boolean };
+export type FolderView = { view: View; sort: SortBy; desc: boolean; group?: GroupBy | null; below?: boolean };
 
 const KEY = "folderViews";
 const MAX = 5000;
-const SORTS: readonly SortBy[] = ["name", "modified", "type", "size"];
+const SORTS: readonly SortBy[] = ["name", "modified", "created", "type", "size"];
 
 const keyOf = (path: PathKey) => path.toLowerCase().replace(/\\+$/, "");
 const remembers = (path: PathKey) => /^[a-z]:|^\\\\/i.test(path);
@@ -33,7 +33,8 @@ function save(all: Record<string, FolderView>) {
 }
 
 const valid = (v: FolderView | undefined): v is FolderView =>
-  v !== undefined && VIEWS.includes(v.view) && SORTS.includes(v.sort) && typeof v.desc === "boolean";
+  v !== undefined && VIEWS.includes(v.view) && SORTS.includes(v.sort) && typeof v.desc === "boolean" &&
+  (v.group === undefined || v.group === null || GROUPS.includes(v.group));
 
 /** What the folder or the nearest folder above it that applies to those below has saved. */
 export function viewFor(path: PathKey): FolderView | null {

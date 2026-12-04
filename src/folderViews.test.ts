@@ -52,4 +52,11 @@ describe("folder views", () => {
     items.set("folderViews", JSON.stringify({ "c:\\x": { view: "icons", sort: "name", desc: false } }));
     expect(viewFor("C:\\x")).toBeNull();
   });
+
+  it("keeps how a folder is grouped, and drops a grouping it does not know", () => {
+    rememberView("C:\\Photos", { ...tiles, group: "modified" });
+    expect(viewFor("C:\\Photos")).toMatchObject({ group: "modified" });
+    items.set("folderViews", items.get("folderViews")!.replace('"modified"}', '"colour"}'));
+    expect(viewFor("C:\\Photos")).toBeNull();
+  });
 });

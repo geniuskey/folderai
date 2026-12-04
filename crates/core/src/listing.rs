@@ -11,6 +11,7 @@ use std::fs::{FileType, Metadata};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::UNIX_EPOCH;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,6 +21,39 @@ pub enum SortBy {
     Type,
     Size,
     Location,
+    Created,
+}
+
+/// Explorer's "Group by".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GroupBy {
+    Name,
+    Modified,
+    Created,
+    Type,
+    Size,
+}
+
+/// `dates` are the starts of today, yesterday, this week, last week, this
+/// month, last month and this year, in the user's time zone, as the UI knows it.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupSpec {
+    pub by: GroupBy,
+    #[serde(default)]
+    pub dates: Vec<i64>,
+}
+
+/// A run of rows that belong together. The UI names it by its key; `label` is
+/// Windows' own name for a file type.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Group {
+    pub key: String,
+    pub label: Option<String>,
+    pub start: usize,
+    pub count: usize,
 }
 
 /// Which of the hidden items are listed.
@@ -63,6 +97,7 @@ struct Entry {
     folder: bool,
     size: u64,
     modified: Option<i64>,
+    created: Option<i64>,
     readable: bool,
     own_icon: bool,
     mark: Option<Mark>,
@@ -91,6 +126,7 @@ impl Entry {
             folder,
             size: meta.filter(|_| kind == Kind::File).map_or(0, |m| m.len()),
             modified: meta.map(modified_ms).filter(|t| *t != i64::MIN),
+            created: meta.and_then(created_ms),
             readable: meta.is_some(),
             name,
         }
@@ -127,6 +163,7 @@ pub struct Row {
     pub folder: bool,
     pub size: SizeCell,
     pub modified: Option<i64>,
+    pub created: Option<i64>,
     /// The shell's name for this type of file.
     pub type_name: Option<String>,
     /// Whether the item can look different from others of its type.
@@ -213,6 +250,7 @@ impl Listing {
             let key = match by {
                 SortBy::Name => name(),
                 SortBy::Modified => a.modified.cmp(&b.modified),
+                SortBy::Created => a.created.cmp(&b.created),
                 SortBy::Type => a.ext.cmp(&b.ext),
                 SortBy::Size => size(a).cmp(&size(b)),
                 SortBy::Location => rank(a).cmp(&rank(b)),
@@ -221,6 +259,41 @@ impl Listing {
             let kind = if mixed { Ordering::Equal } else { b.folder.cmp(&a.folder) };
             kind.then(key).then_with(name).then_with(|| rank(a).cmp(&rank(b)))
         });
+    }
+
+    /// Puts rows of a group next to each other, keeping their order within it,
+    /// and returns the groups in the order shown.
+    pub fn group(&mut self, spec: &GroupSpec, sort: SortBy, desc: bool) -> Vec<Group> {
+        let slots: Vec<Slot> = self.entries.iter().map(|e| slot(e, spec)).collect();
+        let mut kinds: Vec<&Slot> = slots.iter().collect();
+        kinds.sort_by(|a, b| (a.band, &a.order, &a.key).cmp(&(b.band, &b.order, &b.key)));
+        kinds.dedup_by(|a, b| a.key == b.key);
+        let reverse = match (spec.by, sort) {
+            (GroupBy::Name, SortBy::Name) | (GroupBy::Type, SortBy::Type) | (GroupBy::Size, SortBy::Size) => desc,
+            (GroupBy::Modified, SortBy::Modified) | (GroupBy::Created, SortBy::Created) => !desc,
+            _ => false,
+        };
+        if reverse {
+            let middle = kinds.iter().filter(|s| s.band == 1).count();
+            let first = kinds.iter().position(|s| s.band == 1).unwrap_or(0);
+            kinds[first..first + middle].reverse();
+        }
+        let rank: HashMap<&str, usize> = kinds.iter().enumerate().map(|(i, s)| (s.key.as_str(), i)).collect();
+        let entries = std::mem::take(&mut self.entries);
+        let mut ranked: Vec<(usize, Entry)> = slots.iter().map(|s| rank[s.key.as_str()]).zip(entries).collect();
+        ranked.sort_by_key(|(rank, _)| *rank);
+        let mut groups: Vec<Group> = Vec::new();
+        for (i, (rank, entry)) in ranked.into_iter().enumerate() {
+            match groups.last_mut() {
+                Some(g) if g.key == kinds[rank].key => g.count += 1,
+                _ => {
+                    let Slot { key, label, .. } = kinds[rank];
+                    groups.push(Group { key: key.clone(), label: label.clone(), start: i, count: 1 });
+                }
+            }
+            self.entries.push(entry);
+        }
+        groups
     }
 
     pub fn len(&self) -> usize {
@@ -255,6 +328,7 @@ impl Listing {
             folder: e.folder,
             size,
             modified: e.modified,
+            created: e.created,
             type_name: if e.kind == Kind::File { type_name(&e.ext) } else { None },
             own_icon: e.own_icon,
             mark: e.mark,
@@ -304,6 +378,74 @@ impl Listing {
     }
 }
 
+/// Where an entry goes when grouped. Band 0 (folders) comes first and band 2
+/// (no value) last, whichever way the others run.
+struct Slot {
+    band: u8,
+    order: (u32, String),
+    key: String,
+    label: Option<String>,
+}
+
+const SIZES: [(&str, u64); 6] = [
+    ("empty", 1),
+    ("tiny", 16 << 10),
+    ("small", 1 << 20),
+    ("medium", 128 << 20),
+    ("large", 1 << 30),
+    ("huge", 4 << 30),
+];
+
+fn slot(e: &Entry, spec: &GroupSpec) -> Slot {
+    let plain = |order: u32, key: &str| Slot { band: 1, order: (order, String::new()), key: key.into(), label: None };
+    let folder = || Slot { band: 0, order: (0, String::new()), key: "folder".into(), label: None };
+    let none = || Slot { band: 2, order: (0, String::new()), key: "none".into(), label: None };
+    match spec.by {
+        GroupBy::Name => {
+            let first = e.sort_name.chars().next().unwrap_or_default();
+            let (order, key) = match first {
+                '0'..='9' => (0, "0-9"),
+                'a'..='h' => (1, "a-h"),
+                'i'..='p' => (2, "i-p"),
+                'q'..='z' => (3, "q-z"),
+                c if is_hangul(c) => (4, "hangul"),
+                _ => (5, "other"),
+            };
+            plain(order, key)
+        }
+        GroupBy::Modified | GroupBy::Created => {
+            let time = if spec.by == GroupBy::Modified { e.modified } else { e.created };
+            let Some(time) = time else { return none() };
+            let at = spec.dates.iter().take(7).position(|start| time >= *start).unwrap_or(7);
+            plain(at as u32, &format!("d{at}"))
+        }
+        GroupBy::Type if e.folder => folder(),
+        GroupBy::Type if e.ext.is_empty() => none(),
+        GroupBy::Type => {
+            let label = type_name(&e.ext);
+            let order = (0, label.as_deref().unwrap_or(&e.ext).to_lowercase());
+            Slot { band: 1, order, key: format!(".{}", e.ext), label }
+        }
+        GroupBy::Size if e.kind != Kind::File => folder(),
+        GroupBy::Size => {
+            let at = SIZES.iter().position(|(_, below)| e.size < *below).unwrap_or(SIZES.len());
+            plain(at as u32, SIZES.get(at).map_or("gigantic", |(key, _)| key))
+        }
+    }
+}
+
+fn is_hangul(c: char) -> bool {
+    matches!(c, '\u{1100}'..='\u{11ff}' | '\u{3130}'..='\u{318f}' | '\u{a960}'..='\u{a97f}' | '\u{ac00}'..='\u{d7ff}')
+}
+
+/// When the item was made, if the file system knows.
+pub(crate) fn created_ms(meta: &Metadata) -> Option<i64> {
+    match meta.created().ok()?.duration_since(UNIX_EPOCH) {
+        Ok(d) => Some(d.as_millis() as i64),
+        Err(e) => Some(-(e.duration().as_millis() as i64)),
+    }
+}
+
 /// `None` for hits that are gone, or have been hidden.
 fn refresh(hits: &[Hit], shown: Shown) -> Vec<Option<Entry>> {
     let mut last = None;
@@ -330,7 +472,7 @@ fn refresh(hits: &[Hit], shown: Shown) -> Vec<Option<Entry>> {
 }
 
 /// The kind of an item, and whether it can be browsed into.
-fn shape(t: FileType, path: impl FnOnce() -> PathBuf) -> (Kind, bool) {
+pub(crate) fn shape(t: FileType, path: impl FnOnce() -> PathBuf) -> (Kind, bool) {
     let kind = kind_of(t);
     (kind, kind == Kind::Dir || (kind == Kind::Link && link_to_folder(t, path)))
 }
@@ -484,5 +626,74 @@ mod tests {
         assert_eq!(l.find(&[PathKey(dir.path().join("gone"))]), Vec::<usize>::new());
         assert_eq!(l.type_ahead("보고", 0), Some(1));
         assert_eq!(l.type_ahead("zzz", 0), None);
+    }
+
+    type Grouped = (Vec<(String, usize)>, Vec<String>);
+
+    fn grouped(dir: &Path, by: GroupBy, dates: &[i64], sort: SortBy, desc: bool) -> Grouped {
+        let mut l = Listing::open(dir, Shown::ALL, sort, desc, None).unwrap();
+        let groups = l.group(&GroupSpec { by, dates: dates.to_vec() }, sort, desc);
+        let mut at = 0;
+        for g in &groups {
+            assert_eq!(g.start, at);
+            at += g.count;
+        }
+        assert_eq!(at, l.len());
+        (groups.into_iter().map(|g| (g.key, g.count)).collect(), names(&l))
+    }
+
+    fn keys(list: &[(&str, usize)]) -> Vec<(String, usize)> {
+        list.iter().map(|(k, n)| (k.to_string(), *n)).collect()
+    }
+
+    #[test]
+    fn groups_by_name_size_and_type_keep_the_order_within_them() {
+        let dir = tempfile::tempdir().unwrap();
+        for (f, size) in [("b.txt", 0), ("가.txt", 20_000), ("1.md", 2_000_000), ("Zed", 5), ("_x.txt", 1)] {
+            fs::write(dir.path().join(f), vec![0u8; size]).unwrap();
+        }
+        fs::create_dir(dir.path().join("folder")).unwrap();
+        let (groups, order) = grouped(dir.path(), GroupBy::Name, &[], SortBy::Name, false);
+        assert_eq!(groups, keys(&[("0-9", 1), ("a-h", 2), ("q-z", 1), ("hangul", 1), ("other", 1)]));
+        assert_eq!(order, ["1.md", "folder", "b.txt", "Zed", "가.txt", "_x.txt"]);
+        let (groups, _) = grouped(dir.path(), GroupBy::Name, &[], SortBy::Name, true);
+        assert_eq!(groups, keys(&[("other", 1), ("hangul", 1), ("q-z", 1), ("a-h", 2), ("0-9", 1)]));
+
+        let (groups, order) = grouped(dir.path(), GroupBy::Size, &[], SortBy::Name, false);
+        assert_eq!(groups, keys(&[("folder", 1), ("empty", 1), ("tiny", 2), ("small", 1), ("medium", 1)]));
+        assert_eq!(order, ["folder", "b.txt", "_x.txt", "Zed", "가.txt", "1.md"]);
+        let (groups, order) = grouped(dir.path(), GroupBy::Size, &[], SortBy::Size, true);
+        assert_eq!(groups, keys(&[("folder", 1), ("medium", 1), ("small", 1), ("tiny", 2), ("empty", 1)]));
+        assert_eq!(order, ["folder", "1.md", "가.txt", "Zed", "_x.txt", "b.txt"]);
+
+        let (groups, _) = grouped(dir.path(), GroupBy::Type, &[], SortBy::Name, false);
+        if cfg!(windows) {
+            assert_eq!((groups.first(), groups.last()), (Some(&("folder".into(), 1)), Some(&("none".into(), 1))));
+        } else {
+            assert_eq!(groups, keys(&[("folder", 1), (".md", 1), (".txt", 3), ("none", 1)]));
+        }
+    }
+
+    #[test]
+    fn groups_by_date_put_the_newest_first_unless_sorted_oldest_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |ms: u64| UNIX_EPOCH + std::time::Duration::from_millis(ms);
+        for (f, ms) in [("a", 1500), ("b", 950), ("c", 450), ("d", 100)] {
+            let file = fs::File::create(dir.path().join(f)).unwrap();
+            file.set_modified(at(ms)).unwrap();
+        }
+        let dates = [1000, 900, 800, 700, 600, 500, 400];
+        let (groups, order) = grouped(dir.path(), GroupBy::Modified, &dates, SortBy::Name, false);
+        assert_eq!(groups, keys(&[("d0", 1), ("d1", 1), ("d6", 1), ("d7", 1)]));
+        assert_eq!(order, ["a", "b", "c", "d"]);
+        let (groups, _) = grouped(dir.path(), GroupBy::Modified, &dates, SortBy::Modified, true);
+        assert_eq!(groups, keys(&[("d0", 1), ("d1", 1), ("d6", 1), ("d7", 1)]));
+        let (groups, _) = grouped(dir.path(), GroupBy::Modified, &dates, SortBy::Modified, false);
+        assert_eq!(groups, keys(&[("d7", 1), ("d6", 1), ("d1", 1), ("d0", 1)]));
+
+        let l = Listing::open(dir.path(), Shown::ALL, SortBy::Created, false, None).unwrap();
+        let row = &l.page(0, 1, None)[0];
+        assert_eq!(row.created.is_some(), fs::metadata(dir.path().join("a")).unwrap().created().is_ok());
+        assert!(serde_json::to_value(row).unwrap().get("created").is_some());
     }
 }

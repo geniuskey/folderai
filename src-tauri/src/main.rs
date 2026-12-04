@@ -17,7 +17,9 @@ use folderai_core::ai::{self, Answer};
 use folderai_core::history::{self, Available, History, Preview};
 use folderai_core::icon::{self, Icon};
 use folderai_core::launch::{self, Target};
-use folderai_core::listing::{Listing, Row, SortBy};
+use folderai_core::complete::{self, Completion};
+use folderai_core::details::{self, ItemInfo};
+use folderai_core::listing::{Group, GroupSpec, Listing, Row, SortBy};
 use folderai_core::nlsearch;
 use folderai_core::ops::{self, Mode, OnConflict, PastePlan, Report, TrashPlan};
 use folderai_core::platform::{self, Accent, Drive};
@@ -31,6 +33,7 @@ use folderai_core::scan_live;
 use folderai_core::search::{Options, Search, SearchSummary};
 use folderai_core::settings::Settings;
 use folderai_core::shell_menu::Target as MenuTarget;
+use folderai_core::shell_new::{self, NewType};
 use folderai_core::tags::{self, Color, Tag, TagCount, TagStore};
 use folderai_core::transfer::{self, Clip, DropZone, Dropped, Labels, Staging};
 use folderai_core::update::{self, Update};
@@ -38,7 +41,7 @@ use folderai_core::watch::Watcher;
 use folderai_core::{lock, paths, Code, Error, PathKey, Result};
 use serde::Serialize;
 use serde_json::Value;
-use shell_host::{At, ShellHost};
+use shell_host::{Action, At, ShellHost};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -209,6 +212,8 @@ fn place(path: &Path, folders: &[(&'static str, PathBuf)]) -> Place {
 struct Opened {
     listing: u64,
     total: usize,
+    /// Empty unless the rows were grouped.
+    groups: Vec<Group>,
 }
 
 #[derive(Serialize)]
@@ -316,6 +321,8 @@ async fn preview_text(app: State<'_, Shared>, path: PathKey, force: bool) -> Res
     pool(app, move |_| file_preview::text(&path.0, force)).await
 }
 
+/// Each argument is one the page names.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 async fn list_open(
     app: State<'_, Shared>,
@@ -325,9 +332,10 @@ async fn list_open(
     desc: bool,
     scan: Option<u64>,
     search: Option<u64>,
+    group: Option<GroupSpec>,
 ) -> Result<Opened> {
     pool(app, move |app| {
-        let listing = match (search, path) {
+        let mut listing = match (search, path) {
             (Some(search), _) => app.search(search)?.listing(sort, desc),
             (None, Some(path)) => {
                 let shown = lock(&app.settings).shown();
@@ -335,7 +343,8 @@ async fn list_open(
             }
             (None, None) => return Err(Code::InvalidPath.into()),
         };
-        let opened = Opened { listing: app.id(), total: listing.len() };
+        let groups = group.map(|spec| listing.group(&spec, sort, desc)).unwrap_or_default();
+        let opened = Opened { listing: app.id(), total: listing.len(), groups };
         lock(&app.listings).insert(opened.listing, Arc::new(listing));
         app.own(opened.listing, &window);
         Ok(opened)
@@ -628,6 +637,66 @@ async fn create_file(app: State<'_, Shared>, parent: PathKey, name: String) -> R
     pool(app, move |app| Ok(app.recorded(history::Kind::Create, ops::create_file(&parent.0, &name)?))).await
 }
 
+/// Explorer's "New" menu, without folders and shortcuts.
+#[tauri::command]
+async fn new_types(app: State<'_, Shared>) -> Result<Vec<NewType>> {
+    pool(app, |_| Ok(shell_new::types())).await
+}
+
+/// `label` names a new file after its type, as in `New {0}`. A new shortcut
+/// is up to Windows' wizard, so it cannot be undone here.
+#[tauri::command]
+async fn create_new(app: State<'_, Shared>, parent: PathKey, ext: String, label: String) -> Result<Report> {
+    pool(app, move |app| {
+        let report = shell_new::create(&parent.0, &ext, &label)?;
+        let wizard = ext.trim_start_matches('.').eq_ignore_ascii_case("lnk");
+        Ok(if wizard { app.finished(report) } else { app.recorded(history::Kind::Create, report) })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn complete_path(app: State<'_, Shared>, text: String, dir: Option<PathKey>) -> Result<Vec<Completion>> {
+    pool(app, move |app| {
+        let shown = lock(&app.settings).shown();
+        Ok(complete::complete(&text, dir.as_ref().map(|d| d.0.as_path()), shown))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn run_as_admin(app: State<'_, Shared>, path: PathKey) -> Result<()> {
+    pool(app, move |_| {
+        std::fs::symlink_metadata(paths::io(&path.0))?;
+        platform::run_as_admin(&path.0)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_wallpaper(app: State<'_, Shared>, path: PathKey) -> Result<()> {
+    pool(app, move |_| {
+        std::fs::symlink_metadata(paths::io(&path.0))?;
+        platform::set_wallpaper(&path.0)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn item_info(app: State<'_, Shared>, path: PathKey) -> Result<ItemInfo> {
+    pool(app, move |_| details::item_info(&path.0)).await
+}
+
+#[tauri::command]
+async fn map_drive(app: State<'_, Shared>, window: WebviewWindow) -> Result<()> {
+    pool(app, move |_| platform::map_drive(handle(&window))).await
+}
+
+#[tauri::command]
+async fn disconnect_drive(app: State<'_, Shared>, window: WebviewWindow) -> Result<()> {
+    pool(app, move |_| platform::disconnect_drive(handle(&window))).await
+}
+
 #[tauri::command]
 async fn compress(app: State<'_, Shared>, items: Vec<PathKey>) -> Result<Report> {
     pool(app, move |app| Ok(app.recorded(history::Kind::Compress, archive::compress(&items)?))).await
@@ -686,6 +755,22 @@ async fn rename(app: State<'_, Shared>, path: PathKey, name: String) -> Result<R
         let report = ops::rename(&path.0, &name)?;
         for to in &report.created {
             lock(&app.searches).values().for_each(|search| search.rebase(&path.0, &to.0));
+        }
+        Ok(app.recorded(history::Kind::Rename, report))
+    })
+    .await
+}
+
+/// Renames several items at once, as `name (1)`, `name (2)`… One undo puts
+/// them all back.
+#[tauri::command]
+async fn rename_many(app: State<'_, Shared>, paths: Vec<PathKey>, name: String) -> Result<Report> {
+    pool(app, move |app| {
+        let report = ops::rename_many(&paths, &name)?;
+        for change in report.chains.iter().flatten() {
+            if let history::Change::Moved { from, to } = change {
+                lock(&app.searches).values().for_each(|search| search.rebase(from, to));
+            }
         }
         Ok(app.recorded(history::Kind::Rename, report))
     })
@@ -894,7 +979,7 @@ async fn shell_menu(
 ) -> std::result::Result<Value, Value> {
     let origin = window.inner_position().unwrap_or_default();
     let at = At { x: at.x + origin.x, y: at.y + origin.y, ..at };
-    ask_shell(app, window, target, Some(at)).await
+    ask_shell(app, window, target, Action::Menu(at)).await
 }
 
 #[tauri::command]
@@ -903,16 +988,39 @@ async fn properties(
     window: WebviewWindow,
     target: MenuTarget,
 ) -> std::result::Result<Value, Value> {
-    ask_shell(app, window, target, None).await
+    ask_shell(app, window, target, Action::Properties).await
+}
+
+/// Windows' window to choose the app that opens a file. Answers once it closes.
+#[tauri::command]
+async fn open_with(app: State<'_, Shared>, window: WebviewWindow, path: PathKey) -> std::result::Result<Value, Value> {
+    ask_shell(app, window, MenuTarget::Items(vec![path]), Action::OpenWith).await
+}
+
+/// Runs an entry of Explorer's menu by its verb, such as `eject` for a drive.
+#[tauri::command]
+async fn shell_verb(
+    app: State<'_, Shared>,
+    window: WebviewWindow,
+    target: MenuTarget,
+    verb: String,
+) -> std::result::Result<Value, Value> {
+    ask_shell(app, window, target, Action::Verb(verb)).await
+}
+
+/// Windows' own details of an item, as in Explorer's details pane.
+#[tauri::command]
+async fn item_properties(app: State<'_, Shared>, window: WebviewWindow, path: PathKey) -> std::result::Result<Value, Value> {
+    ask_shell(app, window, MenuTarget::Items(vec![path]), Action::Details).await
 }
 
 async fn ask_shell(
     app: State<'_, Shared>,
     window: WebviewWindow,
     target: MenuTarget,
-    menu: Option<At>,
+    action: Action,
 ) -> std::result::Result<Value, Value> {
-    let answer = pool(app, move |app| Ok(app.shell.ask(app.id(), handle(&window), target, menu))).await;
+    let answer = pool(app, move |app| Ok(app.shell.ask(app.id(), handle(&window), target, action))).await;
     answer.unwrap_or_else(|e| Err(serde_json::to_value(e).unwrap_or_default()))
 }
 
@@ -1250,6 +1358,18 @@ fn main() {
             search_release,
             create_folder,
             create_file,
+            new_types,
+            create_new,
+            complete_path,
+            run_as_admin,
+            set_wallpaper,
+            item_info,
+            item_properties,
+            open_with,
+            shell_verb,
+            map_drive,
+            disconnect_drive,
+            rename_many,
             compress,
             extract,
             image_bytes,

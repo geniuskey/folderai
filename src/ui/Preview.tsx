@@ -61,7 +61,7 @@ export function PreviewPane({ tab }: { tab: Tab }) {
 const size = (row: Row) => (row.size.state === "known" ? row.size.bytes : -1);
 
 /** The row at a position in a listing, once the position has settled. */
-function useRow(listing: number | null, index: number | null): Row | null {
+export function useRow(listing: number | null, index: number | null): Row | null {
   const [row, setRow] = useState<Row | null>(null);
   useEffect(() => {
     if (listing === null || index === null) return setRow(null);

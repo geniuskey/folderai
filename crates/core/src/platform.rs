@@ -17,6 +17,17 @@ pub struct Drive {
     pub free: Option<u64>,
     /// It takes disks or cards, and has none.
     pub empty: bool,
+    pub kind: DriveKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DriveKind {
+    Fixed,
+    Removable,
+    Optical,
+    Network,
+    Other,
 }
 
 /// The system accent color as `#rrggbb`, in the shades used on each theme.
@@ -553,6 +564,87 @@ mod imp {
         })
     }
 
+    /// Starts a program as an administrator, once the user agrees to it.
+    pub fn run_as_admin(path: &Path) -> Result<()> {
+        check_shell_name(path, Code::OpenFailed)?;
+        let shown = path.display().to_string();
+        let (file, dir) = (wide(path), wide(path.parent().unwrap_or(path)));
+        on_sta(move || {
+            let mut info = SHELLEXECUTEINFOW {
+                cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+                fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+                lpVerb: windows::core::w!("runas"),
+                lpFile: PCWSTR(file.as_ptr()),
+                lpDirectory: PCWSTR(dir.as_ptr()),
+                nShow: SW_SHOWNORMAL.0,
+                ..Default::default()
+            };
+            unsafe { ShellExecuteExW(&mut info) }.map_err(|e| {
+                let cancelled = e.code() == ERROR_CANCELLED.to_hresult();
+                Error::new(if cancelled { Code::Cancelled } else { Code::OpenFailed }, format!("{shown}: {e}"))
+            })
+        })
+    }
+
+    /// Makes a picture the background of every monitor.
+    pub fn set_wallpaper(path: &Path) -> Result<()> {
+        check_shell_name(path, Code::OpenFailed)?;
+        let file = wide(path);
+        on_sta(move || unsafe {
+            let failed = |e: windows::core::Error| Error::new(Code::OpenFailed, e.to_string());
+            let wallpaper: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL).map_err(failed)?;
+            wallpaper.SetWallpaper(PCWSTR::null(), PCWSTR(file.as_ptr())).map_err(failed)
+        })
+    }
+
+    /// Where a shortcut file points, as it says. Nothing is searched for, so
+    /// a missing target does not keep anyone waiting.
+    pub fn shortcut_target(link: &Path) -> Option<PathBuf> {
+        let link = wide(link);
+        let found = on_sta(move || unsafe {
+            let failed = |e: windows::core::Error| Error::new(Code::OpenFailed, e.to_string());
+            let shortcut: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).map_err(failed)?;
+            let file: IPersistFile = shortcut.cast().map_err(failed)?;
+            file.Load(PCWSTR(link.as_ptr()), STGM_READ).map_err(failed)?;
+            let mut buf = vec![0u16; 32_768];
+            shortcut.GetPath(&mut buf, std::ptr::null_mut(), 0).map_err(failed)?;
+            let len = buf.iter().position(|c| *c == 0).unwrap_or(0);
+            Ok((len > 0).then(|| PathBuf::from(std::ffi::OsString::from_wide(&buf[..len]))))
+        });
+        found.ok().flatten()
+    }
+
+    /// Windows' "Map network drive" window. Cancelling it is no error.
+    pub fn map_drive(window: isize) -> Result<()> {
+        network_dialog(window, true)
+    }
+
+    /// Windows' "Disconnect network drives" window.
+    pub fn disconnect_drive(window: isize) -> Result<()> {
+        network_dialog(window, false)
+    }
+
+    fn network_dialog(window: isize, connect: bool) -> Result<()> {
+        use windows::Win32::NetworkManagement::WNet::{WNetConnectionDialog, WNetDisconnectDialog, RESOURCETYPE_DISK};
+        // Its "Browse" button needs COM.
+        on_sta(move || {
+            let owner = windows::Win32::Foundation::HWND(window as _);
+            let code = unsafe {
+                if connect {
+                    WNetConnectionDialog(owner, RESOURCETYPE_DISK.0)
+                } else {
+                    WNetDisconnectDialog(Some(owner), RESOURCETYPE_DISK.0)
+                }
+            };
+            match code {
+                ERROR_SUCCESS | ERROR_CANCELLED => Ok(()),
+                // What the connection window returns when it is closed.
+                c if c.0 == u32::MAX => Ok(()),
+                c => Err(Error::new(Code::OpenFailed, format!("{:#x}", c.0))),
+            }
+        })
+    }
+
     /// Starts a program, or opens a URI. `file` must be absolute: otherwise
     /// the shell would look for it, also in the folder it is started in.
     pub(crate) fn start(file: &Path, args: &str, dir: Option<&Path>, show: SHOW_WINDOW_CMD) -> Result<()> {
@@ -641,6 +733,7 @@ mod imp {
     pub fn drives() -> Vec<Drive> {
         const REMOVABLE: u32 = 2;
         const FIXED: u32 = 3;
+        const REMOTE: u32 = 4;
         const OPTICAL: u32 = 5;
         no_disk_prompts();
         let mask = unsafe { GetLogicalDrives() };
@@ -658,6 +751,13 @@ mod imp {
                     total: None,
                     free: None,
                     empty: [REMOVABLE, OPTICAL].contains(&kind) && is_local_drive(letter) && has_no_medium(letter),
+                    kind: match kind {
+                        REMOVABLE => DriveKind::Removable,
+                        FIXED => DriveKind::Fixed,
+                        REMOTE => DriveKind::Network,
+                        OPTICAL => DriveKind::Optical,
+                        _ => DriveKind::Other,
+                    },
                 };
                 // Asking a disconnected network drive for its size can hang.
                 if [FIXED, REMOVABLE].contains(&kind) && !drive.empty {
@@ -1295,9 +1395,29 @@ mod imp {
         Ok(std::os::unix::fs::symlink(target, link)?)
     }
 
+    pub fn run_as_admin(_path: &Path) -> Result<()> {
+        Err(Code::Unsupported.into())
+    }
+
+    pub fn set_wallpaper(_path: &Path) -> Result<()> {
+        Err(Code::Unsupported.into())
+    }
+
+    pub fn shortcut_target(_link: &Path) -> Option<PathBuf> {
+        None
+    }
+
+    pub fn map_drive(_window: isize) -> Result<()> {
+        Err(Code::Unsupported.into())
+    }
+
+    pub fn disconnect_drive(_window: isize) -> Result<()> {
+        Err(Code::Unsupported.into())
+    }
+
     pub fn drives() -> Vec<Drive> {
         let path = crate::PathKey("/".into());
-        vec![Drive { path, label: String::new(), total: None, free: None, empty: false }]
+        vec![Drive { path, label: String::new(), total: None, free: None, empty: false, kind: DriveKind::Fixed }]
     }
 
     pub fn home() -> Option<PathBuf> {

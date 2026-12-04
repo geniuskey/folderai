@@ -2,27 +2,28 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { JSX } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
-import type { Crumb } from "../api";
+import type { Completion, Crumb, PathKey } from "../api";
 import { bytes, number } from "../format";
 import { errorText, t } from "../i18n";
 import { DEFAULTS, layout, setLayout, VIEWS } from "../layout";
 import type { Tool, View } from "../layout";
 import {
   active, activeId, address, panes, analyzing, askTrash, asError, busy, clipboard, closeTab, copyPaths, createFolder, cycleTab, dialog,
-  editAddress, favorites, goBack, goForward, goToText, goUp, inFolder, job, navigate, newTab, newWindow, onDrives, paste,
-  placeName, reload, reopenTab, selectAll, settings, shellMenu, shownDrives, showProperties, startRename, tabs,
-  tabTitle, THIS_PC, toast, toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite, toggleFullscreen, undo,
+  driveName, editAddress, favorites, getTab, goBack, goForward, goToText, goUp, inFolder, job, navigate, newTab, newWindow, onDrives, paste,
+  placeName, reload, reopenTab, revealInTree, selectAll, settings, shellMenu, shownDrives, showProperties, startRename, subfolders, tabs,
+  tabTitle, THIS_PC, toast, toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite, toggleFullscreen, travel, undo,
 } from "../store";
-import type { Tab } from "../store";
+import type { Stop, Tab } from "../store";
 import { Analysis } from "./Analysis";
 import { Assistant } from "./Assistant";
-import { setView, toolChoices, togglePreview } from "./commands";
+import { moreItems, newItems, setView, toggleDetails, toolChoices, togglePreview } from "./commands";
 import { Dialogs } from "./Dialogs";
 import { FileList } from "./FileList";
-import { dropOn, Glyph } from "./Icon";
+import { DetailsPane, useSelectedSize } from "./Details";
+import { dropOn, FileIcon, Glyph, placeIcon, rowIcon } from "./Icon";
 import type { GlyphName } from "./Icon";
 import { JobPanel } from "./JobPanel";
-import { dropDown, Menu, openAt, openSort, openView } from "./Menu";
+import { dropDown, dropDownLater, Menu, openAt, openSort, openView } from "./Menu";
 import type { Item } from "./commands";
 import { Palette, palette, togglePalette } from "./Palette";
 import { PreviewPane } from "./Preview";
@@ -62,8 +63,9 @@ export function Shell() {
   if (!tab) return null;
   const pc = onDrives(tab);
   const analysis = analyzing(tab);
-  const { side, files, chat, preview, assistant, previewPane, name, location, modified, type, size, sidebar, compact } =
-    layout.value;
+  const {
+    side, files, chat, preview, assistant, previewPane, detailsPane, name, location, modified, type, size, created, sidebar, compact,
+  } = layout.value;
   const status = settings.value?.statusBar !== false;
   return (
     <div
@@ -71,7 +73,7 @@ export function Shell() {
       style={{
         "--side": `${side}px`, "--files": `${files}px`, "--chat": `${chat}px`, "--preview": `${preview}px`,
         "--name": `${name}px`, "--location": `${location}px`, "--modified": `${modified}px`,
-        "--type": `${type}px`, "--size": `${size}px`,
+        "--type": `${type}px`, "--size": `${size}px`, "--created": `${created}px`,
       }}
     >
       <TabBar />
@@ -86,6 +88,7 @@ export function Shell() {
         </main>
       )}
       {previewPane && <PreviewPane key={`preview-${tab.id}`} tab={tab} />}
+      {!previewPane && detailsPane && <DetailsPane key={`details-${tab.id}`} tab={tab} />}
       {assistant && <Assistant key={`assistant-${tab.id}`} tab={tab} />}
       {status && <StatusBar tab={tab} />}
       {toast.value && <div class="toast" role="alert">{toast.value}</div>}
@@ -126,41 +129,9 @@ function StatusBar({ tab }: { tab: Tab }) {
   );
 }
 
-/** At most this many selected rows are read to add up their sizes. */
-const SIZE_LIMIT = 5000;
-
 /** Like Explorer, the total size when only files are selected. */
 function SelectedSize({ tab }: { tab: Tab }) {
-  const [total, setTotal] = useState<number | null>(null);
-  const { listing, selected } = tab;
-  useEffect(() => {
-    setTotal(null);
-    if (listing === null || selected.size === 0 || selected.size > SIZE_LIMIT) return;
-    let dropped = false;
-    const timer = setTimeout(async () => {
-      const runs: [number, number][] = [];
-      for (const i of [...selected].sort((a, b) => a - b)) {
-        const last = runs.at(-1);
-        if (last && last[0] + last[1] === i) last[1]++;
-        else runs.push([i, 1]);
-      }
-      try {
-        const rows = (await Promise.all(runs.map(([at, n]) => api.listPage(listing, at, n, null)))).flat();
-        let sum = 0;
-        for (const row of rows) {
-          if (row.folder || row.size.state !== "known") return;
-          sum += row.size.bytes;
-        }
-        if (!dropped) setTotal(sum);
-      } catch {
-        // The listing was replaced, and the selection with it.
-      }
-    }, 100);
-    return () => {
-      dropped = true;
-      clearTimeout(timer);
-    };
-  }, [listing, selected]);
+  const total = useSelectedSize(tab);
   return total === null ? null : <span class="fact">{bytes(total)}</span>;
 }
 
@@ -216,9 +187,9 @@ function Toolbar({ tab }: { tab: Tab }) {
       <Glyph name={glyph} />
     </button>
   );
-  const picker = (id: "sort" | "view", glyph: GlyphName, open: (anchor: HTMLElement) => void, disabled = false) => (
+  const picker = (id: Tool, glyph: GlyphName, label: string, open: (anchor: HTMLElement) => void, disabled = false) => (
     <button
-      key={id} id={id} class="icon picker" aria-label={t(id)} title={t(id)} aria-haspopup="menu" disabled={disabled}
+      key={id} id={id} class="icon picker" aria-label={label} title={label} aria-haspopup="menu" disabled={disabled}
       onClick={(e) => open(e.currentTarget)}
     >
       <Glyph name={glyph} />
@@ -226,17 +197,26 @@ function Toolbar({ tab }: { tab: Tab }) {
     </button>
   );
   const groups: [Tool, JSX.Element][][] = [
-    [["new-folder", icon("new-folder", "add", t("newFolder"), "Ctrl+Shift+N", () => createFolder(tab.id), !folder)]],
+    [["new-folder", picker("new-folder", "add", t("newMenu"), (anchor) => dropDown(anchor, newItems(tab.id)), !folder)]],
     [
       ["cut", icon("cut", "cut", t("cut"), "Ctrl+X", () => toClipboard(tab.id, "move"), none)],
       ["copy", icon("copy", "copy", t("copy"), "Ctrl+C", () => toClipboard(tab.id, "copy"), none)],
       ["paste", icon("paste", "paste", t("paste"), "Ctrl+V", () => paste(tab.id), !folder || !clipboard.value || busy.value)],
-      ["rename", icon("rename", "rename", t("rename"), "F2", () => startRename(tab.id), tab.selected.size !== 1)],
+      ["rename", icon("rename", "rename", t("rename"), "F2", () => startRename(tab.id), tab.selected.size === 0)],
       ["trash", icon("trash", "trash", t("trash"), "Delete", () => askTrash(tab.id), none || busy.value)],
     ],
     [
-      ["sort", picker("sort", "sort", (anchor) => openSort(anchor, tab.id), pc)],
-      ["view", picker("view", "details", openView)],
+      ["sort", picker("sort", "sort", t("sort"), (anchor) => openSort(anchor, tab.id), pc)],
+      ["view", picker("view", "details", t("view"), openView)],
+      [
+        "more",
+        <button
+          key="more" id="more" class="icon" aria-label={t("seeMore")} title={t("seeMore")} aria-haspopup="menu"
+          onClick={(e) => dropDown(e.currentTarget, moreItems(tab.id))}
+        >
+          <Glyph name="more" />
+        </button>,
+      ],
     ],
     [
       ["analyze", toggle("analyze", "pie", t("analyze"), "Ctrl+Shift+U", analyzing(tab), () => toggleAnalysis(tab.id), !folder)],
@@ -252,8 +232,10 @@ function Toolbar({ tab }: { tab: Tab }) {
   return (
     <header class="toolbar" onContextMenu={customize}>
       <div class="line">
-        {!hidden.has("back") && icon("back", "back", t("back"), "Alt+←", () => goBack(tab.id), tab.back.length === 0)}
-        {!hidden.has("forward") && icon("forward", "forward", t("forward"), "Alt+→", () => goForward(tab.id), tab.forward.length === 0)}
+        <span class="travel" onContextMenu={(e) => showHistory(e, tab)}>
+          {!hidden.has("back") && icon("back", "back", t("back"), "Alt+←", () => goBack(tab.id), tab.back.length === 0)}
+          {!hidden.has("forward") && icon("forward", "forward", t("forward"), "Alt+→", () => goForward(tab.id), tab.forward.length === 0)}
+        </span>
         {!hidden.has("up") && icon("up", "up", t("up"), "Alt+↑", () => goUp(tab.id), !tab.place || pc)}
         {!hidden.has("refresh") && icon("refresh", "refresh", t("refresh"), "F5", () => reload(tab.id, undefined, true))}
         <Address key={tab.id} tab={tab} />
@@ -269,57 +251,191 @@ function Toolbar({ tab }: { tab: Tab }) {
   );
 }
 
+const TYPED = "typedPaths";
+const MAX_TYPED = 25;
+
+/** Addresses that were typed and opened, latest first, as Explorer keeps them. */
+function typedPaths(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(TYPED) ?? "[]");
+    return Array.isArray(saved) ? saved.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberTyped(text: string) {
+  const typed = text.trim();
+  if (!typed) return;
+  const rest = typedPaths().filter((x) => x.toLowerCase() !== typed.toLowerCase());
+  try {
+    localStorage.setItem(TYPED, JSON.stringify([typed, ...rest].slice(0, MAX_TYPED)));
+  } catch {
+    // It is just not suggested again.
+  }
+}
+
+type Suggestion = { text: string; folder: boolean; typed: boolean };
+
+/** Typed addresses first, then what the folder being typed holds. */
+function suggest(text: string, found: Completion[]): Suggestion[] {
+  const lower = text.toLowerCase();
+  const typed = typedPaths().filter((x) => x.toLowerCase().startsWith(lower) && x.toLowerCase() !== lower).slice(0, 5);
+  const seen = new Set([lower, ...typed.map((x) => x.toLowerCase())]);
+  return [
+    ...typed.map((x) => ({ text: x, folder: true, typed: true })),
+    ...found.filter((c) => !seen.has(c.text.toLowerCase())).map((c) => ({ text: c.text, folder: c.folder, typed: false })),
+  ];
+}
+
+/** How long typing pauses before the address is completed. */
+const COMPLETE_DELAY = 120;
+
 function Address({ tab }: { tab: Tab }) {
   const [error, setError] = useState("");
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [pick, setPick] = useState(-1);
   const input = useRef<HTMLInputElement>(null);
+  /** What was typed, while the arrow keys show suggestions in its place. */
+  const typed = useRef<string | null>(null);
+  /** Nothing is suggested before the user types. */
+  const changed = useRef(false);
   const edit = address.value?.tab === tab.id ? address.value : null;
   const editing = edit !== null;
+  const text = edit?.text ?? "";
   const stop = () => {
     if (address.peek()?.tab === tab.id) address.value = null;
+  };
+  const setText = (value: string) => (address.value = { tab: tab.id, text: value });
+  const hide = () => {
+    setSuggestions([]);
+    setPick(-1);
+    typed.current = null;
   };
 
   useLayoutEffect(() => {
     setError("");
+    hide();
+    changed.current = false;
     if (!editing) return;
     input.current?.focus();
     input.current?.select();
   }, [editing]);
 
+  useEffect(() => {
+    if (!editing || !changed.current || typed.current !== null) return;
+    if (!text.trim()) return hide();
+    let dropped = false;
+    const timer = setTimeout(() => {
+      api.completePath(text, tab.path || null).then(
+        (found) => {
+          if (dropped) return;
+          setSuggestions(suggest(text, found));
+          setPick(-1);
+        },
+        () => !dropped && hide(),
+      );
+    }, COMPLETE_DELAY);
+    return () => {
+      dropped = true;
+      clearTimeout(timer);
+    };
+  }, [editing, text]);
+
+  const go = (to: string) => {
+    setError("");
+    hide();
+    // The address may be edited again before the folder has opened.
+    const now = address.peek();
+    const again = () => address.peek() !== null && address.peek() !== now;
+    goToText(tab.id, to).then(
+      () => {
+        rememberTyped(to);
+        if (again()) return;
+        stop();
+        document.getElementById("list")?.focus();
+      },
+      (err) => !again() && setError(errorText(asError(err).code)),
+    );
+  };
+
   if (!edit) return <Crumbs tab={tab} />;
+  const open = suggestions.length > 0;
   return (
     <form
       class="address editing"
       onSubmit={(e) => {
         e.preventDefault();
-        setError("");
-        // The address may be edited again before the folder has opened.
-        const again = () => address.peek() !== null && address.peek() !== edit;
-        goToText(tab.id, edit.text).then(
-          () => {
-            if (again()) return;
-            stop();
-            document.getElementById("list")?.focus();
-          },
-          (err) => !again() && setError(errorText(asError(err).code)),
-        );
+        go(edit.text);
       }}
     >
       <input
         id="address-input"
         ref={input}
+        role="combobox"
         aria-label={t("address")}
+        aria-autocomplete="list"
+        aria-expanded={open}
+        aria-controls="address-suggestions"
+        aria-activedescendant={pick >= 0 ? `suggestion-${pick}` : undefined}
         title={t("addressHint")}
         aria-invalid={error !== ""}
         value={edit.text}
         spellcheck={false}
-        onInput={(e) => (address.value = { tab: tab.id, text: e.currentTarget.value })}
+        onInput={(e) => {
+          changed.current = true;
+          typed.current = null;
+          setText(e.currentTarget.value);
+        }}
         onBlur={stop}
         onKeyDown={(e) => {
+          if ((e.key === "ArrowDown" || e.key === "ArrowUp") && open) {
+            e.preventDefault();
+            const next = Math.max(-1, Math.min(suggestions.length - 1, pick + (e.key === "ArrowDown" ? 1 : -1)));
+            typed.current ??= text;
+            setPick(next);
+            setText(next < 0 ? typed.current : suggestions[next].text);
+            return;
+          }
+          // Takes the suggestion, and goes on into it if it is a folder.
+          if (e.key === "Tab" && open && !e.shiftKey && !e.ctrlKey) {
+            e.preventDefault();
+            const chosen = suggestions[Math.max(0, pick)];
+            const into = chosen.folder && !chosen.typed && !/[\\/]$/.test(chosen.text);
+            hide();
+            changed.current = true;
+            setText(into ? `${chosen.text}\\` : chosen.text);
+            return;
+          }
           if (e.key !== "Escape") return;
+          e.preventDefault();
+          if (open) return hide();
           stop();
           document.getElementById("list")?.focus();
         }}
       />
+      {open && (
+        <ul id="address-suggestions" class="suggestions" role="listbox" aria-label={t("suggestions")}>
+          {suggestions.map((x, i) => (
+            <li
+              key={`${x.typed}:${x.text}`} id={`suggestion-${i}`} role="option" aria-selected={i === pick}
+              // Keeps the focus in the address, which would otherwise close.
+              onMouseDown={(e) => {
+                e.preventDefault();
+                setText(x.text);
+                go(x.text);
+              }}
+            >
+              {x.typed ? (
+                <Glyph name="history" />
+              ) : (
+                <FileIcon icon={x.folder ? { kind: "folder" } : { kind: "file", value: /\.([^.\\/]+)$/.exec(x.text)?.[1]?.toLowerCase() ?? "" }} />
+              )}
+              <span class="text">{x.text}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {error && <span class="address-error" role="alert">{error}</span>}
     </form>
   );
@@ -378,13 +494,18 @@ function Crumbs({ tab }: { tab: Tab }) {
             </button>
           </span>
         )}
-        {crumbs.slice(hidden).map((c) => (
+        {crumbs.slice(hidden).map((c, i) => (
           <span key={c.path} class="crumb">
-            <Glyph name="right" />
+            <Chevron id={tab.id} parent={crumbs[hidden + i - 1] ?? null} current={c.path} />
             <button {...dropOn(c.path, placeName(c))} onClick={() => void navigate(tab.id, c.path)}>{placeName(c)}</button>
           </span>
         ))}
         {last && <span class="crumb results"><Glyph name="right" /><span class="text">{last}</span></span>}
+        {!last && crumbs.length > 0 && (
+          <span class="crumb">
+            <Chevron id={tab.id} parent={crumbs.at(-1)!} current={null} />
+          </span>
+        )}
       </div>
       {!layout.value.hiddenTools.includes("favorite") && <button
         id="favorite" class="icon" disabled={pc} aria-pressed={starred}
@@ -395,6 +516,67 @@ function Crumbs({ tab }: { tab: Tab }) {
       </button>}
     </nav>
   );
+}
+
+/** At most this many folders are listed under a part of the address. */
+const MAX_BRANCHES = 500;
+
+/** Lists what is in a part of the address, or the main places before the first part. */
+function Chevron({ id, parent, current }: { id: number; parent: Crumb | null; current: PathKey | null }) {
+  const label = parent ? t("foldersIn", placeName(parent)) : t("places");
+  return (
+    <button
+      class="chevron" tabIndex={-1} aria-label={label} title={label} aria-haspopup="menu" aria-expanded="false"
+      onClick={(e) => void dropDownLater(e.currentTarget, () => branches(id, parent, current))}
+    >
+      <Glyph name="right" />
+    </button>
+  );
+}
+
+async function branches(id: number, parent: Crumb | null, current: PathKey | null): Promise<Item[]> {
+  const at = (path: PathKey) => ({ main: path === current, run: () => navigate(id, path) });
+  if (!parent) {
+    return [
+      { label: t("thisPc"), file: { kind: "pc", folder: true }, ...at(THIS_PC) },
+      ...favorites.peek().map((f): Item => ({ label: placeName(f), file: placeIcon(f), ...at(f.path), line: false })),
+    ];
+  }
+  if (parent.path === THIS_PC) {
+    return shownDrives().map((d): Item => ({
+      label: driveName(d), file: placeIcon({ path: d.path, known: null, parent: null }), ...at(d.path),
+    }));
+  }
+  const folders = await subfolders(parent.path);
+  if (!folders.length) return [{ label: t("noFolders"), disabled: true, run: () => {} }];
+  return folders.slice(0, MAX_BRANCHES).map((f): Item => ({ label: f.name, file: rowIcon(f), ...at(f.path) }));
+}
+
+/** At most this many places are listed each way. */
+const MAX_TRAVEL = 12;
+
+/** Explorer's recent locations: those ahead above, this one, then those behind. */
+async function showHistory(e: MouseEvent, tab: Tab) {
+  e.preventDefault();
+  e.stopPropagation();
+  const { clientX: x, clientY: y } = e;
+  const back = tab.back.slice(-MAX_TRAVEL).reverse();
+  const ahead = tab.forward.slice(0, MAX_TRAVEL);
+  if (!back.length && !ahead.length) return;
+  const stops: Stop[] = [...ahead.toReversed(), { path: tab.path, query: tab.query }, ...back];
+  const paths = [...new Set(stops.map((x) => x.path).filter((p) => p !== THIS_PC))];
+  const places = new Map((await api.places(paths).catch(() => [])).map((p) => [p.path, p]));
+  if (getTab(tab.id) === undefined) return;
+  openAt(x, y, stops.map(({ path, query }, i): Item => {
+    const place = places.get(path);
+    const name = path === THIS_PC ? t("thisPc") : place ? placeName(place) : path;
+    const step = ahead.length - i;
+    return {
+      label: query ? t("resultsIn", query, name) : name, checked: step === 0,
+      file: path === THIS_PC ? { kind: "pc", folder: true } : place ? placeIcon(place) : { kind: "folder" },
+      run: () => travel(tab.id, step),
+    };
+  }));
 }
 
 /** The mouse's back and forward buttons, as in Explorer. */
@@ -445,6 +627,8 @@ function shortcuts(e: KeyboardEvent) {
     "C-\\": toggleSplit,
     F6: switchPane,
     "A-p": togglePreview,
+    "A-S-p": toggleDetails,
+    "C-S-e": revealInTree,
     "C-S-n": () => createFolder(id),
     ...Object.fromEntries(VIEWS.map((view, i) => [`C-S-${i + 1}`, () => setView(view)])),
     "C-f": focusSearch,

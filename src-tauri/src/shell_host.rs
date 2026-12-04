@@ -10,8 +10,9 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 pub const FLAG: &str = "--shell-host";
 
@@ -22,13 +23,28 @@ pub struct At {
     pub extended: bool,
 }
 
+/// What the helper is asked to do with the target.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Action {
+    /// Shows the menu there, and waits until it closes.
+    Menu(At),
+    /// Opens the Properties window.
+    Properties,
+    /// Asks which app opens the file, and waits for the answer.
+    OpenWith,
+    /// Runs the menu entry with this verb.
+    Verb(String),
+    /// Reads Windows' details of the item.
+    Details,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Request {
     id: u64,
     window: isize,
     target: Target,
-    /// Where to show the menu. Without it, the Properties window opens.
-    menu: Option<At>,
+    action: Action,
 }
 
 /// What the page gets, either way. Only the helper looks inside.
@@ -50,10 +66,13 @@ pub fn serve() {
         let Some(request) = line.ok().and_then(|l| serde_json::from_str::<Request>(&l).ok()) else { return };
         // A new request closes the menu of an earlier one, so none may wait.
         std::thread::spawn(move || {
-            let Request { id, window, target, menu } = request;
-            let answer = match menu {
-                Some(At { x, y, extended }) => shell_menu::show(window, target, x, y, extended).map(json),
-                None => shell_menu::properties(window, &target).map(json),
+            let Request { id, window, target, action } = request;
+            let answer = match action {
+                Action::Menu(At { x, y, extended }) => shell_menu::show(window, target, x, y, extended).map(json),
+                Action::Properties => shell_menu::properties(window, &target).map(json),
+                Action::OpenWith => shell_menu::open_with(window, &target).map(json),
+                Action::Verb(verb) => shell_menu::invoke_verb(window, target, &verb).map(json),
+                Action::Details => shell_menu::details(&target).map(json),
             };
             // Extensions may print something too, so this starts a new line.
             let reply = json(Reply { id, answer: answer.map_err(json) });
@@ -113,10 +132,16 @@ impl Helper {
 #[derive(Default)]
 pub struct ShellHost(Mutex<Option<Helper>>);
 
+/// Details come from other programs' handlers, which must not keep the app
+/// waiting for ever.
+const DETAILS_LIMIT: Duration = Duration::from_secs(10);
+
 impl ShellHost {
-    /// Waits until the menu closes, or the Properties window is on its way.
-    pub fn ask(&self, id: u64, window: isize, target: Target, menu: Option<At>) -> Answer {
-        let request = Request { id, window, target, menu };
+    /// Waits until the menu or the "Open with" window closes, the Properties
+    /// window is on its way, or the details have been read.
+    pub fn ask(&self, id: u64, window: isize, target: Target, action: Action) -> Answer {
+        let limit = matches!(action, Action::Details).then_some(DETAILS_LIMIT);
+        let request = Request { id, window, target, action };
         let answer = {
             let mut helper = lock(&self.0);
             let mut send = || -> Result<_> {
@@ -129,7 +154,15 @@ impl ShellHost {
             };
             send().map_err(json)?
         };
-        answer.recv().unwrap_or_else(|_| Err(json(Error::from(Code::ExtensionStopped))))
+        let stopped = || Err(json(Error::from(Code::ExtensionStopped)));
+        match limit {
+            None => answer.recv().unwrap_or_else(|_| stopped()),
+            Some(limit) => match answer.recv_timeout(limit) {
+                Ok(answer) => answer,
+                Err(RecvTimeoutError::Timeout) => Err(json(Error::new(Code::OpenFailed, "the details took too long"))),
+                Err(RecvTimeoutError::Disconnected) => stopped(),
+            },
+        }
     }
 }
 
@@ -141,15 +174,27 @@ mod tests {
     #[test]
     fn requests_and_replies_survive_the_trip() {
         let path = if cfg!(windows) { r"C:\한글 📁\a" } else { "/한글 📁/a" };
+        let actions = || {
+            [
+                Action::Menu(At { x: -5, y: 9, extended: true }),
+                Action::Properties,
+                Action::OpenWith,
+                Action::Verb("eject".into()),
+                Action::Details,
+            ]
+        };
         for sent in [json!({ "items": [path] }), json!({ "background": path }), json!("computer")] {
-            let target: Target = serde_json::from_value(sent.clone()).unwrap();
-            let request = Request { id: 7, window: -1, target, menu: Some(At { x: -5, y: 9, extended: true }) };
-            assert_eq!(json(&request)["target"], sent);
-            let line = json(&request).to_string();
-            assert!(!line.contains('\n'));
-            let back: Request = serde_json::from_str(&line).unwrap();
-            assert_eq!(json(back), json(request));
+            for action in actions() {
+                let target: Target = serde_json::from_value(sent.clone()).unwrap();
+                let request = Request { id: 7, window: -1, target, action };
+                assert_eq!(json(&request)["target"], sent);
+                let line = json(&request).to_string();
+                assert!(!line.contains('\n'));
+                let back: Request = serde_json::from_str(&line).unwrap();
+                assert_eq!(json(back), json(request));
+            }
         }
+        assert_eq!(json(Action::Verb("eject".into())), json!({ "verb": "eject" }));
         for answer in [Ok(json("done")), Ok(Value::Null), Err(json(Error::from(Code::NotFound)))] {
             let line = json(Reply { id: 1, answer: answer.clone() }).to_string();
             assert_eq!(serde_json::from_str::<Reply>(&line).unwrap().answer, answer);

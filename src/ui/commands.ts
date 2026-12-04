@@ -1,13 +1,14 @@
-import type { SortBy } from "../api";
+import type { GroupBy, SortBy } from "../api";
 import { t } from "../i18n";
 import type { Key } from "../i18n";
-import { layout, setLayout, TOOLS, VIEWS } from "../layout";
+import { GROUPS, layout, setLayout, TOOLS, VIEWS } from "../layout";
 import type { Tool, View } from "../layout";
 import {
-  active, analyzing, appliesBelow, applyViewToAll, fail, getTab, inFolder, onDrives, resetFolderView, saveSettings, setTabView, settings,
-  sortBy, toggleViewBelow,
+  active, analyzing, appliesBelow, applyViewToAll, clearSelection, createFolder, createNew, dialog, fail, favorites, getTab, history,
+  inFolder, invertSelection, mapDrive, newTypes, onDrives, placeAt, placeProperties, resetFolderView, saveSettings, selectAll, setGroup, setTabView, settings,
+  showProperties, sortBy, THIS_PC, toggleFavorite, toggleViewBelow, undo,
 } from "../store";
-import type { GlyphName } from "./Icon";
+import type { GlyphName, Icon } from "./Icon";
 import { toggleSplit } from "../split";
 import { panes } from "../store";
 
@@ -17,7 +18,8 @@ export type Item = {
   text?: Key;
   icon?: GlyphName;
   keys?: string;
-  run: () => unknown;
+  /** Items with `sub` need none. */
+  run?: () => unknown;
   disabled?: boolean;
   checked?: boolean;
   /** What happens by default, shown in bold. */
@@ -26,6 +28,10 @@ export type Item = {
   line?: boolean;
   /** A colored dot in place of an icon, as for tags. */
   dot?: string;
+  /** Windows' own icon, in place of a glyph. */
+  file?: Icon;
+  /** Opens a menu of these instead of running. */
+  sub?: () => Item[];
 };
 
 export function sortItems(id: number): Item[] {
@@ -36,9 +42,39 @@ export function sortItems(id: number): Item[] {
     label: t(key), text: key, checked: sort === key, run: () => sortBy(id, key, desc),
   });
   return [
-    by("name"), ...(tab.query ? [by("location")] : []), by("modified"), by("type"), by("size"),
+    by("name"), ...(tab.query ? [by("location")] : []), by("modified"), by("type"), by("size"), by("created"),
     { label: t("ascending"), text: "ascending", checked: !desc, run: () => sortBy(id, sort, false), line: true },
     { label: t("descending"), text: "descending", checked: desc, run: () => sortBy(id, sort, true) },
+  ];
+}
+
+const GROUP_LABELS: Record<GroupBy, Key> = {
+  name: "name", modified: "modified", created: "created", type: "type", size: "size",
+};
+
+/** An analysis keeps its order, and This PC has no list. */
+export function groupItems(id: number): Item[] {
+  const tab = getTab(id);
+  if (!tab) return [];
+  const fixed = onDrives(tab) || analyzing(tab);
+  const by = (group: GroupBy | null): Item => ({
+    label: t(group ? GROUP_LABELS[group] : "groupNone"), text: group ? GROUP_LABELS[group] : "groupNone",
+    checked: tab.group === group, disabled: fixed, run: () => setGroup(id, group),
+  });
+  return [by(null), ...GROUPS.map(by)];
+}
+
+/** Explorer's "New" menu: folders, shortcuts, then the documents that programs have added. */
+export function newItems(id: number): Item[] {
+  const tab = getTab(id);
+  const folder = tab !== undefined && inFolder(tab);
+  return [
+    { label: t("folder"), text: "folder", icon: "add", keys: "Ctrl+Shift+N", disabled: !folder, run: () => createFolder(id) },
+    { label: t("shortcut"), text: "shortcut", icon: "link", disabled: !folder, run: () => createNew(id, "lnk") },
+    ...newTypes.value.map((type, i): Item => ({
+      label: type.name, file: { kind: "file", value: type.ext }, disabled: !folder, line: i === 0,
+      run: () => createNew(id, type.ext),
+    })),
   ];
 }
 
@@ -53,8 +89,13 @@ export function setView(view: View | undefined) {
   if (view && tab && canChangeView()) setTabView(tab.id, view);
 }
 
+/** The preview and details panes take the same place, as in Explorer. */
 export function togglePreview() {
-  setLayout({ previewPane: !layout.peek().previewPane });
+  setLayout({ previewPane: !layout.peek().previewPane, detailsPane: false });
+}
+
+export function toggleDetails() {
+  setLayout({ detailsPane: !layout.peek().detailsPane, previewPane: false });
 }
 
 export const stepView = (step: number) => {
@@ -63,7 +104,7 @@ export const stepView = (step: number) => {
 };
 
 export function viewItems(): Item[] {
-  const { compact, sidebar, checkboxes, extensions, previewPane, tagColumn } = layout.peek();
+  const { compact, sidebar, checkboxes, extensions, previewPane, detailsPane, tagColumn } = layout.peek();
   const now = settings.peek();
   const tab = active();
   const shown = !tab || onDrives(tab) ? null : analyzing(tab) ? "details" : tab.view;
@@ -93,6 +134,10 @@ export function viewItems(): Item[] {
       run: togglePreview,
     },
     {
+      label: t("detailsPane"), text: "detailsPane", icon: "info", keys: "Alt+Shift+P", checked: detailsPane,
+      run: toggleDetails,
+    },
+    {
       label: t("splitView"), text: "splitView", icon: "splitView", keys: "Ctrl+\\", checked: panes.peek() !== null,
       run: toggleSplit,
     },
@@ -118,9 +163,47 @@ export function viewItems(): Item[] {
 /** The toolbar's buttons as items to show or hide, for its context menu and the settings. */
 export function toolChoices(): { tool: Tool; label: string }[] {
   const labels: Record<Tool, Key> = {
-    back: "back", forward: "forward", up: "up", refresh: "refresh", favorite: "favoriteButton", "new-folder": "newFolder",
-    cut: "cut", copy: "copy", paste: "paste", rename: "rename", trash: "trash", sort: "sort", view: "view",
+    back: "back", forward: "forward", up: "up", refresh: "refresh", favorite: "favoriteButton", "new-folder": "newMenu",
+    cut: "cut", copy: "copy", paste: "paste", rename: "rename", trash: "trash", sort: "sort", view: "view", more: "seeMore",
     analyze: "analyze", "toggle-preview": "previewPane", "toggle-assistant": "assistant", palette: "palette", settings: "settings",
   };
   return TOOLS.map((tool) => ({ tool, label: t(labels[tool]) }));
+}
+
+/** Explorer's "See more" menu, for what the toolbar has no room for. */
+export function moreItems(id: number): Item[] {
+  const tab = getTab(id);
+  if (!tab) return [];
+  const { undo: last, redo: next } = history.peek();
+  const pc = onDrives(tab);
+  const list = !pc && tab.total > 0;
+  const starred = favorites.peek().some((f) => f.path === tab.path);
+  return [
+    {
+      label: last ? t("undoOf", t(`change_${last}`)) : t("undo"), icon: "undo", keys: "Ctrl+Z", disabled: !last,
+      run: () => undo(false),
+    },
+    {
+      label: next ? t("redoOf", t(`change_${next}`)) : t("redo"), icon: "redo", keys: "Ctrl+Y", disabled: !next,
+      run: () => undo(true),
+    },
+    {
+      label: t(starred ? "removeFavorite" : "addFavorite"), icon: starred ? "unpin" : "pin", disabled: tab.path === THIS_PC,
+      run: () => toggleFavorite(tab.path), line: true,
+    },
+    { label: t("selectAll"), icon: "checkboxes", keys: "Ctrl+A", disabled: !list, run: () => selectAll(id), line: true },
+    { label: t("selectNone"), icon: "selectNone", disabled: tab.selected.size === 0, run: () => clearSelection(id) },
+    { label: t("invertSelection"), icon: "invert", disabled: !list, run: () => invertSelection(id) },
+    ...(pc
+      ? [
+        { label: t("mapDrive"), icon: "network" as const, run: () => mapDrive(), line: true },
+        { label: t("disconnectDrive"), icon: "disconnect" as const, run: () => mapDrive(true) },
+      ]
+      : []),
+    {
+      label: t("properties"), icon: "wrench", keys: "Alt+Enter", disabled: !pc && !inFolder(tab) && tab.selected.size === 0,
+      run: () => (pc ? placeAt(THIS_PC).then(placeProperties) : showProperties(id)), line: true,
+    },
+    { label: t("options"), icon: "settings", run: () => (dialog.value = { type: "settings" }) },
+  ];
 }

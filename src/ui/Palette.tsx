@@ -6,12 +6,13 @@ import { layout } from "../layout";
 import {
   activeId, analyzing, askTrash, busy, canReopenTab, closedTabs, cancelScan, clipboard, clearSelection, closeOtherTabs, compress, closeTab, copyPath,
   copyPaths, createFolder, createTextFile, dialog, driveName, duplicateTab, editAddress, fail, favorites, goBack, goForward, goToText, goUp,
-  history, inFolder, invertSelection, navigate, newTab, newWindow, onDrives, openAssistant, openTerminal, paste, placeName, reload, reopenTab, search,
-  selectAll, settings, shownDrives, showProperties, startRename, startScan, tabs, tabTitle, tabToNewWindow, THIS_PC,
-  toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite, toggleFullscreen, undo,
+  history, inFolder, invertSelection, mapDrive, navigate, newTab, newTypes, newWindow, onDrives, openAssistant, openTerminal, openWith, paste,
+  pasteShortcut, placeName, reload, reopenTab, revealInTree, runAsAdmin, search, selectAll, settings, setWallpaper, shortcutsHere, shownDrives,
+  showProperties, startRename, startScan, tabs, tabTitle, tabToNewWindow, THIS_PC, toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite,
+  toggleFullscreen, undo, createNew,
 } from "../store";
 import type { Dialog, Tab } from "../store";
-import { sortItems, viewItems } from "./commands";
+import { groupItems, newItems, sortItems, viewItems } from "./commands";
 import type { Item } from "./commands";
 import { find, inAll, looksLikePath, recentFirst, remember } from "./find";
 import type { Found } from "./find";
@@ -101,11 +102,24 @@ function commands(tab: Tab): Entry[] {
     command("cut", "cut", "Ctrl+X", () => toClipboard(id, "move"), { disabled: none }),
     command("copy", "copy", "Ctrl+C", () => toClipboard(id, "copy"), { disabled: none }),
     command("paste", "paste", "Ctrl+V", () => paste(id), { disabled: !folder || !clipboard.peek() || busy.peek() }),
-    command("rename", "rename", "F2", () => startRename(id), { disabled: selected.size !== 1 }),
+    command("rename", "rename", "F2", () => startRename(id), { disabled: none }),
     command("selectAll", "checkboxes", "Ctrl+A", () => selectAll(id), { disabled: pc || tab.total === 0 }),
     command("selectNone", "selectNone", "", () => clearSelection(id), { disabled: none }),
     command("invertSelection", "checkboxes", "", () => invertSelection(id), { disabled: pc || tab.total === 0 }),
     command("newTextFile", "textFile", "", () => createTextFile(id), { disabled: !folder }),
+    ...group("newMenu", "add", newItems(id)),
+    ...newTypes.peek().map((type): Entry => ({
+      id: `newMenu.${type.ext}`, label: `${t("newMenu")}: ${type.name}`, file: { kind: "file", value: type.ext },
+      names: inAll("newMenu").map((name) => `${name}: ${type.name}`), disabled: !folder, run: () => createNew(id, type.ext),
+    })),
+    command("pasteShortcut", "link", "", () => pasteShortcut(id), { disabled: !folder || !clipboard.peek() || busy.peek() }),
+    command("createShortcut", "link", "", () => shortcutsHere(id), { disabled: !folder || none || busy.peek() }),
+    command("openWith", "openWith", "", () => openWith(id), { disabled: selected.size !== 1 }),
+    command("runAsAdmin", "shield", "", () => runAsAdmin(id), { disabled: selected.size !== 1 }),
+    command("setWallpaper", "picture", "", () => setWallpaper(id), { disabled: selected.size !== 1 }),
+    command("revealInTree", "sidebar", "Ctrl+Shift+E", revealInTree, { disabled: pc || !place }),
+    command("mapDrive", "network", "", () => mapDrive()),
+    command("disconnectDrive", "disconnect", "", () => mapDrive(true)),
     command("openTerminal", "terminal", "", () => openTerminal(id), { disabled: !folder }),
     command("compress", "archive", "", () => compress(id), { disabled: none || busy.peek() }),
     command("copyPath", "path", "Ctrl+Shift+C", () => copyPaths(id), { disabled: none }),
@@ -126,6 +140,7 @@ function commands(tab: Tab): Entry[] {
     command("reopenTab", "undo", "Ctrl+Shift+T", reopenTab, { disabled: !canReopenTab() }),
     ...group("view", "details", viewItems()),
     ...(pc ? [] : group("sort", "sort", sortItems(id))),
+    ...(pc ? [] : group("groupBy", "group", groupItems(id))),
     command("settings", "settings", "", () => (dialog.value = { type: "settings" })),
     ...group("settings", "settings", [
       page("pageGeneral", "general"), page("pageView", "view"), page("pageSearch", "search"),
@@ -230,7 +245,7 @@ export function Palette({ tab }: { tab: Tab }) {
   const choose = (entry: Entry) => {
     close();
     if (entry.kind === undefined) keep(entry.id);
-    void entry.run();
+    void entry.run?.();
     // Another tab has its own list.
     requestAnimationFrame(() => {
       if (document.activeElement === document.body) document.getElementById("list")?.focus();

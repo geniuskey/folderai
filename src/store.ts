@@ -3,7 +3,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
 import type {
-  AgentReply, Answer, AppError, ArcData, ChartData, Chosen, Clip, Drive, History, Located, Look, MenuCommand, MenuTarget, Mode, OnConflict, PastePlan, PathKey, Place, Preview, Report, Row,
+  AgentReply, Answer, AppError, ArcData, ChartData, Chosen, Clip, Drive, Group, GroupBy, History, Located, Look, MenuCommand, MenuTarget, Mode, NewType, OnConflict, PastePlan, PathKey, Place, Preview, Report, Row,
   SearchSummary, Settings, SortBy, Status, Summary, TrashPlan, Turn, Update,
 } from "./api";
 import { splitName } from "./format";
@@ -13,6 +13,7 @@ import type { FolderView } from "./folderViews";
 import { layout, setLayout } from "./layout";
 import type { View } from "./layout";
 import { describeStep } from "./ui/proposal";
+import { dateGroupStarts } from "./ui/groups";
 
 /** The "This PC" page. It holds no files, so no file command accepts it. */
 export const THIS_PC: PathKey = "";
@@ -35,6 +36,9 @@ export type Tab = Stop & {
   sort: SortBy;
   desc: boolean;
   view: View;
+  /** Explorer's "Group by", and the groups of the list as it is now. */
+  group: GroupBy | null;
+  groups: Group[];
   selected: ReadonlySet<number>;
   anchor: number;
   cursor: number;
@@ -102,9 +106,10 @@ export const favorites = signal<Place[]>([]);
 export const clipboard = signal<Clip | null>(null);
 /**
  * The row whose name is being edited. `text` is what the editor starts with,
- * and `hidden` is the extension it leaves out.
+ * and `hidden` is the extension it leaves out. With `many`, the name goes to
+ * all of those items, numbered as Explorer does.
  */
-export const renaming = signal<{ tab: number; row: Row; text: string; hidden: string } | null>(null);
+export const renaming = signal<{ tab: number; row: Row; text: string; hidden: string; many: PathKey[] | null } | null>(null);
 /** The parts of the navigation pane. The same folder can be in both. */
 export type Section = "favorites" | "tree";
 /** The same as `renaming`, for the navigation pane. */
@@ -139,6 +144,10 @@ export const tick = signal(0);
 export const chart = signal<ChartData | null>(null);
 /** A row to bring to the top of the list, once. */
 export const topRow = signal<{ tab: number; row: number } | null>(null);
+/** Rises when the navigation pane should open up to the current folder. */
+export const reveal = signal(0);
+/** Types of documents that "New" can make, besides folders and shortcuts. */
+export const newTypes = signal<NewType[]>([]);
 
 let home: PathKey = "";
 let nextTab = 1;
@@ -230,6 +239,7 @@ export async function start() {
     drives.value = boot.drives;
   });
   favorites.value = await api.places(boot.settings.favorites ?? []);
+  void api.newTypes().then((found) => (newTypes.value = found), () => {});
   await followOtherWindows();
   await openFirstTabs(boot.handoff as Handoff | null, boot.settings.start);
   keepSession();
@@ -287,16 +297,16 @@ export async function toggleFavorite(path: PathKey) {
 
 /** What a tab keeps when it moves to another window, or comes back. */
 type Handoff = Partial<
-  Pick<Tab, "back" | "forward" | "sort" | "desc" | "view" | "analysis" | "order" | "scan" | "question" | "answer" | "chat" | "prompt" | "attached">
+  Pick<Tab, "back" | "forward" | "sort" | "desc" | "view" | "group" | "analysis" | "order" | "scan" | "question" | "answer" | "chat" | "prompt" | "attached">
 > & Stop & { selected?: PathKey[] };
 
 /** Opens a tab at `index`, or after the last one. */
 async function addTab({ selected, ...kept }: Handoff, index = tabs.peek().length) {
   const id = nextTab++;
-  const { view, sort, desc } = (!kept.query && viewFor(kept.path)) || defaultView();
+  const { view, sort, desc, group = null } = (!kept.query && viewFor(kept.path)) || defaultView();
   const tab: Tab = {
     id, place: null, back: [], forward: [], search: null, listing: null, total: 0, error: null, loading: true,
-    sort, desc, view, selected: new Set(), anchor: 0, cursor: 0, still: false, contains: null,
+    sort, desc, view, group, groups: [], selected: new Set(), anchor: 0, cursor: 0, still: false, contains: null,
     analysis: false,
     order: null, scan: null, focus: null, node: null, question: "", asking: false, answer: null, aiError: null,
     chat: [], prompt: "", agent: null, attached: [], onlySelected: true,
@@ -317,20 +327,20 @@ async function pack(id: number): Promise<Handoff | null> {
   const selected = await selectedPaths(id).catch(() => []);
   const tab = getTab(id);
   if (!tab) return null;
-  const { path, query, back, forward, sort, desc, view, analysis, order, scan, question, answer, prompt, attached } = tab;
+  const { path, query, back, forward, sort, desc, view, group, analysis, order, scan, question, answer, prompt, attached } = tab;
   // What is still running only reports back to this window.
   const chat = tab.chat.map((m): Message => {
     if (m.state === "waiting") return { ...m, state: "dismissed", error: { code: "cancelled", detail: "" } };
     return m.state === "running" ? { ...m, state: "dismissed" } : m;
   });
   return {
-    path, query, back, forward, sort, desc, view, analysis, order, scan, question, answer, chat, prompt, attached, selected,
+    path, query, back, forward, sort, desc, view, group, analysis, order, scan, question, answer, chat, prompt, attached, selected,
   };
 }
 
 /** Another tab cannot share the analysis, which ends with its own tab. */
-function withoutAnalysis({ path, query, back, forward, sort, desc, view, order }: Tab): Handoff {
-  return { path, query, back, forward, sort, desc, view, ...order };
+function withoutAnalysis({ path, query, back, forward, sort, desc, view, group, order }: Tab): Handoff {
+  return { path, query, back, forward, sort, desc, view, group, ...order };
 }
 
 type Closed = { tab: Handoff; index: number; title: string; place: Place | null };
@@ -509,9 +519,10 @@ async function load(
   // Only results can be sorted by their location.
   const sort = own?.sort ?? (tab.sort === "location" && !query ? "name" : tab.sort);
   const desc = own?.desc ?? tab.desc;
+  const group = own ? (own.group ?? null) : tab.group;
   patch(id, {
-    path, query, sort, desc, ...(own ? { view: own.view } : {}), loading: true,
-    ...(moved ? { listing: null, total: 0, error: null, selected: new Set<number>(), cursor: 0, anchor: 0, contains: null, focus: null, place: null, search: null } : {}),
+    path, query, sort, desc, group, ...(own ? { view: own.view } : {}), loading: true,
+    ...(moved ? { listing: null, total: 0, groups: [], error: null, selected: new Set<number>(), cursor: 0, anchor: 0, contains: null, focus: null, place: null, search: null } : {}),
     ...(moved && !keepNode ? { node: null } : {}),
   });
   if (path === THIS_PC) {
@@ -526,7 +537,7 @@ async function load(
   }
   void syncFocus(id);
 
-  let opened: { listing: number; total: number } | null = null;
+  let opened: { listing: number; total: number; groups: Group[] } | null = null;
   let error: AppError | null = null;
   try {
     let search = moved || again ? null : tab.search;
@@ -538,7 +549,9 @@ async function load(
       if (old) void api.searchRelease(old.search);
     }
     const scan = query ? null : (getTab(id)?.scan?.scan ?? null);
-    opened = await api.listOpen(path, sort, desc, scan, search?.search ?? null);
+    // An analysis lists the largest items first, whatever they are.
+    const grouping = group && !(tab.analysis && !query) ? { by: group, dates: dateGroupStarts() } : null;
+    opened = await api.listOpen(path, sort, desc, scan, search?.search ?? null, grouping);
   } catch (e) {
     error = asError(e);
   }
@@ -561,7 +574,8 @@ async function load(
   const total = opened?.total ?? 0;
   const cursor = still ? (kept ?? Math.max(0, Math.min(tab.cursor, total - 1))) : (found[0] ?? 0);
   patch(id, {
-    listing: opened?.listing ?? null, total, error, loading: false, contains: null, still: still !== null,
+    listing: opened?.listing ?? null, total, groups: opened?.groups ?? [], error, loading: false, contains: null,
+    still: still !== null,
     selected: new Set(found), cursor, anchor: cursor,
   });
   if (old !== null) void api.listClose(old);
@@ -616,6 +630,20 @@ export async function goForward(id: number) {
   const { path, query } = tab;
   patch(id, { back: [...tab.back, { path, query }], forward: tab.forward.slice(1) });
   await load(id, to);
+}
+
+/** Goes this many places back (if negative) or forward, as chosen from the history of Back or Forward. */
+export async function travel(id: number, step: number) {
+  const tab = getTab(id);
+  if (!tab || step === 0) return;
+  const line = [...tab.back, { path: tab.path, query: tab.query }, ...tab.forward];
+  const at = tab.back.length + step;
+  const to = line[at];
+  if (!to) return;
+  // Like Back, shows where it came from, if that is inside.
+  const from = step < 0 ? line[at + 1] : null;
+  patch(id, { back: line.slice(0, at), forward: line.slice(at + 1) });
+  await load(id, to, from && from.path !== THIS_PC ? [from.path] : []);
 }
 
 export async function goUp(id: number) {
@@ -710,8 +738,18 @@ export async function setSort(id: number, sort: SortBy) {
 /** As the user chose, so the folder keeps it. */
 export async function sortBy(id: number, sort: SortBy, desc: boolean) {
   const tab = getTab(id);
-  if (tab && remembersView(tab)) rememberView(tab.path, { view: tab.view, sort, desc });
+  if (tab && remembersView(tab)) rememberView(tab.path, { view: tab.view, sort, desc, group: tab.group });
   await reorder(id, sort, desc);
+}
+
+/** Explorer's "Group by". `null` lists the items without groups. */
+export async function setGroup(id: number, group: GroupBy | null) {
+  const tab = getTab(id);
+  if (!tab || tab.group === group) return;
+  // The old groups would get the new headings until the list comes back.
+  patch(id, { group, groups: [] });
+  if (remembersView(tab)) rememberView(tab.path, { view: tab.view, sort: tab.sort, desc: tab.desc, group });
+  await reorder(id, tab.sort, tab.desc);
 }
 
 async function reorder(id: number, sort: SortBy, desc: boolean) {
@@ -725,8 +763,8 @@ async function reorder(id: number, sort: SortBy, desc: boolean) {
 // ---- Folder views
 
 const defaultView = (): FolderView => {
-  const { view, sort, desc } = layout.peek();
-  return { view, sort, desc };
+  const { view, sort, desc, group } = layout.peek();
+  return { view, sort, desc, group };
 };
 
 const remembersView = (tab: Tab) => inFolder(tab) && !tab.analysis;
@@ -735,7 +773,7 @@ export function setTabView(id: number, view: View) {
   const tab = getTab(id);
   if (!tab) return;
   patch(id, { view });
-  if (remembersView(tab)) rememberView(tab.path, { view, sort: tab.sort, desc: tab.desc });
+  if (remembersView(tab)) rememberView(tab.path, { view, sort: tab.sort, desc: tab.desc, group: tab.group });
 }
 
 export const appliesBelow = (tab: Tab) => ownView(tab.path)?.below ?? false;
@@ -743,7 +781,7 @@ export const appliesBelow = (tab: Tab) => ownView(tab.path)?.below ?? false;
 export function toggleViewBelow(id: number) {
   const tab = getTab(id);
   if (!tab || !remembersView(tab)) return;
-  rememberView(tab.path, { view: tab.view, sort: tab.sort, desc: tab.desc }, !appliesBelow(tab));
+  rememberView(tab.path, { view: tab.view, sort: tab.sort, desc: tab.desc, group: tab.group }, !appliesBelow(tab));
 }
 
 /** Makes this the view of every folder, as in Explorer. */
@@ -751,7 +789,7 @@ export function applyViewToAll(id: number) {
   const tab = getTab(id);
   if (!tab || !remembersView(tab)) return;
   forgetAllViews();
-  setLayout({ view: tab.view, sort: tab.sort, desc: tab.desc });
+  setLayout({ view: tab.view, sort: tab.sort, desc: tab.desc, group: tab.group });
   notify(t("viewAppliedToAll"));
 }
 
@@ -759,8 +797,8 @@ export async function resetFolderView(id: number) {
   const tab = getTab(id);
   if (!tab || !remembersView(tab)) return;
   forgetView(tab.path);
-  const { view, sort, desc } = viewFor(tab.path) ?? defaultView();
-  patch(id, { view });
+  const { view, sort, desc, group } = viewFor(tab.path) ?? defaultView();
+  patch(id, { view, group: group ?? null });
   await reorder(id, sort, desc);
 }
 
@@ -984,7 +1022,7 @@ export async function toggleAnalysis(id: number) {
     patch(id, { analysis: false, order: null });
     const own = viewFor(tab.path);
     if (own) {
-      patch(id, { view: own.view });
+      patch(id, { view: own.view, group: own.group ?? null });
       await reorder(id, own.sort, own.desc);
     // Unless the user has chosen another order since.
     } else if (order && sort === "size" && desc) await reorder(id, order.sort, order.desc);
@@ -1201,7 +1239,26 @@ async function createItem(id: number, create: (parent: PathKey) => Promise<Repor
 }
 
 export const createFolder = (id: number) => createItem(id, (parent) => api.createFolder(parent, t("newFolder")));
-export const createTextFile = (id: number) => createItem(id, (parent) => api.createFile(parent, t("newTextFileName")));
+
+/** For types that Windows gives no name for new files: `{0}` stands for the type's name. */
+const newName = () => t("newItemName", "{0}");
+
+/** Windows names it, as in Explorer. Without its "New" entry for text, it is still made. */
+export const createTextFile = (id: number) =>
+  createItem(id, (parent) =>
+    api.createNew(parent, "txt", newName()).catch((e) => {
+      if (asError(e).code === "unsupported" || asError(e).code === "notFound") return api.createFile(parent, t("newTextFileName"));
+      throw e;
+    }),
+  );
+
+/** From Explorer's "New" menu. Windows' own wizard makes a shortcut, and names it. */
+export async function createNew(id: number, ext: string) {
+  if (ext === "txt") return createTextFile(id);
+  if (ext !== "lnk") return createItem(id, (parent) => api.createNew(parent, ext, newName()));
+  const parent = openFolder(id);
+  if (parent !== undefined) await working(async () => finish(id, await api.createNew(parent, ext, t("newItemName", t("shortcut"))), null));
+}
 
 /** Like Explorer, names the new archive after the first item and asks for its name. */
 export async function compress(id: number) {
@@ -1224,17 +1281,26 @@ export async function openTerminal(id: number, dir = openFolder(id)) {
   if (dir !== undefined) await api.openTerminal(dir).catch(fail);
 }
 
-/** Edits the name of the selected item in the list. */
+/**
+ * Edits the name of the selected item in the list. With several selected,
+ * the name of the one at the cursor is edited, and goes to all of them.
+ */
 export async function startRename(id: number) {
   const tab = getTab(id);
-  if (!tab || tab.listing === null || tab.selected.size !== 1 || busy.peek() || handsOn()) return;
-  const [index] = tab.selected;
+  if (!tab || tab.listing === null || tab.selected.size === 0 || busy.peek() || handsOn()) return;
+  let index = tab.cursor;
+  if (!tab.selected.has(index)) {
+    index = Infinity;
+    for (const i of tab.selected) index = Math.min(index, i);
+  }
+  const many = tab.selected.size > 1 ? await selectedPaths(id).catch(() => []) : [];
   const [row] = await api.listPage(tab.listing, index, 1, null).catch(() => []);
   const now = getTab(id);
   if (!row || now?.listing !== tab.listing || now.selected !== tab.selected || activeId.peek() !== id) return;
+  if (many.length !== (tab.selected.size > 1 ? tab.selected.size : 0)) return;
   patch(id, { cursor: index, still: false });
   const [text, hidden] = splitName(row);
-  renaming.value = { tab: id, row, text, hidden };
+  renaming.value = { tab: id, row, text, hidden, many: many.length ? many : null };
 }
 
 /** Like Explorer, Tab keeps the name and goes on to the next item. */
@@ -1242,6 +1308,7 @@ export async function renameNext(name: string, step: 1 | -1) {
   const edit = renaming.peek();
   const tab = edit && getTab(edit.tab);
   if (!tab || tab.listing === null) return;
+  if (edit.many) return endRename(name, true);
   const index = tab.cursor + step;
   const next = index >= 0 && index < tab.total ? api.listPage(tab.listing, index, 1, null).catch(() => []) : [];
   await endRename(name);
@@ -1259,8 +1326,9 @@ export async function endRename(name: string | null, entered = false) {
   const edit = renaming.peek();
   if (!edit) return;
   renaming.value = null;
-  const { tab: id, row, hidden } = edit;
+  const { tab: id, row, hidden, many } = edit;
   const folder = getTab(id)?.path;
+  if (many && name && folder !== undefined) return renameAll(id, many, row, name, hidden, entered ? folder : null);
   if (!name || name + hidden === row.name || folder === undefined) return;
   await working(async () => {
     try {
@@ -1269,6 +1337,17 @@ export async function endRename(name: string | null, entered = false) {
       if (entered && getTab(id)?.path === folder && activeId.peek() === id) renaming.value = { ...edit, text: name };
       throw e;
     }
+  });
+}
+
+/** Each item keeps its own extension, so the one typed for the edited item is left out. */
+function renameAll(id: number, paths: PathKey[], row: Row, name: string, hidden: string, select: PathKey | null) {
+  const ext = row.folder || hidden || !row.ext ? "" : `.${row.ext}`;
+  const base = ext && name.length > ext.length && name.toLowerCase().endsWith(ext) ? name.slice(0, -ext.length) : name;
+  return working(async () => {
+    const report = await api.renameMany(paths, base);
+    for (const [from, to] of report.movedFolders ?? []) await followMove(from, to);
+    await finish(id, report, select);
   });
 }
 
@@ -1362,6 +1441,90 @@ export function transfer(id: number, sources: PathKey[], dest: PathKey, mode: Mo
 
 export function createShortcuts(id: number, targets: PathKey[], dest: PathKey) {
   return working(async () => finish(id, await api.createShortcuts(targets, dest, t("shortcutName")), dest));
+}
+
+/** Explorer's "Paste shortcut": shortcuts to what is on the clipboard. */
+export async function pasteShortcut(id: number, dest = openFolder(id)) {
+  await readClipboard();
+  const clip = clipboard.peek();
+  if (clip && dest !== undefined && dest !== THIS_PC) await createShortcuts(id, clip.paths, dest);
+}
+
+/** Next to the selected items. */
+export async function shortcutsHere(id: number) {
+  const dest = openFolder(id);
+  const targets = await selectedPaths(id).catch(() => []);
+  if (dest !== undefined && targets.length) await createShortcuts(id, targets, dest);
+}
+
+/** The one selected item, unless another is given. */
+async function oneItem(id: number, given?: PathKey): Promise<PathKey | undefined> {
+  if (given !== undefined) return given;
+  const paths = await selectedPaths(id).catch(() => []);
+  return paths.length === 1 ? paths[0] : undefined;
+}
+
+/** The user can say no to Windows, which is no failure. */
+function unlessCancelled(e: unknown) {
+  if (asError(e).code !== "cancelled") fail(e);
+}
+
+export async function openWith(id: number, path?: PathKey) {
+  const item = await oneItem(id, path);
+  if (item !== undefined) await api.openWith(item).catch(unlessCancelled);
+}
+
+export async function runAsAdmin(id: number, path?: PathKey) {
+  const item = await oneItem(id, path);
+  if (item !== undefined) await api.runAsAdmin(item).catch(unlessCancelled);
+}
+
+export async function setWallpaper(id: number, path?: PathKey) {
+  const item = await oneItem(id, path);
+  if (item === undefined) return;
+  try {
+    await api.setWallpaper(item);
+    notify(t("wallpaperSet"));
+  } catch (e) {
+    fail(e);
+  }
+}
+
+/** Shows what a shortcut leads to, in its folder. */
+export async function openTargetLocation(id: number, path: PathKey) {
+  try {
+    const { target } = await api.itemInfo(path);
+    if (target === null) return notify(t("noTarget"));
+    await openLocation(id, target);
+  } catch (e) {
+    fail(e);
+  }
+}
+
+async function refreshDrives() {
+  drives.value = await api.drives().catch(() => drives.peek());
+  foldersChanged.value++;
+}
+
+/** Windows takes its time, and tells the user itself when the drive can go. */
+export async function ejectDrive(path: PathKey) {
+  try {
+    await api.shellVerb({ items: [path] }, "eject");
+  } catch (e) {
+    return fail(e);
+  }
+  for (const wait of [1000, 3000]) window.setTimeout(() => void refreshDrives(), wait);
+}
+
+export async function mapDrive(disconnect = false) {
+  await (disconnect ? api.disconnectDrive() : api.mapDrive()).catch(unlessCancelled);
+  await refreshDrives();
+}
+
+/** Opens the navigation pane down to the current folder, as Ctrl+Shift+E does in Explorer. */
+export function revealInTree() {
+  if (!layout.peek().sidebar) setLayout({ sidebar: true });
+  reveal.value++;
 }
 
 /** The selected items, unless others are given. */

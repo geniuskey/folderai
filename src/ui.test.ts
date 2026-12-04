@@ -5,6 +5,7 @@ import { errorText, locale, messages } from "./i18n";
 import { COLUMNS, moveColumn, setLayout } from "./layout";
 import { DEFAULT_TYPES, defaultsByKind, parseExtensions, previewKind, withType } from "./preview";
 import { touched } from "./ui/band";
+import { dateGroupStarts, groupLabel, headersIn, itemsIn, linesOf, placeOf, stepLines, touchedIn } from "./ui/groups";
 import { find, inAll, looksLikePath, recentFirst, remember } from "./ui/find";
 import { fitText } from "./ui/label";
 import { arcLabel, arcPath, colorSlots } from "./ui/sunburst";
@@ -72,8 +73,10 @@ describe("hidden extensions", () => {
 
 describe("columns", () => {
   it("move before another column or to the end", () => {
-    expect(moveColumn(COLUMNS, "size", "name", "size")).toEqual(["size", "name", "location", "modified", "type", "tags"]);
-    expect(moveColumn(COLUMNS, "name", null, "size")).toEqual(["location", "modified", "type", "size", "name", "tags"]);
+    expect(moveColumn(COLUMNS, "size", "name", "size"))
+      .toEqual(["size", "name", "location", "modified", "type", "created", "tags"]);
+    expect(moveColumn(COLUMNS, "name", null, "size"))
+      .toEqual(["location", "modified", "type", "size", "name", "created", "tags"]);
     expect(moveColumn(COLUMNS, "type", "type", "size")).toEqual([...COLUMNS]);
     expect(moveColumn(COLUMNS, "size", null, "size")).toEqual([...COLUMNS]);
   });
@@ -299,5 +302,80 @@ describe("previews", () => {
     expect(withType(s, "ini", null).types).toEqual({});
     expect(withType(none, "xyz", "text").types).toEqual({ xyz: "text" });
     expect(withType(none, "ini", "text", true).types).toEqual({ ini: "text" });
+  });
+});
+
+describe("groups", () => {
+  // Three items, then five, two to a line: 5 + 2 lines, then 5 + 3 lines.
+  const grouped = linesOf([{ start: 0, count: 3 }, { start: 3, count: 5 }], 8, 2, 10, 5);
+
+  it("lay out like a plain list without groups", () => {
+    for (const [total, perLine, line] of [[0, 1, 28], [1, 1, 28], [57, 1, 22], [57, 4, 106], [100, 7, 154]]) {
+      const lines = linesOf([], total, perLine, line, 34);
+      expect(lines.header).toBe(0);
+      expect(lines.extent).toBe(Math.ceil(total / perLine) * line);
+      for (const from of [0, 13, 300, 2000]) {
+        const extent = 480;
+        const spare = 6;
+        const first = Math.max(0, Math.floor(from / line) - spare) * perLine;
+        const last = Math.min(total, (Math.ceil((from + extent) / line) + spare) * perLine);
+        const [a, b] = itemsIn(lines, from - spare * line, from + extent + spare * line);
+        expect(b > a ? [a, b] : [0, 0]).toEqual(last > first ? [first, last] : [0, 0]);
+      }
+      const band = { x: 30, y: 40, toX: 260, toY: 333 };
+      expect(touchedIn(lines, band, 100)).toEqual(touched(band, { width: 100, height: line }, perLine, total));
+    }
+  });
+
+  it("start each group on a line of its own, below its heading", () => {
+    expect(grouped.runs.map((r) => r.top)).toEqual([5, 30]);
+    expect(grouped.extent).toBe(60);
+    expect(placeOf(grouped, 2)).toEqual({ at: 15, column: 0, first: false });
+    expect(placeOf(grouped, 3)).toEqual({ at: 30, column: 0, first: true });
+    expect(placeOf(grouped, 6)).toEqual({ at: 40, column: 1, first: false });
+    expect(itemsIn(grouped, 26, 31)).toEqual([3, 5]);
+    expect(itemsIn(grouped, 0, 6)).toEqual([0, 2]);
+    expect(itemsIn(grouped, 0, 4)).toEqual([0, 0]);
+    expect(headersIn(grouped, 0, 4)).toEqual([0]);
+    expect(headersIn(grouped, 26, 60)).toEqual([1]);
+  });
+
+  it("select what the rectangle touches in every group", () => {
+    expect(touchedIn(grouped, { x: 0, y: 16, toX: 150, toY: 34 }, 100)).toEqual([2, 3, 4]);
+    expect(touchedIn(grouped, { x: 0, y: 26, toX: 50, toY: 29 }, 100)).toEqual([]);
+  });
+
+  it("move by lines from one group to the next", () => {
+    expect(stepLines(grouped, 2, 1)).toBe(3);
+    expect(stepLines(grouped, 1, 1)).toBe(2);
+    expect(stepLines(grouped, 3, -1)).toBe(2);
+    expect(stepLines(grouped, 4, -1)).toBe(2);
+    expect(stepLines(grouped, 0, -1)).toBe(0);
+    expect(stepLines(grouped, 7, 1)).toBe(7);
+    expect(stepLines(grouped, 5, 9)).toBe(7);
+    expect(stepLines(grouped, 1, 9, true)).toBe(7);
+    expect(stepLines(grouped, 6, -9, true)).toBe(0);
+  });
+
+  it("date groups start where Explorer's do", () => {
+    const at = (y: number, m: number, d: number) => new Date(y, m - 1, d).getTime();
+    // A Friday, with weeks that start on Monday.
+    expect(dateGroupStarts(new Date(2026, 11, 4, 15, 30), 1)).toEqual([
+      at(2026, 12, 4), at(2026, 12, 3), at(2026, 11, 30), at(2026, 11, 23), at(2026, 12, 1), at(2026, 11, 1), at(2026, 1, 1),
+    ]);
+    expect(dateGroupStarts(new Date(2026, 0, 1), 0)[5]).toBe(at(2025, 12, 1));
+  });
+
+  it("are named as in Explorer", () => {
+    expect(groupLabel("name", { key: "a-h", label: null })).toBe("A – H");
+    expect(groupLabel("name", { key: "hangul", label: null })).toBe("Hangul");
+    expect(groupLabel("type", { key: ".txt", label: null })).toBe("TXT file");
+    expect(groupLabel("type", { key: ".txt", label: "Text Document" })).toBe("Text Document");
+    expect(groupLabel("type", { key: "folder", label: null })).toBe("File folder");
+    expect(groupLabel("modified", { key: "d0", label: null })).toBe("Today");
+    expect(groupLabel("created", { key: "none", label: null })).toBe("Unspecified");
+    expect(groupLabel("size", { key: "tiny", label: null })).toBe("Tiny (0 - 16 KB)");
+    locale.value = "ko";
+    expect(groupLabel("modified", { key: "d7", label: null })).toBe("오래 전");
   });
 });

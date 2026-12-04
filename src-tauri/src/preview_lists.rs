@@ -19,7 +19,7 @@ pub async fn preview_folder(app: State<'_, Shared>, window: WebviewWindow, path:
         }
         let shown = lock(&app.settings).shown();
         let listing = Listing::open(&path.0, shown, SortBy::Name, false, None)?;
-        let opened = Opened { listing: app.id(), total: listing.len() };
+        let opened = Opened { listing: app.id(), total: listing.len(), groups: vec![] };
         lock(&app.listings).insert(opened.listing, Arc::new(listing));
         app.own(opened.listing, &window);
         Ok(Some(opened))

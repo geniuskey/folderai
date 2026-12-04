@@ -16,7 +16,13 @@ export type CleanupItem = {
   id: number; path: PathKey; kind: Kind; size: number; modified: number | null; reason: CleanupReason; rule: string;
 };
 export type Cleanup = { scan: number; focus: number; days: number; items: CleanupItem[]; total: number; truncated: boolean };
-export type SortBy = "name" | "location" | "modified" | "type" | "size";
+export type SortBy = "name" | "location" | "modified" | "created" | "type" | "size";
+/** Explorer's "Group by". */
+export type GroupBy = "name" | "modified" | "created" | "type" | "size";
+/** `dates` are where Today, Yesterday and so on start, in local time. See `dateGroupStarts`. */
+export type GroupSpec = { by: GroupBy; dates: number[] };
+/** A run of items in a grouped list. `label` is Windows' name for a type of file. */
+export type Group = { key: string; label: string | null; start: number; count: number };
 export type Mode = "copy" | "move";
 export type Action = Mode | "link";
 export type Labels = Record<Action, string>;
@@ -32,6 +38,7 @@ export type Drive = {
   free: number | null;
   /** It takes disks or cards, and has none. */
   empty: boolean;
+  kind: "fixed" | "removable" | "optical" | "network" | "other";
 };
 export type AiSettings = { enabled: boolean; endpoint: string; model: string; sendContents: boolean };
 export type PreviewKind = "text" | "image" | "pdf" | "video" | "audio" | "thumbnail" | "none";
@@ -136,6 +143,7 @@ export type Row = {
   typeName: string | null;
   size: SizeCell;
   modified: number | null;
+  created: number | null;
   mark: "compressed" | "encrypted" | null;
   /** The folder it is in. Only search results have this. */
   location: string | null;
@@ -318,6 +326,18 @@ export type AgentReply = {
   next: string[];
 };
 export type Organized = { report: Report; moved: [from: PathKey, to: PathKey][] };
+/** An address that the typed text may be heading for. */
+export type Completion = { text: string; path: PathKey; folder: boolean };
+/** A type of document in Explorer's "New" menu. */
+export type NewType = { ext: string; name: string };
+export type Attribute = "readOnly" | "hidden" | "system" | "archive" | "compressed" | "encrypted";
+/** What the details pane shows of any item. `target` is where a shortcut or link leads. */
+export type ItemInfo = {
+  created: number | null; accessed: number | null; modified: number | null; size: number | null;
+  attributes: Attribute[]; target: PathKey | null;
+};
+/** One of the properties that Windows shows for a type of file, as Windows words it. */
+export type Property = { label: string; value: string };
 export type Update = {
   version: string;
   notes: string;
@@ -349,9 +369,13 @@ export const api = {
     return invoke<Report>("save_image", bytes, { headers: { "x-args": args.toString() } });
   },
   /** With `search`, lists what that has found so far instead. */
-  listOpen: (path: PathKey, sort: SortBy, desc: boolean, scan: number | null, search: number | null = null) =>
+  listOpen: (
+    path: PathKey, sort: SortBy, desc: boolean, scan: number | null, search: number | null = null, group: GroupSpec | null = null,
+  ) =>
     // This PC has no path of its own; its searches are listed by `search` alone.
-    invoke<{ listing: number; total: number }>("list_open", { path: path || null, sort, desc, scan, search }),
+    invoke<{ listing: number; total: number; groups: Group[] }>(
+      "list_open", { path: path || null, sort, desc, scan, search, group },
+    ),
   listPage: (listing: number, offset: number, limit: number, scan: number | null) =>
     invoke<Row[]>("list_page", { listing, offset, limit, scan }),
   listPaths: (listing: number, indices: number[]) => invoke<PathKey[]>("list_paths", { listing, indices }),
@@ -395,6 +419,23 @@ export const api = {
   pathsPresent: (paths: PathKey[]) => invoke<boolean[]>("paths_present", { paths }),
   createFolder: (parent: PathKey, name: string) => invoke<Report>("create_folder", { parent, name }),
   createFile: (parent: PathKey, name: string) => invoke<Report>("create_file", { parent, name }),
+  /** What Explorer's "New" menu offers, besides folders and shortcuts. */
+  newTypes: () => invoke<NewType[]>("new_types"),
+  /** `label` names it ("New {0}") if Windows has no name for it. `lnk` starts the Create Shortcut wizard. */
+  createNew: (parent: PathKey, ext: string, label: string) => invoke<Report>("create_new", { parent, ext, label }),
+  completePath: (text: string, dir: PathKey | null) => invoke<Completion[]>("complete_path", { text, dir }),
+  openWith: (path: PathKey) => invoke<unknown>("open_with", { path }),
+  runAsAdmin: (path: PathKey) => invoke<void>("run_as_admin", { path }),
+  setWallpaper: (path: PathKey) => invoke<void>("set_wallpaper", { path }),
+  /** Only `eject`, for removable drives. */
+  shellVerb: (target: MenuTarget, verb: "eject") => invoke<unknown>("shell_verb", { target, verb }),
+  itemInfo: (path: PathKey) => invoke<ItemInfo>("item_info", { path }),
+  /** Can take a moment: other programs read them. */
+  itemProperties: (path: PathKey) => invoke<Property[]>("item_properties", { path }),
+  mapDrive: () => invoke<void>("map_drive"),
+  disconnectDrive: () => invoke<void>("disconnect_drive"),
+  /** Like Explorer: "name (1).jpg", "name (2).png" and so on, in this order. `name` has no extension. */
+  renameMany: (paths: PathKey[], name: string) => invoke<Report>("rename_many", { paths, name }),
   openTerminal: (dir: PathKey) => invoke<void>("open_terminal", { dir }),
   compress: (items: PathKey[]) => invoke<Report>("compress", { items }),
   extract: (path: PathKey) => invoke<Report>("extract", { path }),

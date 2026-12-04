@@ -1,16 +1,17 @@
 import { signal } from "@preact/signals";
-import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { PathKey, Row } from "../api";
 import { t } from "../i18n";
 import {
-  askTrash, clipboard, compress, copyPath, copyPaths, createFolder, createFolderIn, createTextFile, extract, fail, favorites, getTab, history,
-  inFolder, isFixed, navigate, newTab, newWindow, openLocation, openRow, openTerminal, paste, placeAt, placeProperties, placeShellMenu, reload, shellMenu, showProperties, startRename,
-  startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo,
+  askTrash, clipboard, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
+  inFolder, isFixed, mapDrive, navigate, newTab, newWindow, openLocation, openRow, openTargetLocation, openTerminal, openWith, paste,
+  pasteShortcut, placeAt, placeProperties, placeShellMenu, reload, runAsAdmin, setWallpaper, shellMenu, shortcutsHere, showProperties,
+  startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo,
 } from "../store";
 import type { Section } from "../store";
-import { sortItems, viewItems } from "./commands";
+import { groupItems, newItems, sortItems, viewItems } from "./commands";
 import type { Item } from "./commands";
-import { Glyph } from "./Icon";
+import { FileIcon, Glyph } from "./Icon";
 import { tagItems } from "../tags";
 
 type Open = {
@@ -29,6 +30,16 @@ const menu = signal<Open | null>(null);
 /** Opens a menu below its button, or closes it if it is already open. */
 export function dropDown(anchor: HTMLElement, items: Item[]) {
   if (menu.peek()?.anchor === anchor) return close();
+  const { left, bottom } = anchor.getBoundingClientRect();
+  menu.value = { x: left, y: bottom + 4, items, anchor };
+}
+
+/** Like `dropDown`, for items that take a moment to find. */
+export async function dropDownLater(anchor: HTMLElement, find: () => Promise<Item[]>) {
+  if (menu.peek()?.anchor === anchor) return close();
+  const items = await find().catch((e) => void fail(e));
+  // Another menu may have opened meanwhile.
+  if (!items || !anchor.isConnected || menu.peek()) return;
   const { left, bottom } = anchor.getBoundingClientRect();
   menu.value = { x: left, y: bottom + 4, items, anchor };
 }
@@ -59,17 +70,30 @@ function folderItems(path: PathKey, id: number): Item[] {
   ];
 }
 
+/** Drives that Windows can let go of. */
+const ejectable = (path: PathKey) => drives.peek().some((d) => d.path === path && (d.kind === "removable" || d.kind === "optical"));
+
+/** For This PC, where Explorer offers network drives. */
+function computerItems(): Item[] {
+  return [
+    { label: t("mapDrive"), icon: "network", run: () => mapDrive(), line: true },
+    { label: t("disconnectDrive"), icon: "disconnect", run: () => mapDrive(true) },
+  ];
+}
+
 /**
- * For a folder in the navigation pane. No keys are shown: those are for the
- * selection in the list.
+ * For a folder in the navigation pane, or a drive on This PC. No keys are
+ * shown: those are for the selection in the list.
  */
 export async function openPlaceMenu(
   e: MouseEvent, id: number, path: PathKey, section: Section, branch?: { open: boolean; toggle: () => void },
 ) {
   if (e.target instanceof HTMLInputElement) return;
   e.preventDefault();
+  e.stopPropagation();
   const { clientX: x, clientY: y, shiftKey } = e;
-  const on = (e.currentTarget as HTMLElement).querySelector<HTMLElement>(".place") ?? undefined;
+  const target = e.currentTarget as HTMLElement;
+  const on = target.querySelector<HTMLElement>(".place") ?? target;
   const place = await placeAt(path).catch(fail);
   if (!place) return;
   if (shiftKey) return placeShellMenu(id, place, section, x, y, true);
@@ -77,7 +101,7 @@ export async function openPlaceMenu(
     { label: t("properties"), icon: "wrench", run: () => placeProperties(place), line: true },
     { label: t("moreOptions"), icon: "more", run: () => placeShellMenu(id, place, section, x, y), line: true },
   ];
-  const first: Item[] = [{ label: t("open"), icon: "open", run: () => navigate(id, path) }];
+  const first: Item[] = [{ label: t("open"), icon: "open", run: () => navigate(id, path), main: true }];
   if (branch) {
     first.unshift({
       label: t(branch.open ? "collapse" : "expand"), icon: branch.open ? "up" : "down", run: branch.toggle,
@@ -87,6 +111,7 @@ export async function openPlaceMenu(
     first.push(
       { label: t("openNewTab"), icon: "newTab", run: () => newTab(path) },
       { label: t("openNewWindow"), icon: "newWindow", run: () => newWindow(path) },
+      ...computerItems(),
     );
     menu.value = { x, y, on, items: [...first, ...last] };
     return;
@@ -104,12 +129,34 @@ export async function openPlaceMenu(
     items: [
       ...first,
       ...folderItems(path, id),
+      ...(ejectable(path) ? [{ label: t("eject"), icon: "eject" as const, run: () => ejectDrive(path), line: true }] : []),
       { label: t("newFolder"), icon: "add", run: () => createFolderIn(id, path), line: true },
+      { label: t("pasteShortcut"), icon: "link", run: () => pasteShortcut(id, path), disabled: !clipboard.peek() },
       { label: t("copyPath"), icon: "path", run: () => copyPath(place) },
       ...last,
     ],
   };
 }
+
+/** The empty space of This PC. */
+export function openComputerMenu(e: MouseEvent, id: number) {
+  e.preventDefault();
+  const { clientX: x, clientY: y } = e;
+  menu.value = {
+    x, y,
+    items: [
+      { label: t("view"), icon: "details", sub: viewItems },
+      { label: t("refresh"), icon: "refresh", keys: "F5", run: () => reload(id, undefined, true), line: true },
+      ...computerItems(),
+      { label: t("properties"), icon: "wrench", run: () => placeAt(THIS_PC).then(placeProperties), line: true },
+    ],
+  };
+}
+
+/** Programs that Windows can start with an administrator's rights. */
+const RUNNABLE = new Set(["exe", "bat", "cmd", "msi", "com"]);
+/** Pictures that Windows can show on the desktop. */
+const PICTURES = new Set(["jpg", "jpeg", "jfif", "png", "bmp", "gif", "tif", "tiff"]);
 
 export function openMenu(e: MouseEvent, id: number, row: Row | null) {
   e.preventDefault();
@@ -121,52 +168,65 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
     { label: t("moreOptions"), icon: "more", keys: "Shift+F10", run: () => shellMenu(id, at.x, at.y), line: true },
   ];
   const tab = getTab(id);
+  const folder = tab !== undefined && inFolder(tab);
   if (!row) {
-    const folder = tab !== undefined && inFolder(tab);
+    const clip = clipboard.peek();
     menu.value = {
       ...at,
       items: [
-        { label: t("newFolder"), icon: "add", keys: "Ctrl+Shift+N", run: () => createFolder(id), disabled: !folder },
-        { label: t("newTextFile"), icon: "textFile", run: () => createTextFile(id), disabled: !folder },
-        {
-          label: t("paste"), icon: "paste", keys: "Ctrl+V", run: () => paste(id),
-          disabled: !folder || !clipboard.peek(),
-        },
-        ...historyItems(),
-        { label: t("openTerminal"), icon: "terminal", run: () => openTerminal(id), disabled: !folder, line: true },
-        { label: t("refresh"), icon: "refresh", keys: "F5", run: () => reload(id, undefined, true) },
-        ...(folder ? last : []),
+        { label: t("view"), icon: "details", sub: viewItems },
+        { label: t("sortBy"), icon: "sort", sub: () => sortItems(id) },
+        { label: t("groupBy"), icon: "group", sub: () => groupItems(id) },
+        { label: t("refresh"), icon: "refresh", keys: "F5", run: () => reload(id, undefined, true), line: true },
+        ...(folder
+          ? [
+            { label: t("paste"), icon: "paste" as const, keys: "Ctrl+V", run: () => paste(id), disabled: !clip, line: true },
+            { label: t("pasteShortcut"), icon: "link" as const, run: () => pasteShortcut(id), disabled: !clip },
+            ...historyItems(),
+            { label: t("newMenu"), icon: "add" as const, sub: () => newItems(id), line: true },
+            { label: t("openTerminal"), icon: "terminal" as const, run: () => openTerminal(id), line: true },
+            ...last,
+          ]
+          : historyItems()),
       ],
     };
     return;
   }
   const one = tab?.selected.size === 1;
+  const file = one && !row.folder;
+  const open: Item[] = [{ label: t("open"), icon: "open", keys: "Enter", run: () => openRow(id, row), main: true }];
+  if (tab?.query && one) open.push({ label: t("openLocation"), icon: "location", run: () => openLocation(id, row.path).catch(fail) });
+  if (file && row.ext === "lnk") open.push({ label: t("openTargetLocation"), icon: "location", run: () => openTargetLocation(id, row.path) });
+  if (file) open.push({ label: t("openWith"), icon: "openWith", run: () => openWith(id, row.path) });
+  if (file && RUNNABLE.has(row.ext)) open.push({ label: t("runAsAdmin"), icon: "shield", run: () => runAsAdmin(id, row.path) });
   menu.value = {
     ...at,
     strip: [
       { label: t("cut"), icon: "cut", keys: "Ctrl+X", run: () => toClipboard(id, "move") },
       { label: t("copy"), icon: "copy", keys: "Ctrl+C", run: () => toClipboard(id, "copy") },
-      { label: t("rename"), icon: "rename", keys: "F2", run: () => startRename(id), disabled: !one },
+      { label: t("rename"), icon: "rename", keys: "F2", run: () => startRename(id) },
       { label: t("trash"), icon: "trash", keys: "Delete", run: () => askTrash(id) },
     ],
     items: [
-      { label: t("open"), icon: "open", keys: "Enter", run: () => openRow(id, row) },
-      ...(tab?.query && one
-        ? [{ label: t("openLocation"), icon: "location" as const, run: () => openLocation(id, row.path).catch(fail) }]
-        : []),
+      ...open,
       ...(row.folder ? folderItems(row.path, id) : []),
-      ...(one && !row.folder && row.ext === "zip"
+      ...(file && PICTURES.has(row.ext)
+        ? [{ label: t("setWallpaper"), icon: "picture" as const, run: () => setWallpaper(id, row.path), line: true }]
+        : []),
+      ...(file && row.ext === "zip"
         ? [{ label: t("extractAll"), icon: "archive" as const, run: () => extract(id, row.path), line: true }]
         : []),
-      { label: t("compress"), icon: "archive", run: () => compress(id), line: row.folder || row.ext !== "zip" || !one },
+      { label: t("compress"), icon: "archive", run: () => compress(id), line: !file || row.ext !== "zip" },
       { label: t("copyPath"), icon: "path", keys: "Ctrl+Shift+C", run: () => copyPaths(id) },
+      { label: t("createShortcut"), icon: "link", run: () => shortcutsHere(id), disabled: !folder },
       { label: t("tags"), icon: "tag", run: () => tagItems(id).then((items) => openAt(at.x, at.y, items), fail) },
       ...last,
     ],
   };
 }
 
-export const openSort = (anchor: HTMLElement, id: number) => dropDown(anchor, sortItems(id));
+export const openSort = (anchor: HTMLElement, id: number) =>
+  dropDown(anchor, [...sortItems(id), { label: t("groupBy"), icon: "group", sub: () => groupItems(id), line: true }]);
 export const openView = (anchor: HTMLElement) => dropDown(anchor, viewItems());
 
 function close() {
@@ -175,11 +235,23 @@ function close() {
   (anchor ?? on ?? document.getElementById("list"))?.focus();
 }
 
+/** How long the pointer rests on an item before its menu opens, as in Windows. */
+const SUB_DELAY = 300;
+
+type Sub = { index: number; items: Item[]; x: number; y: number; left: number };
+
+const buttons = (panel: Element) =>
+  [...panel.querySelectorAll<HTMLButtonElement>(":scope > .strip > button:not(:disabled), :scope > .items > button:not(:disabled)")];
+
 export function Menu() {
   const box = useRef<HTMLDivElement>(null);
+  const subBox = useRef<HTMLDivElement>(null);
+  const timer = useRef(0);
+  const [sub, setSub] = useState<Sub | null>(null);
   const open = menu.value;
 
   useLayoutEffect(() => {
+    setSub(null);
     const el = box.current;
     if (!open || !el) return;
     el.style.left = `${Math.max(4, Math.min(open.x, innerWidth - el.offsetWidth - 4))}px`;
@@ -188,11 +260,28 @@ export function Menu() {
     el.querySelector<HTMLButtonElement>(".items button:not(:disabled)")?.focus();
   }, [open]);
 
+  // Beside its item, or on the other side if there is no room.
+  useLayoutEffect(() => {
+    const el = subBox.current;
+    if (!sub || !el) return;
+    const right = sub.x + el.offsetWidth <= innerWidth - 4;
+    el.style.left = `${Math.max(4, right ? sub.x : sub.left - el.offsetWidth)}px`;
+    el.style.top = `${Math.max(4, Math.min(sub.y, innerHeight - el.offsetHeight - 4))}px`;
+  }, [sub]);
+
+  useEffect(() => () => clearTimeout(timer.current), []);
+
   useLayoutEffect(() => open?.closed, [open]);
 
   useLayoutEffect(() => {
     open?.on?.setAttribute("data-menu", "");
     return () => open?.on?.removeAttribute("data-menu");
+  }, [open]);
+
+  useLayoutEffect(() => {
+    const anchor = open?.anchor;
+    anchor?.setAttribute("aria-expanded", "true");
+    return () => anchor?.setAttribute("aria-expanded", "false");
   }, [open]);
 
   useEffect(() => {
@@ -210,30 +299,100 @@ export function Menu() {
   }, [open]);
 
   if (!open) return null;
+
+  const showSub = (index: number, item: Item, button: HTMLElement, focus: boolean) => {
+    clearTimeout(timer.current);
+    if (sub?.index !== index) {
+      const { right, left, top } = button.getBoundingClientRect();
+      setSub({ index, items: item.sub!(), x: right - 2, y: top - 5, left: left + 2 });
+    }
+    if (focus) requestAnimationFrame(() => subBox.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus());
+  };
+  const hideSub = (focusParent: boolean) => {
+    clearTimeout(timer.current);
+    if (focusParent && sub) box.current?.querySelectorAll<HTMLButtonElement>(":scope > .items > button")[sub.index]?.focus();
+    setSub(null);
+  };
   const choose = (item: Item) => {
     close();
-    void item.run();
+    void item.run?.();
   };
-  const checks = open.items.some((x) => x.checked !== undefined);
-  const icons = open.items.some((x) => x.icon || x.dot);
+
+  const list = (items: Item[], nested: boolean) => {
+    const checks = items.some((x) => x.checked !== undefined);
+    const icons = items.some((x) => x.icon || x.dot || x.file);
+    return (
+      <div class="items">
+        {items.map((item, i) => (
+          <button
+            key={`${i}:${item.label}`}
+            class={`${item.line ? "lined" : ""}${!nested && sub?.index === i ? " opened" : ""}`}
+            role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+            aria-checked={item.checked}
+            aria-haspopup={item.sub ? "menu" : undefined}
+            aria-expanded={item.sub ? !nested && sub?.index === i : undefined}
+            disabled={item.disabled}
+            onClick={(e) => (item.sub ? showSub(i, item, e.currentTarget, e.detail === 0) : choose(item))}
+            onMouseEnter={(e) => {
+              if (nested) return;
+              clearTimeout(timer.current);
+              const button = e.currentTarget;
+              if (item.sub && !item.disabled) timer.current = window.setTimeout(() => showSub(i, item, button, false), SUB_DELAY);
+              else if (sub) timer.current = window.setTimeout(() => hideSub(false), SUB_DELAY);
+            }}
+          >
+            {checks && <span class="mark">{item.checked && <Glyph name="check" />}</span>}
+            {icons && (
+              <span class="mark">
+                {item.icon ? (
+                  <Glyph name={item.icon} />
+                ) : item.file ? (
+                  <FileIcon icon={item.file} />
+                ) : (
+                  item.dot && <span class="tag-dot" style={{ background: item.dot }} />
+                )}
+              </span>
+            )}
+            <span class={item.main ? "grow main-item" : "grow"}>{item.label}</span>
+            {item.sub ? <Glyph name="right" /> : <kbd>{item.keys}</kbd>}
+          </button>
+        ))}
+      </div>
+    );
+  };
+
   return (
     <div
       ref={box}
-      class="menu"
+      class="menu panel"
       role="menu"
       onContextMenu={(e) => e.preventDefault()}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.key === "Escape" || e.key === "Tab") {
+        const focused = document.activeElement as HTMLElement | null;
+        const panel = focused?.closest(".panel") ?? box.current!;
+        const nested = panel !== box.current;
+        if (e.key === "Escape" || (e.key === "ArrowLeft" && nested)) {
+          e.preventDefault();
+          if (nested) hideSub(true);
+          else close();
+          return;
+        }
+        if (e.key === "Tab") {
           e.preventDefault();
           close();
+          return;
+        }
+        if (e.key === "ArrowRight" && !nested && focused?.getAttribute("aria-haspopup")) {
+          e.preventDefault();
+          focused.click();
           return;
         }
         const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
         if (!step) return;
         e.preventDefault();
-        const all = [...box.current!.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
-        const at = all.indexOf(document.activeElement as HTMLButtonElement);
+        const all = buttons(panel);
+        const at = all.indexOf(focused as HTMLButtonElement);
         all[(at + step + all.length) % all.length]?.focus();
       }}
     >
@@ -249,27 +408,17 @@ export function Menu() {
           ))}
         </div>
       )}
-      <div class="items">
-        {open.items.map((item) => (
-          <button
-            key={item.label}
-            class={item.line ? "lined" : ""}
-            role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
-            aria-checked={item.checked}
-            disabled={item.disabled}
-            onClick={() => choose(item)}
-          >
-            {checks && <span class="mark">{item.checked && <Glyph name="check" />}</span>}
-            {icons && (
-              <span class="mark">
-                {item.icon ? <Glyph name={item.icon} /> : item.dot && <span class="tag-dot" style={{ background: item.dot }} />}
-              </span>
-            )}
-            <span class={item.main ? "grow main-item" : "grow"}>{item.label}</span>
-            <kbd>{item.keys}</kbd>
-          </button>
-        ))}
-      </div>
+      {list(open.items, false)}
+      {sub && (
+        <div
+          ref={subBox}
+          class="menu panel sub"
+          role="menu"
+          onMouseEnter={() => clearTimeout(timer.current)}
+        >
+          {list(sub.items, true)}
+        </div>
+      )}
     </div>
   );
 }

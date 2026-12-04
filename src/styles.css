@@ -763,3 +763,56 @@ pre.wrap .hl { width: auto; }
 .diff-rows li > :not(.link) { flex: none; }
 .delta[data-sign="1"] { color: var(--warn-ink); }
 .delta[data-sign="-1"] { color: var(--good); }
+
+/* Groups, as in Explorer: a heading with a count and a line across. */
+.group-head {
+  position: absolute; z-index: 1; left: 0; right: 0; display: flex; align-items: flex-end; gap: 8px;
+  padding: 0 8px 4px; color: var(--header); cursor: default;
+}
+.group-head .group-name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-head .count { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.group-head .rule { flex: 1; align-self: center; margin-top: 6px; border-top: 1px solid var(--line); }
+.group-head:hover { border-radius: 4px; background: var(--hover); }
+.row .created { color: var(--muted); }
+
+/* The select-all box in the name column's header. */
+.head .checkbox.all { top: calc(50% - 7px); left: 6px; opacity: 1; pointer-events: auto; cursor: default; }
+.head .checkbox.all.on { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.list.checkable .head .name button { padding-left: calc(8px + var(--check, 0px)); }
+
+/* The chevrons between the parts of the address, each a menu of what is inside. */
+.crumb .chevron {
+  display: grid; place-items: center; width: 18px; min-height: 22px; padding: 0; border-radius: 3px; color: var(--muted);
+}
+.crumb .chevron .glyph { font-size: 9px; transition: rotate 0.1s; }
+.crumb .chevron[aria-expanded="true"] { background: var(--press); }
+.crumb .chevron[aria-expanded="true"] .glyph { rotate: 90deg; }
+.travel { display: contents; }
+
+/* Menus within menus. */
+.menu.sub { z-index: 21; }
+.items button.opened { background: var(--hover); }
+.items button > .glyph:last-child { flex: none; font-size: 9px; color: var(--muted); }
+.items .mark .file-icon { display: block; }
+
+/* What the address may be completed to. */
+.suggestions {
+  position: absolute; z-index: 6; top: 32px; left: 0; right: 0; max-height: min(360px, 60vh); overflow: auto; margin: 0;
+  border: 1px solid var(--edge); border-radius: 6px; padding: 4px; background: var(--footer); box-shadow: var(--shadow);
+  list-style: none; cursor: default;
+}
+.suggestions li { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 8px; border-radius: 4px; }
+.suggestions li:hover, .suggestions li[aria-selected="true"] { background: var(--select); }
+.suggestions .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suggestions .glyph { width: 16px; color: var(--muted); text-align: center; }
+
+/* The details pane, which takes the preview pane's place. */
+.details-body { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--line); padding: 16px 14px; }
+.details-hero { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-bottom: 18px; text-align: center; }
+.details-hero .thumb, .details-hero .file-icon { max-width: 100%; }
+.details-name { max-width: 100%; overflow-wrap: anywhere; font-size: 15px; font-weight: 600; }
+.details-many { display: grid; place-items: center; width: 96px; height: 96px; }
+.details-many .glyph { font-size: 48px; color: var(--accent); }
+.details-facts { display: grid; grid-template-columns: minmax(80px, max-content) minmax(0, 1fr); gap: 6px 12px; margin: 0; }
+.details-facts dt { color: var(--muted); }
+.details-facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }

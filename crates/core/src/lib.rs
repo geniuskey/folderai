@@ -4,6 +4,8 @@
 pub mod agent;
 pub mod archive;
 pub mod cleanup;
+pub mod complete;
+pub mod details;
 pub mod dupes;
 pub mod edit;
 pub mod ai;
@@ -31,6 +33,7 @@ pub mod scan_live;
 pub mod search;
 pub mod settings;
 pub mod shell_menu;
+pub mod shell_new;
 pub mod tags;
 mod text;
 pub mod thumbs;

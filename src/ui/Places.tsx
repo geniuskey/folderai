@@ -5,12 +5,12 @@ import { bytes } from "../format";
 import { t } from "../i18n";
 import {
   activeId, askTrash, driveName, endRenamePlace, favorites, foldersChanged, goBack, navigate, newTab, placeName, renamingPlace,
-  fail, isFixed, notify, placeAt, settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
+  fail, isFixed, notify, placeAt, reveal, settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
 } from "../store";
 import type { Section, Tab } from "../store";
 import { dropOn, FileIcon, Glyph, placeIcon, rowIcon } from "./Icon";
 import type { Icon } from "./Icon";
-import { openPlaceMenu } from "./Menu";
+import { openComputerMenu, openPlaceMenu } from "./Menu";
 import { NameEditor } from "./NameEditor";
 import { Splitter } from "./Splitter";
 import { TagsSection } from "./Tags";
@@ -44,6 +44,8 @@ export function Sidebar({ tab }: { tab: Tab }) {
           if (e.altKey || e.ctrlKey || e.target instanceof HTMLInputElement) return;
           if (e.key === "ArrowDown") focusNext(e, "button.place", 1);
           else if (e.key === "ArrowUp") focusNext(e, "button.place", -1);
+          else if (e.key === "Home") focusNext(e, "button.place", -Infinity);
+          else if (e.key === "End") focusNext(e, "button.place", Infinity);
         }}
       >
         <ul id="favorites" aria-label={t("favorites")}>
@@ -109,6 +111,7 @@ function Branch({ tab, path, name, icon, level, drive }: BranchProps) {
   const entry = useRef<HTMLDivElement>(null);
   const follows = settings.value?.expandToFolder ?? false;
   const above = !here && (pc || (tab.place?.crumbs.some((c) => c.path === path) ?? false));
+  const asked = reveal.value;
 
   useEffect(() => {
     if (follows && above) setOpen(true);
@@ -117,6 +120,19 @@ function Branch({ tab, path, name, icon, level, drive }: BranchProps) {
   useEffect(() => {
     if (follows && here) entry.current!.scrollIntoView({ block: "nearest" });
   }, [follows, here]);
+
+  // Ctrl+Shift+E opens the way down to this folder, whatever the setting.
+  useEffect(() => {
+    if (!asked) return;
+    if (above) setOpen(true);
+    if (!here) return;
+    // The folders above it may have only just opened.
+    const timer = window.setTimeout(() => {
+      entry.current?.scrollIntoView({ block: "nearest" });
+      entry.current?.querySelector<HTMLElement>("button.place")?.focus();
+    }, 50);
+    return () => clearTimeout(timer);
+  }, [asked]);
 
   useEffect(() => {
     if (!open || pc) return;
@@ -174,10 +190,25 @@ ${t("freeOf", bytes(drive!.free!), bytes(drive!.total!))}`}
                 void trashPlace(tab.id, path, e.shiftKey);
                 return;
               }
-              if (e.altKey || e.ctrlKey || !expandable) return;
-              if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-              e.preventDefault();
-              setOpen(e.key === "ArrowRight");
+              if (e.altKey || e.ctrlKey) return;
+              // As in Explorer: Right opens a folder, then goes into it; Left closes it, then goes up.
+              const item = e.currentTarget.closest("li")!;
+              const handled = () => {
+                e.preventDefault();
+                e.stopPropagation();
+              };
+              if (e.key === "ArrowRight" && expandable) {
+                handled();
+                if (!open) setOpen(true);
+                else item.querySelector<HTMLElement>(":scope > ul > li > .entry button.place")?.focus();
+              } else if (e.key === "ArrowLeft") {
+                handled();
+                if (open && expandable) setOpen(false);
+                else item.parentElement?.closest("li")?.querySelector<HTMLElement>(":scope > .entry button.place")?.focus();
+              } else if ((e.code === "NumpadAdd" || e.code === "NumpadSubtract") && expandable) {
+                handled();
+                setOpen(e.code === "NumpadAdd");
+              }
             }}
           >
             <FileIcon icon={icon} />
@@ -216,6 +247,7 @@ export function Drives({ tab }: { tab: Tab }) {
       class="this-pc"
       tabIndex={-1}
       aria-label={t("thisPc")}
+      onContextMenu={(e) => openComputerMenu(e, tab.id)}
       onKeyDown={(e) => {
         if (e.altKey || e.ctrlKey) return;
         if (e.key === "ArrowRight" || e.key === "ArrowDown") focusNext(e, ".drive", 1);
@@ -238,6 +270,7 @@ export function Drives({ tab }: { tab: Tab }) {
               // Like Explorer, a mouse click only selects. Enter has no click count.
               onClick={(e) => e.detail === 0 && open()}
               onAuxClick={(e) => e.button === 1 && void newTab(d.path)}
+              onContextMenu={(e) => void openPlaceMenu(e, tab.id, d.path, "tree")}
             >
               <FileIcon icon={placeIcon({ path: d.path, known: null, parent: null })} size={48} />
               <span class="drive-info">

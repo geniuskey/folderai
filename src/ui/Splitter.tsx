@@ -6,7 +6,8 @@ import type { Widths } from "../layout";
 const MIN = 80;
 
 /** Drag handle on the right or left edge of its parent, which must be positioned. */
-export function Splitter({ size, left = false }: { size: keyof Widths; left?: boolean }) {
+/** `onFit` runs on a double click, which sizes a column to what it holds. */
+export function Splitter({ size, left = false, onFit }: { size: keyof Widths; left?: boolean; onFit?: () => void }) {
   const way = left ? -1 : 1;
   const drag = useRef<{ x: number; width: number } | null>(null);
   // CSS may be limiting the saved width, so always start from the real one.
@@ -29,6 +30,7 @@ export function Splitter({ size, left = false }: { size: keyof Widths; left?: bo
       }}
       onPointerMove={(e) => drag.current && resize(drag.current.width + way * (e.clientX - drag.current.x))}
       onLostPointerCapture={() => (drag.current = null)}
+      onDblClick={onFit}
       onKeyDown={(e) => {
         if ((e.key !== "ArrowLeft" && e.key !== "ArrowRight") || e.altKey || e.ctrlKey) return;
         e.preventDefault();
