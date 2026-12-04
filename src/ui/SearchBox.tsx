@@ -1,28 +1,30 @@
 import { signal } from "@preact/signals";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { t } from "../i18n";
-import { fail, getTab, notify, placeName, search, showSearch, THIS_PC } from "../store";
+import { fail, getTab, notify, placeName, search, showSearch, tabs, THIS_PC } from "../store";
 import type { Tab } from "../store";
+import { SaveItem } from "./SaveItem";
 import { Glyph } from "./Icon";
 import { hasFilters, localToday, termLabel, terms, withoutTerm } from "./terms";
 
 /** Searching starts this long after the last key. */
 const PAUSE = 400;
 
-/** The tab whose request in plain words is being read. */
-export const interpreting = signal<number | null>(null);
-/** The job that waits for the model, by tab. */
-const waiting = new Map<number, number>();
+/** Each tab can interpret a request independently. */
+export const interpreting = signal<ReadonlySet<number>>(new Set());
+const waiting = new Map<number, { job?: number }>();
 
-/** Stops waiting for the model to read the tab's request. The search stays as it was. */
-export function stopSmartSearch(id: number): boolean {
-  const job = waiting.get(id);
-  const reading = interpreting.peek() === id;
-  if (job === undefined && !reading) return false;
+function finishRequest(id: number) {
   waiting.delete(id);
-  if (reading) interpreting.value = null;
-  if (job !== undefined) void api.jobCancel(job).catch(() => {});
+  interpreting.value = new Set(waiting.keys());
+}
+
+export function stopSmartSearch(id: number): boolean {
+  const pending = waiting.get(id);
+  if (!pending) return false;
+  finishRequest(id);
+  if (pending.job !== undefined) void api.jobCancel(pending.job).catch(() => {});
   return true;
 }
 
@@ -44,15 +46,26 @@ export async function smartSearch(id: number, text: string, force = false): Prom
   const request = text.trim();
   if (!request || special(request)) return false;
   stopSmartSearch(id);
-  interpreting.value = id;
-  let job: number | undefined;
+  const origin = getTab(id);
+  if (!origin) return true;
+  const pending: { job?: number } = {};
+  waiting.set(id, pending);
+  interpreting.value = new Set(waiting.keys());
+  const current = () => waiting.get(id) === pending;
+  const unsubscribe = tabs.subscribe(list => {
+    const tab = list.find(tab => tab.id === id);
+    if (current() && (!tab || tab.path !== origin.path || tab.query !== origin.query)) stopSmartSearch(id);
+  });
   try {
-    job = await api.agentStart();
-    if (interpreting.peek() !== id) return true;
-    waiting.set(id, job);
+    const job = await api.agentStart();
+    if (!current()) {
+      void api.jobCancel(job).catch(() => {});
+      return true;
+    }
+    pending.job = job;
     const found = await api.searchInterpret(job, request, localToday(), force);
-    // Stopped, or another request took its place.
-    if (waiting.get(id) !== job || found.cancelled) return true;
+    if (!current() || found.cancelled) return true;
+    unsubscribe();
     if (!found.understood && !force) return false;
     if (found.modelFailed) notify(t("smartFallback"));
     const tab = getTab(id);
@@ -60,12 +73,10 @@ export async function smartSearch(id: number, text: string, force = false): Prom
     if (found.everywhere && tab.path !== THIS_PC) await showSearch(id, THIS_PC, found.query);
     else await search(id, found.query);
   } catch (e) {
-    fail(e);
+    if (current()) fail(e);
   } finally {
-    if (job !== undefined && waiting.get(id) === job) {
-      waiting.delete(id);
-      if (interpreting.peek() === id) interpreting.value = null;
-    }
+    unsubscribe();
+    if (current()) finishRequest(id);
   }
   return true;
 }
@@ -76,13 +87,17 @@ export function SearchBox({ tab }: { tab: Tab }) {
   const sent = useRef(tab.query);
   const timer = useRef(0);
   const label = t("searchIn", tab.place ? placeName(tab.place) : "");
-  const busy = interpreting.value === tab.id;
+  const busy = interpreting.value.has(tab.id);
   const smart = text.trim() !== "" && !special(text);
 
-  useEffect(() => () => clearTimeout(timer.current), [tab.path]);
+  useLayoutEffect(() => {
+    sent.current = tab.query;
+    setText(tab.query);
+    return () => clearTimeout(timer.current);
+  }, [tab.path]);
 
   // Follows changes that were not made here, such as going back.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (tab.query === sent.current) return;
     clearTimeout(timer.current);
     sent.current = tab.query;
@@ -100,10 +115,12 @@ export function SearchBox({ tab }: { tab: Tab }) {
     if (!(await smartSearch(tab.id, value, force))) send(value);
   };
   const clear = () => {
+    stopSmartSearch(tab.id);
     setText("");
     send("");
   };
   return (
+    <>
     <div class={smart ? "search smart" : "search"} role="search" aria-busy={busy}>
       <input
         id="search"
@@ -149,6 +166,8 @@ export function SearchBox({ tab }: { tab: Tab }) {
         <span class="hint"><Glyph name="search" /></span>
       )}
     </div>
+    {tab.query && tab.query === text.trim() && !busy && <SaveItem key={JSON.stringify([tab.path, tab.query])} item={{ kind: "search", path: tab.path, query: tab.query, name: tab.query, folder: tab.place ? placeName(tab.place) : undefined, display: tab.place?.display }} />}
+    </>
   );
 }
 

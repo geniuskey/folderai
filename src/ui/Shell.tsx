@@ -105,7 +105,7 @@ export function Shell() {
 function StatusBar({ tab }: { tab: Tab }) {
   const pc = onDrives(tab);
   const { search } = tab;
-  const working = busy.value || interpreting.value === tab.id || search?.running;
+  const working = busy.value || interpreting.value.has(tab.id) || search?.running;
   return (
     <footer class="status">
       <span class="fact">{t("itemCount", number(pc ? shownDrives().length : tab.total))}</span>
@@ -115,7 +115,7 @@ function StatusBar({ tab }: { tab: Tab }) {
       {search && search.denied > 0 && <span class="fact muted">{t("searchDenied", number(search.denied))}</span>}
       {working && (
         <span class="fact busy" role="status">
-          {t(busy.value ? "working" : interpreting.value === tab.id ? "interpreting" : "searching")}
+          {t(busy.value ? "working" : interpreting.value.has(tab.id) ? "interpreting" : "searching")}
         </span>
       )}
       <span class="grow" />

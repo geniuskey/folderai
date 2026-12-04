@@ -823,3 +823,7 @@ pre.wrap .hl { width: auto; }
 .details-facts { display: grid; grid-template-columns: minmax(80px, max-content) minmax(0, 1fr); gap: 6px 12px; margin: 0; }
 .details-facts dt { color: var(--muted); }
 .details-facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+
+.save-item { position: relative; }
+.save-item form { position: absolute; right: 0; top: 100%; z-index: 12; display: flex; padding: 6px; background: Canvas; color: CanvasText; border: 1px solid GrayText; }
+.proposal .save-item form { left: 0; right: auto; }

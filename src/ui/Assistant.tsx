@@ -12,6 +12,8 @@ import type { Message, Tab } from "../store";
 import { FileIcon, Glyph } from "./Icon";
 import { lastPart, stepGroups } from "./proposal";
 import type { Group } from "./proposal";
+import { SaveItem } from "./SaveItem";
+import { removeItem, savedItems } from "../savedItems";
 import { Splitter } from "./Splitter";
 
 /** How many steps of a group show at first. */
@@ -60,7 +62,7 @@ export function Assistant({ tab }: { tab: Tab }) {
         </button>
       </header>
       <Log tab={tab} on={on} />
-      <Prompt tab={tab} on={on} />
+      <Prompt key={tab.id} tab={tab} on={on} />
     </aside>
   );
 }
@@ -222,6 +224,7 @@ function Proposal({ tab, message: m, plan }: { tab: Tab; message: Message; plan:
           <Steps key={group.key} group={group} plan={plan} off={off} open={open} turn={turn} />
         ))}
       </div>
+      {(open || m.state === "applied") && <SaveItem item={{ kind: "recipe", prompt: m.user, name: m.user.slice(0, 60) }} />}
       {plan.recyclesSources && <p class="warning">{t("agentCrossVolume")}</p>}
       {open ? (
         <footer>
@@ -317,6 +320,7 @@ function Change({ step }: { step: Step }) {
 function Prompt({ tab, on }: { tab: Tab; on: boolean }) {
   const { id, agent, attached, prompt, chat } = tab;
   const ready = usable(tab, on);
+  const [previewKey, setPreviewKey] = useState<string | null>(null);
   const send = () => ready && void askAgent(id, prompt);
   return (
     <form
@@ -327,6 +331,24 @@ function Prompt({ tab, on }: { tab: Tab; on: boolean }) {
       }}
     >
       <Scope tab={tab} />
+      {savedItems.value.some(item => item.kind === "recipe") && <details>
+        <summary>{t("savedRecipes")}</summary>
+        {savedItems.value.map(item => item.kind === "recipe" && <div key={item.key}>
+          <button type="button" class="standard" disabled={!ready} title={item.prompt} onClick={() => {
+            if (prompt.length) setPreviewKey(item.key);
+            else { patch(id, { prompt: item.prompt }); setPreviewKey(null); }
+          }}>{item.name}</button>
+          <button type="button" aria-label={t("removeNamed") + " " + item.name} onClick={() => removeItem(item.key)}>×</button>
+          {previewKey === item.key && <div>
+            <p>{item.prompt}</p>
+            <button type="button" class="standard" disabled={!ready} onClick={() => {
+              patch(id, { prompt: item.prompt });
+              setPreviewKey(null);
+            }}>{t("replacePrompt")}</button>
+            <button type="button" class="standard" onClick={() => setPreviewKey(null)}>{t("cancel")}</button>
+          </div>}
+        </div>)}
+      </details>}
       <textarea
         id="prompt" rows={3} maxLength={2000} value={prompt} disabled={!on} aria-label={t("agentPrompt")}
         placeholder={t(inFolder(tab) ? "agentPrompt" : "agentNoFolder")}
