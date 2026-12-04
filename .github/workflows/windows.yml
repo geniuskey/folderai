@@ -57,7 +57,11 @@ jobs:
       # Also creates dist/, which the Tauri crate needs to compile.
       - run: pnpm build
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # --all-targets leaves out watch, which is test = false.
+      - run: cargo clippy -p folderai-core --test watch -- -D warnings
       - run: cargo test -p folderai-core -- --test-threads=1
+      # Left out above: each test has folders and a watcher of its own.
+      - run: cargo test -p folderai-core --test watch
       # Replaces what is on the clipboard, so it only runs here.
       - run: cargo test -p folderai-core --test transfer -- --ignored
       # Quick, and guards against permanent data loss.
@@ -112,9 +116,8 @@ jobs:
         run: |
           New-Item -ItemType Directory packages, portable | Out-Null
           Copy-Item target/release/bundle/nsis/*_x64-setup.exe packages/
-          pnpm tauri build --no-bundle --config src-tauri/portable.conf.json
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item target/release/folderai.exe portable/
+          # The same exe: portable.txt beside it makes it the portable edition.
+          Copy-Item target/release/folderai.exe, src-tauri/portable.txt portable/
           Copy-Item LICENSE portable/LICENSE.txt
           Copy-Item THIRD_PARTY_LICENSES.md portable/
           Compress-Archive -Path portable/* -DestinationPath packages/FolderAI_x64-portable.zip

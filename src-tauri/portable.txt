@@ -1,0 +1,3 @@
+This file makes FolderAI run as the portable edition: settings and the
+search index are kept in the "data" folder next to folderai.exe, and
+nothing is written to the user profile or the registry.

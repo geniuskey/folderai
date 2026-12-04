@@ -1177,12 +1177,22 @@ async fn update_install(app: State<'_, Shared>, handle: AppHandle, job: u64, upd
     .await
 }
 
+const PORTABLE_ID: &str = "com.euiyun.folderai.portable";
+
 fn is_portable(app: &AppHandle) -> bool {
-    app.config().identifier == "com.euiyun.folderai.portable"
+    app.config().identifier == PORTABLE_ID
 }
 
 fn portable_data() -> std::io::Result<PathBuf> {
     Ok(std::env::current_exe()?.with_file_name("data"))
+}
+
+/// The portable ZIP ships the installer's exe with `portable.txt` beside it,
+/// so one build makes both editions. A `data` folder there also counts, for
+/// a portable copy whose exe alone was replaced.
+fn runs_portable() -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    exe.with_file_name("portable.txt").is_file() || exe.with_file_name("data").is_dir()
 }
 
 fn now_ms() -> i64 {
@@ -1289,6 +1299,12 @@ fn preview_response(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
 fn main() {
     if std::env::args().nth(1).as_deref() == Some(shell_host::FLAG) {
         return shell_host::serve();
+    }
+    let mut context = tauri::generate_context!();
+    // Its own identifier keeps it apart from an installed copy, single
+    // instance lock included.
+    if runs_portable() {
+        context.config_mut().identifier = PORTABLE_ID.into();
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
@@ -1463,7 +1479,7 @@ fn main() {
             update_check,
             update_install,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("failed to start FolderAI")
         .run(|app, event| match event {
             RunEvent::WindowEvent { label, event, .. } => windows::on_event(app, &label, &event),

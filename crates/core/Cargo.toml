@@ -55,6 +55,12 @@ windows = { version = "0.62", features = [
 trash = "5"
 libc = "0.2"
 
+# Mostly waits for quiet, so CI runs it on its own, in parallel: the rest
+# runs one test at a time. `cargo test --test watch` still runs it.
+[[test]]
+name = "watch"
+test = false
+
 [dev-dependencies]
 # Only to make 7z files for the tests.
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["aes256", "compress"] }

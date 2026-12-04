@@ -76,7 +76,7 @@ GIF도 실제 앱을 녹화한 것이며, 파일과 AI 답변은 예시입니다
 Windows 11 x64와 WebView2 Runtime이 필요합니다. WebView2는 Windows 11에 기본으로 들어 있습니다. WebView2가 없으면 설치 프로그램이 내려받으므로 이때만 인터넷 연결이 필요합니다.
 
 - [설치형 다운로드 (기본)](https://github.com/geniuskey/folderai/releases/latest/download/FolderAI_x64-setup.exe) — 현재 사용자용으로 설치되며 앱에서 업데이트할 수 있습니다.
-- [포터블 ZIP 다운로드](https://github.com/geniuskey/folderai/releases/latest/download/FolderAI_x64-portable.zip) — 쓰기 가능한 폴더에 압축을 풀고 `folderai.exe`를 실행하세요. 설정과 색인은 실행 파일 옆 `data` 폴더에 저장됩니다. 업데이트할 때는 트레이에서 앱을 종료한 뒤 같은 폴더에 새 ZIP을 덮어 푸세요.
+- [포터블 ZIP 다운로드](https://github.com/geniuskey/folderai/releases/latest/download/FolderAI_x64-portable.zip) — 쓰기 가능한 폴더에 압축을 풀고 `folderai.exe`를 실행하세요. 설정과 색인은 실행 파일 옆 `data` 폴더에 저장됩니다(같이 들어 있는 `portable.txt`를 지우지 마세요). 업데이트할 때는 트레이에서 앱을 종료한 뒤 같은 폴더에 새 ZIP을 덮어 푸세요.
 
 코드 서명이 없어 SmartScreen 경고가 나타날 수 있습니다.
 
