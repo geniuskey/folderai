@@ -13,8 +13,8 @@ import type { Section } from "../store";
 import { groupItems, newItems, sortItems, viewItems } from "./commands";
 import type { Item } from "./commands";
 import { FileIcon, Glyph, rowIcon } from "./Icon";
-import { ARCHIVES, imageLabel, previewKind, previewSource } from "../preview";
-import { setLayout } from "../layout";
+import { ARCHIVES, imageLabel, isArchive, previewKind, previewSource } from "../preview";
+import { layout, setLayout } from "../layout";
 import { tagItems } from "../tags";
 
 type Open = {
@@ -166,13 +166,19 @@ const PICTURES = new Set(["jpg", "jpeg", "jfif", "png", "bmp", "gif", "tif", "ti
 export function openMenu(e: MouseEvent, id: number, row: Row | null) {
   e.preventDefault();
   const at = { x: e.clientX, y: e.clientY };
+  const tab = getTab(id);
+  const one = tab?.selected.size === 1;
+  const file = one && row && !row.folder;
+  const preview = settings.peek()?.preview;
+  const kind = file ? previewKind(row.ext, preview) : undefined;
+  const picture = kind === "image";
+  const canPreview = file && !layout.peek().previewPane && (picture || kind === "text" || isArchive(row.ext, preview));
   // As in Explorer, Shift goes straight to the full menu.
-  if (e.shiftKey) return void shellMenu(id, at.x, at.y, true);
+  if (e.shiftKey) return void shellMenu(id, at.x, at.y, true, canPreview ? t("preview") : undefined);
   const last: Item[] = [
     { label: t("properties"), icon: "wrench", keys: "Alt+Enter", run: () => showProperties(id), line: true },
     { label: t("moreOptions"), icon: "more", keys: "Shift+F10", run: () => shellMenu(id, at.x, at.y), line: true },
   ];
-  const tab = getTab(id);
   const folder = tab !== undefined && inFolder(tab);
   if (!row) {
     const clip = clipboard.peek();
@@ -197,16 +203,13 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
     };
     return;
   }
-  const one = tab?.selected.size === 1;
-  const file = one && !row.folder;
   const open: Item[] = [{ label: t("open"), icon: "open", keys: "Enter", run: () => openRow(id, row), main: true }];
   if (tab?.query && one) open.push({ label: t("openLocation"), icon: "location", run: () => openLocation(id, row.path).catch(fail) });
   if (file && row.ext === "lnk") open.push({ label: t("openTargetLocation"), icon: "location", run: () => openTargetLocation(id, row.path) });
   if (file) open.push({ label: t("openWith"), icon: "openWith", run: () => openWith(id, row.path) });
   if (file && RUNNABLE.has(row.ext)) open.push({ label: t("runAsAdmin"), icon: "shield", run: () => runAsAdmin(id, row.path) });
   // A picture the preview pane can draw is shown here too, as image viewers do.
-  const picture = file && previewKind(row.ext, settings.peek()?.preview) === "image";
-  if (picture) {
+  if (canPreview) {
     open.unshift({
       label: t("preview"), icon: "preview", keys: "Alt+P", run: () => setLayout({ previewPane: true, detailsPane: false }),
     });

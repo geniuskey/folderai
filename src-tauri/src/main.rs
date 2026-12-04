@@ -170,6 +170,7 @@ struct Boot {
     home: PathKey,
     accent: Option<Accent>,
     version: String,
+    portable: bool,
     /// From the page that opened this window. Only its first page gets it.
     handoff: Option<Value>,
 }
@@ -257,7 +258,8 @@ async fn boot(app: State<'_, Shared>, window: WebviewWindow) -> Result<Boot> {
         let (korean_system, accent) = (platform::is_korean_system(), platform::accent());
         // Last, so that it is not lost if anything above fails.
         let handoff = app.start(&window);
-        Ok(Boot { settings, drives, korean_system, home, accent, version, handoff })
+        let portable = is_portable(window.app_handle());
+        Ok(Boot { portable, settings, drives, korean_system, home, accent, version, handoff })
     })
     .await
 }
@@ -275,7 +277,7 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
             ai::endpoint_base(&settings.ai.endpoint)?;
         }
         let mut current = lock(&app.settings);
-        if current.autostart != settings.autostart {
+        if !is_portable(window.app_handle()) && current.autostart != settings.autostart {
             tray::run_at_login(settings.autostart)?;
         }
         settings.save(&app.settings_file)?;
@@ -1152,6 +1154,7 @@ async fn organize(app: State<'_, Shared>, token: u64, picked: Vec<usize>) -> Res
 
 #[tauri::command]
 async fn update_check(app: State<'_, Shared>, handle: AppHandle) -> Result<Option<Update>> {
+    if is_portable(&handle) { return Ok(None); }
     let current = handle.package_info().version.to_string();
     pool(app, move |_| update::check(&current)).await
 }
@@ -1159,6 +1162,7 @@ async fn update_check(app: State<'_, Shared>, handle: AppHandle) -> Result<Optio
 /// Downloads the installer as job `job`, starts it and closes the app.
 #[tauri::command]
 async fn update_install(app: State<'_, Shared>, handle: AppHandle, job: u64, update: Update) -> Result<()> {
+    if is_portable(&handle) { return Err(Code::Unsupported.into()); }
     pool(app, move |app| {
         let dir = std::env::temp_dir().join("FolderAI-update");
         let installer = app.job(job, |progress| update::download(&update, &dir, progress))?;
@@ -1167,6 +1171,14 @@ async fn update_install(app: State<'_, Shared>, handle: AppHandle, job: u64, upd
         Ok(())
     })
     .await
+}
+
+fn is_portable(app: &AppHandle) -> bool {
+    app.config().identifier == "com.euiyun.folderai.portable"
+}
+
+fn portable_data() -> std::io::Result<PathBuf> {
+    Ok(std::env::current_exe()?.with_file_name("data"))
 }
 
 fn now_ms() -> i64 {
@@ -1295,7 +1307,13 @@ fn main() {
             tauri::async_runtime::spawn_blocking(move || responder.respond(thumb::response(&request)));
         })
         .setup(|app| {
-            let settings_file = app.path().app_config_dir()?.join("settings.json");
+            let (config_dir, data_dir) = if is_portable(app.handle()) {
+                let dir = portable_data()?;
+                (dir.clone(), dir)
+            } else {
+                (app.path().app_config_dir()?, app.path().app_local_data_dir()?)
+            };
+            let settings_file = config_dir.join("settings.json");
             std::thread::spawn(|| transfer::sweep(&std::env::temp_dir()));
             std::thread::spawn(|| archive::entries::sweep(&std::env::temp_dir()));
             let page = app.handle().clone();
@@ -1305,20 +1323,22 @@ fn main() {
             });
             let settings = Settings::load(&settings_file);
             let _ = tray::sync(app.handle(), &settings);
-            let _ = tray::run_at_login(settings.autostart);
+            if !is_portable(app.handle()) {
+                let _ = tray::run_at_login(settings.autostart);
+            }
             let hidden = settings.tray && std::env::args().any(|a| a == tray::BACKGROUND);
-            vision::keep_in(app.path().app_local_data_dir()?.join("pictures.jsonl"));
+            vision::keep_in(data_dir.join("pictures.jsonl"));
             if !settings.ai.send_images {
                 vision::forget();
             }
-            let index = Index::new(app.path().app_local_data_dir()?.join("index"));
+            let index = Index::new(data_dir.join("index"));
             index.set_exclude(index_rules(&settings));
             index.set_enabled(settings.search_index);
             app.manage(Arc::new(App {
                 settings: Mutex::new(settings),
                 settings_file: settings_file.clone(),
                 scans: Mutex::default(),
-                scan_cache: Arc::new(ScanCache::new(app.path().app_local_data_dir()?.join("scans"))),
+                scan_cache: Arc::new(ScanCache::new(data_dir.join("scans"))),
                 index,
                 searches: Mutex::default(),
                 listings: Mutex::default(),

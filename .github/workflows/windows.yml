@@ -7,7 +7,7 @@ on:
     paths-ignore: ["**.md", "docs/**"]
   pull_request:
     paths-ignore: ["**.md", "docs/**"]
-  # "Run workflow" builds the installer without releasing it.
+  # "Run workflow" builds both editions without releasing it.
   workflow_dispatch:
 permissions:
   contents: read
@@ -89,10 +89,21 @@ jobs:
           path: e2e/out/*.png
           if-no-files-found: ignore
           retention-days: 14
+      - name: Package the installer and portable edition
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory packages, portable | Out-Null
+          Copy-Item target/release/bundle/nsis/*_x64-setup.exe packages/
+          pnpm tauri build --no-bundle --config src-tauri/portable.conf.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item target/release/folderai.exe portable/
+          Copy-Item LICENSE portable/LICENSE.txt
+          Copy-Item THIRD_PARTY_LICENSES.md portable/
+          Compress-Archive -Path portable/* -DestinationPath packages/FolderAI_x64-portable.zip
       - uses: actions/upload-artifact@v7
         with:
           name: folderai-windows-x64
-          path: target/release/bundle/nsis/*.exe
+          path: packages/
           if-no-files-found: error
           retention-days: 14
 
@@ -108,11 +119,11 @@ jobs:
         with:
           name: folderai-windows-x64
           path: dist
-      - name: Publish the release with the installer
+      - name: Publish the release with both Windows editions
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         # The copy without a version keeps the site's latest/download link working.
         run: |
           cp dist/FolderAI_*_x64-setup.exe dist/FolderAI_x64-setup.exe
-          gh release create "$GITHUB_REF_NAME" dist/*.exe --verify-tag --title "FolderAI $GITHUB_REF_NAME" --generate-notes
+          gh release create "$GITHUB_REF_NAME" dist/*.exe dist/FolderAI_x64-portable.zip --verify-tag --title "FolderAI $GITHUB_REF_NAME" --generate-notes

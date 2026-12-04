@@ -21,6 +21,7 @@ pub struct At {
     pub x: i32,
     pub y: i32,
     pub extended: bool,
+    pub preview: Option<String>,
 }
 
 /// What the helper is asked to do with the target.
@@ -68,7 +69,7 @@ pub fn serve() {
         std::thread::spawn(move || {
             let Request { id, window, target, action } = request;
             let answer = match action {
-                Action::Menu(At { x, y, extended }) => shell_menu::show(window, target, x, y, extended).map(json),
+                Action::Menu(At { x, y, extended, preview }) => shell_menu::show(window, target, x, y, extended, preview).map(json),
                 Action::Properties => shell_menu::properties(window, &target).map(json),
                 Action::OpenWith => shell_menu::open_with(window, &target).map(json),
                 Action::Verb(verb) => shell_menu::invoke_verb(window, target, &verb).map(json),
@@ -176,7 +177,7 @@ mod tests {
         let path = if cfg!(windows) { r"C:\한글 📁\a" } else { "/한글 📁/a" };
         let actions = || {
             [
-                Action::Menu(At { x: -5, y: 9, extended: true }),
+                Action::Menu(At { x: -5, y: 9, extended: true, preview: None }),
                 Action::Properties,
                 Action::OpenWith,
                 Action::Verb("eject".into()),

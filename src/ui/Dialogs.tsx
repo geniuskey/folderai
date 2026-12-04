@@ -11,7 +11,7 @@ import { DEFAULT_TYPES, defaultsByKind, KINDS, parseExtensions, withType } from 
 import { toolChoices } from "./commands";
 import { Glyph } from "./Icon";
 import { UpdateSection } from "./Update";
-import { asError, confirmPlan, confirmUndo, dialog, discardPlan, saveSettings, settings } from "../store";
+import { asError, confirmPlan, confirmUndo, dialog, discardPlan, portable, saveSettings, settings } from "../store";
 import type { Dialog } from "../store";
 
 type Of<T extends Dialog["type"]> = Extract<Dialog, { type: T }>;
@@ -447,7 +447,7 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
             {option("confirmTrash")}
             {option("tray")}
             <small class="muted">{t("trayHelp")}</small>
-            {option("autostart")}
+            {!portable.value && option("autostart")}
             <UpdateSection>{option("autoUpdate")}</UpdateSection>
           </>
         )}

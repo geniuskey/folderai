@@ -244,6 +244,7 @@ export async function start() {
     document.documentElement.style.setProperty("--accent-dark", boot.accent.dark);
   }
   batch(() => {
+    portable.value = boot.portable;
     settings.value = boot.settings;
     drives.value = boot.drives;
   });
@@ -257,7 +258,7 @@ export async function start() {
   window.addEventListener("focus", () => void readClipboard());
   void poll();
   appVersion.value = boot.version;
-  if (thisWindow() === "main") {
+  if (!boot.portable && thisWindow() === "main") {
     window.setTimeout(() => void (settings.peek()?.autoUpdate && checkUpdate(true)), 8000);
   }
 }
@@ -1647,11 +1648,17 @@ export const physical = (x: number, y: number) => ({
 });
 
 /** The position is in the page. `extended` adds what Explorer shows with Shift. */
-export async function shellMenu(id: number, x: number, y: number, extended = false) {
+export async function shellMenu(id: number, x: number, y: number, extended = false, preview?: string) {
   try {
     const target = await menuTarget(id);
     if (!target) return;
-    await afterMenu(id, target, await api.shellMenu(target, { ...physical(x, y), extended }));
+    const chosen = await api.shellMenu(target, { ...physical(x, y), extended, preview });
+    if (chosen === "preview" && preview && "items" in target) {
+      const now = await selectedPaths(id);
+      if (now.length !== 1 || now[0] !== target.items[0]) return notify(t("selectionChanged"));
+      return setLayout({ previewPane: true, detailsPane: false });
+    }
+    await afterMenu(id, target, chosen);
   } catch (e) {
     fail(e);
   }
@@ -1935,6 +1942,7 @@ export type UpdateState =
   | { state: "installing"; update: Update; status: Status | null }
   | { state: "failed"; error: AppError };
 export const updateState = signal<UpdateState>({ state: "idle" });
+export const portable = signal(false);
 export const appVersion = signal("");
 
 /** At startup, `quiet` ignores failures and shows a found release as a notice. */

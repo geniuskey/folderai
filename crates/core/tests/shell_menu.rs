@@ -216,7 +216,7 @@ fn unusable_targets_are_refused() {
         (items(&[&s.dir.join("missing")]), Code::NotFound),
     ] {
         assert_eq!(shell_menu::properties(0, &target).unwrap_err().code, code, "{target:?}");
-        assert_eq!(shell_menu::show(0, target, 0, 0, false).unwrap_err().code, code);
+        assert_eq!(shell_menu::show(0, target, 0, 0, false, None).unwrap_err().code, code);
     }
 }
 
@@ -355,7 +355,7 @@ fn menus_are_shown_one_at_a_time_and_windows_stay_open() {
     let app = app.recv().unwrap();
     let show = |target: Target| {
         let (send, result) = channel();
-        std::thread::spawn(move || send.send(shell_menu::show(app, target, 40, 40, false)));
+        std::thread::spawn(move || send.send(shell_menu::show(app, target, 40, 40, false, None)));
         result
     };
     let one = || shown().first().copied();

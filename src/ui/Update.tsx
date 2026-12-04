@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import type { Status } from "../api";
 import { bytes } from "../format";
 import { errorText, t } from "../i18n";
-import { appVersion, checkUpdate, dismissUpdate, installUpdate, updateState } from "../store";
+import { appVersion, checkUpdate, dismissUpdate, installUpdate, portable, updateState } from "../store";
 
 function Downloading({ status }: { status: Status | null }) {
   const total = status?.bytes ?? 0;
@@ -48,6 +48,7 @@ export function UpdateNotice() {
 /** The update part of the general settings. */
 export function UpdateSection({ children }: { children: ComponentChildren }) {
   const now = updateState.value;
+  if (portable.value) return <p>{t("currentVersion", appVersion.value)} · {t("portableUpdate")}</p>;
   const message = {
     idle: "",
     checking: t("updateChecking"),

@@ -394,7 +394,11 @@ fn build(app: &AppHandle, label: &str, visible: bool) -> tauri::Result<WebviewWi
         background_color: Some(background),
         ..app.config().app.windows[0].clone()
     };
-    WebviewWindowBuilder::from_config(app, &config)?.build()
+    let mut builder = WebviewWindowBuilder::from_config(app, &config)?;
+    if crate::is_portable(app) {
+        builder = builder.data_directory(crate::portable_data()?.join("webview"));
+    }
+    builder.build()
 }
 
 fn create(from: &WebviewWindow, label: &str, at: Option<Point>) -> tauri::Result<()> {

@@ -20,6 +20,7 @@ pub enum Target {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Chosen {
+    Preview,
     Nothing,
     /// The shell has started it, and tells the user itself if it fails.
     Done,
@@ -546,14 +547,20 @@ mod imp {
     /// Shows the menu for files at a screen position in physical pixels, and
     /// waits until it closes. `extended` is for Shift. A later request closes
     /// this menu. Must not run on the thread that owns `window`.
-    pub fn show(window: isize, target: Target, x: i32, y: i32, extended: bool) -> Result<Chosen> {
+    pub fn show(window: isize, target: Target, x: i32, y: i32, extended: bool, preview: Option<String>) -> Result<Chosen> {
         let items = find(&target)?;
         run(Duration::MAX, move |host, request| {
             let busy = Busy::new(host, request);
             let menu = Rc::new(Menu::with_items(window, target, items, extended)?);
+            const PREVIEW: u32 = LAST + 1;
+            if let Some(label) = preview.as_deref() {
+                let label = windows::core::HSTRING::from(label);
+                unsafe { InsertMenuW(menu.popup, 0, MF_BYPOSITION | MF_STRING, PREVIEW as usize, &label) }.map_err(failed)?;
+            }
             let id = unsafe { track(&menu, host, request, x, y) };
             // Extensions may open dialogs, where other menus are possible.
             drop(busy);
+            if id == PREVIEW && preview.is_some() { return Ok(Chosen::Preview); }
             menu.choose(id, x, y)
         })
     }
@@ -718,7 +725,7 @@ mod imp {
     use super::*;
     use crate::Code;
 
-    pub fn show(_window: isize, _target: Target, _x: i32, _y: i32, _extended: bool) -> Result<Chosen> {
+    pub fn show(_window: isize, _target: Target, _x: i32, _y: i32, _extended: bool, _preview: Option<String>) -> Result<Chosen> {
         Err(Code::OpenFailed.into())
     }
 

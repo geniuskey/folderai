@@ -120,6 +120,7 @@ export type IndexStatus = { enabled: boolean; drives: IndexDrive[] };
 export type Known = "profile" | "desktop" | "documents" | "downloads" | "pictures" | "music" | "videos";
 export type Crumb = { name: string; path: PathKey; known: Known | null };
 export type Boot = {
+  portable: boolean;
   settings: Settings;
   drives: Drive[];
   koreanSystem: boolean | null;
@@ -274,7 +275,7 @@ export type Status = {
 /** `computer` is This PC. */
 export type MenuTarget = { items: PathKey[] } | { background: PathKey } | "computer";
 export type MenuCommand = "open" | "cut" | "copy" | "paste" | "link" | "delete" | "rename" | "newFolder";
-export type Chosen = "nothing" | "done" | { created: PathKey } | { own: MenuCommand };
+export type Chosen = "preview" | "nothing" | "done" | { created: PathKey } | { own: MenuCommand };
 export type Report = {
   done: number; skipped: number; cancelled: boolean; failures: Failure[]; created: PathKey[];
   movedFolders?: [PathKey, PathKey][];
@@ -477,7 +478,7 @@ export const api = {
   /** The dropped files, which stay as they are. `null` if they cannot be attached. */
   dragAttach: (session: number) => invoke<PathKey[] | null>("drag_attach", { session }),
   dragRelease: (session: number) => invoke<void>("drag_release", { session }),
-  shellMenu: (target: MenuTarget, at: { x: number; y: number; extended: boolean }) =>
+  shellMenu: (target: MenuTarget, at: { x: number; y: number; extended: boolean; preview?: string }) =>
     invoke<Chosen>("shell_menu", { target, at }),
   properties: (target: MenuTarget) => invoke<null>("properties", { target }),
   clipboardRead: () => invoke<Clip | null>("clipboard_read"),
