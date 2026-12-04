@@ -277,7 +277,7 @@ const PAGES = {
   search: {
     saved: {
       searchSubfolders: true, searchContents: false, searchIndex: true, indexSkipDrives: [],
-      indexExclude: ["$Recycle.Bin", "System Volume Information"],
+      indexExclude: ["$Recycle.Bin", "System Volume Information"], sizeRecords: true,
     },
     view: {},
   },
@@ -508,6 +508,9 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
                 change={(indexSkipDrives) => setDraft((s) => ({ ...s, indexSkipDrives }))}
               />
               <ExcludeList value={draft.indexExclude} change={(indexExclude) => setDraft((s) => ({ ...s, indexExclude }))} />
+              {option("sizeRecords")}
+              <small class="muted">{t("sizeRecordsHelp")}</small>
+              <ClearRecords />
             </fieldset>
             <small class="muted">{t("searchHelp")}</small>
             <small class="muted">{t("searchSyntax")}</small>
@@ -587,6 +590,18 @@ function ExcludeList({ value, change }: { value: string[]; change: (next: string
 
 /** How far each drive's name index has come, while the settings are open,
  *  and whether each is to be indexed. */
+function ClearRecords() {
+  const [cleared, setCleared] = useState(false);
+  return (
+    <div class="inline">
+      <button class="standard" disabled={cleared} onClick={() => void api.trendClear().then(() => setCleared(true), () => {})}>
+        {t("sizeRecordsClear")}
+      </button>
+      {cleared && <small class="muted">{t("sizeRecordsCleared")}</small>}
+    </div>
+  );
+}
+
 function IndexState({ skip, change }: { skip: PathKey[]; change: (next: PathKey[]) => void }) {
   const [status, setStatus] = useState<IndexStatus | null>(null);
   useEffect(() => {

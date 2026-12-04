@@ -31,6 +31,7 @@ use folderai_core::query::Set;
 use folderai_core::scan::{Chart, IssueRow, Located, NodeId, Page, Presence, Scan, Summary};
 use folderai_core::index::{Exclude, Index, IndexStatus};
 use folderai_core::scan_cache::{SavedScan, ScanCache};
+use folderai_core::trend::{Recorder, TrendStore};
 use folderai_core::scan_diff::Comparison;
 use folderai_core::scan_live;
 use folderai_core::search::{Options, Search, SearchSummary};
@@ -71,6 +72,7 @@ struct App {
     scans: Mutex<HashMap<u64, Arc<Scan>>>,
     scan_cache: Arc<ScanCache>,
     index: Arc<Index>,
+    trend: Arc<Recorder>,
     searches: Mutex<HashMap<u64, Arc<Search>>>,
     listings: Mutex<HashMap<u64, Arc<Listing>>>,
     /// The window that each scan, search or list closes with, by its label.
@@ -290,6 +292,7 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
         }
         app.index.set_exclude(index_rules(&settings));
         app.index.set_enabled(settings.search_index);
+        app.trend.set_enabled(settings.size_records);
         if current.tray != settings.tray || current.language != settings.language {
             let _ = tray::sync(window.app_handle(), &settings);
         }
@@ -482,6 +485,12 @@ async fn scan_compare(app: State<'_, Shared>, scan: u64, saved: Option<i64>) -> 
         Ok(())
     })
     .await
+}
+
+/// Forgets every daily size record.
+#[tauri::command]
+async fn trend_clear(app: State<'_, Shared>) -> Result<()> {
+    pool(app, |app| app.trend.clear()).await
 }
 
 #[tauri::command]
@@ -1354,12 +1363,14 @@ fn main() {
             let index = Index::new(data_dir.join("index"));
             index.set_exclude(index_rules(&settings));
             index.set_enabled(settings.search_index);
+            let trend = Recorder::start(Arc::new(TrendStore::new(data_dir.join("trend"))), &index, settings.size_records);
             app.manage(Arc::new(App {
                 settings: Mutex::new(settings),
                 settings_file: settings_file.clone(),
                 scans: Mutex::default(),
                 scan_cache: Arc::new(ScanCache::new(data_dir.join("scans"))),
                 index,
+                trend,
                 searches: Mutex::default(),
                 listings: Mutex::default(),
                 owners: Mutex::default(),
@@ -1408,6 +1419,7 @@ fn main() {
             scan_presence,
             scan_saved,
             scan_compare,
+            trend_clear,
             scan_diff,
             scan_duplicates,
             scan_cleanup,

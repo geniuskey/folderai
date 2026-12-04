@@ -200,7 +200,7 @@ fn write(file: &Path, snap: &Snapshot) -> Result<()> {
     Ok(())
 }
 
-fn entry(file: &Path, name: &str) -> Option<Vec<u8>> {
+pub(crate) fn entry(file: &Path, name: &str) -> Option<Vec<u8>> {
     let mut zip = zip::ZipArchive::new(std::io::BufReader::new(fs::File::open(file).ok()?)).ok()?;
     let mut part = zip.by_name(name).ok()?;
     let mut out = Vec::with_capacity(part.size().min(1 << 30) as usize);
@@ -278,7 +278,7 @@ fn issue_from(c: u8) -> Option<Option<Issue>> {
         .copied()
 }
 
-fn put(out: &mut Vec<u8>, mut v: u64) {
+pub(crate) fn put(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
         out.push(v as u8 | 0x80);
         v >>= 7;
@@ -286,12 +286,12 @@ fn put(out: &mut Vec<u8>, mut v: u64) {
     out.push(v as u8);
 }
 
-fn put_i64(out: &mut Vec<u8>, v: i64) {
+pub(crate) fn put_i64(out: &mut Vec<u8>, v: i64) {
     put(out, ((v << 1) ^ (v >> 63)) as u64);
 }
 
 #[cfg(windows)]
-fn put_name(out: &mut Vec<u8>, name: &std::ffi::OsStr) {
+pub(crate) fn put_name(out: &mut Vec<u8>, name: &std::ffi::OsStr) {
     use std::os::windows::ffi::OsStrExt;
     let wide: Vec<u16> = name.encode_wide().collect();
     put(out, wide.len() as u64);
@@ -299,22 +299,22 @@ fn put_name(out: &mut Vec<u8>, name: &std::ffi::OsStr) {
 }
 
 #[cfg(not(windows))]
-fn put_name(out: &mut Vec<u8>, name: &std::ffi::OsStr) {
+pub(crate) fn put_name(out: &mut Vec<u8>, name: &std::ffi::OsStr) {
     use std::os::unix::ffi::OsStrExt;
     put(out, name.len() as u64);
     out.extend_from_slice(name.as_bytes());
 }
 
-struct Reader<'a>(&'a [u8]);
+pub(crate) struct Reader<'a>(pub(crate) &'a [u8]);
 
 impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+    pub(crate) fn take(&mut self, n: usize) -> Option<&'a [u8]> {
         let (head, rest) = self.0.split_at_checked(n)?;
         self.0 = rest;
         Some(head)
     }
 
-    fn u64(&mut self) -> Option<u64> {
+    pub(crate) fn u64(&mut self) -> Option<u64> {
         let mut v = 0u64;
         for shift in (0..64).step_by(7) {
             let b = self.take(1)?[0];
@@ -326,13 +326,13 @@ impl<'a> Reader<'a> {
         None
     }
 
-    fn i64(&mut self) -> Option<i64> {
+    pub(crate) fn i64(&mut self) -> Option<i64> {
         let v = self.u64()?;
         Some((v >> 1) as i64 ^ -((v & 1) as i64))
     }
 
     #[cfg(windows)]
-    fn name(&mut self) -> Option<OsString> {
+    pub(crate) fn name(&mut self) -> Option<OsString> {
         use std::os::windows::ffi::OsStringExt;
         let len = usize::try_from(self.u64()?).ok()?;
         let bytes = self.take(len.checked_mul(2)?)?;
@@ -341,7 +341,7 @@ impl<'a> Reader<'a> {
     }
 
     #[cfg(not(windows))]
-    fn name(&mut self) -> Option<OsString> {
+    pub(crate) fn name(&mut self) -> Option<OsString> {
         use std::os::unix::ffi::OsStringExt;
         let len = usize::try_from(self.u64()?).ok()?;
         Some(OsString::from_vec(self.take(len)?.to_vec()))

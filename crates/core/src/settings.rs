@@ -81,6 +81,9 @@ pub struct Settings {
     /// Folders whose contents the index leaves out: full paths, or names
     /// that count wherever they are.
     pub index_exclude: Vec<String>,
+    /// Records once a day how big the biggest folders on each indexed drive
+    /// are, to tell later what grew.
+    pub size_records: bool,
     /// Stays in the notification area after the last window closes, so that
     /// the index keeps following changes.
     pub tray: bool,
@@ -118,6 +121,7 @@ impl Default for Settings {
             search_index: true,
             index_skip_drives: Vec::new(),
             index_exclude: ["$Recycle.Bin", "System Volume Information"].map(String::from).to_vec(),
+            size_records: true,
             tray: true,
             autostart: false,
             auto_update: true,
@@ -188,7 +192,7 @@ mod tests {
                 "singleClick": false, "fullPathTitle": false, "expandToFolder": false,
                 "driveLetters": true, "hideEmptyDrives": true, "colorSpecial": false,
                 "tooltips": true, "iconsOnly": false, "statusBar": true, "typeToSearch": false, "confirmTrash": false,
-                "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "tray": true, "autostart": false, "autoUpdate": true, "favorites": [],
+                "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "sizeRecords": true, "tray": true, "autostart": false, "autoUpdate": true, "favorites": [],
                 "ai": { "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "model": "m", "sendContents": false, "sendImages": false, "visionModel": "" },
                 "preview": { "types": {}, "sniffText": true },
             })

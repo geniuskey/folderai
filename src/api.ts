@@ -105,6 +105,8 @@ export type Settings = {
   indexSkipDrives: PathKey[];
   /** Folders whose contents the index leaves out: full paths, or names that count anywhere. */
   indexExclude: string[];
+  /** Records once a day how big the biggest folders on each indexed drive are. */
+  sizeRecords: boolean;
   /** Stays in the notification area after the last window closes. */
   tray: boolean;
   /** Starts in the notification area at sign-in. */
@@ -411,6 +413,7 @@ export const api = {
   searchSummary: (search: number) => invoke<SearchSummary>("search_summary", { search }),
   searchRelease: (search: number) => invoke<void>("search_release", { search }),
   indexStatus: () => invoke<IndexStatus>("index_status"),
+  trendClear: () => invoke<void>("trend_clear"),
   /** `today` is the local date as YYYY-MM-DD. With `force`, the model is asked even if the rules see nothing. */
   /** Waiting for the model is job `job` (from `agentStart`), which can be cancelled. */
   searchInterpret: (job: number, text: string, today: string, force: boolean) =>

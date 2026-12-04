@@ -6,6 +6,7 @@
 //! Removed items stay as tombstones until the table is compacted.
 
 use crate::scan::Kind;
+use crate::trend::Folder;
 use crate::search::lower;
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -249,6 +250,50 @@ impl Table {
         let mut path = self.root.clone();
         path.extend(names.iter().rev());
         path
+    }
+
+    /// The folders at most `depth` below the root with the sizes of all the
+    /// files inside them, the root first and each folder before its
+    /// contents. Parents always have lower ids, so one pass down and one
+    /// pass back up are enough.
+    pub fn totals(&self, depth: u8) -> Vec<Folder> {
+        let n = self.len();
+        let mut level = vec![0u8; n];
+        // The nearest folder at or above each item that is counted.
+        let mut owner = vec![0u32; n];
+        let mut out = vec![Folder { parent: 0, name: String::new(), size: 0, files: 0, partial: false, ended: false }];
+        for id in 1..n as u32 {
+            let i = id as usize;
+            if self.is_dead(id) {
+                continue;
+            }
+            let p = self.parent(id) as usize;
+            level[i] = level[p].saturating_add(1);
+            owner[i] = owner[p];
+            match self.kind(id) {
+                // Its parent is then counted too.
+                Kind::Dir if level[i] <= depth => {
+                    owner[i] = out.len() as u32;
+                    let partial = !self.is_whole_dir(id);
+                    out.push(Folder { parent: owner[p], name: self.name(id).to_owned(), size: 0, files: 0, partial, ended: false });
+                }
+                Kind::Dir if !self.is_whole_dir(id) => out[owner[i] as usize].partial = true,
+                Kind::File => {
+                    let f = &mut out[owner[i] as usize];
+                    f.size += self.size(id);
+                    f.files += 1;
+                }
+                _ => {}
+            }
+        }
+        for at in (1..out.len()).rev() {
+            let (size, files, partial, parent) = (out[at].size, out[at].files, out[at].partial, out[at].parent as usize);
+            let p = &mut out[parent];
+            p.size += size;
+            p.files += files;
+            p.partial |= partial;
+        }
+        out
     }
 
     /// Takes in what was read again for an item that is still there.
@@ -495,6 +540,30 @@ mod tests {
         let c = t.compacted();
         assert_eq!((c.len(), c.dead()), (4, 0));
         assert_eq!(c.path(c.locate(Path::new("/r/A/h")).unwrap()), Path::new("/r/A/h"));
+    }
+
+    #[test]
+    fn totals_add_up_below_the_counted_folders() {
+        let (mut t, [a, _, b, _]) = sample();
+        let c = t.push(b, &item("c", Kind::Dir));
+        t.push(c, &Found { size: 100, ..item("big", Kind::File) });
+        t.push(ROOT, &item("top", Kind::File));
+        t.push(ROOT, &Found { descend: false, ..item("Cloud", Kind::Dir) });
+        t.push(ROOT, &item("link", Kind::Link));
+        let gone = t.push(a, &item("gone", Kind::Dir));
+        t.push(gone, &item("lost", Kind::File));
+        t.remove(gone);
+
+        let all = t.totals(2);
+        fn row(f: &Folder) -> (u32, &str, u64, u64, bool) {
+            (f.parent, f.name.as_str(), f.size, f.files, f.partial)
+        }
+        assert_eq!(
+            all.iter().map(row).collect::<Vec<_>>(),
+            [(0, "", 121, 4, true), (0, "A", 114, 3, false), (1, "b", 107, 2, false), (0, "Cloud", 0, 0, true)],
+        );
+        let none = t.totals(0);
+        assert_eq!(none.iter().map(row).collect::<Vec<_>>(), [(0, "", 121, 4, true)]);
     }
 
     #[test]

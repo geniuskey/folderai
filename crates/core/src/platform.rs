@@ -769,6 +769,15 @@ mod imp {
         [ERROR_NOT_READY, ERROR_NO_MEDIA_IN_DRIVE].iter().any(|e| code == Some(e.0 as i32))
     }
 
+    /// The size and free space of the volume holding `path`, in bytes. Only
+    /// for local paths: a disconnected network drive can hang.
+    pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
+        let w = wide(path);
+        let (mut free, mut total) = (0u64, 0u64);
+        unsafe { GetDiskFreeSpaceExW(PCWSTR(w.as_ptr()), Some(&mut free), Some(&mut total), None) }.ok()?;
+        Some((total, free))
+    }
+
     pub fn drives() -> Vec<Drive> {
         const REMOVABLE: u32 = 2;
         const FIXED: u32 = 3;
@@ -1504,6 +1513,10 @@ mod imp {
 
     pub fn disconnect_drive(_window: isize) -> Result<()> {
         Err(Code::Unsupported.into())
+    }
+
+    pub fn disk_space(_path: &Path) -> Option<(u64, u64)> {
+        None
     }
 
     pub fn drives() -> Vec<Drive> {

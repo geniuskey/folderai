@@ -291,3 +291,34 @@ fn a_left_out_root_is_not_indexed() {
     index.set_enabled(false);
     assert!(!index.skips(two.path()));
 }
+
+#[test]
+fn a_ready_root_is_recorded_once_a_day() {
+    use folderai_core::trend::{self, Recorder, TrendStore};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    tree(root);
+    fs::write(root.join("a/deep/big.bin"), vec![0u8; 4_000]).unwrap();
+    let (index, _saved) = ready(&[root]);
+    let (all, rules) = index.totals(root, trend::DEPTH).unwrap();
+    assert_eq!((all[0].size, all[0].files), (4_005, 6));
+    let a = all.iter().position(|f| f.name == "a").unwrap();
+    assert_eq!(all[a].size, 4_002);
+    assert!(index.totals(&root.join("a"), trend::DEPTH).is_none(), "only roots are totaled");
+
+    // Not inside the root, where it would be indexed too.
+    let kept = tempfile::tempdir().unwrap();
+    let store = Arc::new(TrendStore::new(kept.path().to_path_buf()));
+    let recorder = Recorder::start(Arc::clone(&store), &index, false);
+    let noon = 1_765_000_000_000;
+    assert_eq!(recorder.record_due(&index, noon), [root.to_path_buf()]);
+    assert!(recorder.record_due(&index, noon + 60_000).is_empty(), "once a day");
+    let heads = store.list(root);
+    assert_eq!(heads.len(), 1);
+    assert_eq!((heads[0].indexed, heads[0].rules), (4_005, rules));
+    assert!(heads[0].total.is_some() && heads[0].free.is_some());
+    assert_eq!(recorder.record_due(&index, noon + 86_400_000).len(), 1, "and again the next day");
+    assert_eq!(store.list(root).len(), 2);
+    recorder.clear().unwrap();
+    assert!(store.list(root).is_empty());
+}

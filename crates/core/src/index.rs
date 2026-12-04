@@ -8,6 +8,7 @@
 use crate::listing::{Hit, Shown};
 use crate::scan::Kind;
 use crate::search::lower;
+use crate::trend::Folder;
 use crate::watch::{TreeChange, TreeWatcher};
 use crate::{lock, paths, platform};
 use serde::Serialize;
@@ -97,6 +98,16 @@ impl Exclude {
             }
         }
         Self { roots, paths, names }
+    }
+
+    /// The same for the same rules, whatever their order or case.
+    pub fn fingerprint(&self) -> u64 {
+        let mut rules: Vec<String> = self.roots.iter().chain(&self.paths).map(|p| format!("p{}", lower(&p.to_string_lossy()))).collect();
+        rules.extend(self.names.iter().map(|n| format!("n{n}")));
+        rules.sort();
+        rules.dedup();
+        let hash = Sha256::digest(rules.join("\n").as_bytes());
+        u64::from_le_bytes(hash[..8].try_into().expect("eight bytes"))
     }
 
     fn skips_root(&self, root: &Path) -> bool {
@@ -231,6 +242,22 @@ impl Index {
                 }))
                 .collect(),
         }
+    }
+
+    /// Drives, or indexed folders, read in full and kept current now.
+    pub fn ready(&self) -> Vec<PathBuf> {
+        lock(&self.drives).iter().filter(|d| d.state() == DriveState::Ready).map(|d| d.root.clone()).collect()
+    }
+
+    /// The folders at most `depth` below a ready root with what is inside
+    /// them, and a fingerprint of the rules that left contents out.
+    pub fn totals(&self, root: &Path, depth: u8) -> Option<(Vec<Folder>, u64)> {
+        let drive = lock(&self.drives).iter().find(|d| same_path(&d.root, root)).cloned()?;
+        if drive.state() != DriveState::Ready {
+            return None;
+        }
+        let table = drive.read();
+        Some((table.as_ref()?.totals(depth), drive.exclude.fingerprint()))
     }
 
     /// Every root lies on a drive whose index can answer now, loaded from

@@ -65,6 +65,22 @@ impl Day {
         (yoe + era * 400 + i64::from(month <= 2), month, day)
     }
 
+    /// Days since 1970-01-01.
+    pub(crate) fn number(self) -> i64 {
+        self.0
+    }
+
+    pub(crate) fn from_number(days: i64) -> Self {
+        Self(days)
+    }
+
+    /// Where the user is, or else in UTC.
+    pub fn local_of_ms(ms: i64) -> Self {
+        crate::platform::local_date(ms)
+            .and_then(|(y, m, d)| Self::new(y.into(), m.into(), d.into()))
+            .unwrap_or_else(|| Self::of_ms(ms))
+    }
+
     pub(crate) fn plus(self, days: i64) -> Self {
         Self(self.0 + days)
     }

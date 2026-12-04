@@ -40,6 +40,7 @@ pub mod tags;
 mod text;
 pub mod thumbs;
 pub mod transfer;
+pub mod trend;
 pub mod update;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod virtual_files;

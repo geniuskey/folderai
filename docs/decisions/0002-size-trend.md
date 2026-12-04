@@ -1,6 +1,6 @@
 # 0002. 폴더 용량을 하루 단위로 자동 기록
 
-- 상태: 제안 (2026-12-05)
+- 상태: 채택, 1단계 구현 (2026-12-05)
 
 ## 문제
 
@@ -44,7 +44,7 @@
 
 ## 언제 기록하나
 
-- core에 `TrendRecorder` 스레드를 둡니다. 시작할 때와 30분마다 깨어나, **오늘 날짜의 기록이 없는 드라이브**를 기록합니다.
+- core에 `Recorder` 스레드를 둡니다. 시작할 때와 1분마다 깨어나, **오늘 날짜의 기록이 없는 드라이브**를 기록합니다.
 - 드라이브 상태가 `Ready`일 때만 기록합니다. `Loading`/`Building` 중의 저장본은 오래된 것일 수 있습니다.
 - 앱은 트레이에 상주하므로(`tray.rs`) 대부분의 날을 채웁니다. 꺼져 있던 날은 비워 둡니다. 보간하지 않습니다.
 - 색인이 꺼져 있으면 기록하지 않습니다. 설정에 그렇게 안내합니다.
@@ -65,19 +65,29 @@
   드라이브당 약 80개, 2~3MB입니다.
 
 ```rust
+// crates/core/src/index.rs: 테이블 잠금은 색인 안에서만 잡습니다.
+impl Index {
+    pub fn ready(&self) -> Vec<PathBuf>;                                    // Ready인 드라이브
+    pub fn totals(&self, root: &Path, depth: u8) -> Option<(Vec<Folder>, u64)>; // 폴더 합계, 제외 규칙 지문
+}
+
 // crates/core/src/trend.rs
-pub struct TrendStore { dir: PathBuf, busy: Mutex<()> }
+pub fn select(all: &[Folder], before: Option<&Sample>, floor: u64, most: usize) -> Vec<Folder>;
+pub fn record(index: &Index, store: &TrendStore, root: &Path, now_ms: i64) -> Result<Option<Sample>>;
 impl TrendStore {
-    pub fn save(&self, s: &Sample) -> Result<()>;            // 저장 후 솎기
-    pub fn list(&self, drive: &Path) -> Vec<SampleHead>;     // 최신순
-    pub fn load(&self, drive: &Path, day: Day) -> Option<Sample>;
-    pub fn series(&self, folders: &[PathBuf], days: u32) -> Vec<Series>;
+    pub fn save(&self, s: &Sample) -> Result<()>;               // 같은 날은 덮어쓰고, 저장 후 솎기
+    pub fn list(&self, root: &Path) -> Vec<SampleHead>;         // 최신순
+    pub fn load(&self, root: &Path, day: Day) -> Option<Sample>;
+    pub fn before(&self, root: &Path, day: Day) -> Option<Sample>;
     pub fn clear(&self) -> Result<()>;
 }
-pub fn sample(t: &Table, rules: &Exclude, usage: Usage, now: Clock) -> Sample; // 순수 함수
+impl Recorder {                                                 // 1분마다 확인하는 "trend" 스레드
+    pub fn start(store: Arc<TrendStore>, index: &Arc<Index>, on: bool) -> Arc<Self>;
+    pub fn record_due(&self, index: &Index, now_ms: i64) -> Vec<PathBuf>;
+}
 ```
 
-`sample`은 `Index` 쪽에 `Index::sample(root) -> Option<Sample>`로 노출합니다. 테이블 잠금은 색인 안에서만 잡습니다.
+`series`(여러 날의 폴더 크기)는 3단계에서 '최근 변화' 열과 함께 넣습니다.
 
 ## 보여 주는 곳
 
@@ -118,7 +128,7 @@ pub fn sample(t: &Table, rules: &Exclude, usage: Usage, now: Clock) -> Sample; /
 
 | 단계 | 내용 | 확인 |
 |---|---|---|
-| 1 | `trend.rs`(sample, 저장, 솎기), `TrendRecorder`, 설정 토글 | 단위 테스트(`Index::for_roots`로 임시 폴더 색인 → 파일 추가/삭제 → 날짜를 주입해 기록, 히스테리시스, 솎기, 3,000개 제한). Windows CI에서 실제 C: 기록 시간과 파일 크기 측정 |
+| 1 | `trend.rs`(선택, 저장, 솎기), `Recorder`, 설정 토글 | 단위 테스트(`Index::for_roots`로 임시 폴더 색인 → 파일 추가/삭제 → 날짜를 주입해 기록, 히스테리시스, 솎기, 3,000개 제한). Windows CI에서 실제 C: 기록 시간과 파일 크기 측정 |
 | 2 | 비교 화면의 자동 기록, "그 밖의 항목" 묶기, 경고 | `scan_diff` 테스트 추가, e2e로 자동 기록과 비교 |
 | 3 | '최근 변화' 열, 알림, AI 도구 | e2e, 알림은 수동 확인 |
 
