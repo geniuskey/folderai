@@ -566,7 +566,11 @@ mod imp {
             };
             // Values above 32 mean success.
             match code.0 as usize {
-                n if n > 32 => Ok(()),
+                n if n > 32 => {
+                    // As Explorer does, so that it is listed among recent items.
+                    unsafe { SHAddToRecentDocs(SHARD_PATHW.0 as u32, Some(file.as_ptr().cast())) };
+                    Ok(())
+                }
                 n => Err(Error::new(Code::OpenFailed, format!("{shown} ({n})"))),
             }
         })
@@ -608,18 +612,45 @@ mod imp {
     /// Where a shortcut file points, as it says. Nothing is searched for, so
     /// a missing target does not keep anyone waiting.
     pub fn shortcut_target(link: &Path) -> Option<PathBuf> {
-        let link = wide(link);
-        let found = on_sta(move || unsafe {
+        shortcut_targets(&[link.to_path_buf()]).pop().flatten()
+    }
+
+    /// As `shortcut_target`, for many on one shell thread.
+    pub(crate) fn shortcut_targets(links: &[PathBuf]) -> Vec<Option<PathBuf>> {
+        let links: Vec<Vec<u16>> = links.iter().map(|l| wide(l)).collect();
+        let found = on_sta(|| unsafe {
             let failed = |e: windows::core::Error| Error::new(Code::OpenFailed, e.to_string());
             let shortcut: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).map_err(failed)?;
             let file: IPersistFile = shortcut.cast().map_err(failed)?;
-            file.Load(PCWSTR(link.as_ptr()), STGM_READ).map_err(failed)?;
             let mut buf = vec![0u16; 32_768];
-            shortcut.GetPath(&mut buf, std::ptr::null_mut(), 0).map_err(failed)?;
-            let len = buf.iter().position(|c| *c == 0).unwrap_or(0);
-            Ok((len > 0).then(|| PathBuf::from(std::ffi::OsString::from_wide(&buf[..len]))))
+            let target = |link: &Vec<u16>, buf: &mut [u16]| -> Option<PathBuf> {
+                file.Load(PCWSTR(link.as_ptr()), STGM_READ).ok()?;
+                buf[0] = 0;
+                shortcut.GetPath(buf, std::ptr::null_mut(), 0).ok()?;
+                let len = buf.iter().position(|c| *c == 0).unwrap_or(0);
+                (len > 0).then(|| PathBuf::from(std::ffi::OsString::from_wide(&buf[..len])))
+            };
+            Ok(links.iter().map(|link| target(link, &mut buf)).collect())
         });
-        found.ok().flatten()
+        found.unwrap_or_else(|_| vec![None; links.len()])
+    }
+
+    /// The folder where Windows keeps a shortcut to each file and folder
+    /// opened lately.
+    pub fn recent_folder() -> Option<PathBuf> {
+        known(&FOLDERID_Recent, KF_FLAG_DEFAULT)
+    }
+
+    /// On a drive of this computer, as its letter tells, so that reading it
+    /// can't wait for a network. Nothing on the drive is read.
+    pub(crate) fn is_on_local_drive(path: &Path) -> bool {
+        match path.components().next() {
+            Some(Component::Prefix(prefix)) => match prefix.kind() {
+                Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => is_local_drive(letter as char),
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
     /// Windows' "Map network drive" window. Cancelling it is no error.
@@ -1452,6 +1483,19 @@ mod imp {
 
     pub fn shortcut_target(_link: &Path) -> Option<PathBuf> {
         None
+    }
+
+    /// Links stand in for shortcuts here.
+    pub(crate) fn shortcut_targets(links: &[PathBuf]) -> Vec<Option<PathBuf>> {
+        links.iter().map(|l| std::fs::read_link(l).ok()).collect()
+    }
+
+    pub fn recent_folder() -> Option<PathBuf> {
+        None
+    }
+
+    pub(crate) fn is_on_local_drive(path: &Path) -> bool {
+        path.is_absolute()
     }
 
     pub fn map_drive(_window: isize) -> Result<()> {

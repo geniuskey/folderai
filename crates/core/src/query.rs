@@ -3,7 +3,7 @@
 //! text as it is. `case:`, `ww:`, `path:`, `regex:` and the like change the
 //! term or group after them, and `key:value` terms such as `ext:`, `size:` or
 //! `dm:` check more than the name. Terms that are not understood are words.
-//! `tag:` terms check the items that `Query::with_tags` gives.
+//! `tag:` and `recent:` terms check the items that `Query::with_sets` gives.
 
 use crate::nlsearch::{self, Day};
 use crate::scan::Kind;
@@ -59,53 +59,53 @@ impl Query {
         self.root.is_none()
     }
 
-    /// The tags that `tag:` terms ask for, lowercase.
-    pub fn tags(&self) -> Vec<String> {
-        fn collect(node: &Node, tags: &mut Vec<String>) {
+    /// The sets that `tag:` and `recent:` terms ask for.
+    pub fn sets(&self) -> Vec<Set> {
+        fn collect(node: &Node, sets: &mut Vec<Set>) {
             match node {
-                Node::All(nodes) | Node::Any(nodes) => nodes.iter().for_each(|n| collect(n, tags)),
-                Node::Not(node) => collect(node, tags),
-                Node::Leaf(Leaf::Tag(name, _)) if !tags.contains(name) => tags.push(name.clone()),
+                Node::All(nodes) | Node::Any(nodes) => nodes.iter().for_each(|n| collect(n, sets)),
+                Node::Not(node) => collect(node, sets),
+                Node::Leaf(Leaf::In(set, _)) if !sets.contains(set) => sets.push(set.clone()),
                 Node::Leaf(_) => {}
             }
         }
-        let mut tags = Vec::new();
+        let mut sets = Vec::new();
         if let Some(root) = &self.root {
-            collect(root, &mut tags);
+            collect(root, &mut sets);
         }
-        tags
+        sets
     }
 
-    /// Gives `tag:` terms the items that have each tag, by its lowercase
-    /// name. Until then, they match nothing.
-    pub fn with_tags(mut self, tagged: &HashMap<String, Vec<PathBuf>>) -> Self {
-        fn fill(node: &mut Node, tagged: &HashMap<String, Vec<PathBuf>>) {
+    /// Gives `tag:` and `recent:` terms the items in each set. Until then,
+    /// they match nothing.
+    pub fn with_sets(mut self, items: &HashMap<Set, Vec<PathBuf>>) -> Self {
+        fn fill(node: &mut Node, items: &HashMap<Set, Vec<PathBuf>>) {
             match node {
-                Node::All(nodes) | Node::Any(nodes) => nodes.iter_mut().for_each(|n| fill(n, tagged)),
-                Node::Not(node) => fill(node, tagged),
-                Node::Leaf(Leaf::Tag(name, items)) => {
-                    *items = tagged.get(name).into_iter().flatten().map(|p| Place::of(p).lower).collect();
+                Node::All(nodes) | Node::Any(nodes) => nodes.iter_mut().for_each(|n| fill(n, items)),
+                Node::Not(node) => fill(node, items),
+                Node::Leaf(Leaf::In(set, found)) => {
+                    *found = items.get(set).into_iter().flatten().map(|p| Place::of(p).lower).collect();
                 }
                 Node::Leaf(_) => {}
             }
         }
         if let Some(root) = &mut self.root {
-            fill(root, tagged);
+            fill(root, items);
         }
         self
     }
 
-    /// A tag that every match has, so that only its items need checking.
-    pub fn required_tag(&self) -> Option<&str> {
-        fn tag(node: &Node) -> Option<&str> {
+    /// A set that every match is in, so that only its items need checking.
+    pub fn required_set(&self) -> Option<&Set> {
+        fn set(node: &Node) -> Option<&Set> {
             match node {
-                Node::Leaf(Leaf::Tag(name, _)) => Some(name),
+                Node::Leaf(Leaf::In(set, _)) => Some(set),
                 _ => None,
             }
         }
         match self.root.as_ref()? {
-            Node::All(nodes) => nodes.iter().find_map(tag),
-            node => tag(node),
+            Node::All(nodes) => nodes.iter().find_map(set),
+            node => set(node),
         }
     }
 
@@ -194,9 +194,17 @@ enum Leaf {
     Depth(Range),
     Length(Range),
     Attributes(u32),
-    /// The lowercase name, and the full paths of the items that have the
-    /// tag, as `Place::lower`.
-    Tag(String, HashSet<String>),
+    /// The full paths of the items in the set, as `Place::lower`.
+    In(Set, HashSet<String>),
+}
+
+/// Items that are kept elsewhere than in the file system.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Set {
+    /// The items that have the tag of this lowercase name.
+    Tag(String),
+    /// What was opened lately, as Windows keeps it.
+    Recent,
 }
 
 struct Text {
@@ -296,7 +304,7 @@ impl Node {
             Node::Not(node) => node.cost(),
             Node::Leaf(Leaf::Content(_)) => 2,
             Node::Leaf(Leaf::Text(t)) if t.path || t.in_text => 1,
-            Node::Leaf(Leaf::Parent(_) | Leaf::Depth(_) | Leaf::Tag(..)) => 1,
+            Node::Leaf(Leaf::Parent(_) | Leaf::Depth(_) | Leaf::In(..)) => 1,
             Node::Leaf(_) => 0,
         }
     }
@@ -328,7 +336,7 @@ impl Leaf {
             Leaf::Depth(range) => range.has(s.place().depth),
             Leaf::Length(range) => range.has(item.name.chars().count() as i64),
             Leaf::Attributes(mask) => item.attributes & mask == *mask,
-            Leaf::Tag(_, items) => !items.is_empty() && items.contains(&s.place().lower),
+            Leaf::In(_, items) => !items.is_empty() && items.contains(&s.place().lower),
         }
     }
 }
@@ -612,8 +620,9 @@ impl Parser {
             "attrib" | "attributes" => Leaf::Attributes(attributes(&v)?),
             "tag" => match v.replace('"', "").trim() {
                 "" => return None,
-                name => Leaf::Tag(name.to_owned(), HashSet::new()),
+                name => Leaf::In(Set::Tag(name.to_owned()), HashSet::new()),
             },
+            "recent" if v.is_empty() => Leaf::In(Set::Recent, HashSet::new()),
             _ => return None,
         };
         Some(Node::Leaf(leaf))

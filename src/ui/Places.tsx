@@ -5,7 +5,7 @@ import { bytes } from "../format";
 import { t } from "../i18n";
 import {
   activeId, askTrash, driveName, endRenamePlace, favorites, foldersChanged, goBack, navigate, newTab, placeName, renamingPlace,
-  fail, isFixed, notify, placeAt, reveal, settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
+  fail, isFixed, isRecent, showRecent, notify, placeAt, reveal, settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
 } from "../store";
 import type { Section, Tab } from "../store";
 import { dropOn, FileIcon, Glyph, placeIcon, rowIcon } from "./Icon";
@@ -48,6 +48,19 @@ export function Sidebar({ tab }: { tab: Tab }) {
           else if (e.key === "End") focusNext(e, "button.place", Infinity);
         }}
       >
+        <ul id="recent">
+          <li>
+            <div class={isRecent(tab.query) ? "entry on" : "entry"}>
+              <button
+                class="place" aria-current={isRecent(tab.query) ? "page" : undefined}
+                onClick={() => void showRecent(tab.id).catch(fail)}
+              >
+                <span class="glyph-icon"><Glyph name="history" /></span>
+                <span class="text">{t("recentItems")}</span>
+              </button>
+            </div>
+          </li>
+        </ul>
         <ul id="favorites" aria-label={t("favorites")}>
           {favorites.value.map((f) => {
             const name = placeName(f);

@@ -18,7 +18,7 @@ export type CleanupItem = {
   id: number; path: PathKey; kind: Kind; size: number; modified: number | null; reason: CleanupReason; rule: string;
 };
 export type Cleanup = { scan: number; focus: number; days: number; items: CleanupItem[]; total: number; truncated: boolean };
-export type SortBy = "name" | "location" | "modified" | "created" | "type" | "size";
+export type SortBy = "name" | "location" | "modified" | "created" | "type" | "size" | "recent";
 /** Explorer's "Group by". */
 export type GroupBy = "name" | "modified" | "created" | "type" | "size";
 /** `dates` are where Today, Yesterday and so on start, in local time. See `dateGroupStarts`. */

@@ -25,6 +25,7 @@ use folderai_core::ops::{self, Mode, OnConflict, PastePlan, Report, TrashPlan};
 use folderai_core::platform::{self, Accent, Drive};
 use folderai_core::preview::{self as file_preview, Media};
 use folderai_core::progress::{Progress, Status};
+use folderai_core::query::Set;
 use folderai_core::scan::{Chart, IssueRow, Located, NodeId, Page, Presence, Scan, Summary};
 use folderai_core::index::{Exclude, Index, IndexStatus};
 use folderai_core::scan_cache::{SavedScan, ScanCache};
@@ -580,8 +581,11 @@ async fn search_start(
 ) -> Result<SearchSummary> {
     pool(app, move |app| {
         let options = Options::from(&*lock(&app.settings));
-        let tagged = |name: &str| lock(&app.tags).tagged(name, now_ms());
-        let search = Search::start_with_tags(app.id(), &roots, &text, options, Some(&app.index), tagged)?;
+        let items = |set: &Set| match set {
+            Set::Tag(name) => lock(&app.tags).tagged(name, now_ms()),
+            Set::Recent => folderai_core::recent::items(),
+        };
+        let search = Search::start_with_sets(app.id(), &roots, &text, options, Some(&app.index), items)?;
         let summary = search.summary();
         lock(&app.searches).insert(summary.search, Arc::new(search));
         app.own(summary.search, &window);

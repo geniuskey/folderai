@@ -328,7 +328,7 @@ fn search(
                             found.full.store(true, Ordering::Relaxed);
                             break;
                         }
-                        hits.push(Hit { path: t.path(id), kind: t.kind(id) });
+                        hits.push(Hit { path: t.path(id), kind: t.kind(id), order: 0 });
                     }
                     hits
                 })

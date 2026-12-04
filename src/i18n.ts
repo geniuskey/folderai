@@ -2,7 +2,7 @@ import { computed, signal } from "@preact/signals";
 
 const ko = {
   newTab: "새 탭", closeTab: "탭 닫기", back: "뒤로", forward: "앞으로", up: "상위 폴더", refresh: "새로 고침",
-  address: "주소", favorites: "즐겨찾기", addFavorite: "즐겨찾기에 추가",
+  address: "주소", recentItems: "최근 항목", recent: "연 순서", favorites: "즐겨찾기", addFavorite: "즐겨찾기에 추가",
   removeFavorite: "즐겨찾기에서 제거", settings: "설정", close: "닫기", cancel: "취소", ok: "확인", save: "저장",
   name: "이름", modified: "수정한 날짜", type: "유형", size: "크기", folder: "폴더", file: "파일", link: "링크",
   fileType: "{0} 파일", freeOf: "{1} 중 {0} 사용 가능",
@@ -142,7 +142,7 @@ const ko = {
   indexExcludeHelp: "한 줄에 하나씩, D:\Backup 같은 전체 경로나 어디에 있든 해당하는 node_modules 같은 폴더 이름을 씁니다. 폴더 이름은 남고 안의 항목만 빠집니다. 그 안에서 검색하면 디스크를 직접 읽습니다.",
   searchSyntax: "a|b는 둘 중 하나, !a는 제외, <a|b> c는 묶음입니다. regex:, case:, ww:(단어 전체), path:(전체 경로), parent:, depth:, len:, startwith:, endwith:, attrib:, dm:today, dc:lastweek, size:huge 등을 쓸 수 있습니다. \\가 들어간 단어는 전체 경로에서 찾습니다.",
   searchContentsHelp: "이 컴퓨터에 있는 8MB 이하의 텍스트 파일(UTF-8, UTF-16)만 읽습니다. 검색이 느려질 수 있습니다.",
-  searchHelp: "띄어 쓴 단어가 이름에 모두 들어 있는 항목을 찾습니다. \"내 문서\"처럼 따옴표로 묶거나, *.txt처럼 *와 ?를 쓸 수 있습니다. tag:이름으로 태그를 단 항목을 찾고, tag:업무 tag:급함처럼 다른 조건과 함께 쓸 수 있습니다.",
+  searchHelp: "띄어 쓴 단어가 이름에 모두 들어 있는 항목을 찾습니다. \"내 문서\"처럼 따옴표로 묶거나, *.txt처럼 *와 ?를 쓸 수 있습니다. tag:이름으로 태그를 단 항목을 찾고, tag:업무 tag:급함처럼 다른 조건과 함께 쓸 수 있습니다. recent:는 최근에 연 항목입니다.",
   assistant: "AI 도우미", newChat: "새 대화", openFolder: "현재 폴더",
   agentOff: "AI가 꺼져 있습니다. 모델을 연결하면 파일 이름 변경, 정리, 폴더 구조 제안을 요청할 수 있습니다.",
   agentIntro: "현재 폴더에서 하고 싶은 일을 말해 보세요. 먼저 변경 내용을 보여 주고, 선택한 변경만 적용합니다.",
@@ -225,7 +225,7 @@ export type Key = keyof typeof ko;
 
 const en: Record<Key, string> = {
   newTab: "New tab", closeTab: "Close tab", back: "Back", forward: "Forward", up: "Up", refresh: "Refresh",
-  address: "Address", favorites: "Favorites", addFavorite: "Add to favorites",
+  address: "Address", recentItems: "Recent", recent: "Last opened", favorites: "Favorites", addFavorite: "Add to favorites",
   removeFavorite: "Remove from favorites", settings: "Settings", close: "Close", cancel: "Cancel", ok: "OK", save: "Save",
   name: "Name", modified: "Date modified", type: "Type", size: "Size", folder: "Folder", file: "File", link: "Link",
   fileType: "{0} file", freeOf: "{0} free of {1}",
@@ -365,7 +365,7 @@ const en: Record<Key, string> = {
   indexExcludeHelp: "One per line: a full path such as D:\Backup, or a folder name such as node_modules that counts wherever it is. The folder itself stays; only what is inside is left out. Searching inside one reads the disk.",
   searchSyntax: "a|b finds either, !a leaves out, <a|b> c groups. Also regex:, case:, ww: (whole word), path: (full path), parent:, depth:, len:, startwith:, endwith:, attrib:, dm:today, dc:lastweek, size:huge and more. A word with \\ is looked for in the full path.",
   searchContentsHelp: "Only reads text files (UTF-8, UTF-16) of up to 8 MB that are on this computer. This can make searches slower.",
-  searchHelp: "Finds items whose name has every word. Use quotes for a phrase, like \"my file\", or * and ?, like *.txt. Use tag:name for tagged items, also with other terms, like tag:work tag:urgent.",
+  searchHelp: "Finds items whose name has every word. Use quotes for a phrase, like \"my file\", or * and ?, like *.txt. Use tag:name for tagged items, also with other terms, like tag:work tag:urgent. recent: finds recently opened items.",
   assistant: "Assistant", newChat: "New chat", openFolder: "This folder",
   agentOff: "AI is off. Connect a model to rename and sort files, or to get ideas for a better folder structure.",
   agentIntro: "Say what you want to do in this folder. You see the changes first, and only those you pick are made.",

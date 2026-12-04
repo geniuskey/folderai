@@ -4,7 +4,7 @@ import type { Key } from "../i18n";
 import { GROUPS, layout, setLayout, TOOLS, VIEWS } from "../layout";
 import type { Tool, View } from "../layout";
 import {
-  active, analyzing, appliesBelow, applyViewToAll, clearSelection, createFolder, createNew, dialog, fail, favorites, getTab, history,
+  active, analyzing, appliesBelow, hasRecentTerm, applyViewToAll, clearSelection, createFolder, createNew, dialog, fail, favorites, getTab, history,
   inFolder, invertSelection, mapDrive, newTypes, onDrives, placeAt, placeProperties, resetFolderView, saveSettings, selectAll, setGroup, setTabView, settings,
   showProperties, sortBy, THIS_PC, toggleFavorite, toggleViewBelow, undo,
 } from "../store";
@@ -42,7 +42,7 @@ export function sortItems(id: number): Item[] {
     label: t(key), text: key, checked: sort === key, run: () => sortBy(id, key, desc),
   });
   return [
-    by("name"), ...(tab.query ? [by("location")] : []), by("modified"), by("type"), by("size"), by("created"),
+    ...(hasRecentTerm(tab.query) ? [by("recent")] : []), by("name"), ...(tab.query ? [by("location")] : []), by("modified"), by("type"), by("size"), by("created"),
     { label: t("ascending"), text: "ascending", checked: !desc, run: () => sortBy(id, sort, false), line: true },
     { label: t("descending"), text: "descending", checked: desc, run: () => sortBy(id, sort, true) },
   ];

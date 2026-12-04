@@ -170,6 +170,11 @@ export function patch(id: number, change: Partial<Tab>) {
 }
 
 /** Only a folder has room for new items, and sizes to analyze. */
+/** Lists what was opened lately, on This PC, opened last first. */
+export const RECENT = "recent:";
+export const isRecent = (query: string) => query.trim().toLowerCase() === RECENT;
+/** Whether a search has a `recent:` term, and so has an order of its own. */
+export const hasRecentTerm = (query: string) => /(^|[\s|<!])recent:/i.test(query);
 export const inFolder = ({ path, query }: Stop) => path !== THIS_PC && !query;
 export const onDrives = ({ path, query }: Stop) => path === THIS_PC && !query;
 export const analyzing = (tab: Tab) => tab.analysis && inFolder(tab);
@@ -188,6 +193,7 @@ export const shownDrives = () => drives.value.filter((d) => !d.empty || settings
 
 export function tabTitle({ place, query }: Tab): string {
   if (!place) return "…";
+  if (isRecent(query)) return t("recentItems");
   if (query) return t("resultsIn", query, placeName(place));
   return settings.value?.fullPathTitle && place.display ? place.display : placeName(place);
 }
@@ -516,9 +522,11 @@ async function load(
   if (moved && renaming.peek()?.tab === id) renaming.value = null;
   // Each folder is shown the way it was last, or as folders above it ask.
   const own = moved && !query && !tab.analysis ? (viewFor(path) ?? defaultView()) : null;
-  // Only results can be sorted by their location.
-  const sort = own?.sort ?? (tab.sort === "location" && !query ? "name" : tab.sort);
-  const desc = own?.desc ?? tab.desc;
+  // Only results can be sorted by their location, and only recent items by when they were opened.
+  const fits = (by: SortBy) => (by !== "location" || !!query) && (by !== "recent" || hasRecentTerm(query));
+  const fresh = moved && isRecent(query);
+  const sort = own?.sort ?? (fresh ? "recent" : fits(tab.sort) ? tab.sort : "name");
+  const desc = own?.desc ?? (fresh ? false : tab.desc);
   const group = own ? (own.group ?? null) : tab.group;
   patch(id, {
     path, query, sort, desc, group, ...(own ? { view: own.view } : {}), loading: true,
@@ -600,6 +608,7 @@ export function navigate(id: number, path: PathKey, options: { select?: PathKey[
 
 /** Shows a search below `path`, such as `tag:name` on This PC. */
 export const showSearch = (id: number, path: PathKey, query: string) => go(id, { path, query });
+export const showRecent = (id: number) => showSearch(id, THIS_PC, RECENT);
 
 /** Searches the open folder. Without a text, goes back to showing it. */
 export async function search(id: number, text: string) {

@@ -195,7 +195,8 @@ small { font-size: 12px; }
 .entry:has([data-menu]) { box-shadow: inset 0 0 0 1px var(--accent); }
 .entry button:hover:not(:disabled), .entry button:active:not(:disabled) { background: none; }
 .place { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 100%; padding: 0 8px 0 2px; text-align: left; }
-#favorites .place { padding-left: 24px; }
+#favorites .place, #recent .place { padding-left: 24px; }
+#recent .glyph-icon { display: grid; place-items: center; width: 16px; color: var(--accent); }
 .expand, .pin { display: grid; place-items: center; width: 22px; height: 100%; padding: 0; flex: none; color: var(--muted); }
 .expand .glyph { font-size: 10px; }
 .expand:hover:not(:disabled) { color: var(--ink); }

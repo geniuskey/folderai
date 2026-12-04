@@ -22,6 +22,8 @@ pub enum SortBy {
     Size,
     Location,
     Created,
+    /// A search's own order, as of what was opened last, folders among files.
+    Recent,
 }
 
 /// Explorer's "Group by".
@@ -84,6 +86,8 @@ pub enum Mark {
 pub struct Hit {
     pub path: PathBuf,
     pub kind: Kind,
+    /// Its place in an order of its own, as of what was opened last; 0 if none.
+    pub order: u32,
 }
 
 struct Entry {
@@ -101,6 +105,8 @@ struct Entry {
     readable: bool,
     own_icon: bool,
     mark: Option<Mark>,
+    /// As `Hit::order`.
+    order: u32,
 }
 
 impl Entry {
@@ -128,6 +134,7 @@ impl Entry {
             modified: meta.map(modified_ms).filter(|t| *t != i64::MIN),
             created: meta.and_then(created_ms),
             readable: meta.is_some(),
+            order: 0,
             name,
         }
     }
@@ -218,7 +225,7 @@ impl Listing {
                 listing.folders.push(folder.to_path_buf());
                 listing.folders.len() as u32 - 1
             });
-            listing.entries.push(Entry { parent, ..entry });
+            listing.entries.push(Entry { parent, order: hit.order, ..entry });
         }
         listing.sort(sort, desc, None);
         listing
@@ -243,7 +250,7 @@ impl Listing {
         }
         let rank = |e: &Entry| ranks[e.parent as usize];
         // With folder sizes known, the largest items come first of either kind.
-        let mixed = !totals.is_empty();
+        let mixed = !totals.is_empty() || by == SortBy::Recent;
         let size = |e: &Entry| if e.kind == Kind::Dir { totals.get(&*e.name).map_or(0, |t| t.0) } else { e.size };
         self.entries.sort_by(|a, b| {
             let name = || natural(&a.sort_name, &b.sort_name).then_with(|| a.name.cmp(&b.name));
@@ -254,6 +261,8 @@ impl Listing {
                 SortBy::Type => a.ext.cmp(&b.ext),
                 SortBy::Size => size(a).cmp(&size(b)),
                 SortBy::Location => rank(a).cmp(&rank(b)),
+                // Those in no order of their own come last.
+                SortBy::Recent => a.order.wrapping_sub(1).cmp(&b.order.wrapping_sub(1)),
             };
             let key = if desc { key.reverse() } else { key };
             let kind = if mixed { Ordering::Equal } else { b.folder.cmp(&a.folder) };
@@ -449,7 +458,7 @@ pub(crate) fn created_ms(meta: &Metadata) -> Option<i64> {
 /// `None` for hits that are gone, or have been hidden.
 fn refresh(hits: &[Hit], shown: Shown) -> Vec<Option<Entry>> {
     let mut last = None;
-    let entries = hits.iter().map(|Hit { path, kind }| {
+    let entries = hits.iter().map(|Hit { path, kind, .. }| {
         let (name, folder) = (path.file_name()?, path.parent()?);
         let meta = match std::fs::symlink_metadata(paths::io(path)) {
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => return None,

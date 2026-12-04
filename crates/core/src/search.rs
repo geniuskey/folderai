@@ -2,7 +2,7 @@
 
 use crate::index::{Entry, Index};
 use crate::listing::{Hit, Listing, Shown, SortBy};
-use crate::query::{unix_ms, Item, Query};
+use crate::query::{unix_ms, Item, Query, Set};
 use crate::scan::{kind_of, Kind};
 use crate::settings::Settings;
 use crate::{lock, ops, paths, platform, text, PathKey};
@@ -81,29 +81,29 @@ impl Search {
     /// are looked up in `index` when it covers every root and no file text
     /// has to be read; otherwise the folders are read.
     pub fn start(id: u64, roots: &[PathKey], text: &str, options: Options, index: Option<&Arc<Index>>) -> std::io::Result<Self> {
-        Self::start_with_tags(id, roots, text, options, index, |_| Vec::new())
+        Self::start_with_sets(id, roots, text, options, index, |_| Vec::new())
     }
 
-    /// As `start`, with `tagged` giving the items that have a tag, for
-    /// `tag:` terms. When every match must have some tag, only its items are
-    /// checked, and the search is finished at once.
-    pub fn start_with_tags(
+    /// As `start`, with `items` giving the items in a set, for `tag:` and
+    /// `recent:` terms. When every match must be in some set, only its items
+    /// are checked, in its order, and the search is finished at once.
+    pub fn start_with_sets(
         id: u64,
         roots: &[PathKey],
         text: &str,
         options: Options,
         index: Option<&Arc<Index>>,
-        mut tagged: impl FnMut(&str) -> Vec<PathBuf>,
+        mut items: impl FnMut(&Set) -> Vec<PathBuf>,
     ) -> std::io::Result<Self> {
         let query = Query::parse(text);
-        let tags: HashMap<String, Vec<PathBuf>> = query.tags().into_iter().map(|t| {
-            let items = tagged(&t);
-            (t, items)
+        let sets: HashMap<Set, Vec<PathBuf>> = query.sets().into_iter().map(|set| {
+            let items = items(&set);
+            (set, items)
         }).collect();
-        let query = query.with_tags(&tags);
-        if let Some(items) = query.required_tag().and_then(|t| tags.get(t)) {
+        let query = query.with_sets(&sets);
+        if let Some(items) = query.required_set().and_then(|set| sets.get(set)) {
             let items = items.clone();
-            return Ok(Self::of_tagged(id, roots, query, options, items));
+            return Ok(Self::of_set(id, roots, query, options, items));
         }
         let search = Self::create(id, roots, query, options);
         let mut folders: Vec<PathBuf> = roots.iter().map(|PathKey(p)| p.clone()).collect();
@@ -153,9 +153,9 @@ impl Search {
         Self { id, job: Arc::new(job) }
     }
 
-    /// Finished from the start: those of `items` below the roots that match.
-    /// Items that cannot be read are left out.
-    fn of_tagged(id: u64, roots: &[PathKey], query: Query, options: Options, items: Vec<PathBuf>) -> Self {
+    /// Finished from the start: those of `items` below the roots that match,
+    /// numbered in their order. Items that cannot be read are left out.
+    fn of_set(id: u64, roots: &[PathKey], query: Query, options: Options, items: Vec<PathBuf>) -> Self {
         let state = Mutex::new(State::default());
         let job = Job { query, options, stopped: AtomicBool::new(false), state, wake: Condvar::new() };
         let inside = |path: &Path, PathKey(root): &PathKey| match options.subfolders {
@@ -164,7 +164,7 @@ impl Search {
         };
         let reads = job.query.reads_text(options.contents);
         let mut hits = Vec::new();
-        for path in items {
+        for (order, path) in (1..).zip(items) {
             if !roots.iter().any(|root| inside(&path, root)) {
                 continue;
             }
@@ -172,7 +172,7 @@ impl Search {
             let name = path.file_name().unwrap_or(path.as_os_str()).to_owned();
             let local = reads && platform::is_on_local_disk(&path);
             if let Some(kind) = job.check(&path, &name, Some(&meta), None, local) {
-                hits.push(Hit { path, kind });
+                hits.push(Hit { path, kind, order });
             }
         }
         let mut state = lock(&job.state);
@@ -327,7 +327,7 @@ impl Job {
                 None => entry.file_type().map_or(Kind::File, kind_of),
             };
             if self.check(&path, &name, meta.as_ref(), Some(kind), local).is_some() {
-                hits.push(Hit { path: path.clone(), kind });
+                hits.push(Hit { path: path.clone(), kind, order: 0 });
             }
             let enter = kind == Kind::Dir && meta.as_ref().is_some_and(|m| !platform::needs_recall(m));
             if enter && self.options.subfolders {
@@ -476,8 +476,9 @@ mod tests {
         for name in ["보고서.pdf", "메모.txt", "sub/계약.pdf", "sub/사진.jpg", "그냥.pdf"] {
             fs::write(root.join(name), "x").unwrap();
         }
-        let tagged = |name: &str| -> Vec<PathBuf> {
-            let names: &[&str] = match name {
+        let tagged = |set: &Set| -> Vec<PathBuf> {
+            let Set::Tag(name) = set else { return Vec::new() };
+            let names: &[&str] = match name.as_str() {
                 "업무" => &["보고서.pdf", "메모.txt", "sub/계약.pdf", "gone.pdf"],
                 "급함" => &["메모.txt", "sub/사진.jpg"],
                 "내 태그" => &["sub/계약.pdf"],
@@ -486,7 +487,7 @@ mod tests {
             names.iter().map(|n| root.join(n)).collect()
         };
         let search = |text: &str, options: Options| {
-            let s = Search::start_with_tags(1, &[key(root)], text, options, None, tagged).unwrap();
+            let s = Search::start_with_sets(1, &[key(root)], text, options, None, tagged).unwrap();
             finish(&s);
             let mut names: Vec<_> = rows(&s).into_iter().map(|r| r.name).collect();
             names.sort();
@@ -505,11 +506,38 @@ mod tests {
         // Without tags, as when nothing gives them.
         let s = Search::start(1, &[key(root)], "tag:업무", ALL, None).unwrap();
         assert_eq!(finish(&s).found, 0);
-        assert_eq!(Query::parse("tag:a <tag:b|x> !tag:A").tags(), ["a", "b"]);
-        assert_eq!(Query::parse("x tag:a").required_tag(), Some("a"));
-        assert_eq!(Query::parse("tag:a|x").required_tag(), None);
-        assert_eq!(Query::parse("!tag:a").required_tag(), None);
-        assert!(Query::parse("tag:").tags().is_empty());
+        let tag = |name: &str| Set::Tag(name.into());
+        assert_eq!(Query::parse("tag:a <tag:b|x> !tag:A recent:").sets(), [tag("a"), tag("b"), Set::Recent]);
+        assert_eq!(Query::parse("x tag:a").required_set(), Some(&tag("a")));
+        assert_eq!(Query::parse("tag:a|x").required_set(), None);
+        assert_eq!(Query::parse("!tag:a").required_set(), None);
+        assert!(Query::parse("tag:").sets().is_empty());
+        assert!(Query::parse("recent:x").sets().is_empty());
+    }
+
+    #[test]
+    fn recent_items_keep_the_order_they_were_opened_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("폴더")).unwrap();
+        for name in ["a.txt", "b.pdf", "폴더/c.txt"] {
+            fs::write(root.join(name), "x").unwrap();
+        }
+        let recent = |set: &Set| match set {
+            Set::Recent => ["b.pdf", "폴더", "gone.txt", "폴더/c.txt", "a.txt"].map(|n| root.join(n)).to_vec(),
+            Set::Tag(_) => vec![root.join("a.txt")],
+        };
+        let names = |text: &str, by: SortBy, desc: bool| -> Vec<String> {
+            let s = Search::start_with_sets(1, &[key(root)], text, ALL, None, recent).unwrap();
+            finish(&s);
+            s.listing(by, desc).page(0, 50, None).into_iter().map(|r| r.name).collect()
+        };
+        assert_eq!(names("recent:", SortBy::Recent, false), ["b.pdf", "폴더", "c.txt", "a.txt"]);
+        assert_eq!(names("recent:", SortBy::Recent, true), ["a.txt", "c.txt", "폴더", "b.pdf"]);
+        assert_eq!(names("recent: *.txt", SortBy::Recent, false), ["c.txt", "a.txt"]);
+        assert_eq!(names("recent:", SortBy::Name, false), ["폴더", "a.txt", "b.pdf", "c.txt"]);
+        // Found otherwise, they have no order of their own.
+        assert_eq!(names("tag:x|*.pdf", SortBy::Recent, false), ["a.txt", "b.pdf"]);
     }
 
     #[test]
@@ -659,7 +687,7 @@ mod tests {
 
         let newer = tmp.path().join("newer");
         s.rebase(&new, &newer);
-        let hit = Hit { path: new.join("x"), kind: Kind::File };
+        let hit = Hit { path: new.join("x"), kind: Kind::File, order: 0 };
         let sub = Folder { path: new.join("sub"), local: Some(true) };
         s.job.add(&mut vec![hit], &mut vec![sub], seen);
         let state = lock(&s.job.state);
@@ -669,7 +697,7 @@ mod tests {
     #[test]
     fn the_number_of_hits_is_limited() {
         let s = Search::create(1, &[key(&std::env::temp_dir())], Query::parse("x"), ALL);
-        let hits = |n: usize| vec![Hit { path: "x".into(), kind: Kind::File }; n];
+        let hits = |n: usize| vec![Hit { path: "x".into(), kind: Kind::File, order: 0 }; n];
         s.job.add(&mut hits(MAX_HITS), &mut vec![], 0);
         assert!(s.summary().running && !s.summary().truncated);
         s.job.add(&mut hits(1), &mut vec![], 0);
