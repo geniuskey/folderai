@@ -32,8 +32,10 @@ export const dropOn = (path: PathKey, name: string) =>
 export type Icon = { kind: "folder" | "file" | "path" | "pc"; value?: string; folder?: boolean; link?: boolean };
 
 const base = convertFileSrc("", "icon");
+/** The webview keeps icons of types for a day, so this changes when they do. */
+const REVISION = "2";
 const source = (kind: Icon["kind"], value: string, size: number) =>
-  `${base}?${new URLSearchParams({ kind, value, size: String(size) })}`;
+  `${base}?${new URLSearchParams({ kind, value, size: String(size), rev: REVISION })}`;
 
 /** The icon Windows itself uses, at the exact pixel size of this screen. */
 export function FileIcon({ icon, size = 16 }: { icon: Icon; size?: number }) {

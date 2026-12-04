@@ -766,13 +766,19 @@ mod imp {
         }
     }
 
-    /// Even when pretending, the shell opens files of types such as exe to look
-    /// for an icon inside. On an unused drive that fails without any I/O. High
-    /// letters are avoided: they may be disconnected network drives.
-    fn unreachable_path() -> Option<String> {
-        let mask = unsafe { GetLogicalDrives() };
-        let free = (0..26u8).find(|i| mask >> i & 1 == 0)?;
-        Some(format!(r"{}:\icon", (b'A' + free) as char))
+    /// A file or folder that is not there, standing in for any of its type.
+    /// It is in a folder that is there, on this computer, so that the shell
+    /// treats it like the files Explorer shows, whose icons follow the app
+    /// the user chose for their type. Only administrators can add files to
+    /// the Windows folder. That matters because, even when pretending, the
+    /// shell opens files of types such as exe to look for an icon inside.
+    fn stand_in() -> Option<&'static str> {
+        static PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        PATH.get_or_init(|| {
+            let folder = known(&FOLDERID_Windows, KF_FLAG_DEFAULT)?;
+            folder.join("FolderAI type icon").into_os_string().into_string().ok()
+        })
+        .as_deref()
     }
 
     /// Attributes of an existing item that can be reached without a network
@@ -971,14 +977,20 @@ mod imp {
 
     pub fn icon(icon: &Icon, size: u32) -> Option<Pixels> {
         let (path, attributes) = match icon {
-            Icon::File(ext) => (format!("{}.{ext}", unreachable_path()?).into(), Some(FILE_ATTRIBUTE_NORMAL)),
-            Icon::Folder => (unreachable_path()?.into(), Some(FILE_ATTRIBUTE_DIRECTORY)),
+            Icon::File(ext) => (format!("{}.{ext}", stand_in()?).into(), Some(FILE_ATTRIBUTE_NORMAL)),
+            Icon::Folder => (stand_in()?.into(), Some(FILE_ATTRIBUTE_DIRECTORY)),
             Icon::Pc => (THIS_PC.into(), None),
             Icon::Path(key) if key.0.parent().is_some() => return item_icon(&key.0, size),
             Icon::Path(key) if is_plain_local_drive(&key.0) => (key.0.clone().into_os_string(), None),
             Icon::Path(_) => return None,
         };
-        let path = wide(Path::new(&path));
+        shell_icon(Path::new(&path), attributes, size)
+    }
+
+    /// The icon the shell gives an item, which is taken to have these
+    /// attributes, and so not read, if they are given.
+    fn shell_icon(path: &Path, attributes: Option<FILE_FLAGS_AND_ATTRIBUTES>, size: u32) -> Option<Pixels> {
+        let path = wide(path);
         on_sta(move || {
             let shell = |e: windows::core::Error| Error::new(Code::Io, e.to_string());
             let size = SIZE { cx: size as i32, cy: size as i32 };
@@ -1073,6 +1085,44 @@ mod imp {
             run_at_login(name, None).unwrap();
             run_at_login(name, None).unwrap();
             assert!(!read().contains("--background"));
+        }
+
+        /// A type's icon is the one the shell gives a real file of the type,
+        /// also for a type that only this user's programs are registered for.
+        #[test]
+        fn type_icons_are_those_of_real_files() {
+            const EXT: &str = "folderaiicontest";
+            const CLASS: &str = r"HKCU\Software\Classes\FolderAI.IconTest";
+            let reg = |args: &[&str]| {
+                let out = std::process::Command::new("reg").args(args).output().unwrap();
+                assert!(out.status.success(), "reg {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            };
+            struct Unregister(String);
+            impl Drop for Unregister {
+                fn drop(&mut self) {
+                    for key in [self.0.as_str(), CLASS] {
+                        let _ = std::process::Command::new("reg").args(["delete", key, "/f"]).output();
+                    }
+                }
+            }
+            let type_key = format!(r"HKCU\Software\Classes\.{EXT}");
+            let _unregister = Unregister(type_key.clone());
+            reg(&["add", &type_key, "/ve", "/d", "FolderAI.IconTest", "/f"]);
+            let icon_key = format!(r"{CLASS}\DefaultIcon");
+            reg(&["add", &icon_key, "/ve", "/t", "REG_EXPAND_SZ", "/d", r"%SystemRoot%\System32\imageres.dll,-183", "/f"]);
+
+            let tmp = tempfile::tempdir().unwrap();
+            for ext in ["txt", "html", "zip", "png", "bat", EXT] {
+                let real = tmp.path().join(format!("a.{ext}"));
+                std::fs::write(&real, "").unwrap();
+                for size in [16, 48] {
+                    let want = shell_icon(&real, None, size).unwrap_or_else(|| panic!("{ext} {size}"));
+                    let got = icon(&Icon::File(ext.into()), size).unwrap_or_else(|| panic!("{ext} {size}"));
+                    assert!(got.bgra == want.bgra, "{ext} {size}");
+                }
+            }
+            let blank = icon(&Icon::File(String::new()), 48).unwrap();
+            assert!(icon(&Icon::File(EXT.into()), 48).unwrap().bgra != blank.bgra);
         }
 
         /// Really encrypting a file would give the user a new certificate.
