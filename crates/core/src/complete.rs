@@ -72,7 +72,12 @@ fn folder_of(typed: &str, dir: Option<&Path>) -> Option<PathBuf> {
         return Some(path);
     }
     let relative = Path::new(typed.trim());
-    (!typed.starts_with(is_separator) && relative.is_relative()).then(|| dir.map(|d| d.join(relative)))?
+    if typed.starts_with(is_separator) || !relative.is_relative() {
+        return None;
+    }
+    // Verbatim paths on Windows keep `/` and `..` as they are, so they are
+    // resolved first, as typed absolute paths are.
+    std::path::absolute(dir?.join(relative)).ok()
 }
 
 #[cfg(test)]
@@ -111,6 +116,8 @@ mod tests {
         let found = complete("sub/in", Some(dir.path()), Shown::ALL);
         assert_eq!(found[0].text, "sub/inner");
         assert_eq!(found[0].path, PathKey(dir.path().join("sub").join("inner")));
+        let found = complete("sub/../sub/in", Some(dir.path()), Shown::ALL);
+        assert_eq!(found[0].text, "sub/../sub/inner");
         assert!(complete("s", None, Shown::ALL).is_empty());
         assert!(complete("/no/such/folder/x", None, Shown::ALL).is_empty());
     }
