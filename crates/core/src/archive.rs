@@ -3,6 +3,7 @@
 //! extracted to gets a new name if its own is taken.
 
 pub mod entries;
+pub mod formats;
 
 use crate::ops::{self, Report};
 use crate::{paths, platform, Code, Error, PathKey, Result};
@@ -161,6 +162,9 @@ fn zip_time(meta: &fs::Metadata) -> DateTime {
 pub fn extract(archive: &Path) -> Result<Report> {
     let parent = archive.parent().ok_or_else(|| invalid(archive))?;
     let stem = archive.file_stem().ok_or_else(|| invalid(archive))?;
+    if formats::Format::of(archive).is_some_and(|f| f != formats::Format::Zip) {
+        return extract_other(archive, &parent.join(stem));
+    }
     let file = platform::open_present(archive)?;
     let mut zip = ZipArchive::new(BufReader::new(file)).map_err(|e| zip_error(archive, e))?;
     let (target, ()) = create_new(&parent.join(stem), |path| fs::create_dir(paths::io(path)))?;
@@ -199,6 +203,32 @@ pub fn extract(archive: &Path) -> Result<Report> {
     report.touch(&target);
     report.added(&target);
     report.created.push(PathKey(target));
+    Ok(report)
+}
+
+/// A 7z or RAR file: all that is in it, entry by entry, into a new folder.
+/// Entries that can't be extracted are reported, as for ZIP files.
+fn extract_other(archive: &Path, folder: &Path) -> Result<Report> {
+    let contents = entries::list(archive)?;
+    if contents.truncated {
+        return Err(Error::new(Code::TooLarge, archive.display().to_string()));
+    }
+    let mut tops: Vec<String> = Vec::new();
+    for entry in contents.entries.iter().filter(|e| e.problem != Some(entries::Problem::Name)) {
+        let top = entry.path.split('/').next().unwrap_or_default().to_owned();
+        if !tops.contains(&top) {
+            tops.push(top);
+        }
+    }
+    let (target, ()) = create_new(folder, |path| fs::create_dir(paths::io(path)))?;
+    let mut report = entries::extract_entries(archive, &tops, &target, &crate::progress::Progress::default())?;
+    report.done = 1;
+    for entry in contents.entries.iter().filter(|e| e.problem == Some(entries::Problem::Name)) {
+        report.fail(&target.join(&entry.path), Error::new(Code::InvalidName, entry.path.clone()));
+    }
+    report.created = vec![PathKey(target.clone())];
+    report.touch(&target);
+    report.added(&target);
     Ok(report)
 }
 

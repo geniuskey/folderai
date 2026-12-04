@@ -12,6 +12,7 @@ import type { Section } from "../store";
 import { groupItems, newItems, sortItems, viewItems } from "./commands";
 import type { Item } from "./commands";
 import { FileIcon, Glyph } from "./Icon";
+import { ARCHIVES } from "../preview";
 import { tagItems } from "../tags";
 
 type Open = {
@@ -213,10 +214,10 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
       ...(file && PICTURES.has(row.ext)
         ? [{ label: t("setWallpaper"), icon: "picture" as const, run: () => setWallpaper(id, row.path), line: true }]
         : []),
-      ...(file && row.ext === "zip"
+      ...(file && ARCHIVES.has(row.ext)
         ? [{ label: t("extractAll"), icon: "archive" as const, run: () => extract(id, row.path), line: true }]
         : []),
-      { label: t("compress"), icon: "archive", run: () => compress(id), line: !file || row.ext !== "zip" },
+      { label: t("compress"), icon: "archive", run: () => compress(id), line: !file || !ARCHIVES.has(row.ext) },
       { label: t("copyPath"), icon: "path", keys: "Ctrl+Shift+C", run: () => copyPaths(id) },
       { label: t("createShortcut"), icon: "link", run: () => shortcutsHere(id), disabled: !folder },
       { label: t("tags"), icon: "tag", run: () => tagItems(id).then((items) => openAt(at.x, at.y, items), fail) },

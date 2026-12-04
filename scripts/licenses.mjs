@@ -39,11 +39,19 @@ function addNpm(name, from) {
 }
 for (const dep of Object.keys(JSON.parse(readFileSync("package.json", "utf8")).dependencies)) addNpm(dep, process.cwd());
 
+// Code bundled inside a crate under its own license, which the crate keeps elsewhere.
+const BUNDLED = { unrar_sys: { file: "vendor/unrar/license.txt", license: "UnRAR license (bundled UnRAR source)" } };
+for (const item of items) {
+  const bundled = BUNDLED[item.name];
+  if (bundled) item.license = `${item.license}; ${bundled.license}`;
+}
+
 items.sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
 const texts = new Map();
 const missing = [];
 for (const item of items) {
   const files = readdirSync(item.dir).filter((f) => /^(licen[sc]e|copying|notice|unlicense)/i.test(f) && !/\.(rs|js)$/.test(f));
+  if (BUNDLED[item.name]) files.push(BUNDLED[item.name].file);
   let found = false;
   for (const f of files.sort()) {
     let text;

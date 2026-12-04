@@ -41,8 +41,10 @@ export function previewKind(ext: string, s: PreviewSettings | undefined): Resolv
   return s?.sniffText === false ? "none" : "auto";
 }
 
-/** ZIP files list their entries, unless the settings show them some other way. */
-export const isArchive = (ext: string, s: PreviewSettings | undefined) => ext === "zip" && !s?.types[ext];
+/** Archives that can be looked into and extracted from. */
+export const ARCHIVES: ReadonlySet<string> = new Set(["zip", "7z", "rar"]);
+/** Archives list their entries, unless the settings show them some other way. */
+export const isArchive = (ext: string, s: PreviewSettings | undefined) => ARCHIVES.has(ext) && !s?.types[ext];
 
 /** Extensions as the user types them: ".ini, cfg  .CONF" is ini, cfg and conf. */
 export function parseExtensions(text: string): string[] {

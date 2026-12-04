@@ -1,27 +1,23 @@
-//! Looking into a ZIP file without extracting it, and extracting only some of
-//! its entries. Entry names are never used as paths before they are checked.
+//! Looking into a ZIP, 7z or RAR file without extracting it, and extracting
+//! only some of its entries. Entry names are never used as paths before they are checked.
 
-use super::zip_error;
+use super::formats::{self, Raw, Sink};
 use crate::ops::{self, Report};
 use crate::progress::Progress;
-use crate::{paths, platform, Code, Error, PathKey, Result};
+use crate::{paths, Code, Error, PathKey, Result};
 use encoding_rs::EUC_KR;
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::hash::{BuildHasher, RandomState};
-use std::io::{self, BufReader, Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
-use zip::{DateTime, ZipArchive, SUPPORTED_COMPRESSION_METHODS};
 
 /// Entries shown at most. The totals still count all of them.
 pub const MAX_LISTED: usize = 20_000;
 /// Uncompressed bytes that one extraction may write.
 const MAX_TOTAL: u64 = 64 << 30;
-/// Larger entries that shrank more than this are taken for ZIP bombs.
-const BOMB_SIZE: u64 = 256 << 20;
-const BOMB_RATIO: u64 = 1_000;
 /// Private folders that dragged and copied entries are extracted to.
 const STAGE_PREFIX: &str = "folderai-archive-";
 
@@ -102,61 +98,22 @@ pub(crate) fn safe_parts(name: &str) -> Option<Vec<&str>> {
     (!parts.is_empty()).then_some(parts)
 }
 
-fn is_bomb(size: u64, packed: u64) -> bool {
-    size > BOMB_SIZE && size / packed.max(1) > BOMB_RATIO
-}
-
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
-    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
-}
-
-fn clock_ms([y, mo, d, h, mi, s]: [i64; 6]) -> i64 {
-    ((days_from_civil(y, mo, d) * 24 + h) * 60 + mi) * 60_000 + s * 1000
-}
-
-/// ZIP keeps the local time of the computer that made it, which is taken to
-/// be in the same time zone as this one.
-fn zip_ms(t: DateTime) -> i64 {
-    let fields = [t.year(), t.month().into(), t.day().into(), t.hour().into(), t.minute().into(), t.second().into()];
-    let naive = clock_ms(fields.map(i64::from));
-    match platform::local_clock(naive) {
-        Some(local) => naive - (clock_ms(local.map(i64::from)) - naive),
-        None => naive,
-    }
-}
-
-fn open(archive: &Path) -> Result<ZipArchive<BufReader<File>>> {
-    let meta = fs::metadata(paths::io(archive))?;
-    if !platform::is_present(&meta) {
-        return Err(Error::new(Code::Offline, archive.display().to_string()));
-    }
-    let file = platform::open_present(archive)?;
-    ZipArchive::new(BufReader::new(file)).map_err(|e| zip_error(archive, e))
-}
-
 /// Reads only the archive's directory, never the contents of its entries.
 pub fn list(archive: &Path) -> Result<Contents> {
-    let zip = open(archive)?;
+    let (_, raws) = formats::entries(archive)?;
     let mut contents = Contents::default();
     let mut folders = HashSet::new();
-    for i in 0..zip.len() {
-        let entry = zip.by_index_data(i).map_err(|e| zip_error(archive, e))?;
-        let name = decode_name(entry.name_raw());
-        let parts = safe_parts(&name);
-        let dir = entry.is_dir();
-        let (size, packed) = if dir { (0, 0) } else { (entry.size(), entry.compressed_size()) };
+    for raw in raws {
+        let parts = safe_parts(&raw.name);
+        let dir = raw.dir;
         let problem = if parts.is_none() {
             Some(Problem::Name)
-        } else if entry.is_symlink() {
+        } else if raw.link {
             Some(Problem::Link)
-        } else if !dir && !SUPPORTED_COMPRESSION_METHODS.contains(&entry.compression()) {
+        } else if raw.method {
             Some(Problem::Method)
         } else {
-            (!dir && is_bomb(size, packed)).then_some(Problem::Bomb)
+            raw.bomb.then_some(Problem::Bomb)
         };
         if let Some(parts) = &parts {
             let ancestors = if dir { parts.len() } else { parts.len() - 1 };
@@ -166,22 +123,22 @@ pub fn list(archive: &Path) -> Result<Contents> {
         }
         if !dir {
             contents.files += 1;
-            contents.size += size;
-            contents.packed += packed;
+            contents.size += raw.size;
+            contents.packed += raw.packed;
         }
-        contents.encrypted += usize::from(entry.encrypted());
+        contents.encrypted += usize::from(raw.encrypted);
         contents.problems += usize::from(problem.is_some());
         if contents.entries.len() == MAX_LISTED {
             contents.truncated = true;
             continue;
         }
         contents.entries.push(Entry {
-            path: parts.map_or_else(|| name.clone(), |p| p.join("/")),
+            path: parts.map_or_else(|| raw.name.clone(), |p| p.join("/")),
             dir,
-            size,
-            packed,
-            modified: entry.last_modified().map(zip_ms),
-            encrypted: entry.encrypted(),
+            size: raw.size,
+            packed: raw.packed,
+            modified: raw.modified,
+            encrypted: raw.encrypted,
             problem,
         });
     }
@@ -201,23 +158,20 @@ struct Work {
 /// `dest`. A picked folder comes with all that is in it. Each pick gets the
 /// last part of its path as its name, or a numbered one if that is taken.
 pub fn extract_entries(archive: &Path, picks: &[String], dest: &Path, progress: &Progress) -> Result<Report> {
-    let mut zip = open(archive)?;
+    let (format, raws) = formats::entries(archive)?;
     let picks = picks
         .iter()
         .map(|p| safe_parts(p).ok_or_else(|| Error::new(Code::InvalidName, p.clone())))
         .collect::<Result<Vec<_>>>()?;
     let mut work = Vec::new();
     let mut folder = vec![false; picks.len()];
-    for index in 0..zip.len() {
-        let entry = zip.by_index_data(index).map_err(|e| zip_error(archive, e))?;
-        let name = decode_name(entry.name_raw());
-        let Some(parts) = safe_parts(&name) else { continue };
+    for (index, raw) in raws.iter().enumerate() {
+        let Some(parts) = safe_parts(&raw.name) else { continue };
         let found = picks.iter().position(|p| parts.len() >= p.len() && parts[..p.len()] == p[..]);
         let Some(pick) = found else { continue };
         let rest: Vec<String> = parts[picks[pick].len()..].iter().map(|s| (*s).to_owned()).collect();
-        let dir = entry.is_dir();
-        folder[pick] |= dir || !rest.is_empty();
-        work.push(Work { index, pick, rest, dir, size: if dir { 0 } else { entry.size() } });
+        folder[pick] |= raw.dir || !rest.is_empty();
+        work.push(Work { index, pick, rest, dir: raw.dir, size: raw.size });
     }
     let total = work.iter().map(|w| w.size).sum::<u64>();
     if total > MAX_TOTAL {
@@ -226,13 +180,13 @@ pub fn extract_entries(archive: &Path, picks: &[String], dest: &Path, progress: 
     progress.start(work.len());
     progress.expect(total);
 
+    // Where each entry goes. Folders and entries that can't be read are
+    // done here; the rest come in the order the archive has them.
     let mut report = Report::default();
     let mut targets: Vec<Option<PathBuf>> = vec![None; picks.len()];
+    let mut places: HashMap<usize, PathBuf> = HashMap::new();
+    let mut wanted = Vec::new();
     for w in &work {
-        if progress.is_cancelled() {
-            report.cancelled = true;
-            break;
-        }
         let target = match &targets[w.pick] {
             Some(target) => target.clone(),
             None => {
@@ -249,77 +203,113 @@ pub fn extract_entries(archive: &Path, picks: &[String], dest: &Path, progress: 
             }
         };
         let path = w.rest.iter().fold(target, |path, part| path.join(part));
-        progress.working_on(&path);
-        match extract_one(&mut zip, w, &path, progress) {
-            Ok(()) => report.done += 1,
-            Err(e) if e.code == Code::Cancelled => {
-                report.cancelled = true;
-                break;
+        let raw = &raws[w.index];
+        let refused = if raw.link {
+            Some(Code::LinkUnsupported)
+        } else if w.dir {
+            None
+        } else if raw.encrypted {
+            Some(Code::Encrypted)
+        } else if raw.method {
+            Some(Code::Unsupported)
+        } else if raw.bomb {
+            Some(Code::TooLarge)
+        } else {
+            None
+        };
+        match refused {
+            Some(code) => {
+                report.fail(&path, Error::new(code, path.display().to_string()));
+                progress.item_done();
             }
-            Err(e) => report.fail(&path, e),
+            None if w.dir => {
+                match fs::create_dir_all(paths::io(&path)) {
+                    Ok(()) => report.done += 1,
+                    Err(e) => report.fail(&path, e.into()),
+                }
+                progress.item_done();
+            }
+            None => {
+                places.insert(w.index, path);
+                wanted.push(w.index);
+            }
         }
-        progress.item_done();
     }
+    wanted.sort_unstable();
+    let mut writer = Writer { places: &places, progress, report: &mut report, out: None };
+    formats::read(archive, format, &raws, &wanted, &mut writer)?;
+    report.cancelled |= progress.is_cancelled();
     Ok(report)
 }
 
-fn extract_one(zip: &mut ZipArchive<BufReader<File>>, w: &Work, path: &Path, progress: &Progress) -> Result<()> {
-    let shown = || path.display().to_string();
-    let data = zip.by_index_data(w.index).map_err(|e| zip_error(path, e))?;
-    if data.is_symlink() {
-        return Err(Error::new(Code::LinkUnsupported, shown()));
-    }
-    if w.dir {
-        return Ok(fs::create_dir_all(paths::io(path))?);
-    }
-    if data.encrypted() {
-        return Err(Error::new(Code::Encrypted, shown()));
-    }
-    if !SUPPORTED_COMPRESSION_METHODS.contains(&data.compression()) {
-        return Err(Error::new(Code::Unsupported, shown()));
-    }
-    if is_bomb(data.size(), data.compressed_size()) {
-        return Err(Error::new(Code::TooLarge, shown()));
-    }
-    let modified = data.last_modified().map(zip_ms);
-    let size = data.size();
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(paths::io(dir))?;
-    }
-    let mut entry = zip.by_index(w.index).map_err(|e| zip_error(path, e))?;
-    let mut out = fs::OpenOptions::new().write(true).create_new(true).open(paths::io(path))?;
-    let written = copy_at_most(&mut entry, &mut out, size, progress);
-    if let Err(e) = written {
-        drop(out);
-        let _ = fs::remove_file(paths::io(path));
-        return Err(e);
-    }
-    if let Some(ms) = modified.and_then(|ms| u64::try_from(ms).ok()) {
-        let _ = out.set_modified(UNIX_EPOCH + Duration::from_millis(ms));
-    }
-    Ok(())
+/// Writes each entry to its place, as a new file that replaces nothing.
+struct Writer<'a> {
+    places: &'a HashMap<usize, PathBuf>,
+    progress: &'a Progress,
+    report: &'a mut Report,
+    /// The file being written, what it may still take, and when it was
+    /// last changed.
+    out: Option<(File, u64, Option<i64>)>,
 }
 
-/// An entry that turns out larger than it said it was is not written on.
-fn copy_at_most(from: &mut impl Read, to: &mut File, size: u64, progress: &Progress) -> Result<()> {
-    let mut buffer = vec![0; 256 * 1024];
-    let mut written = 0u64;
-    loop {
-        progress.check()?;
-        let n = match from.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e.into()),
-        };
-        written += n as u64;
-        if written > size {
-            return Err(Error::new(Code::TooLarge, String::new()));
+impl Sink for Writer<'_> {
+    fn begin(&mut self, index: usize, raw: &Raw) -> Result<()> {
+        let path = &self.places[&index];
+        self.progress.working_on(path);
+        let created = path
+            .parent()
+            .map_or(Ok(()), |dir| fs::create_dir_all(paths::io(dir)))
+            .and_then(|()| fs::OpenOptions::new().write(true).create_new(true).open(paths::io(path)));
+        match created {
+            Ok(file) => self.out = Some((file, raw.size, raw.modified)),
+            Err(e) => {
+                self.out = None;
+                self.report.fail(path, e.into());
+            }
         }
-        to.write_all(&buffer[..n])?;
-        progress.copied(n as u64);
+        Ok(())
     }
-    Ok(to.flush()?)
+
+    fn data(&mut self, bytes: &[u8]) -> Result<()> {
+        self.progress.check()?;
+        let Some((file, left, _)) = &mut self.out else { return Ok(()) };
+        // An entry that turns out larger than it said it was is not written on.
+        *left = left.checked_sub(bytes.len() as u64).ok_or_else(|| Error::new(Code::TooLarge, String::new()))?;
+        file.write_all(bytes)?;
+        self.progress.copied(bytes.len() as u64);
+        Ok(())
+    }
+
+    fn end(&mut self, index: usize, failure: Option<Error>) {
+        let path = &self.places[&index];
+        let Some((mut file, _, modified)) = self.out.take() else {
+            self.progress.item_done();
+            return;
+        };
+        let failure = failure.or_else(|| file.flush().err().map(Error::from));
+        match failure {
+            None => {
+                if let Some(ms) = modified.and_then(|ms| u64::try_from(ms).ok()) {
+                    let _ = file.set_modified(UNIX_EPOCH + Duration::from_millis(ms));
+                }
+                self.report.done += 1;
+            }
+            Some(e) => {
+                drop(file);
+                let _ = fs::remove_file(paths::io(path));
+                if e.code == Code::Cancelled {
+                    self.report.cancelled = true;
+                } else {
+                    self.report.fail(path, e);
+                }
+            }
+        }
+        self.progress.item_done();
+    }
+
+    fn stopped(&self) -> bool {
+        self.progress.is_cancelled()
+    }
 }
 
 /// Extracts the picks into a new private folder, to hand them on like any
@@ -350,8 +340,10 @@ pub fn sweep(temp: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform;
+    use std::io;
     use zip::write::SimpleFileOptions;
-    use zip::{CompressionMethod, ZipWriter};
+    use zip::{CompressionMethod, DateTime, ZipWriter};
 
     /// Entries with stand-in names, which are then replaced byte for byte, so
     /// that names can be in any encoding and as unsafe as wanted.
@@ -512,8 +504,8 @@ mod tests {
 
     #[test]
     fn bombs_are_told_apart() {
-        assert!(!is_bomb(1 << 30, 10 << 20));
-        assert!(is_bomb(1 << 30, 1 << 10));
-        assert!(!is_bomb(1 << 20, 1));
+        assert!(!formats::is_bomb(1 << 30, 10 << 20));
+        assert!(formats::is_bomb(1 << 30, 1 << 10));
+        assert!(!formats::is_bomb(1 << 20, 1));
     }
 }

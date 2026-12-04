@@ -255,7 +255,7 @@ function explain(report: Report | null) {
 
 type Picked = { keys: ReadonlySet<string>; anchor: string | null; cursor: string | null };
 
-/** What is in a ZIP file. Picked entries come out when dragged, or copied and pasted. */
+/** What is in a ZIP, 7z or RAR file. Picked entries come out when dragged, or copied and pasted. */
 export function ArchiveList({ file, tab }: { file: Row; tab: number }) {
   const [contents, setContents] = useState<ArchiveContents | null>(null);
   const [error, setError] = useState<string | null>(null);
