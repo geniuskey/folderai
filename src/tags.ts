@@ -13,12 +13,19 @@ export const TAG_HEX: Record<TagColor, string> = {
 export const tagList = signal<TagCount[]>([]);
 /** Changes whenever tags do, so that listed rows are read again. */
 export const tagsChanged = signal(0);
-/** Asks for the name of a new tag, which then goes on `paths`. */
-export const tagPrompt = signal<{ paths: PathKey[] } | null>(null);
+/** Asks for the name of a new tag, which then goes on `paths`, or a new name for the tag `rename`. */
+export const tagPrompt = signal<{ paths: PathKey[]; rename?: string } | null>(null);
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-export const tagQuery = (name: string) => `tag:${name}`;
-export const tagOf = (query: string) => (/^tag:/i.test(query) ? query.slice(4).trim() : null);
+/** Quoted when it has a space or a character that the search syntax uses. */
+export const tagQuery = (name: string) => (/[\s|<>!]/.test(name) ? `tag:"${name}"` : `tag:${name}`);
+/** The tag that a search is for, when it is for one tag and nothing else. */
+export function tagOf(query: string): string | null {
+  const found = /^tag:(?:"([^"]*)"?|(\S+))$/i.exec(query.trim());
+  return found ? (found[1] ?? found[2]).trim() || null : null;
+}
+/** Whether a search has a `tag:` term, and so changes when tags do. */
+export const hasTagTerm = (query: string) => /(^|[\s|<!])tag:/i.test(query);
 export const tagColor = (name: string): TagColor => tagList.value.find((x) => same(x.name, name))?.color ?? "gray";
 
 export async function loadTags() {
@@ -29,7 +36,7 @@ async function changed() {
   tagsChanged.value++;
   await loadTags();
   const tab = active();
-  if (tab && tagOf(tab.query) !== null) await reload(tab.id, undefined, true);
+  if (tab && hasTagTerm(tab.query)) await reload(tab.id, undefined, true);
 }
 
 /** Lists every item with this tag, wherever it is. */
@@ -54,6 +61,15 @@ export async function newTag(name: string, paths: PathKey[]) {
 
 export async function recolorTag(name: string, color: TagColor) {
   await api.tagDefine(name, color).then(changed, fail);
+}
+
+export async function renameTag(from: string, to: string) {
+  const tag = await api.tagRename(from, to).catch(fail);
+  if (!tag) return;
+  const tab = active();
+  // A list of the tag's items follows it to its new name.
+  if (tab && tagOf(tab.query)?.toLowerCase() === from.toLowerCase()) await showTag(tab.id, tag.name);
+  await changed();
 }
 
 export async function deleteTag(name: string) {
@@ -82,7 +98,8 @@ export function tagMenuItems(id: number, tag: TagCount): Item[] {
       label: t(`tagColor_${color}`), dot: TAG_HEX[color], checked: tag.color === color, line: i === 0,
       run: () => recolorTag(tag.name, color),
     })),
-    { label: t("deleteTag"), icon: "trash", line: true, run: () => deleteTag(tag.name) },
+    { label: t("renameTag"), icon: "rename", line: true, run: () => (tagPrompt.value = { paths: [], rename: tag.name }) },
+    { label: t("deleteTag"), icon: "trash", run: () => deleteTag(tag.name) },
   ];
 }
 

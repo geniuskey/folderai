@@ -34,7 +34,7 @@ use folderai_core::search::{Options, Search, SearchSummary};
 use folderai_core::settings::Settings;
 use folderai_core::shell_menu::Target as MenuTarget;
 use folderai_core::shell_new::{self, NewType};
-use folderai_core::tags::{self, Color, Tag, TagCount, TagStore};
+use folderai_core::tags::{Color, Tag, TagCount, TagStore};
 use folderai_core::transfer::{self, Clip, DropZone, Dropped, Labels, Staging};
 use folderai_core::update::{self, Update};
 use folderai_core::vision;
@@ -400,6 +400,11 @@ async fn tag_define(app: State<'_, Shared>, name: String, color: Option<Color>) 
 }
 
 #[tauri::command]
+async fn tag_rename(app: State<'_, Shared>, from: String, to: String) -> Result<Tag> {
+    pool(app, move |app| lock(&app.tags).rename(&from, &to)).await
+}
+
+#[tauri::command]
 async fn tag_delete(app: State<'_, Shared>, name: String) -> Result<()> {
     pool(app, move |app| lock(&app.tags).delete(&name)).await
 }
@@ -575,18 +580,8 @@ async fn search_start(
 ) -> Result<SearchSummary> {
     pool(app, move |app| {
         let options = Options::from(&*lock(&app.settings));
-        let search = match tags::query(&text) {
-            Some(name) => {
-                let inside = |path: &Path, PathKey(root): &PathKey| match options.subfolders {
-                    true => paths::is_within(path, root),
-                    false => path.parent().is_some_and(|p| paths::is_within(p, root) && paths::is_within(root, p)),
-                };
-                let mut tagged = lock(&app.tags).tagged(name, now_ms());
-                tagged.retain(|path| roots.iter().any(|root| inside(path, root)));
-                Search::of_items(app.id(), tagged, options)
-            }
-            None => Search::start(app.id(), &roots, &text, options, Some(&app.index))?,
-        };
+        let tagged = |name: &str| lock(&app.tags).tagged(name, now_ms());
+        let search = Search::start_with_tags(app.id(), &roots, &text, options, Some(&app.index), tagged)?;
         let summary = search.summary();
         lock(&app.searches).insert(summary.search, Arc::new(search));
         app.own(summary.search, &window);
@@ -1423,6 +1418,7 @@ fn main() {
             tags_of,
             tags_assign,
             tag_define,
+            tag_rename,
             tag_delete,
             update_check,
             update_install,

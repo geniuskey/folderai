@@ -503,5 +503,7 @@ export const api = {
   tagsAssign: (paths: PathKey[], name: string, on: boolean) => invoke<void>("tags_assign", { paths, name, on }),
   /** Creates a tag or changes its color. Without a color, a new one gets an unused one. */
   tagDefine: (name: string, color: TagColor | null) => invoke<Tag>("tag_define", { name, color }),
+  /** Into another tag of that name, if there is one. */
+  tagRename: (from: string, to: string) => invoke<Tag>("tag_rename", { from, to }),
   tagDelete: (name: string) => invoke<void>("tag_delete", { name }),
 };

@@ -3,7 +3,7 @@ import { number } from "../format";
 import { t } from "../i18n";
 import type { Tab } from "../store";
 import { fail } from "../store";
-import { loadTags, newTag, showTag, TAG_HEX, tagColor, tagList, tagMenuItems, tagOf, tagPrompt } from "../tags";
+import { loadTags, newTag, renameTag, showTag, TAG_HEX, tagColor, tagList, tagMenuItems, tagOf, tagPrompt } from "../tags";
 import { Glyph } from "./Icon";
 import { openAt } from "./Menu";
 
@@ -72,7 +72,7 @@ export function TagsSection({ tab }: { tab: Tab }) {
   );
 }
 
-/** Names a new tag for the items it was opened for. */
+/** Names a new tag for the items it was opened for, or renames one. */
 export function TagPrompt() {
   const open = tagPrompt.value;
   const ref = useRef<HTMLDialogElement>(null);
@@ -81,7 +81,7 @@ export function TagPrompt() {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!open || !el) return;
-    setName("");
+    setName(open.rename ?? "");
     el.showModal();
     return () => {
       el.close();
@@ -95,7 +95,7 @@ export function TagPrompt() {
     const text = name.trim();
     if (!text) return;
     close();
-    void newTag(text, open.paths);
+    void (open.rename !== undefined ? renameTag(open.rename, text) : newTag(text, open.paths));
   };
   return (
     <dialog
@@ -107,7 +107,7 @@ export function TagPrompt() {
         close();
       }}
     >
-      <h2 id="tag-title"><Glyph name="tag" /> {t("newTag")}</h2>
+      <h2 id="tag-title"><Glyph name="tag" /> {t(open.rename !== undefined ? "renameTag" : "newTag")}</h2>
       <form
         id="tag-form"
         class="body form"

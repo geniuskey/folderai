@@ -7,6 +7,8 @@ use crate::scan::{kind_of, Kind};
 use crate::settings::Settings;
 use crate::{lock, ops, paths, platform, text, PathKey};
 use serde::Serialize;
+use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs::Metadata;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -79,7 +81,31 @@ impl Search {
     /// are looked up in `index` when it covers every root and no file text
     /// has to be read; otherwise the folders are read.
     pub fn start(id: u64, roots: &[PathKey], text: &str, options: Options, index: Option<&Arc<Index>>) -> std::io::Result<Self> {
-        let search = Self::create(id, roots, text, options);
+        Self::start_with_tags(id, roots, text, options, index, |_| Vec::new())
+    }
+
+    /// As `start`, with `tagged` giving the items that have a tag, for
+    /// `tag:` terms. When every match must have some tag, only its items are
+    /// checked, and the search is finished at once.
+    pub fn start_with_tags(
+        id: u64,
+        roots: &[PathKey],
+        text: &str,
+        options: Options,
+        index: Option<&Arc<Index>>,
+        mut tagged: impl FnMut(&str) -> Vec<PathBuf>,
+    ) -> std::io::Result<Self> {
+        let query = Query::parse(text);
+        let tags: HashMap<String, Vec<PathBuf>> = query.tags().into_iter().map(|t| {
+            let items = tagged(&t);
+            (t, items)
+        }).collect();
+        let query = query.with_tags(&tags);
+        if let Some(items) = query.required_tag().and_then(|t| tags.get(t)) {
+            let items = items.clone();
+            return Ok(Self::of_tagged(id, roots, query, options, items));
+        }
+        let search = Self::create(id, roots, query, options);
         let mut folders: Vec<PathBuf> = roots.iter().map(|PathKey(p)| p.clone()).collect();
         // Searching several drives leaves out those the user left out of the index.
         if let Some(index) = index.filter(|_| folders.len() > 1) {
@@ -110,8 +136,7 @@ impl Search {
         Ok(search)
     }
 
-    fn create(id: u64, roots: &[PathKey], text: &str, options: Options) -> Self {
-        let query = Query::parse(text);
+    fn create(id: u64, roots: &[PathKey], query: Query, options: Options) -> Self {
         let mut queue = Vec::new();
         if !query.is_empty() {
             let covers = |a: &Path, b: &Path| paths::is_within(b, a) && (options.subfolders || paths::is_within(a, b));
@@ -128,15 +153,33 @@ impl Search {
         Self { id, job: Arc::new(job) }
     }
 
-    /// Finished from the start, with items found some other way, such as by
-    /// their tags. Those that cannot be read are left out.
-    pub fn of_items(id: u64, items: Vec<PathBuf>, options: Options) -> Self {
-        let hits = items
-            .into_iter()
-            .filter_map(|path| Some(Hit { kind: kind_of(std::fs::symlink_metadata(paths::io(&path)).ok()?.file_type()), path }))
-            .collect();
-        let state = Mutex::new(State { hits, ..State::default() });
-        let job = Job { query: Query::parse(""), options, stopped: AtomicBool::new(false), state, wake: Condvar::new() };
+    /// Finished from the start: those of `items` below the roots that match.
+    /// Items that cannot be read are left out.
+    fn of_tagged(id: u64, roots: &[PathKey], query: Query, options: Options, items: Vec<PathBuf>) -> Self {
+        let state = Mutex::new(State::default());
+        let job = Job { query, options, stopped: AtomicBool::new(false), state, wake: Condvar::new() };
+        let inside = |path: &Path, PathKey(root): &PathKey| match options.subfolders {
+            true => paths::is_within(path, root),
+            false => path.parent().is_some_and(|p| paths::is_within(p, root) && paths::is_within(root, p)),
+        };
+        let reads = job.query.reads_text(options.contents);
+        let mut hits = Vec::new();
+        for path in items {
+            if !roots.iter().any(|root| inside(&path, root)) {
+                continue;
+            }
+            let Ok(meta) = std::fs::symlink_metadata(paths::io(&path)) else { continue };
+            let name = path.file_name().unwrap_or(path.as_os_str()).to_owned();
+            let local = reads && platform::is_on_local_disk(&path);
+            if let Some(kind) = job.check(&path, &name, Some(&meta), None, local) {
+                hits.push(Hit { path, kind });
+            }
+        }
+        let mut state = lock(&job.state);
+        state.truncated = hits.len() > MAX_HITS;
+        hits.truncate(MAX_HITS);
+        state.hits = hits;
+        drop(state);
         Self { id, job: Arc::new(job) }
     }
 
@@ -283,24 +326,7 @@ impl Job {
                 Some(m) => kind_of(m.file_type()),
                 None => entry.file_type().map_or(Kind::File, kind_of),
             };
-            let readable = kind == Kind::File
-                && reads
-                && local
-                && meta.as_ref().is_some_and(|m| m.len() <= MAX_TEXT && platform::is_present(m));
-            let shown = name.to_string_lossy();
-            let full = || path.clone();
-            let item = Item {
-                name: &shown,
-                lower: &lower(&shown),
-                kind,
-                size: meta.as_ref().filter(|_| kind == Kind::File).map(Metadata::len),
-                modified_ms: meta.as_ref().and_then(|m| m.modified().ok()).map(unix_ms),
-                created_ms: meta.as_ref().and_then(|m| m.created().ok()).map(unix_ms),
-                attributes: meta.as_ref().map_or(0, attributes),
-                path: &full,
-            };
-            let text = || readable.then(|| self.read_text(&path)).flatten();
-            if self.query.matches(&item, self.options.contents, text) {
+            if self.check(&path, &name, meta.as_ref(), Some(kind), local).is_some() {
                 hits.push(Hit { path: path.clone(), kind });
             }
             let enter = kind == Kind::Dir && meta.as_ref().is_some_and(|m| !platform::needs_recall(m));
@@ -314,6 +340,33 @@ impl Job {
             }
         }
         self.add(&mut hits, &mut folders, renames);
+    }
+
+    /// The item's kind if it is shown and matches. `local` means its text
+    /// may be read.
+    fn check(&self, path: &Path, name: &OsStr, meta: Option<&Metadata>, kind: Option<Kind>, local: bool) -> Option<Kind> {
+        if ops::is_own_temp(name) || meta.is_some_and(|m| !self.options.shown.includes(name, m)) {
+            return None;
+        }
+        let kind = kind.or(meta.map(|m| kind_of(m.file_type())))?;
+        let readable = kind == Kind::File
+            && local
+            && self.query.reads_text(self.options.contents)
+            && meta.is_some_and(|m| m.len() <= MAX_TEXT && platform::is_present(m));
+        let shown = name.to_string_lossy();
+        let full = || path.to_path_buf();
+        let item = Item {
+            name: &shown,
+            lower: &lower(&shown),
+            kind,
+            size: meta.filter(|_| kind == Kind::File).map(Metadata::len),
+            modified_ms: meta.and_then(|m| m.modified().ok()).map(unix_ms),
+            created_ms: meta.and_then(|m| m.created().ok()).map(unix_ms),
+            attributes: meta.map_or(0, attributes),
+            path: &full,
+        };
+        let text = || readable.then(|| self.read_text(path)).flatten();
+        self.query.matches(&item, self.options.contents, text).then_some(kind)
     }
 
     /// The paths still lack any renames after the first `renames`.
@@ -413,6 +466,50 @@ mod tests {
     fn matches(query: &str, name: &str) -> bool {
         let query = Query::parse(query);
         !query.is_empty() && query.matches_name(name)
+    }
+
+    #[test]
+    fn tags_are_terms_like_any_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("sub")).unwrap();
+        for name in ["보고서.pdf", "메모.txt", "sub/계약.pdf", "sub/사진.jpg", "그냥.pdf"] {
+            fs::write(root.join(name), "x").unwrap();
+        }
+        let tagged = |name: &str| -> Vec<PathBuf> {
+            let names: &[&str] = match name {
+                "업무" => &["보고서.pdf", "메모.txt", "sub/계약.pdf", "gone.pdf"],
+                "급함" => &["메모.txt", "sub/사진.jpg"],
+                "내 태그" => &["sub/계약.pdf"],
+                _ => &[],
+            };
+            names.iter().map(|n| root.join(n)).collect()
+        };
+        let search = |text: &str, options: Options| {
+            let s = Search::start_with_tags(1, &[key(root)], text, options, None, tagged).unwrap();
+            finish(&s);
+            let mut names: Vec<_> = rows(&s).into_iter().map(|r| r.name).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(search("tag:업무", ALL), ["계약.pdf", "메모.txt", "보고서.pdf"]);
+        assert_eq!(search("TAG:업무 tag:급함", ALL), ["메모.txt"]);
+        assert_eq!(search("tag:업무 ext:pdf", ALL), ["계약.pdf", "보고서.pdf"]);
+        assert_eq!(search("tag:업무 !tag:급함", ALL), ["계약.pdf", "보고서.pdf"]);
+        assert_eq!(search("tag:업무|tag:급함", ALL), ["계약.pdf", "메모.txt", "보고서.pdf", "사진.jpg"]);
+        assert_eq!(search("*.pdf !tag:업무", ALL), ["그냥.pdf"]);
+        assert_eq!(search("tag:\"내 태그\"", ALL), ["계약.pdf"]);
+        assert_eq!(search("tag:없음", ALL), Vec::<String>::new());
+        assert_eq!(search("tag:업무", Options { subfolders: false, ..ALL }), ["메모.txt", "보고서.pdf"]);
+
+        // Without tags, as when nothing gives them.
+        let s = Search::start(1, &[key(root)], "tag:업무", ALL, None).unwrap();
+        assert_eq!(finish(&s).found, 0);
+        assert_eq!(Query::parse("tag:a <tag:b|x> !tag:A").tags(), ["a", "b"]);
+        assert_eq!(Query::parse("x tag:a").required_tag(), Some("a"));
+        assert_eq!(Query::parse("tag:a|x").required_tag(), None);
+        assert_eq!(Query::parse("!tag:a").required_tag(), None);
+        assert!(Query::parse("tag:").tags().is_empty());
     }
 
     #[test]
@@ -555,7 +652,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (old, new) = (tmp.path().join("old"), tmp.path().join("new"));
         fs::create_dir_all(new.join("sub")).unwrap();
-        let s = Search::create(1, &[key(&old)], "x", ALL);
+        let s = Search::create(1, &[key(&old)], Query::parse("x"), ALL);
         s.rebase(&old, &new);
         let (folder, seen) = s.job.next().unwrap();
         assert_eq!((&folder.path, seen), (&new, 1));
@@ -571,7 +668,7 @@ mod tests {
 
     #[test]
     fn the_number_of_hits_is_limited() {
-        let s = Search::create(1, &[key(&std::env::temp_dir())], "x", ALL);
+        let s = Search::create(1, &[key(&std::env::temp_dir())], Query::parse("x"), ALL);
         let hits = |n: usize| vec![Hit { path: "x".into(), kind: Kind::File }; n];
         s.job.add(&mut hits(MAX_HITS), &mut vec![], 0);
         assert!(s.summary().running && !s.summary().truncated);
@@ -604,7 +701,7 @@ mod tests {
         assert!(ended(job));
 
         // This one's threads would otherwise wait for more folders.
-        let s = Search::create(1, &[key(tmp.path())], "x", ALL);
+        let s = Search::create(1, &[key(tmp.path())], Query::parse("x"), ALL);
         assert!(s.job.next().is_some());
         let job = Arc::clone(&s.job);
         let waiting = std::thread::spawn(move || job.next().is_none());
@@ -617,7 +714,7 @@ mod tests {
     fn text_is_decoded_and_binary_files_are_skipped() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("x");
-        let s = Search::create(1, &[], "", ALL);
+        let s = Search::create(1, &[], Query::parse(""), ALL);
         let read = |bytes: &[u8]| {
             fs::write(&file, bytes).unwrap();
             s.job.read_text(&file).map(|t| t.len())

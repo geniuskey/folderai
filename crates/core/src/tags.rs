@@ -85,12 +85,13 @@ fn same(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
-/// The tag that a search text asks for, as in `tag:name`.
-pub fn query(text: &str) -> Option<&str> {
-    let text = text.trim();
-    let head = text.get(..4)?;
-    let name = text[4..].trim();
-    (head.eq_ignore_ascii_case("tag:") && !name.is_empty()).then_some(name)
+/// A name that can be searched for as `tag:"name"`.
+fn checked(name: &str) -> Result<&str> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(|c| c.is_control() || c == '"') {
+        return Err(Error::new(Code::InvalidName, name.to_owned()));
+    }
+    Ok(name)
 }
 
 impl TagStore {
@@ -132,10 +133,7 @@ impl TagStore {
     /// Creates a tag, or changes its color. A new one without a color gets
     /// the first one that no other tag has.
     pub fn define(&mut self, name: &str, color: Option<Color>) -> Result<Tag> {
-        let name = name.trim();
-        if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
-            return Err(Error::new(Code::InvalidName, name.to_owned()));
-        }
+        let name = checked(name)?;
         let tag = match self.data.tags.iter_mut().find(|t| same(&t.name, name)) {
             Some(tag) => {
                 tag.color = color.unwrap_or(tag.color);
@@ -150,6 +148,38 @@ impl TagStore {
                 tag
             }
         };
+        self.save()?;
+        Ok(tag)
+    }
+
+    /// Gives a tag a new name. If another tag has that name, the two become
+    /// one, with the other's color.
+    pub fn rename(&mut self, from: &str, to: &str) -> Result<Tag> {
+        let to = checked(to)?;
+        let at = self.data.tags.iter().position(|t| same(&t.name, from)).ok_or_else(|| Error::from(Code::NotFound))?;
+        let other = self.data.tags.iter().position(|t| same(&t.name, to)).filter(|&i| i != at);
+        let old = self.data.tags[at].name.clone();
+        let tag = match other {
+            Some(i) => {
+                self.data.tags.remove(at);
+                self.data.tags[if i > at { i - 1 } else { i }].clone()
+            }
+            None => {
+                self.data.tags[at].name = to.to_owned();
+                self.data.tags[at].clone()
+            }
+        };
+        // Where it was, once, even on items that had both.
+        for item in &mut self.data.items {
+            let mut kept = false;
+            item.tags.retain_mut(|t| {
+                if !same(t, &old) && !same(t, &tag.name) {
+                    return true;
+                }
+                t.clone_from(&tag.name);
+                !std::mem::replace(&mut kept, true)
+            });
+        }
         self.save()?;
         Ok(tag)
     }
@@ -398,9 +428,40 @@ mod tests {
         tags.delete("급함").unwrap();
         assert_eq!(tags.of(&[file]), [Vec::<String>::new()]);
         assert!(tags.define(" ", None).is_err());
-        assert_eq!(query(" TAG: 업무 "), Some("업무"));
-        assert_eq!(query("tag:"), None);
-        assert_eq!(query("보고서"), None);
+        assert_eq!(tags.define("say \"hi\"", None).unwrap_err().code, Code::InvalidName);
+    }
+
+    #[test]
+    fn tags_are_renamed_and_merged() {
+        let dir = tempfile::tempdir().unwrap();
+        let [a, b, c] = ["a", "b", "c"].map(|n| dir.path().join(n));
+        for f in [&a, &b, &c] {
+            fs::write(f, "x").unwrap();
+        }
+        let mut tags = store(dir.path());
+        tags.assign(&[key(&a), key(&b)], "업무", true).unwrap();
+        tags.assign(&[key(&a)], "급함", true).unwrap();
+        tags.assign(&[key(&b), key(&c)], "Work", true).unwrap();
+        tags.define("Work", Some(Color::Purple)).unwrap();
+
+        let renamed = tags.rename("업무", "회사").unwrap();
+        assert_eq!(renamed.name, "회사");
+        assert_eq!(tags.of(std::slice::from_ref(&a)), [vec!["회사".to_owned(), "급함".to_owned()]]);
+        assert_eq!(tags.rename("회사", "회사 ").unwrap().name, "회사");
+        assert_eq!(tags.rename("회사", "\"").unwrap_err().code, Code::InvalidName);
+        assert_eq!(tags.rename("없음", "x").unwrap_err().code, Code::NotFound);
+
+        // Into another tag, whose name and color it takes. B had both.
+        let merged = tags.rename("회사", "work").unwrap();
+        assert_eq!(merged, Tag { name: "Work".into(), color: Color::Purple });
+        let mut tags = store(dir.path());
+        let names: Vec<_> = tags.list(now_ms()).into_iter().map(|t| (t.tag.name, t.count)).collect();
+        assert_eq!(names, [("급함".to_owned(), 1), ("Work".to_owned(), 3)]);
+        assert_eq!(tags.of(&[a, b]), [vec!["Work".to_owned(), "급함".to_owned()], vec!["Work".to_owned()]]);
+
+        // Only the case changes.
+        assert_eq!(tags.rename("work", "WORK").unwrap().name, "WORK");
+        assert_eq!(tags.tagged("work", now_ms()).len(), 3);
     }
 
     #[test]

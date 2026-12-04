@@ -3,12 +3,14 @@
 //! text as it is. `case:`, `ww:`, `path:`, `regex:` and the like change the
 //! term or group after them, and `key:value` terms such as `ext:`, `size:` or
 //! `dm:` check more than the name. Terms that are not understood are words.
+//! `tag:` terms check the items that `Query::with_tags` gives.
 
 use crate::nlsearch::{self, Day};
 use crate::scan::Kind;
 use crate::search::lower;
 use regex::{Regex, RegexBuilder};
 use std::cell::{Cell, OnceCell};
+use std::collections::{HashMap, HashSet};
 use std::iter::Peekable;
 use std::path::{Component, Path, PathBuf, MAIN_SEPARATOR, MAIN_SEPARATOR_STR};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -55,6 +57,56 @@ impl Query {
 
     pub fn is_empty(&self) -> bool {
         self.root.is_none()
+    }
+
+    /// The tags that `tag:` terms ask for, lowercase.
+    pub fn tags(&self) -> Vec<String> {
+        fn collect(node: &Node, tags: &mut Vec<String>) {
+            match node {
+                Node::All(nodes) | Node::Any(nodes) => nodes.iter().for_each(|n| collect(n, tags)),
+                Node::Not(node) => collect(node, tags),
+                Node::Leaf(Leaf::Tag(name, _)) if !tags.contains(name) => tags.push(name.clone()),
+                Node::Leaf(_) => {}
+            }
+        }
+        let mut tags = Vec::new();
+        if let Some(root) = &self.root {
+            collect(root, &mut tags);
+        }
+        tags
+    }
+
+    /// Gives `tag:` terms the items that have each tag, by its lowercase
+    /// name. Until then, they match nothing.
+    pub fn with_tags(mut self, tagged: &HashMap<String, Vec<PathBuf>>) -> Self {
+        fn fill(node: &mut Node, tagged: &HashMap<String, Vec<PathBuf>>) {
+            match node {
+                Node::All(nodes) | Node::Any(nodes) => nodes.iter_mut().for_each(|n| fill(n, tagged)),
+                Node::Not(node) => fill(node, tagged),
+                Node::Leaf(Leaf::Tag(name, items)) => {
+                    *items = tagged.get(name).into_iter().flatten().map(|p| Place::of(p).lower).collect();
+                }
+                Node::Leaf(_) => {}
+            }
+        }
+        if let Some(root) = &mut self.root {
+            fill(root, tagged);
+        }
+        self
+    }
+
+    /// A tag that every match has, so that only its items need checking.
+    pub fn required_tag(&self) -> Option<&str> {
+        fn tag(node: &Node) -> Option<&str> {
+            match node {
+                Node::Leaf(Leaf::Tag(name, _)) => Some(name),
+                _ => None,
+            }
+        }
+        match self.root.as_ref()? {
+            Node::All(nodes) => nodes.iter().find_map(tag),
+            node => tag(node),
+        }
     }
 
     /// Some term can only be decided by the file text: `content:`, or plain
@@ -142,6 +194,9 @@ enum Leaf {
     Depth(Range),
     Length(Range),
     Attributes(u32),
+    /// The lowercase name, and the full paths of the items that have the
+    /// tag, as `Place::lower`.
+    Tag(String, HashSet<String>),
 }
 
 struct Text {
@@ -241,7 +296,7 @@ impl Node {
             Node::Not(node) => node.cost(),
             Node::Leaf(Leaf::Content(_)) => 2,
             Node::Leaf(Leaf::Text(t)) if t.path || t.in_text => 1,
-            Node::Leaf(Leaf::Parent(_) | Leaf::Depth(_)) => 1,
+            Node::Leaf(Leaf::Parent(_) | Leaf::Depth(_) | Leaf::Tag(..)) => 1,
             Node::Leaf(_) => 0,
         }
     }
@@ -273,6 +328,7 @@ impl Leaf {
             Leaf::Depth(range) => range.has(s.place().depth),
             Leaf::Length(range) => range.has(item.name.chars().count() as i64),
             Leaf::Attributes(mask) => item.attributes & mask == *mask,
+            Leaf::Tag(_, items) => !items.is_empty() && items.contains(&s.place().lower),
         }
     }
 }
@@ -554,6 +610,10 @@ impl Parser {
                 Leaf::Text(Text { find, case: mods.case, path, in_text: false })
             }
             "attrib" | "attributes" => Leaf::Attributes(attributes(&v)?),
+            "tag" => match v.replace('"', "").trim() {
+                "" => return None,
+                name => Leaf::Tag(name.to_owned(), HashSet::new()),
+            },
             _ => return None,
         };
         Some(Node::Leaf(leaf))
