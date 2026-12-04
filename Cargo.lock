@@ -1073,7 +1073,7 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "folderai"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "folderai-core",
  "ico",
@@ -1088,7 +1088,7 @@ dependencies = [
 
 [[package]]
 name = "folderai-core"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "encoding_rs",
  "jpeg-encoder",
