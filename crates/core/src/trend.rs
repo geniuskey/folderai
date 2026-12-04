@@ -16,6 +16,7 @@ use crate::{lock, paths, platform, Result};
 use sha2::{Digest, Sha256};
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -87,10 +88,34 @@ impl Sample {
         path
     }
 
+    /// Positions of the folders directly in the one at `at`.
+    pub fn children(&self, at: usize) -> impl Iterator<Item = usize> + '_ {
+        (at + 1..self.folders.len()).filter(move |i| self.folders[*i].parent as usize == at)
+    }
+
+    /// The recorded folder at `path`, if there is one.
+    pub fn find(&self, path: &Path) -> Option<usize> {
+        if !paths::is_within(path, &self.root) || self.folders.is_empty() {
+            return None;
+        }
+        path.components().skip(self.root.components().count()).try_fold(0, |at, part| {
+            self.children(at).find(|c| paths::same_name(OsStr::new(&self.folders[*c].name), part.as_os_str()))
+        })
+    }
+
     fn is_valid(&self) -> bool {
         self.folders.first().is_some_and(|r| r.parent == 0 && r.name.is_empty())
             && self.folders.iter().enumerate().skip(1).all(|(i, f)| (f.parent as usize) < i)
     }
+}
+
+/// A record that holds a given folder, with what the folder held then.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Covered {
+    pub day: Day,
+    pub saved_ms: i64,
+    pub size: u64,
+    pub files: u64,
 }
 
 /// A record without its folders.
@@ -281,6 +306,32 @@ impl TrendStore {
     /// The newest record from before `day`.
     pub fn before(&self, root: &Path, day: Day) -> Option<Sample> {
         self.days(root).into_iter().rev().filter(|d| *d < day).find_map(|d| self.load(root, d))
+    }
+
+    /// The drive, or indexed folder, whose records would hold `folder`.
+    fn owner(&self, folder: &Path) -> Option<PathBuf> {
+        folder.ancestors().find(|a| self.folder(a).is_dir()).map(Path::to_path_buf)
+    }
+
+    /// Records that hold `folder`, newest first.
+    pub fn covering(&self, folder: &Path) -> Vec<Covered> {
+        let Some(root) = self.owner(folder) else { return vec![] };
+        let mut out: Vec<Covered> = self
+            .days(&root)
+            .into_iter()
+            .filter_map(|d| {
+                let s = self.load(&root, d)?;
+                let f = &s.folders[s.find(folder)?];
+                Some(Covered { day: d, saved_ms: s.saved_ms, size: f.size, files: f.files })
+            })
+            .collect();
+        out.reverse();
+        out
+    }
+
+    /// The record of `day` from the drive that holds `folder`.
+    pub fn load_covering(&self, folder: &Path, day: Day) -> Option<Sample> {
+        self.load(&self.owner(folder)?, day)
     }
 
     /// Forgets every record.
@@ -599,6 +650,24 @@ mod tests {
         store.clear().unwrap();
         assert!(store.days(&a.root).is_empty());
         store.clear().unwrap();
+    }
+
+    #[test]
+    fn records_holding_a_folder_are_found_from_inside_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = TrendStore::new(tmp.path().join("trend"));
+        let root = tmp.path().join("drive");
+        let first = Sample { root: root.clone(), ..sample("2026-12-01", drive(500, None)) };
+        let second = Sample { root: root.clone(), saved_ms: 2_000, ..sample("2026-12-02", drive(700, None)) };
+        store.save(&first).unwrap();
+        store.save(&second).unwrap();
+        let videos = root.join("Users").join("me").join("Videos");
+        assert_eq!(first.find(&videos), Some(3));
+        let got: Vec<_> = store.covering(&videos).iter().map(|c| (c.day, c.saved_ms, c.size)).collect();
+        assert_eq!(got, [(second.day, 2_000, 700), (first.day, 1_000, 500)]);
+        assert!(store.covering(&videos.join("2024")).is_empty(), "too deep to be recorded");
+        assert!(store.covering(&tmp.path().join("elsewhere")).is_empty());
+        assert_eq!(store.load_covering(&videos, first.day).unwrap(), first);
     }
 
     #[test]

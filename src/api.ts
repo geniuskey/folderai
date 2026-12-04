@@ -209,7 +209,8 @@ export type Summary = {
   live: boolean;
   version: number;
 };
-export type SavedScan = { savedMs: number; size: number; files: number; dirs: number };
+/** An earlier analysis, or with `day` a daily size record that holds the folder. */
+export type SavedScan = { savedMs: number; size: number; files: number; dirs: number; day: string | null };
 export type DiffRow = {
   id: number | null;
   name: string;
@@ -218,9 +219,17 @@ export type DiffRow = {
   after: number | null;
   delta: number;
   change: "added" | "removed" | "grew" | "shrank";
+  /** Stands for what a daily record leaves out: files and folders too small to record. */
+  rest: boolean;
 };
 export type Comparison = {
   scan: number; node: number; savedMs: number; before: number | null; after: number; total: number; rows: DiffRow[];
+  /** Compared with a daily size record, which holds only big folders. */
+  coarse: boolean;
+  /** The record left out part of what is inside, so changes may look bigger than they are. */
+  partial: boolean;
+  /** The folder is not in the record; the nearest folder that is. */
+  recorded: string | null;
 };
 export type NodeView = {
   id: number;
@@ -439,7 +448,9 @@ export const api = {
   scanPresence: (scan: number, node: number) =>
     invoke<"present" | "changed" | "missing">("scan_presence", { scan, node }),
   scanSaved: (scan: number) => invoke<SavedScan[]>("scan_saved", { scan }),
-  scanCompare: (scan: number, saved: number | null) => invoke<void>("scan_compare", { scan, saved }),
+  /** A saved analysis by `saved`, a daily size record by `day`, or neither. */
+  scanCompare: (scan: number, saved: number | null, day: string | null) =>
+    invoke<void>("scan_compare", { scan, saved, day }),
   scanDiff: (scan: number, node: number) => invoke<Comparison>("scan_diff", { scan, node }),
   /** `job` comes from `agentStart`, and can be followed and cancelled like any other. */
   scanDuplicates: (job: number, scan: number, node: number) =>

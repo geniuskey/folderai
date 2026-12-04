@@ -6,6 +6,21 @@ import { t } from "../i18n";
 import { enterNode, selectNode } from "../store";
 import type { Tab } from "../store";
 
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const keyOf = (s: SavedScan) => (s.day ? `day:${s.day}` : `scan:${s.savedMs}`);
+
+/**
+ * The analysis before the newest, whose copy holds these very results;
+ * without one, the daily record from about a week ago.
+ */
+export function defaultChoice(list: SavedScan[], now: number): string | null {
+  const scans = list.filter((s) => !s.day);
+  if (scans[1]) return keyOf(scans[1]);
+  const records = list.filter((s) => s.day);
+  const week = records.find((s) => s.savedMs <= now - WEEK_MS) ?? records.at(-1);
+  return week ? keyOf(week) : null;
+}
+
 const signed = (delta: number) => `${delta > 0 ? "+" : delta < 0 ? "−" : ""}${bytes(Math.abs(delta))}`;
 
 /** What changed in the focused folder since an earlier analysis of the same folder. */
@@ -16,8 +31,8 @@ export function Compare({ tab }: { tab: Tab }) {
   const cached = tab.scan!.cached;
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<SavedScan[] | null>(null);
-  const [chosen, setChosen] = useState<number | null>(null);
-  const [ready, setReady] = useState<number | null>(null);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [ready, setReady] = useState<string | null>(null);
   const [diff, setDiff] = useState<Comparison | null>(null);
 
   useEffect(() => {
@@ -27,7 +42,7 @@ export function Compare({ tab }: { tab: Tab }) {
       if (dropped) return;
       setSaved(list);
       // The newest copy holds these very results, before or after they are read again.
-      setChosen((c) => (c !== null && list.some((s) => s.savedMs === c) ? c : (list[1]?.savedMs ?? null)));
+      setChosen((c) => (c !== null && list.some((s) => keyOf(s) === c) ? c : defaultChoice(list, Date.now())));
     }, () => {});
     return () => {
       dropped = true;
@@ -38,11 +53,14 @@ export function Compare({ tab }: { tab: Tab }) {
     setReady(null);
     if (!open) return;
     let dropped = false;
-    api.scanCompare(scan, chosen).then(() => !dropped && setReady(chosen), () => {});
+    const pick = saved?.find((s) => keyOf(s) === chosen) ?? null;
+    if (chosen !== null && !pick) return;
+    api.scanCompare(scan, pick && !pick.day ? pick.savedMs : null, pick?.day ?? null)
+      .then(() => !dropped && setReady(chosen), () => {});
     return () => {
       dropped = true;
     };
-  }, [open, scan, chosen]);
+  }, [open, scan, chosen, saved]);
 
   useEffect(() => {
     if (ready === null) return setDiff(null);
@@ -67,21 +85,25 @@ export function Compare({ tab }: { tab: Tab }) {
         <label class="compare-pick">
           <span>{t("compareWith")}</span>
           <select
-            value={chosen === null ? "" : String(chosen)}
+            value={chosen ?? ""}
             onChange={(e) => {
               const v = (e.currentTarget as HTMLSelectElement).value;
-              setChosen(v === "" ? null : Number(v));
+              setChosen(v === "" ? null : v);
             }}
           >
             <option value="">{t("compareOff")}</option>
             {saved.map((s) => (
-              <option key={s.savedMs} value={String(s.savedMs)}>{dateTime(s.savedMs)} · {bytes(s.size)}</option>
+              <option key={keyOf(s)} value={keyOf(s)}>
+                {dateTime(s.savedMs)} · {bytes(s.size)}{s.day ? ` · ${t("compareRecord")}` : ""}
+              </option>
             ))}
           </select>
         </label>
       )}
-      {shown && (
+      {shown?.recorded && <p class="muted">{t("compareRecordedUpTo", shown.recorded)}</p>}
+      {shown && !shown.recorded && (
         <>
+          {shown.coarse && <small class="muted">{t(shown.partial ? "compareRecordPartial" : "compareRecordHelp")}</small>}
           <p class="compare-total">
             {shown.before === null ? t("compareNew") : (
               <>
@@ -95,8 +117,10 @@ export function Compare({ tab }: { tab: Tab }) {
           ) : (
             <ul class="diff-rows">
               {shown.rows.map((r) => (
-                <li key={`${r.change}-${r.name}`} data-change={r.change}>
-                  <button class="link" disabled={r.id === null} title={r.name} onClick={() => go(r)}>{r.name}</button>
+                <li key={`${r.change}-${r.rest}-${r.name}`} data-change={r.change}>
+                  {r.rest ? <span class="muted">{t("compareRest")}</span> : (
+                    <button class="link" disabled={r.id === null} title={r.name} onClick={() => go(r)}>{r.name}</button>
+                  )}
                   <span class="badge">{t(`change_${r.change}`)}</span>
                   <span class="muted">{r.before === null ? "" : bytes(r.before)} → {r.after === null ? "" : bytes(r.after)}</span>
                   <strong class="delta" data-sign={Math.sign(r.delta)}>{signed(r.delta)}</strong>

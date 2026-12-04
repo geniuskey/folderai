@@ -22,13 +22,13 @@ use folderai_core::launch::{self, Target};
 use folderai_core::complete::{self, Completion};
 use folderai_core::details::{self, ItemInfo};
 use folderai_core::listing::{Group, GroupSpec, Listing, Row, SortBy};
-use folderai_core::nlsearch;
+use folderai_core::nlsearch::{self, Day};
 use folderai_core::ops::{self, Mode, OnConflict, PastePlan, Report, TrashPlan};
 use folderai_core::platform::{self, Accent, Drive};
 use folderai_core::preview::{self as file_preview, Media};
 use folderai_core::progress::{Progress, Status};
 use folderai_core::query::Set;
-use folderai_core::scan::{Chart, IssueRow, Located, NodeId, Page, Presence, Scan, Summary};
+use folderai_core::scan::{Baseline, Chart, IssueRow, Located, NodeId, Page, Presence, Scan, Summary};
 use folderai_core::index::{Exclude, Index, IndexStatus};
 use folderai_core::scan_cache::{SavedScan, ScanCache};
 use folderai_core::trend::{Recorder, TrendStore};
@@ -474,22 +474,42 @@ async fn scan_start(app: State<'_, Shared>, window: WebviewWindow, path: PathKey
     .await
 }
 
-/// Saved analyses of the scan's folder, newest first.
+/// Saved analyses of the scan's folder and daily size records that hold
+/// it, newest first.
 #[tauri::command]
 async fn scan_saved(app: State<'_, Shared>, scan: u64) -> Result<Vec<SavedScan>> {
-    pool(app, move |app| Ok(app.scan_cache.list(&app.scan(scan)?.root))).await
+    pool(app, move |app| {
+        let root = app.scan(scan)?.root.clone();
+        let mut list = app.scan_cache.list(&root);
+        list.extend(app.trend.store().covering(&root).into_iter().map(|c| SavedScan {
+            saved_ms: c.saved_ms,
+            size: c.size,
+            files: c.files,
+            dirs: 0,
+            day: Some(c.day.to_string()),
+        }));
+        list.sort_by_key(|s| std::cmp::Reverse(s.saved_ms));
+        Ok(list)
+    })
+    .await
 }
 
-/// Chooses the saved analysis to compare with, or none.
+/// Chooses what to compare with: a saved analysis by when it was saved, a
+/// daily size record by its day, or neither.
 #[tauri::command]
-async fn scan_compare(app: State<'_, Shared>, scan: u64, saved: Option<i64>) -> Result<()> {
+async fn scan_compare(app: State<'_, Shared>, scan: u64, saved: Option<i64>, day: Option<String>) -> Result<()> {
     pool(app, move |app| {
         let scan = app.scan(scan)?;
-        let snap = match saved {
-            Some(ms) => Some(Arc::new(app.scan_cache.load(&scan.root, ms).ok_or(Error::from(Code::Expired))?)),
-            None => None,
+        let expired = || Error::from(Code::Expired);
+        let base = match (saved, day) {
+            (_, Some(day)) => {
+                let day = Day::parse(&day).ok_or_else(expired)?;
+                Some(Baseline::Trend(Arc::new(app.trend.store().load_covering(&scan.root, day).ok_or_else(expired)?)))
+            }
+            (Some(ms), None) => Some(Baseline::Scan(Arc::new(app.scan_cache.load(&scan.root, ms).ok_or_else(expired)?))),
+            (None, None) => None,
         };
-        scan.set_baseline(snap);
+        scan.set_baseline(base);
         Ok(())
     })
     .await

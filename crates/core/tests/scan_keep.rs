@@ -1,4 +1,4 @@
-use folderai_core::scan::{Coverage, Kind, Refresh, Scan, Snapshot, ROOT};
+use folderai_core::scan::{Baseline, Coverage, Kind, Refresh, Scan, Snapshot, ROOT};
 use folderai_core::scan_diff::Change;
 use folderai_core::scan_live;
 use std::collections::BTreeMap;
@@ -122,7 +122,7 @@ fn restored_results_are_updated_and_compared() {
     assert_eq!(s.locate(&root.join("a/deep")), Some(deep));
     assert_eq!(flat(&s.export(0)), flat(&scan(&root).export(0)));
 
-    s.set_baseline(Some(Arc::new(old)));
+    s.set_baseline(Some(Baseline::Scan(Arc::new(old))));
     let at_root = s.compare(ROOT).unwrap();
     let rows: Vec<_> = at_root.rows.iter().map(|r| (r.name.as_str(), r.change, r.delta)).collect();
     assert_eq!(
@@ -201,4 +201,50 @@ fn changes_below_a_folder_are_reported() {
     write(&again, 5);
     assert!(wait_for(&|c| matches!(c, TreeChange::Paths(p) if p.contains(&again))));
     drop(watcher);
+}
+
+#[test]
+fn results_are_compared_with_a_daily_record() {
+    use folderai_core::nlsearch::Day;
+    use folderai_core::trend::{Folder, Sample};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("root");
+    write(&root.join("big/a.bin"), 900);
+    write(&root.join("big/inner/b.bin"), 100);
+    write(&root.join("small/c.bin"), 30);
+    write(&root.join("new/d.bin"), 50);
+    write(&root.join("top.bin"), 20);
+    let s = scan(&root);
+
+    let folder = |parent: u32, name: &str, size: u64, partial: bool| Folder { parent, name: name.into(), size, files: 1, partial, ended: false };
+    // Recorded from the drive above: "root" held 600, "Big" 500 (spelled otherwise then), and "gone" 40.
+    let sample = Sample {
+        root: tmp.path().to_path_buf(),
+        day: Day::parse("2026-12-01").unwrap(),
+        saved_ms: 7,
+        total: None,
+        free: None,
+        rules: 0,
+        folders: vec![
+            folder(0, "", 600, true),
+            folder(0, "root", 600, true),
+            folder(1, if cfg!(windows) { "Big" } else { "big" }, 500, false),
+            folder(1, "gone", 40, false),
+        ],
+    };
+    s.set_baseline(Some(Baseline::Trend(Arc::new(sample))));
+    let c = s.compare(ROOT).unwrap();
+    assert!(c.coarse && c.partial);
+    assert_eq!((c.before, c.after, c.saved_ms), (Some(600), 1_100, 7));
+    let rows: Vec<_> = c.rows.iter().map(|r| (r.name.as_str(), r.rest, r.change, r.delta)).collect();
+    // big 500 → 1000; gone went; the rest was 60 and is now small + new + top.bin = 100.
+    assert_eq!(rows, [("big", false, Change::Grew, 500), ("", true, Change::Grew, 40), ("gone", false, Change::Removed, -40)]
+        .map(|(n, r, c, d)| (if cfg!(windows) && n == "big" { "Big" } else { n }, r, c, d)));
+    assert_eq!(c.rows[0].id, s.locate(&root.join("big")));
+
+    // Inside a folder the record does not hold, it says which one is nearest.
+    let inner = s.compare(s.locate(&root.join("big/inner")).unwrap()).unwrap();
+    assert_eq!(inner.before, None);
+    assert!(inner.rows.is_empty());
+    assert_eq!(inner.recorded.as_deref().map(Path::new), Some(tmp.path().join(if cfg!(windows) { "root/Big" } else { "root/big" }).as_path()));
 }

@@ -14,7 +14,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLoc
 use std::time::{Instant, UNIX_EPOCH};
 
 mod keep;
-pub use keep::{Freshness, Refresh, SnapNode, Snapshot};
+pub use keep::{Baseline, Freshness, Refresh, SnapNode, Snapshot};
 
 pub type NodeId = u32;
 pub const ROOT: NodeId = 0;

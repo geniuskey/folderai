@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::scan_diff::{self, Comparison, Item};
+use crate::trend::Sample;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::sync::atomic::AtomicI64;
@@ -27,7 +28,16 @@ pub(super) struct State {
     helper: Mutex<Option<Arc<Scan>>>,
     /// One folder is read again at a time.
     serial: Mutex<()>,
-    baseline: Mutex<Option<Arc<Snapshot>>>,
+    baseline: Mutex<Option<Baseline>>,
+}
+
+/// What results are compared with.
+#[derive(Clone, Debug)]
+pub enum Baseline {
+    /// An earlier analysis of the same folder.
+    Scan(Arc<Snapshot>),
+    /// A daily size record of the drive, which holds only big folders.
+    Trend(Arc<Sample>),
 }
 
 impl Default for State {
@@ -417,17 +427,20 @@ impl Scan {
     }
 
     /// Compares the item `id` with a saved copy, if one was chosen.
-    pub fn set_baseline(&self, snap: Option<Arc<Snapshot>>) {
-        *crate::lock(&self.keep.baseline) = snap;
+    pub fn set_baseline(&self, base: Option<Baseline>) {
+        *crate::lock(&self.keep.baseline) = base;
     }
 
-    pub fn baseline(&self) -> Option<Arc<Snapshot>> {
+    pub fn baseline(&self) -> Option<Baseline> {
         crate::lock(&self.keep.baseline).clone()
     }
 
     /// What changed directly in `id` since the chosen saved copy.
     pub fn compare(&self, id: NodeId) -> Result<Comparison> {
-        let base = self.baseline().ok_or(Error::from(Code::Expired))?;
+        let base = match self.baseline().ok_or(Error::from(Code::Expired))? {
+            Baseline::Scan(snap) => snap,
+            Baseline::Trend(sample) => return self.compare_record(id, &sample),
+        };
         let tree = self.read();
         Self::check(&tree, id)?;
         let mut names = Vec::new();
@@ -460,7 +473,66 @@ impl Scan {
             after: node.size,
             total: rows.len(),
             rows: rows.into_iter().take(MAX_PAGE).collect(),
+            coarse: false,
+            partial: false,
+            recorded: None,
         })
+    }
+
+    /// What changed directly in `id` since a daily size record. Folders the
+    /// record names are compared one by one, and all else as one row.
+    fn compare_record(&self, id: NodeId, sample: &Sample) -> Result<Comparison> {
+        let tree = self.read();
+        Self::check(&tree, id)?;
+        let mut names = Vec::new();
+        let mut at = id;
+        while at != ROOT {
+            names.push(&*tree.nodes[at as usize].name);
+            at = tree.nodes[at as usize].parent;
+        }
+        let mut path = self.root.clone();
+        path.extend(names.iter().rev());
+        let node = &tree.nodes[id as usize];
+        let mut out = Comparison {
+            scan: self.id,
+            node: id,
+            saved_ms: sample.saved_ms,
+            before: None,
+            after: node.size,
+            total: 0,
+            rows: vec![],
+            coarse: true,
+            partial: false,
+            recorded: None,
+        };
+        let Some(then) = sample.find(&path) else {
+            let near = path.ancestors().skip(1).find_map(|a| sample.find(a));
+            out.recorded = near.map(|n| sample.path(n).to_string_lossy().into_owned());
+            return Ok(out);
+        };
+        let kids: Vec<usize> = sample.children(then).collect();
+        let before: Vec<Item> = kids
+            .iter()
+            .map(|c| &sample.folders[*c])
+            .map(|f| Item { name: f.name.clone().into(), kind: Kind::Dir, size: f.size, id: None })
+            .collect();
+        let after: Vec<Item> = node
+            .children
+            .iter()
+            .map(|c| (*c, &tree.nodes[*c as usize]))
+            .filter(|(_, n)| n.kind == Kind::Dir && before.iter().any(|b| paths::same_name(&b.name, &n.name)))
+            .map(|(c, n)| {
+                // Spelled as recorded, so that a change of case is no change.
+                let name = before.iter().find(|b| paths::same_name(&b.name, &n.name)).map_or_else(|| n.name.to_os_string(), |b| b.name.clone());
+                Item { name, kind: n.kind, size: n.size, id: Some(c) }
+            })
+            .collect();
+        let rows = scan_diff::diff_with_rest(before, sample.folders[then].size, after, node.size);
+        out.before = Some(sample.folders[then].size);
+        out.partial = sample.folders[then].partial;
+        out.total = rows.len();
+        out.rows = rows.into_iter().take(MAX_PAGE).collect();
+        Ok(out)
     }
 }
 

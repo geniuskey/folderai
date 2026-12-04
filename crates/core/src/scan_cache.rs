@@ -26,6 +26,8 @@ pub struct SavedScan {
     pub size: u64,
     pub files: u64,
     pub dirs: u64,
+    /// For a daily size record rather than an analysis: its day, `YYYY-MM-DD`.
+    pub day: Option<String>,
 }
 
 pub struct ScanCache {
@@ -214,7 +216,7 @@ fn read_head(file: &Path) -> Option<(PathBuf, SavedScan)> {
     if r.take(4)? != MAGIC || r.take(1)?[0] != VERSION {
         return None;
     }
-    let saved = SavedScan { saved_ms: r.i64()?, size: r.u64()?, files: r.u64()?, dirs: r.u64()? };
+    let saved = SavedScan { saved_ms: r.i64()?, size: r.u64()?, files: r.u64()?, dirs: r.u64()?, day: None };
     Some((PathBuf::from(r.name()?), saved))
 }
 
@@ -395,7 +397,7 @@ mod tests {
         if cfg!(windows) {
             assert_eq!(cache.latest(&upper).unwrap().size(), 1_305);
         }
-        assert_eq!(cache.list(&root), [SavedScan { saved_ms: 1_000, size: 1_305, files: 3, dirs: 3 }]);
+        assert_eq!(cache.list(&root), [SavedScan { saved_ms: 1_000, size: 1_305, files: 3, dirs: 3, day: None }]);
     }
 
     #[test]

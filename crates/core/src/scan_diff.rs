@@ -33,6 +33,9 @@ pub struct DiffRow {
     pub after: Option<u64>,
     pub delta: i64,
     pub change: Change,
+    /// Stands for everything a daily size record leaves out: files and
+    /// folders too small to be recorded.
+    pub rest: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -47,6 +50,13 @@ pub struct Comparison {
     /// Changed items; `rows` holds the largest changes first.
     pub total: usize,
     pub rows: Vec<DiffRow>,
+    /// Compared with a daily size record, which holds only big folders.
+    pub coarse: bool,
+    /// The record left out part of what is inside, such as folders the
+    /// index skips, so changes may look bigger than they are.
+    pub partial: bool,
+    /// The folder is not in the record; this is the nearest one that is.
+    pub recorded: Option<String>,
 }
 
 /// Items that were added, removed or changed in size, the largest change
@@ -73,6 +83,7 @@ pub fn diff(before: Vec<Item>, after: Vec<Item>) -> Vec<DiffRow> {
             after: Some(now.size),
             delta,
             change,
+            rest: false,
         });
     }
     rows.extend(then.into_values().map(|old| DiffRow {
@@ -83,9 +94,29 @@ pub fn diff(before: Vec<Item>, after: Vec<Item>) -> Vec<DiffRow> {
         after: None,
         delta: -(old.size as i64),
         change: Change::Removed,
+        rest: false,
     }));
-    rows.sort_by(|a, b| b.delta.unsigned_abs().cmp(&a.delta.unsigned_abs()).then_with(|| a.name.cmp(&b.name)));
+    sort(&mut rows);
     rows
+}
+
+/// `diff` for a record that holds only some of the items: what neither side
+/// names is one row, the change in everything else.
+pub fn diff_with_rest(before: Vec<Item>, before_total: u64, after: Vec<Item>, after_total: u64) -> Vec<DiffRow> {
+    let rest = |items: &[Item], total: u64| total.saturating_sub(items.iter().map(|i| i.size).sum());
+    let (then, now) = (rest(&before, before_total), rest(&after, after_total));
+    let mut rows = diff(before, after);
+    let delta = now as i64 - then as i64;
+    if delta != 0 {
+        let change = if delta > 0 { Change::Grew } else { Change::Shrank };
+        rows.push(DiffRow { id: None, name: String::new(), kind: Kind::Dir, before: Some(then), after: Some(now), delta, change, rest: true });
+        sort(&mut rows);
+    }
+    rows
+}
+
+fn sort(rows: &mut [DiffRow]) {
+    rows.sort_by(|a, b| b.delta.unsigned_abs().cmp(&a.delta.unsigned_abs()).then_with(|| a.name.cmp(&b.name)));
 }
 
 #[cfg(test)]
@@ -127,5 +158,16 @@ mod tests {
         );
         assert_eq!((rows[0].before, rows[0].after), (Some(100), Some(1_100)));
         assert_eq!((rows[3].before, rows[3].after), (Some(50), None));
+    }
+
+    #[test]
+    fn what_a_record_leaves_out_is_one_row() {
+        // Then: "big" 500 of 800; now: "big" 900, and "new" 300 that was too small to record.
+        let rows = diff_with_rest(vec![item("big", Kind::Dir, 500)], 800, vec![item("big", Kind::Dir, 900)], 1_500);
+        let got: Vec<_> = rows.iter().map(|r| (r.name.as_str(), r.rest, r.before, r.after, r.delta)).collect();
+        assert_eq!(got, [("big", false, Some(500), Some(900), 400), ("", true, Some(300), Some(600), 300)]);
+        // Nothing else changed: no such row.
+        let same = diff_with_rest(vec![item("big", Kind::Dir, 500)], 800, vec![item("big", Kind::Dir, 600)], 900);
+        assert!(same.iter().all(|r| !r.rest));
     }
 }
