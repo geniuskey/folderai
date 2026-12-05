@@ -580,7 +580,7 @@ export function FileList({ tab }: { tab: Tab }) {
         onDblClick={(e) => {
           const target = e.target as HTMLElement;
           if (singleClick && target.closest(HANDLE)) return;
-          if (row && !target.closest("input, .checkbox")) void openRow(tab.id, row);
+          if (row && !target.closest("input, .checkbox")) void openRow(tab.id, row, e);
         }}
         onMouseEnter={(e) => {
           clearTimeout(hoverTimer.current);

@@ -94,7 +94,8 @@ describe("thumbnails", () => {
     expect(a).toContain("size=96");
     expect(thumbQuery(row({ modified: 6 }), 96)).not.toBe(a);
     expect(thumbQuery(row({ size: { state: "known", bytes: 11 } }), 96)).not.toBe(a);
-    expect(thumbQuery(row({ folder: true }), 96)).toBeNull();
+    expect(thumbQuery(row({ folder: true, size: { state: "uncomputed" } }), 96)).not.toBeNull();
+    expect(thumbQuery(row({ kind: "link" }), 96)).toBeNull();
     expect(thumbQuery(row({ size: { state: "denied" } }), 96)).toBeNull();
   });
 });

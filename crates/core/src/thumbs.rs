@@ -104,6 +104,22 @@ pub fn load(path: &Path, modified: i64, len: u64, size: u32) -> Option<Arc<Vec<u
     bmp
 }
 
+/// How many entries of a folder are looked at for a picture.
+const MAX_LOOKED_AT: usize = 256;
+const PICTURES: &[&str] = &["jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif", "avif", "tif", "tiff"];
+
+/// Whether a folder has a picture directly in it, among its first entries.
+/// Otherwise Windows would draw it as a plain folder, no better than its icon.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn has_pictures(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(crate::paths::io(dir)) else { return false };
+    entries.take(MAX_LOOKED_AT).flatten().any(|e| {
+        let name = e.file_name();
+        let ext = Path::new(&name).extension().and_then(|x| x.to_str()).map(str::to_ascii_lowercase);
+        ext.is_some_and(|x| PICTURES.contains(&x.as_str())) && e.file_type().is_ok_and(|t| t.is_file())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,6 +162,17 @@ mod tests {
         lru.remove(&"a");
         assert!(lru.is_empty());
         assert_eq!(lru.bytes(), 0);
+    }
+
+    #[test]
+    fn only_folders_with_pictures_have_them() {
+        let dir = std::env::temp_dir().join(format!("folderai-thumbs-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("album.jpg")).unwrap();
+        std::fs::write(dir.join("notes.txt"), "").unwrap();
+        assert!(!has_pictures(&dir));
+        std::fs::write(dir.join("Photo.JPG"), "").unwrap();
+        assert!(has_pictures(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

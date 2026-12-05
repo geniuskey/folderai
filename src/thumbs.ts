@@ -9,10 +9,14 @@ export const showsThumbnails = (view: View, iconsOnly: boolean) => !iconsOnly &&
 
 type Thumbed = Pick<Row, "path" | "folder" | "kind" | "size" | "modified">;
 
-/** Only files have thumbnails here, and only those whose size is known. */
+/**
+ * Files whose size is known have thumbnails, and folders with pictures in
+ * them, which Windows draws as a folder with one of them peeking out.
+ */
 export function thumbQuery(row: Thumbed, px: number): string | null {
-  if (row.folder || row.kind === "link" || row.size.state !== "known") return null;
-  const args = { path: row.path, modified: String(row.modified ?? 0), len: String(row.size.bytes), size: String(px) };
+  if (row.kind === "link" || (!row.folder && row.size.state !== "known")) return null;
+  const len = row.folder ? 0 : row.size.state === "known" ? row.size.bytes : 0;
+  const args = { path: row.path, modified: String(row.modified ?? 0), len: String(len), size: String(px) };
   return String(new URLSearchParams(args));
 }
 

@@ -5,7 +5,7 @@ import { bytes } from "../format";
 import { t } from "../i18n";
 import {
   activeId, askTrash, driveName, endRenamePlace, favorites, foldersChanged, goBack, navigate, newTab, placeName, renamingPlace,
-  fail, isFixed, isRecent, showRecent, notify, placeAt, reveal, settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
+  fail, isFixed, isRecent, showRecent, newWindow, notify, placeAt, placeProperties, reveal, settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
 } from "../store";
 import type { Section, Tab } from "../store";
 import { dropOn, FileIcon, Glyph, placeIcon, rowIcon } from "./Icon";
@@ -295,7 +295,8 @@ export function Drives({ tab }: { tab: Tab }) {
       <div class="drive-grid">
         {shownDrives().map((d) => {
           const used = d.total && d.free !== null ? 1 - d.free / d.total : null;
-          const open = () => void navigate(tab.id, d.path);
+          const open = (e?: MouseEvent) =>
+            void (e?.altKey ? placeAt(d.path).then(placeProperties) : e?.ctrlKey ? newWindow(d.path) : navigate(tab.id, d.path));
           return (
             <button
               key={d.path}

@@ -868,8 +868,11 @@ export async function resetFolderView(id: number) {
   await reorder(id, saved.sort, saved.desc);
 }
 
-export async function openRow(id: number, row: Row) {
-  if (row.folder) await navigate(id, row.path);
+/** As in Explorer, Alt shows the item's properties, and Ctrl opens a folder in a new window. */
+export async function openRow(id: number, row: Row, keys?: { altKey: boolean; ctrlKey: boolean }) {
+  if (keys?.altKey) await api.properties({ items: [row.path] }).catch(fail);
+  else if (keys?.ctrlKey && row.folder) await newWindow(row.path);
+  else if (row.folder) await navigate(id, row.path);
   else await api.openFile(row.path).catch(fail);
 }
 

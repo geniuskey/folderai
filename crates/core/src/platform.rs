@@ -1060,10 +1060,11 @@ mod imp {
     }
 
     /// The thumbnail that Windows shows for a file, which its thumbnail
-    /// handler makes from the contents. Only for files on a local disk, so
-    /// that a slow network can't hold it up.
+    /// handler makes from the contents, or for a folder with pictures in it,
+    /// drawn with one of them peeking out. Only on a local disk, so that a
+    /// slow network can't hold it up.
     pub fn thumbnail(path: &Path, size: u32) -> Option<Pixels> {
-        if strict_attributes(path)? & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
+        if strict_attributes(path)? & FILE_ATTRIBUTE_DIRECTORY.0 != 0 && !crate::thumbs::has_pictures(path) {
             return None;
         }
         let path = wide(path);
