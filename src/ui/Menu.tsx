@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import {
   askTrash, clipboard, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
   inFolder, isFixed, mapDrive, navigate, newTab, newWindow, openLocation, openPreview, openRow, openTargetLocation, openTerminal, openWith, paste,
-  pasteShortcut, placeAt, settings, placeProperties, placeShellMenu, reload, runAsAdmin, setWallpaper, shellMenu, shortcutsHere, showProperties,
+  pasteShortcut, placeAt, saveSettings, settings, placeProperties, placeShellMenu, reload, runAsAdmin, setWallpaper, shellMenu, shortcutsHere, showProperties,
   startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo,
 } from "../store";
 import type { Section } from "../store";
@@ -87,10 +87,17 @@ function computerItems(): Item[] {
 }
 
 export function sidebarVisibilityItems(): Item[] {
-  const { showRecentShortcut, showAppFavoritesShortcut } = layout.peek();
+  const { showRecentShortcut, showAppFavoritesShortcut, showThisPc, showTags } = layout.peek();
+  const current = settings.peek();
   return [
     { label: t("recentItems"), checked: showRecentShortcut, run: () => setLayout({ showRecentShortcut: !showRecentShortcut }) },
     { label: t("appFavorites"), checked: showAppFavoritesShortcut, run: () => setLayout({ showAppFavoritesShortcut: !showAppFavoritesShortcut }) },
+    { label: t("thisPc"), checked: showThisPc, run: () => setLayout({ showThisPc: !showThisPc }) },
+    { label: t("tags"), checked: showTags, run: () => setLayout({ showTags: !showTags }) },
+    {
+      label: t("expandToOpenFolder"), checked: current?.expandToFolder ?? false, disabled: !current, line: true,
+      run: () => void (current && saveSettings({ ...current, expandToFolder: !current.expandToFolder }).catch(fail)),
+    },
   ];
 }
 
@@ -126,8 +133,8 @@ export async function openPlaceMenu(
       { label: t("openNewWindow"), icon: "newWindow", run: () => newWindow(path) },
       ...computerItems(),
     );
-    const [recent, apps] = sidebarVisibilityItems();
-    menu.value = { x, y, on, items: [...first, ...last, { ...recent, line: true }, apps] };
+    const shown = sidebarVisibilityItems().map((item, i) => (i ? item : { ...item, line: true }));
+    menu.value = { x, y, on, items: [...first, ...last, ...shown] };
     return;
   }
   const fixed = isFixed(place);

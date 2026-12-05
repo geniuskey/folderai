@@ -57,6 +57,9 @@ export type Layout = Widths & {
   chart: ChartView; compact: boolean; sidebar: boolean; checkboxes: boolean; extensions: boolean;
   showRecentShortcut: boolean;
   showAppFavoritesShortcut: boolean;
+  /** This PC and its drives, and the tags, in the navigation pane. */
+  showThisPc: boolean;
+  showTags: boolean;
   /** Shows the tags column in the details view. */
   tagColumn: boolean;
   assistant: boolean;
@@ -77,7 +80,7 @@ export const DEFAULTS: Layout = {
   side: 250, files: 540, aside: 380, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, columns: COLUMNS, view: "details", sort: "name", desc: false, group: null,
   iconSize: null, hiddenColumns: ["created"], chart: "sunburst",
   compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, explorerPane: false, wrap: false, tagColumn: false,
-  showRecentShortcut: true, showAppFavoritesShortcut: true,
+  showRecentShortcut: true, showAppFavoritesShortcut: true, showThisPc: true, showTags: true,
   hiddenToolGroups: [], twoLineToolbar: true,
 };
 

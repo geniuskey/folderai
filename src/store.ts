@@ -1676,7 +1676,8 @@ export async function mapDrive(disconnect = false) {
 
 /** Opens the navigation pane down to the current folder, as Ctrl+Shift+E does in Explorer. */
 export function revealInTree() {
-  if (!layout.peek().sidebar) setLayout({ sidebar: true });
+  const { sidebar, showThisPc } = layout.peek();
+  if (!sidebar || !showThisPc) setLayout({ sidebar: true, showThisPc: true });
   reveal.value++;
 }
 

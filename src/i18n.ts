@@ -264,7 +264,7 @@ const ko = {
   openWith: "연결 프로그램", runAsAdmin: "관리자 권한으로 실행", setWallpaper: "바탕 화면 배경으로 설정",
   wallpaperSet: "바탕 화면 배경으로 설정했습니다.", noTarget: "이 바로 가기의 대상을 찾을 수 없습니다.",
   foldersIn: "{0}의 폴더", places: "주요 위치", noFolders: "폴더 없음", suggestions: "주소 제안",
-  revealInTree: "탐색 창에서 현재 폴더 표시",
+  revealInTree: "탐색 창에서 현재 폴더 표시", expandToOpenFolder: "현재 폴더로 확장",
 };
 
 export type Key = keyof typeof ko;
@@ -533,7 +533,7 @@ const en: Record<Key, string> = {
   openWith: "Open with", runAsAdmin: "Run as administrator", setWallpaper: "Set as desktop background",
   wallpaperSet: "Set as the desktop background.", noTarget: "This shortcut's target could not be found.",
   foldersIn: "Folders in {0}", places: "Main places", noFolders: "No folders", suggestions: "Suggestions",
-  revealInTree: "Show the current folder in the navigation pane",
+  revealInTree: "Show the current folder in the navigation pane", expandToOpenFolder: "Expand to open folder",
 };
 
 export const messages = { ko, en };

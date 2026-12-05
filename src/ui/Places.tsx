@@ -54,7 +54,7 @@ function SavedSearch({ item, tab }: { item: Extract<typeof savedItems.value[numb
 }
 
 export function Sidebar({ tab }: { tab: Tab }) {
-  const { showRecentShortcut, showAppFavoritesShortcut } = layout.value;
+  const { showRecentShortcut, showAppFavoritesShortcut, showThisPc, showTags } = layout.value;
   return (
     <div class="sidebar">
       <nav
@@ -133,11 +133,13 @@ export function Sidebar({ tab }: { tab: Tab }) {
             );
           })}
         </ul>
-        <hr />
-        <ul id="drives">
-          <Branch tab={tab} path={THIS_PC} name={t("thisPc")} icon={{ kind: "pc", folder: true }} level={0} />
-        </ul>
-        <TagsSection tab={tab} />
+        {showThisPc && <>
+          <hr />
+          <ul id="drives">
+            <Branch tab={tab} path={THIS_PC} name={t("thisPc")} icon={{ kind: "pc", folder: true }} level={0} />
+          </ul>
+        </>}
+        {showTags && <TagsSection tab={tab} />}
       </nav>
       <Splitter size="side" />
     </div>
