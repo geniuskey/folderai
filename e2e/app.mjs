@@ -73,17 +73,20 @@ const clipboard = {
   clipboard_write: ({ paths, mode }) => void (clip = { paths, mode }),
   clipboard_clear: () => void (clip = null),
 };
-await page.route(/\/clipboard_\w+$/, (route) => {
-  const command = route.request().url().split("/").pop();
-  const result = clipboard[command](route.request().postDataJSON() ?? {});
-  return route.fulfill({
-    headers: {
-      "Tauri-Response": "ok", "content-type": "application/json", "access-control-allow-origin": "*",
-      "access-control-allow-headers": "*", "access-control-expose-headers": "Tauri-Response",
-    },
-    body: JSON.stringify(result ?? null),
-  });
-});
+// WebView2 keeps its ipc.localhost requests from CDP, so page.route never sees
+// them: the page's own fetch hands those commands to this process instead.
+await page.exposeFunction("e2eClipboard", (command, args) => clipboard[command](args) ?? null);
+const fakeClipboard = () => {
+  const original = window.fetch;
+  window.fetch = async (input, init) => {
+    const command = /^http:\/\/ipc\.localhost\/(clipboard_\w+)$/.exec(String(input))?.[1];
+    if (!command) return original(input, init);
+    const result = await window.e2eClipboard(command, init?.body ? JSON.parse(init.body) : {});
+    return new Response(JSON.stringify(result), { headers: { "Tauri-Response": "ok", "content-type": "application/json" } });
+  };
+};
+await page.addInitScript(fakeClipboard);
+await page.evaluate(fakeClipboard);
 
 async function step(name, run) {
   try {
@@ -160,6 +163,8 @@ try {
     await shot("settings-en");
     await page.click("#page-general");
     await page.selectOption("#language", "ko");
+    // Recycling asks first only when chosen, and later steps check that dialog.
+    await page.check("#option-confirmTrash");
     await page.click("#save-settings");
     await page.getByText("용량 분석").waitFor();
     return { firstLabel: first };
@@ -509,8 +514,8 @@ try {
     await row("영상 모음").locator(".text").click();
     await waitAt(at("영상 모음"));
     await save(
-      () => page.click("#restore-defaults"), () => page.selectOption("#language", "ko"), show("view"),
-      () => page.click("#restore-defaults"),
+      () => page.click("#restore-defaults"), () => page.selectOption("#language", "ko"),
+      () => page.check("#option-confirmTrash"), show("view"), () => page.click("#restore-defaults"),
     );
     await page.locator(".status").waitFor();
     assert.equal(await page.locator(".list.checkable").count(), 0);
@@ -607,6 +612,9 @@ try {
     await other.check("#option-statusBar");
     await other.click("#save-settings");
     await page.locator(".status").waitFor();
+    // Settings take the analysis's place, and it comes back with the same scan.
+    await other.keyboard.press("Control+Shift+U");
+    await other.waitForSelector(`.scanbar[data-scan="${scan}"][data-status="done"]`);
 
     const place = (p) => p.evaluate(() => ({ x: screenX, y: screenY }));
     await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:window|set_focus", {}));
@@ -778,9 +786,13 @@ try {
     assert.ok(fs.existsSync(at("영상 모음")));
   });
 
-  await step("file changes mark the analysis stale, and a rescan updates it", async () => {
+  await step("file changes reach the live analysis, and a rescan matches the disk", async () => {
+    const folders = () => page.evaluate(() =>
+      Number(/폴더 ([\d,]+)개/.exec(document.querySelector(".scanbar .scaninfo")?.textContent ?? "")?.[1].replace(/,/g, "")));
     await clickArc(arc("문서"));
     await waitAt(at("문서"));
+    await page.locator(".scanbar .note", { hasText: "자동 갱신" }).waitFor();
+    const before = await folders();
     // An item selected earlier must not take the selection from a new one.
     await clickArc(arc("발표 자료.pptx"));
     await page.waitForSelector('.row.selected[data-name="발표 자료.pptx"]');
@@ -792,7 +804,10 @@ try {
     await page.keyboard.press("Enter");
     await page.waitForSelector('.row.selected[data-name="새 폴더 ✨"]');
     assert.ok(fs.statSync(at("문서", "새 폴더 ✨")).isDirectory());
-    await page.waitForSelector('.scanbar[data-stale="true"]');
+    // The watcher brings the change in, so the results never go out of date.
+    for (let i = 0; i < 50 && (await folders()) === before; i++) await sleep(100);
+    assert.equal(await folders(), before + 1);
+    assert.equal(await page.locator(".scanbar").getAttribute("data-stale"), "false");
     await choose("새 폴더 ✨");
     await page.focus("#list");
     await page.keyboard.press("F2");
@@ -823,8 +838,9 @@ try {
 
     await rescan();
     await page.waitForFunction(() => document.querySelector("#chart")?.dataset.bytes === "5");
+    // Saved results come first, and the disk is read again right after.
+    await page.waitForSelector(`.scanbar[data-bytes="${EXPECTED - 2 * MB}"]`);
     assert.equal(await page.locator(".scanbar").getAttribute("data-stale"), "false");
-    assert.equal(Number(await page.locator(".scanbar").getAttribute("data-bytes")), EXPECTED - 2 * MB);
   });
 
   await step("paste never replaces a file without confirmation", async () => {
@@ -1025,6 +1041,9 @@ try {
 
   await step("answers link only to scanned items, in the list and chart", async () => {
     await go(root);
+    // The settings in the step before took the analysis's place.
+    await page.keyboard.press("Control+Shift+U");
+    await scanDone();
     await rescan();
     await page.waitForSelector("#chart");
     await page.fill("#question", "용량 큰 하위 폴더 5개 보여줘");
@@ -1067,7 +1086,7 @@ try {
     await new Promise((r) => stub.close(r));
     await page.fill("#question", "큰 파일은?");
     await page.keyboard.press("Enter");
-    await page.getByText("로컬 모델에 연결하지 못했습니다").waitFor();
+    await page.getByText("모델에 연결하지 못했습니다").waitFor();
     await go(at("작은 파일"));
     await row("file2.txt").waitFor();
     await rescan();
