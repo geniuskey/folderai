@@ -263,18 +263,29 @@ function Toolbar({ tab }: { tab: Tab }) {
       })}
     </div>
   );
-  if (launcher) return (
-    <header class="toolbar">
-      <div class="line">
-        <span class="travel" onContextMenu={(e) => showHistory(e, tab)}>
-          {icon("back", "back", t("back"), "Alt+←", () => goBack(tab.id), tab.back.length === 0)}
-          {icon("forward", "forward", t("forward"), "Alt+→", () => goForward(tab.id), tab.forward.length === 0)}
-        </span>
-        <span class="app-address text"><Glyph name="tiles" />{t("appFavorites")}</span>
-        {!hidden.has("settings") && toggle("settings", "settings", t("settings"), "", settingsPane.value !== null, toggleSettings)}
-      </div>
-    </header>
-  );
+  if (launcher) {
+    const settings = !hidden.has("settings") && toggle("settings", "settings", t("settings"), "", settingsPane.value !== null, toggleSettings);
+    return (
+      <header class={two ? "toolbar two" : "toolbar"}>
+        <div class="line">
+          <span class="travel" onContextMenu={(e) => showHistory(e, tab)}>
+            {icon("back", "back", t("back"), "Alt+←", () => goBack(tab.id), tab.back.length === 0)}
+            {icon("forward", "forward", t("forward"), "Alt+→", () => goForward(tab.id), tab.forward.length === 0)}
+          </span>
+          <span class="app-address text"><Glyph name="tiles" />{t("appFavorites")}</span>
+          {!two && settings}
+        </div>
+        {two && settings && (
+          <div class="line">
+            <div class="commands" role="toolbar" aria-label={t("commands")}>
+              <span class="spacer" />
+              {settings}
+            </div>
+          </div>
+        )}
+      </header>
+    );
+  }
   return (
     <header class={two ? "toolbar two" : "toolbar"} onContextMenu={customize}>
       <div class="line">
