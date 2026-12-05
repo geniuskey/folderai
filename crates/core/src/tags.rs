@@ -269,12 +269,14 @@ impl TagStore {
     }
 
     /// Forgets items that are gone. One whose path now holds another file is
-    /// kept, since a saved copy may have replaced it.
+    /// kept, since a saved copy may have replaced it. So is one on a drive or
+    /// share that can't be reached, or that can't be read just now.
     fn prune(&mut self, now_ms: i64) {
         let before = self.data.items.len();
+        let mut reachable = HashMap::new();
         self.data.items.retain(|i| match i.recycled {
             Some(at) => now_ms - at < RECYCLED_MS,
-            None => fs::symlink_metadata(paths::io(&i.path.0)).is_ok(),
+            None => !is_gone(&i.path.0, &mut reachable),
         });
         if self.data.items.len() != before {
             let _ = self.save();
@@ -394,6 +396,17 @@ pub(crate) fn file_id(_: &Path) -> Option<FileId> {
     None
 }
 
+/// Only when its drive or share is there and says it is not.
+fn is_gone(path: &Path, reachable: &mut HashMap<PathBuf, bool>) -> bool {
+    match fs::symlink_metadata(paths::io(path)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let Some(root) = path.ancestors().last() else { return false };
+            *reachable.entry(root.to_path_buf()).or_insert_with(|| fs::metadata(paths::io(root)).is_ok())
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,6 +522,21 @@ mod tests {
         assert!(tags.apply(&[Step::Added(&to), Step::Recycled(&from)], now_ms()));
         assert_eq!(tags.of(std::slice::from_ref(&to)), [vec!["t".to_owned()]]);
         assert_eq!(tags.data.items[0].id, file_id(&to));
+    }
+
+    #[test]
+    fn items_on_a_missing_drive_are_kept() {
+        let mut reachable = HashMap::new();
+        #[cfg(windows)]
+        let free = ('D'..='Z').map(|c| PathBuf::from(format!(r"{c}:\"))).find(|root| fs::metadata(root).is_err());
+        #[cfg(windows)]
+        if let Some(root) = free {
+            assert!(!is_gone(&root.join("folder").join("file.txt"), &mut reachable));
+            assert_eq!(reachable.get(&root), Some(&false));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        assert!(is_gone(&dir.path().join("gone"), &mut reachable));
+        assert!(!is_gone(dir.path(), &mut reachable));
     }
 
     #[test]
