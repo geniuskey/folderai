@@ -11,7 +11,7 @@ import {
   active, activeId, address, panes, analyzing, askTrash, asError, busy, clipboard, closeTab, copyPaths, createFolder, cycleTab, dialog,
   driveName, editAddress, favorites, getTab, goBack, goForward, goToText, goUp, inFolder, job, navigate, newTab, newWindow, onDrives, paste,
   placeName, reload, reopenTab, revealInTree, selectAll, settings, shellMenu, shownDrives, showProperties, startRename, subfolders, tabs,
-  tabTitle, THIS_PC, toast, toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite, toggleFullscreen, travel, undo,
+  tabTitle, THIS_PC, toast, toClipboard, toggleAnalysis, toggleAssistant, toggleFullscreen, travel, undo,
 } from "../store";
 import type { Stop, Tab } from "../store";
 import { Analysis } from "./Analysis";
@@ -160,11 +160,14 @@ function showTool(tool: Tool, on: boolean) {
 function customize(e: MouseEvent) {
   if (e.target instanceof HTMLInputElement) return;
   e.preventDefault();
-  const { hiddenTools } = layout.peek();
+  const { hiddenTools, twoLineToolbar } = layout.peek();
   const items: Item[] = toolChoices().map(({ tool, label }) => ({
     label, checked: !hiddenTools.includes(tool), run: () => showTool(tool, hiddenTools.includes(tool)),
   }));
-  items.push({ label: t("resetToolbar"), run: () => setLayout({ hiddenTools: DEFAULTS.hiddenTools }), line: true });
+  items.push(
+    { label: t("twoLineToolbar"), checked: twoLineToolbar, run: () => setLayout({ twoLineToolbar: !twoLineToolbar }), line: true },
+    { label: t("resetToolbar"), run: () => setLayout({ hiddenTools: DEFAULTS.hiddenTools }), line: true },
+  );
   openAt(e.clientX, e.clientY, items);
 }
 
@@ -173,6 +176,9 @@ function Toolbar({ tab }: { tab: Tab }) {
   const folder = inFolder(tab);
   const none = tab.selected.size === 0;
   const hidden = new Set(layout.value.hiddenTools);
+  const two = layout.value.twoLineToolbar;
+  // With a line of their own, the commands that open menus or panes are named, as in Explorer.
+  const named = (text: string) => two && <span class="label">{text}</span>;
   const icon = (id: Tool, glyph: GlyphName, label: string, keys: string, run: () => unknown, disabled = false) => (
     <button
       key={id} id={id} class="icon" aria-label={label} title={keys ? `${label} (${keys})` : label} disabled={disabled}
@@ -187,6 +193,7 @@ function Toolbar({ tab }: { tab: Tab }) {
       onClick={() => void run()}
     >
       <Glyph name={glyph} />
+      {named(label)}
     </button>
   );
   const picker = (id: Tool, glyph: GlyphName, label: string, open: (anchor: HTMLElement) => void, disabled = false) => (
@@ -195,6 +202,7 @@ function Toolbar({ tab }: { tab: Tab }) {
       onClick={(e) => open(e.currentTarget)}
     >
       <Glyph name={glyph} />
+      {named(label)}
       <Glyph name="down" />
     </button>
   );
@@ -230,9 +238,22 @@ function Toolbar({ tab }: { tab: Tab }) {
       ["settings", icon("settings", "settings", t("settings"), "", () => (dialog.value = { type: "settings" }))],
     ],
   ];
-  const shown = groups.map((g) => g.filter(([tool]) => !hidden.has(tool)).map(([, el]) => el)).filter((g) => g.length);
+  // The panes and the app's own commands go to the right end of their own line.
+  const RIGHT = 3;
+  const shown = groups
+    .map((g, i) => ({ right: i >= RIGHT, tools: g.filter(([tool]) => !hidden.has(tool)).map(([, el]) => el) }))
+    .filter((g) => g.tools.length);
+  const commands = shown.length > 0 && (
+    <div class="commands" role="toolbar" aria-label={t("commands")}>
+      {shown.flatMap((g, i) => {
+        if (!i) return g.tools;
+        const apart = two && g.right && !shown[i - 1].right;
+        return [<span key={`divider-${i}`} class={apart ? "spacer" : "divider"} />, ...g.tools];
+      })}
+    </div>
+  );
   return (
-    <header class="toolbar" onContextMenu={customize}>
+    <header class={two ? "toolbar two" : "toolbar"} onContextMenu={customize}>
       <div class="line">
         <span class="travel" onContextMenu={(e) => showHistory(e, tab)}>
           {!hidden.has("back") && icon("back", "back", t("back"), "Alt+←", () => goBack(tab.id), tab.back.length === 0)}
@@ -241,13 +262,10 @@ function Toolbar({ tab }: { tab: Tab }) {
         {!hidden.has("up") && icon("up", "up", t("up"), "Alt+↑", () => goUp(tab.id), !tab.place || pc)}
         {!hidden.has("refresh") && icon("refresh", "refresh", t("refresh"), "F5", () => reload(tab.id, undefined, true))}
         <Address key={tab.id} tab={tab} />
-        {shown.length > 0 && (
-          <div class="commands" role="toolbar" aria-label={t("commands")}>
-            {shown.flatMap((g, i) => (i ? [<span key={`divider-${i}`} class="divider" />, ...g] : g))}
-          </div>
-        )}
+        {!two && commands}
         <SearchBox key={`search-${tab.id}`} tab={tab} />
       </div>
+      {two && commands && <div class="line">{commands}</div>}
       {tab.query && <SearchChips tab={tab} />}
     </header>
   );
@@ -449,8 +467,6 @@ function Crumbs({ tab }: { tab: Tab }) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [fit, setFit] = useState({ key: "", hidden: 0 });
-  const starred = favorites.value.some((f) => f.path === tab.path);
-  const pc = tab.path === THIS_PC;
   const root: Crumb = { name: "", path: THIS_PC, known: null };
   const crumbs = tab.place ? [root, ...tab.place.crumbs] : [];
   const last = tab.query ? tabTitle(tab) : null;
@@ -510,13 +526,6 @@ function Crumbs({ tab }: { tab: Tab }) {
           </span>
         )}
       </div>
-      {!layout.value.hiddenTools.includes("favorite") && <button
-        id="favorite" class="icon" disabled={pc} aria-pressed={starred}
-        aria-label={t(starred ? "removeFavorite" : "addFavorite")} title={t(starred ? "removeFavorite" : "addFavorite")}
-        onClick={() => void toggleFavorite(tab.path)}
-      >
-        <Glyph name={starred ? "unpin" : "pin"} />
-      </button>}
     </nav>
   );
 }

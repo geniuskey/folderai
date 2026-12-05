@@ -82,7 +82,7 @@ export function Sidebar({ tab }: { tab: Tab }) {
           {savedItems.value.map(item => item.kind === "search" && (
             <li key={item.key}><div class="entry">
               <SavedSearch item={item} tab={tab} />
-              <button class="pin" title={t("removeFavorite")} aria-label={t("removeFavorite") + " " + item.name} onClick={() => removeItem(item.key)}><Glyph name="pinned" /></button>
+              <button class="pin" title={t("removeFavorite")} aria-label={t("removeFavorite") + " " + item.name} onClick={() => removeItem(item.key)}><Glyph name="pinnedFill" /><Glyph name="pinned" /></button>
             </div></li>
           ))}
           {favorites.value.map((f, i) => {
@@ -109,7 +109,7 @@ export function Sidebar({ tab }: { tab: Tab }) {
                     class="pin" aria-label={`${t("removeFavorite")}: ${name}`} title={t("removeFavorite")}
                     onClick={() => void toggleFavorite(f.path)}
                   >
-                    <Glyph name="pinned" />
+                    <Glyph name="pinnedFill" /><Glyph name="pinned" />
                   </button>
                 </div>
               </li>

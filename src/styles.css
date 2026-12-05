@@ -142,9 +142,14 @@ small { font-size: 12px; }
 .commands button:disabled .glyph { color: inherit; }
 .commands #settings .glyph { color: inherit; }
 .toolbar .icon.picker { display: flex; align-items: center; justify-content: center; gap: 2px; width: 40px; }
-.toolbar .icon.picker .glyph + .glyph { font-size: 7px; color: var(--muted); }
+.toolbar .icon.picker .glyph:last-child:not(:first-child) { font-size: 7px; color: var(--muted); }
 .command[aria-pressed="true"] { background: var(--press); }
 .divider { flex: none; height: 18px; margin: 0 3px; border-left: 1px solid var(--line); }
+/* The commands on a line of their own, named where they open a menu or a pane. */
+.toolbar.two .commands { flex: 1; margin-left: 0; }
+.toolbar.two .commands .spacer { flex: 1; }
+.toolbar.two .icon:has(.label) { display: flex; align-items: center; gap: 6px; width: auto; padding: 0 8px; }
+.toolbar .icon .label { color: var(--ink); font-size: 12px; white-space: nowrap; }
 /* As in Explorer, the search box gives way before the address does. */
 .address {
   position: relative; display: flex; align-items: center; flex: 1 1 400px; min-width: 0; height: 28px; margin-left: 4px;
@@ -181,8 +186,6 @@ small { font-size: 12px; }
 .crumb > .glyph { width: 12px; font-size: 9px; text-align: center; }
 .crumb button { display: block; min-height: 26px; padding: 2px 5px; overflow: hidden; text-overflow: ellipsis; pointer-events: auto; }
 .crumbs.single .crumb:last-child { flex: 0 1 auto; min-width: 0; }
-#favorite { width: 36px; height: 28px; margin: 0 2px; }
-#favorite[aria-pressed="true"] .glyph { color: var(--accent); }
 
 .shell.wide { grid-template-columns: 0 minmax(0, 1fr) auto auto; }
 .sidebar { position: relative; grid-area: side; min-width: 0; min-height: 0; border-right: 1px solid var(--line); background: var(--surface); }
@@ -208,7 +211,12 @@ small { font-size: 12px; }
 .expand:hover:not(:disabled) { color: var(--ink); }
 .pin { width: 28px; }
 .pin .glyph { font-size: 11px; }
+/* A filled pin under the outline, as on Explorer's pinned folders. */
+.pin { position: relative; }
+.pin .glyph + .glyph { position: absolute; inset: 0; display: grid; place-items: center; }
+.pin .glyph:first-child { color: color-mix(in srgb, var(--accent) 45%, transparent); }
 .pin:hover:not(:disabled) { color: var(--accent); }
+.pin:hover:not(:disabled) .glyph:first-child { color: color-mix(in srgb, var(--accent) 70%, transparent); }
 
 .main {
   grid-area: main; display: grid; grid-template-rows: minmax(0, 1fr); overflow: clip; min-width: 0; min-height: 0;
@@ -528,10 +536,11 @@ dialog .scope p { margin: 4px 0 0; }
 
 /* What the list's own menu and keys also do goes first when the window is narrow. */
 @media (max-width: 1000px) {
-  .commands :is(#cut, #copy, #paste, #rename, #palette) { display: none; }
+  .toolbar:not(.two) .commands :is(#cut, #copy, #paste, #rename, #palette) { display: none; }
+  .toolbar.two .icon .label { display: none; }
 }
 @media (max-width: 760px) {
-  .commands :is(#sort, #view, #new-folder, #trash), .commands .divider { display: none; }
+  .toolbar:not(.two) .commands :is(#sort, #view, #new-folder, #trash), .toolbar:not(.two) .commands .divider { display: none; }
 }
 .assistant {
   position: relative; grid-area: chat; display: flex; flex-direction: column; width: clamp(300px, var(--chat), 45vw);

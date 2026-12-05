@@ -265,7 +265,7 @@ try {
   await step("This PC lists drives and accepts no file commands", async () => {
     await page.locator("#drives .place").first().click();
     await page.locator('.drive[data-drive="C:\\\\"]').waitFor();
-    for (const id of ["new-folder", "paste", "analyze", "up", "favorite"]) {
+    for (const id of ["new-folder", "paste", "analyze", "up"]) {
       assert.equal(await page.locator(`#${id}`).isDisabled(), true, id);
     }
     await page.keyboard.press("Control+Shift+U");
@@ -280,8 +280,14 @@ try {
     await row("zero.txt").waitFor();
   });
 
+  /** Adds the folder that is open to the favorites, from its tab's menu. */
+  const pinFolder = async () => {
+    await page.locator('[data-tab][aria-selected="true"]').click({ button: "right" });
+    await page.getByRole("menuitem", { name: "즐겨찾기에 추가", exact: true }).click();
+  };
+
   await step("favorites and tabs are independent", async () => {
-    await page.click("#favorite");
+    await pinFolder();
     const favorite = page.locator("#favorites .place", { hasText: path.basename(root) });
     await favorite.waitFor();
     await page.keyboard.press("Control+t");
@@ -313,7 +319,7 @@ try {
     };
     fs.mkdirSync(at("옮길 폴더", "안쪽"), { recursive: true });
     await go(at("옮길 폴더"));
-    await page.click("#favorite");
+    await pinFolder();
     await place("옮길 폴더").waitFor();
     await go(root);
     await choose("zero.txt");

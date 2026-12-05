@@ -35,7 +35,7 @@ export type Column = (typeof COLUMNS)[number];
 export const GROUPS: readonly GroupBy[] = ["name", "modified", "created", "type", "size"];
 /** Buttons on the toolbar and in the address bar, in the order they appear. */
 export const TOOLS = [
-  "back", "forward", "up", "refresh", "favorite", "new-folder", "cut", "copy", "paste", "rename", "trash", "sort", "view",
+  "back", "forward", "up", "refresh", "new-folder", "cut", "copy", "paste", "rename", "trash", "sort", "view",
   "more", "analyze", "toggle-preview", "toggle-assistant", "palette", "settings",
 ] as const;
 export type Tool = (typeof TOOLS)[number];
@@ -59,6 +59,8 @@ export type Layout = Widths & {
   wrap: boolean;
   /** Toolbar buttons that are left out. Keys and menus still do what they do. */
   hiddenTools: readonly Tool[];
+  /** The commands on a line of their own under the address, as in Explorer. */
+  twoLineToolbar: boolean;
 };
 
 const KEY = "layout";
@@ -66,7 +68,7 @@ export const DEFAULTS: Layout = {
   side: 250, files: 540, chat: 380, preview: 360, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, columns: COLUMNS, view: "details", sort: "name", desc: false, group: null,
   iconSize: null, hiddenColumns: ["created"], chart: "sunburst",
   compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, wrap: false, tagColumn: false,
-  hiddenTools: ["cut", "copy", "paste", "rename", "trash"],
+  hiddenTools: ["cut", "copy", "paste", "rename", "trash"], twoLineToolbar: true,
 };
 
 function restore(): Layout {

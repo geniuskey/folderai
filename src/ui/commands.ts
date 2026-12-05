@@ -167,7 +167,7 @@ export function viewItems(): Item[] {
 /** The toolbar's buttons as items to show or hide, for its context menu and the settings. */
 export function toolChoices(): { tool: Tool; label: string }[] {
   const labels: Record<Tool, Key> = {
-    back: "back", forward: "forward", up: "up", refresh: "refresh", favorite: "favoriteButton", "new-folder": "newMenu",
+    back: "back", forward: "forward", up: "up", refresh: "refresh", "new-folder": "newMenu",
     cut: "cut", copy: "copy", paste: "paste", rename: "rename", trash: "trash", sort: "sort", view: "view", more: "seeMore",
     analyze: "analyze", "toggle-preview": "previewPane", "toggle-assistant": "assistant", palette: "palette", settings: "settings",
   };

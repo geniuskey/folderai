@@ -272,6 +272,7 @@ const PAGES = {
     view: {
       compact: DEFAULTS.compact, sidebar: DEFAULTS.sidebar, checkboxes: DEFAULTS.checkboxes,
       extensions: DEFAULTS.extensions, columns: DEFAULTS.columns, hiddenTools: DEFAULTS.hiddenTools,
+      twoLineToolbar: DEFAULTS.twoLineToolbar,
     },
   },
   search: {
@@ -470,6 +471,7 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
             <fieldset>
               <legend>{t("groupWindow")}</legend>
               {viewOption("sidebar", "navigation")}
+              {viewOption("twoLineToolbar", "twoLineToolbar")}
               {option("expandToFolder")}
               {option("fullPathTitle")}
               {option("statusBar")}
