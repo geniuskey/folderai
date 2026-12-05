@@ -321,6 +321,19 @@ export async function toggleFavorite(path: PathKey) {
   await saveSettings({ ...s, favorites: next }).catch(fail);
 }
 
+/** Puts folders among the favorites before the `at`th one, moving those already there. */
+export async function placeFavorites(paths: PathKey[], at: number) {
+  const s = settings.peek();
+  if (!s) return;
+  const list = s.favorites ?? [];
+  const folders = await api.pathsAreFolders(paths);
+  const adding = [...new Set(paths.filter((p, i) => folders[i] && p !== THIS_PC))];
+  if (!adding.length) return void notify(t("favoriteFoldersOnly"));
+  const before = list.slice(0, at).filter((p) => !adding.includes(p));
+  const after = list.slice(at).filter((p) => !adding.includes(p));
+  await saveSettings({ ...s, favorites: [...before, ...adding, ...after] }).catch(fail);
+}
+
 // ---- Tabs and navigation
 
 /** What a tab keeps when it moves to another window, or comes back. */

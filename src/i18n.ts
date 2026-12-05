@@ -2,7 +2,7 @@ import { computed, signal } from "@preact/signals";
 
 const ko = {
   newTab: "새 탭", closeTab: "탭 닫기", back: "뒤로", forward: "앞으로", up: "상위 폴더", refresh: "새로 고침",
-  address: "주소", recentItems: "최근 항목", recent: "연 순서", favorites: "즐겨찾기", addFavorite: "즐겨찾기에 추가",
+  address: "주소", recentItems: "최근 항목", recent: "연 순서", favorites: "즐겨찾기", addFavorite: "즐겨찾기에 추가", favoriteFoldersOnly: "즐겨찾기에는 폴더만 넣을 수 있습니다.",
   removeFavorite: "즐겨찾기에서 제거", settings: "설정", close: "닫기", cancel: "취소", ok: "확인", save: "저장",
   name: "이름", modified: "수정한 날짜", type: "유형", size: "크기", folder: "폴더", file: "파일", link: "링크",
   fileType: "{0} 파일", freeOf: "{1} 중 {0} 사용 가능",
@@ -248,7 +248,7 @@ export type Key = keyof typeof ko;
 
 const en: Record<Key, string> = {
   newTab: "New tab", closeTab: "Close tab", back: "Back", forward: "Forward", up: "Up", refresh: "Refresh",
-  address: "Address", recentItems: "Recent", recent: "Last opened", favorites: "Favorites", addFavorite: "Add to favorites",
+  address: "Address", recentItems: "Recent", recent: "Last opened", favorites: "Favorites", addFavorite: "Add to favorites", favoriteFoldersOnly: "Only folders can be favorites.",
   removeFavorite: "Remove from favorites", settings: "Settings", close: "Close", cancel: "Cancel", ok: "OK", save: "Save",
   name: "Name", modified: "Date modified", type: "Type", size: "Size", folder: "Folder", file: "File", link: "Link",
   fileType: "{0} file", freeOf: "{0} free of {1}",

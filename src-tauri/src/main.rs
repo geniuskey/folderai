@@ -628,6 +628,12 @@ async fn paths_present(app: State<'_, Shared>, paths: Vec<PathKey>) -> Result<Ve
     pool(app, move |_| Ok(folderai_core::cleanup::present(&paths))).await
 }
 
+/// Whether each path is a folder, as a favorite must be.
+#[tauri::command]
+async fn paths_are_folders(app: State<'_, Shared>, paths: Vec<PathKey>) -> Result<Vec<bool>> {
+    pool(app, move |_| Ok(paths.iter().map(|p| std::fs::metadata(paths::io(&p.0)).is_ok_and(|m| m.is_dir())).collect())).await
+}
+
 #[tauri::command]
 async fn search_start(
     app: State<'_, Shared>,
@@ -1485,6 +1491,7 @@ fn main() {
             scan_duplicates,
             scan_cleanup,
             paths_present,
+            paths_are_folders,
             search_start,
             search_summary,
             index_status,

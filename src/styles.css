@@ -177,9 +177,9 @@ small { font-size: 12px; }
 .filter-chip .icon .glyph { font-size: 8px; }
 .crumb.results { flex: 0 1 auto; min-width: 170px; padding-right: 9px; }
 .crumbs { display: flex; align-items: center; flex: 1; align-self: stretch; min-width: 0; overflow: hidden; }
-.crumb { display: flex; align-items: center; gap: 4px; flex: none; pointer-events: none; }
-.crumb > .glyph { width: 16px; font-size: 10px; text-align: center; }
-.crumb button { display: block; min-height: 28px; padding: 3px 9px; overflow: hidden; text-overflow: ellipsis; pointer-events: auto; }
+.crumb { display: flex; align-items: center; gap: 0; flex: none; pointer-events: none; }
+.crumb > .glyph { width: 12px; font-size: 9px; text-align: center; }
+.crumb button { display: block; min-height: 26px; padding: 2px 5px; overflow: hidden; text-overflow: ellipsis; pointer-events: auto; }
 .crumbs.single .crumb:last-child { flex: 0 1 auto; min-width: 0; }
 #favorite { width: 36px; height: 28px; margin: 0 2px; }
 #favorite[aria-pressed="true"] .glyph { color: var(--accent); }
@@ -196,6 +196,12 @@ small { font-size: 12px; }
 .entry button:hover:not(:disabled), .entry button:active:not(:disabled) { background: none; }
 .place { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 100%; padding: 0 8px 0 2px; text-align: left; }
 #favorites .place, #recent .place { padding-left: 24px; }
+/* Where dragged folders would go among the favorites. */
+#favorites { position: relative; }
+#favorites[data-insert]::after {
+  content: ""; position: absolute; left: 4px; right: 4px; top: var(--insert); height: 2px; margin-top: -1px;
+  border-radius: 1px; background: var(--accent); pointer-events: none;
+}
 #recent .glyph-icon { display: grid; place-items: center; width: 16px; color: var(--accent); }
 .expand, .pin { display: grid; place-items: center; width: 22px; height: 100%; padding: 0; flex: none; color: var(--muted); }
 .expand .glyph { font-size: 10px; }
@@ -791,7 +797,7 @@ pre.wrap .hl { width: auto; }
 
 /* The chevrons between the parts of the address, each a menu of what is inside. */
 .crumb .chevron {
-  display: grid; place-items: center; width: 18px; min-height: 22px; padding: 0; border-radius: 3px; color: var(--muted);
+  display: grid; place-items: center; width: 14px; min-height: 22px; padding: 0; border-radius: 3px; color: var(--muted);
 }
 .crumb .chevron .glyph { font-size: 9px; transition: rotate 0.1s; }
 .crumb .chevron[aria-expanded="true"] { background: var(--press); }

@@ -85,12 +85,12 @@ export function Sidebar({ tab }: { tab: Tab }) {
               <button class="pin" title={t("removeFavorite")} aria-label={t("removeFavorite") + " " + item.name} onClick={() => removeItem(item.key)}><Glyph name="pinned" /></button>
             </div></li>
           ))}
-          {favorites.value.map((f) => {
+          {favorites.value.map((f, i) => {
             const name = placeName(f);
             return (
               <li key={f.path}>
                 <div
-                  class={f.path === tab.path ? "entry on" : "entry"}
+                  class={f.path === tab.path ? "entry on" : "entry"} data-favorite={i}
                   onContextMenu={(e) => void openPlaceMenu(e, tab.id, f.path, "favorites")}
                   {...dropOn(f.path, name)}
                 >

@@ -457,6 +457,7 @@ export const api = {
     invoke<Duplicates>("scan_duplicates", { job, scan, node }),
   scanCleanup: (scan: number, node: number, days: number) => invoke<Cleanup>("scan_cleanup", { scan, node, days }),
   pathsPresent: (paths: PathKey[]) => invoke<boolean[]>("paths_present", { paths }),
+  pathsAreFolders: (paths: PathKey[]) => invoke<boolean[]>("paths_are_folders", { paths }),
   createFolder: (parent: PathKey, name: string) => invoke<Report>("create_folder", { parent, name }),
   createFile: (parent: PathKey, name: string) => invoke<Report>("create_file", { parent, name }),
   /** What Explorer's "New" menu offers, besides folders and shortcuts. */
