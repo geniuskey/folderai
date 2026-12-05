@@ -342,6 +342,20 @@ function suggest(text: string, found: Completion[]): Suggestion[] {
   ];
 }
 
+/** The longest start all of them share, ignoring case as Windows does. */
+function commonStart(texts: string[]): string {
+  const first = texts[0];
+  let end = first.length;
+  for (const x of texts) {
+    let i = 0;
+    while (i < end && i < x.length && x[i].toLowerCase() === first[i].toLowerCase()) i++;
+    end = i;
+  }
+  const code = first.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) end--;
+  return first.slice(0, end);
+}
+
 /** How long typing pauses before the address is completed. */
 const COMPLETE_DELAY = 120;
 
@@ -354,6 +368,8 @@ function Address({ tab }: { tab: Tab }) {
   const typed = useRef<string | null>(null);
   /** Nothing is suggested before the user types. */
   const changed = useRef(false);
+  /** The text the suggestions shown were found for. */
+  const shownFor = useRef<string | null>(null);
   const edit = address.value?.tab === tab.id ? address.value : null;
   const editing = edit !== null;
   const text = edit?.text ?? "";
@@ -365,6 +381,42 @@ function Address({ tab }: { tab: Tab }) {
     setSuggestions([]);
     setPick(-1);
     typed.current = null;
+    shownFor.current = null;
+  };
+  const show = (value: string, found: Suggestion[], at = -1) => {
+    setSuggestions(found);
+    setPick(at);
+    shownFor.current = value;
+  };
+  const load = (value: string) => api.completePath(value, tab.path || null).then((found) => suggest(value, found));
+  /** Whether the address still reads `value`, so what was found for it applies. */
+  const still = (value: string) => {
+    const now = address.peek();
+    return now?.tab === tab.id && now.text === value;
+  };
+  /** Takes the suggestion, and goes on into it if it is a folder. */
+  const accept = (chosen: Suggestion) => {
+    const sep = chosen.text.includes("/") && !chosen.text.includes("\\") ? "/" : "\\";
+    const into = chosen.folder && !chosen.typed && !/[\\/]$/.test(chosen.text);
+    hide();
+    changed.current = true;
+    setText(into ? `${chosen.text}${sep}` : chosen.text);
+  };
+  /** As a shell does: the only match, else what all matches share, else the list to choose from. */
+  const complete = (value: string, found: Suggestion[]) => {
+    if (found.length === 0) return;
+    if (found.length === 1) return accept(found[0]);
+    const common = commonStart(found.map((x) => x.text));
+    if (common.length > value.length) {
+      changed.current = true;
+      typed.current = null;
+      show(common, found.filter((x) => x.text.toLowerCase() !== common.toLowerCase()));
+      setText(common);
+      return;
+    }
+    typed.current = value;
+    show(value, found, 0);
+    setText(found[0].text);
   };
 
   useLayoutEffect(() => {
@@ -377,16 +429,12 @@ function Address({ tab }: { tab: Tab }) {
   }, [editing]);
 
   useEffect(() => {
-    if (!editing || !changed.current || typed.current !== null) return;
+    if (!editing || !changed.current || typed.current !== null || shownFor.current === text) return;
     if (!text.trim()) return hide();
     let dropped = false;
     const timer = setTimeout(() => {
-      api.completePath(text, tab.path || null).then(
-        (found) => {
-          if (dropped) return;
-          setSuggestions(suggest(text, found));
-          setPick(-1);
-        },
+      load(text).then(
+        (found) => !dropped && show(text, found),
         () => !dropped && hide(),
       );
     }, COMPLETE_DELAY);
@@ -452,14 +500,18 @@ function Address({ tab }: { tab: Tab }) {
             setText(next < 0 ? typed.current : suggestions[next].text);
             return;
           }
-          // Takes the suggestion, and goes on into it if it is a folder.
-          if (e.key === "Tab" && open && !e.shiftKey && !e.ctrlKey) {
+          if (e.key === "ArrowDown" && !open && text.trim()) {
             e.preventDefault();
-            const chosen = suggestions[Math.max(0, pick)];
-            const into = chosen.folder && !chosen.typed && !/[\\/]$/.test(chosen.text);
-            hide();
-            changed.current = true;
-            setText(into ? `${chosen.text}\\` : chosen.text);
+            const value = text;
+            load(value).then((found) => still(value) && show(value, found), () => {});
+            return;
+          }
+          if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey && text.trim()) {
+            e.preventDefault();
+            if (open && pick >= 0) return accept(suggestions[pick]);
+            const value = text;
+            if (open && shownFor.current === value) return complete(value, suggestions);
+            load(value).then((found) => still(value) && complete(value, found), () => {});
             return;
           }
           if (e.key !== "Escape") return;

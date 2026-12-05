@@ -461,6 +461,25 @@ try {
     assert.equal(await page.locator(".head .location").count(), 0);
   });
 
+  await step("Tab completes the address as a shell does and lists what the folder holds", async () => {
+    const input = page.locator("#address-input");
+    const valueIs = (v) => page.waitForFunction((v) => document.querySelector("#address-input")?.value === v, v);
+    const options = () => page.locator("#address-suggestions [role=option] .text").allInnerTexts();
+    await page.keyboard.press("Control+l");
+    await input.fill(at("영"));
+    await page.keyboard.press("Tab");
+    await valueIs(`${at("영상 모음")}\\`);
+    await page.waitForFunction(() => document.querySelectorAll("#address-suggestions [role=option]").length === 2);
+    assert.deepEqual(await options(), [at("영상 모음", "여름 휴가"), at("영상 모음", "큰 영상 🎬.bin")]);
+    await input.fill(at("받"));
+    await page.keyboard.press("Tab");
+    await valueIs(`${at("받는 곳")}\\`);
+    await page.keyboard.press("Tab");
+    await valueIs(at("받는 곳", "메모.txt"));
+    await page.keyboard.press("Escape");
+    await input.waitFor({ state: "detached" });
+  });
+
   await step("the address bar runs commands in the open folder", async () => {
     const run = async (text) => {
       await page.keyboard.press("Control+l");
