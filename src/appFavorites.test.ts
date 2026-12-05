@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addAppPin, appsIn, appTiles, moveAppTile, nameAppFolder, removeAppTile, sortAppTiles } from "./appFavorites";
-import type { AppFolder } from "./appFavorites";
+import { addAppPin, appsIn, appTiles, groupAppTiles, moveAppTile, removeAppTile, renameAppFolder, sortAppTiles } from "./appFavorites";
+import type { AppFolder, AppPin } from "./appFavorites";
 
 const app = (id: string) => ({ id, name: id });
+const names = (folder: string | null = null) => appsIn(appTiles.value, folder).map((item) => item.name);
 
 describe("app favorites", () => {
   const storage = new Map<string, string>();
@@ -13,52 +14,64 @@ describe("app favorites", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("adds uniquely, reorders and moves apps into folders", () => {
+  it("adds uniquely, reorders and groups apps into folders", () => {
     addAppPin(app("mail"), null);
     addAppPin(app("editor"), null);
-    nameAppFolder("Work");
-    const [mail, editor, folder] = appTiles.value;
-    const work = folder as AppFolder;
+    addAppPin(app("notes"), null);
+    const [mail, editor, notes] = appTiles.value as AppPin[];
     moveAppTile(editor, null, null, 0);
-    expect(appTiles.value.map((item) => item.name)).toEqual(["editor", "mail", "Work"]);
-    moveAppTile(mail, null, work.id);
+    expect(names()).toEqual(["editor", "mail", "notes"]);
+    groupAppTiles(notes, mail, "Work");
+    expect(names()).toEqual(["editor", "Work"]);
+    const work = appTiles.value[1] as AppFolder;
+    expect(names(work.id)).toEqual(["mail", "notes"]);
+    moveAppTile(editor, null, work.id);
     addAppPin(app("mail"), null);
-    expect(appTiles.value.map((item) => item.name)).toEqual(["editor", "Work"]);
-    expect(appsIn(appTiles.value, work.id).map((item) => item.name)).toEqual(["mail"]);
+    expect(names()).toEqual(["Work"]);
+    expect(names(work.id)).toEqual(["mail", "notes", "editor"]);
     expect(storage.get("folderai.appFavorites")).toBe(JSON.stringify(appTiles.value));
   });
 
-  it("puts pinned apps back on the home screen when ungrouping a folder", () => {
+  it("drops a folder with its last app and ungroups a folder in place", () => {
     addAppPin(app("mail"), null);
-    nameAppFolder("Work");
-    const work = appTiles.value[1] as AppFolder;
-    addAppPin(app("editor"), work.id);
-    nameAppFolder("Writing", work.id);
-    expect(appTiles.value[1].name).toBe("Writing");
-    removeAppTile(work, null);
-    expect(appTiles.value.map((item) => item.name)).toEqual(["mail", "editor"]);
+    addAppPin(app("editor"), null);
+    addAppPin(app("notes"), null);
+    const [mail, editor] = appTiles.value as AppPin[];
+    groupAppTiles(editor, mail, "Work");
+    const work = appTiles.value[0] as AppFolder;
+    renameAppFolder(work.id, "Writing");
+    expect(names()).toEqual(["Writing", "notes"]);
+    moveAppTile(mail, work.id, null);
+    removeAppTile(editor, work.id);
+    expect(names()).toEqual(["notes", "mail"]);
+
+    const [notes] = appTiles.value as AppPin[];
+    groupAppTiles(mail, notes, "Work");
+    removeAppTile(appTiles.value[0], null);
+    expect(names()).toEqual(["notes", "mail"]);
   });
 
   it("sorts the current list once and persists the resulting manual order", () => {
     addAppPin(app("Zebra"), null);
-    nameAppFolder("Work");
+    addAppPin(app("Editor 10"), null);
+    addAppPin(app("Editor 2"), null);
+    const [, ten, two] = appTiles.value as AppPin[];
+    groupAppTiles(two, ten, "Work");
     const work = appTiles.value[1] as AppFolder;
-    addAppPin(app("Editor 10"), work.id);
-    addAppPin(app("Editor 2"), work.id);
 
     sortAppTiles(null, false);
-    expect(appTiles.value.map((item) => item.name)).toEqual(["Work", "Zebra"]);
-    expect(appsIn(appTiles.value, work.id).map((item) => item.name)).toEqual(["Editor 10", "Editor 2"]);
+    expect(names()).toEqual(["Work", "Zebra"]);
+    expect(names(work.id)).toEqual(["Editor 10", "Editor 2"]);
 
     sortAppTiles(work.id, false);
     addAppPin(app("Editor 1"), work.id);
-    expect(appsIn(appTiles.value, work.id).map((item) => item.name)).toEqual(["Editor 2", "Editor 10", "Editor 1"]);
+    expect(names(work.id)).toEqual(["Editor 2", "Editor 10", "Editor 1"]);
 
     sortAppTiles(work.id, true);
     const [last, , first] = appsIn(appTiles.value, work.id);
     expect(last.name).toBe("Editor 10");
     moveAppTile(first, work.id, work.id, 0);
-    expect(appsIn(appTiles.value, work.id).map((item) => item.name)).toEqual(["Editor 1", "Editor 10", "Editor 2"]);
+    expect(names(work.id)).toEqual(["Editor 1", "Editor 10", "Editor 2"]);
     expect(storage.get("folderai.appFavorites")).toBe(JSON.stringify(appTiles.value));
   });
 });

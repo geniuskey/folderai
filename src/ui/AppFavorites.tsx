@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import type { InstalledApp } from "../api";
-import { addAppPin, appsIn, appTileKey, appTiles, moveAppTile, nameAppFolder, removeAppTile, sortAppTiles } from "../appFavorites";
+import { addAppPin, appsIn, appTileKey, appTiles, groupAppTiles, moveAppTile, removeAppTile, renameAppFolder, sortAppTiles } from "../appFavorites";
 import type { AppFolder, AppTile } from "../appFavorites";
 import { follow, scrollNear } from "../drag";
 import { errorText, t } from "../i18n";
@@ -103,22 +103,43 @@ function AppPicker({ add, close }: { add: (app: InstalledApp) => void; close: ()
   );
 }
 
-type Drop = { tile: AppTile; index: number; place: "before" | "after" | "inside" };
+type Drop = { folder: string | null; index: number; place: "before" | "after" | "inside" };
+type Ghost = { tile: AppTile; x: number; y: number };
+
+function TileArt({ tile }: { tile: AppTile }) {
+  return (
+    <span class={`app-tile-art ${tile.kind}`}>
+      {tile.kind === "app" ? <FileIcon icon={{ kind: "app", value: tile.id }} size={58} /> : tile.apps.slice(0, 4).map((app) => (
+        <FileIcon key={app.id} icon={{ kind: "app", value: app.id }} size={21} />
+      ))}
+    </span>
+  );
+}
+
+function sortMenu(button: HTMLElement, here: string | null) {
+  dropDown(button, [
+    { label: `${t("name")} (${t("ascending")})`, icon: "up", run: () => sortAppTiles(here, false) },
+    { label: `${t("name")} (${t("descending")})`, icon: "down", run: () => sortAppTiles(here, true) },
+  ]);
+}
 
 export function AppFavorites() {
-  const [folderId, setFolder] = useState<string | null>(null);
+  const [openId, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [naming, setNaming] = useState<{ name: string; id?: string } | null>(null);
   const [drop, setDrop] = useState<Drop | null>(null);
+  const [ghost, setGhost] = useState<Ghost | null>(null);
   const panel = useRef<HTMLElement>(null);
+  const home = useRef<HTMLDivElement>(null);
+  const sheet = useRef<HTMLElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const skipClick = useRef(false);
   const items = appTiles.value;
   const folders = items.filter((item): item is AppFolder => item.kind === "folder");
-  const folder = folders.find((item) => item.id === folderId);
-  const here = folder?.id ?? null;
-  const tiles = appsIn(items, here);
+  const folder = folders.find((item) => item.id === openId);
+
+  useLayoutEffect(() => {
+    if (folder) sheet.current?.querySelector<HTMLElement>(".app-tile")?.focus();
+  }, [folder?.id]);
 
   const closePicker = () => {
     setAdding(false);
@@ -127,19 +148,19 @@ export function AppFavorites() {
 
   const openFolder = (id: string | null) => {
     setAdding(false);
-    setNaming(null);
-    setFolder(id);
+    setOpen(id);
+    if (id === null && openId !== null) {
+      window.setTimeout(() => panel.current?.querySelector<HTMLElement>(`[data-key="folder:${openId}"]`)?.focus(), 0);
+    }
   };
 
-  function tileMenu(tile: AppTile, index: number): Item[] {
+  function tileMenu(tile: AppTile, index: number, here: string | null): Item[] {
+    const count = appsIn(items, here).length;
     const destinations = folders.filter((item) => item.id !== here);
     return [
-      ...(tile.kind === "folder" ? [
-        { label: t("open"), icon: "open" as const, run: () => openFolder(tile.id) },
-        { label: t("rename"), icon: "rename" as const, run: () => setNaming({ id: tile.id, name: tile.name }) },
-      ] : []),
+      ...(tile.kind === "folder" ? [{ label: t("open"), icon: "open" as const, run: () => openFolder(tile.id) }] : []),
       { label: t("appEarlier"), disabled: index === 0, run: () => moveAppTile(tile, here, here, index - 1) },
-      { label: t("appLater"), disabled: index === tiles.length - 1, run: () => moveAppTile(tile, here, here, index + 1) },
+      { label: t("appLater"), disabled: index === count - 1, run: () => moveAppTile(tile, here, here, index + 1) },
       ...(tile.kind === "app" && (here !== null || destinations.length > 0) ? [{
         label: t("appMove"), line: true,
         sub: () => [
@@ -151,34 +172,56 @@ export function AppFavorites() {
     ];
   }
 
-  function startMove(e: MouseEvent, tile: AppTile, index: number) {
-    if (!editing || e.button !== 0) return;
+  /** An app dragged out of an open folder lands on the home screen, where the drag goes on. */
+  function startMove(e: MouseEvent, tile: AppTile, start: number, from: string | null) {
+    if (e.button !== 0) return;
+    const art = (e.currentTarget as HTMLElement).querySelector(".app-tile-art")?.getBoundingClientRect();
+    const offset = { x: e.clientX - (art?.left ?? e.clientX), y: e.clientY - (art?.top ?? e.clientY) };
+    let [index, here] = [start, from];
     let over: Drop | null = null;
     follow(e, {
       drag: () => (skipClick.current = true),
       move: (event) => {
         const { clientX: x, clientY: y } = event;
-        if (panel.current) scrollNear(panel.current, x, y);
-        const at = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-app-tile]");
-        const target = at && panel.current?.contains(at) ? Number(at.dataset.appTile) : index;
-        const item = tiles[target];
+        setGhost({ tile, x: x - offset.x, y: y - offset.y });
+        const hit = document.elementFromPoint(x, y);
+        if (here !== null && !sheet.current?.contains(hit)) {
+          moveAppTile(tile, here, null);
+          here = null;
+          index = appTiles.peek().length - 1;
+          setAdding(false);
+          setOpen(null);
+        }
+        const scroller = here === null ? home.current : sheet.current;
+        if (scroller) scrollNear(scroller, x, y);
+        const at = hit?.closest<HTMLElement>("[data-app-tile]");
+        const inGrid = at?.closest<HTMLElement>("[data-app-grid]")?.dataset.appGrid === (here ?? "");
+        const target = at && inGrid ? Number(at.dataset.appTile) : -1;
+        const item = appsIn(appTiles.peek(), here)[target];
         if (!at || !item || target === index) {
           over = null;
         } else {
           const bounds = at.getBoundingClientRect();
-          const fraction = (x - bounds.left) / bounds.width;
-          const inside = tile.kind === "app" && item.kind === "folder" && fraction > 0.22 && fraction < 0.78;
-          over = { tile: item, index: target, place: inside ? "inside" : fraction < 0.5 ? "before" : "after" };
+          const center = at.querySelector(".app-tile-art")?.getBoundingClientRect();
+          const inside = here === null && tile.kind === "app" && !!center &&
+            Math.abs(x - center.left - center.width / 2) < center.width * 0.3 &&
+            Math.abs(y - center.top - center.height / 2) < center.height * 0.3;
+          over = { folder: here, index: target, place: inside ? "inside" : x < bounds.left + bounds.width / 2 ? "before" : "after" };
         }
         setDrop(over);
       },
       end: (dragged) => {
         setDrop(null);
+        setGhost(null);
         if (!dragged) return;
         window.setTimeout(() => { skipClick.current = false; }, 0);
         if (!over || !document.hasFocus()) return;
-        if (over.place === "inside") moveAppTile(tile, here, over.tile.id);
-        else {
+        const target = appsIn(appTiles.peek(), here)[over.index];
+        if (!target) return;
+        if (over.place === "inside") {
+          if (target.kind === "folder") moveAppTile(tile, null, target.id);
+          else if (tile.kind === "app") groupAppTiles(tile, target, t("newFolder"));
+        } else {
           const insert = over.index + Number(over.place === "after") - Number(index < over.index);
           if (insert !== index) moveAppTile(tile, here, here, insert);
         }
@@ -186,83 +229,91 @@ export function AppFavorites() {
     });
   }
 
+  const grid = (here: string | null) => (
+    <ul class="app-tile-grid" data-app-grid={here ?? ""}>
+      {appsIn(items, here).map((tile, index) => (
+        <li key={appTileKey(tile)} data-app-tile={index}
+          data-target={drop?.folder === here && drop.index === index ? drop.place : undefined}>
+          <button class={ghost && appTileKey(ghost.tile) === appTileKey(tile) ? "app-tile lifted" : "app-tile"}
+            title={tile.name} data-key={appTileKey(tile)}
+            onMouseDown={(e) => startMove(e, tile, index, here)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              openAt(e.clientX, e.clientY, tileMenu(tile, index, here), undefined, e.currentTarget);
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey)) return;
+              e.preventDefault();
+              e.stopPropagation();
+              dropDown(e.currentTarget, tileMenu(tile, index, here));
+            }}
+            onClick={() => {
+              if (skipClick.current) return;
+              if (tile.kind === "folder") openFolder(tile.id);
+              else void api.launchInstalledApp(tile.id).catch(fail);
+            }}>
+            <TileArt tile={tile} />
+            <span class="app-tile-label">{tile.name}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+
   return (
     <section ref={panel} class="app-favorites" aria-label={t("appFavorites")} onKeyDown={(e) => {
       if (e.isComposing || e.key !== "Escape") return;
-      if (naming) setNaming(null);
-      else if (adding) closePicker();
-      else if (editing) setEditing(false);
+      if (adding) closePicker();
       else if (folder) openFolder(null);
       else return;
       e.preventDefault();
       e.stopPropagation();
     }}>
-      <header class="app-home-head">
-        {folder && <button class="icon" aria-label={t("back")} title={t("back")} onClick={() => openFolder(null)}><Glyph name="back" /></button>}
-        <h1 class="text">{folder?.name ?? t("appFavorites")}</h1>
-        <div class="app-home-actions">
-          <button ref={addButton} class="primary" aria-expanded={adding} onClick={() => setAdding(!adding)}><Glyph name="add" />{t("appAdd")}</button>
-          {!folder && <button class="standard" onClick={() => setNaming({ name: "" })}>{t("newFolder")}</button>}
-          <button class="standard" aria-haspopup="menu" disabled={tiles.length < 2} onClick={(e) => dropDown(e.currentTarget, [
-            { label: `${t("name")} (${t("ascending")})`, icon: "up", run: () => sortAppTiles(here, false) },
-            { label: `${t("name")} (${t("descending")})`, icon: "down", run: () => sortAppTiles(here, true) },
-          ])}><Glyph name="sort" />{t("sort")}</button>
-          <button class="standard" aria-pressed={editing} onClick={() => setEditing(!editing)}>{t(editing ? "appDone" : "appArrange")}</button>
-        </div>
-      </header>
-      {naming && (
-        <form class="app-folder-form" onSubmit={(e) => {
-          e.preventDefault();
-          const name = naming.name.trim();
-          if (!name) return;
-          nameAppFolder(name, naming.id);
-          setNaming(null);
+      <div ref={home} class="app-home" inert={!!folder}>
+        <header class="app-home-head">
+          <h1 class="text">{t("appFavorites")}</h1>
+          <div class="app-home-actions">
+            <button ref={folder ? undefined : addButton} class="primary" aria-expanded={adding && !folder} onClick={() => setAdding(!adding)}>
+              <Glyph name="add" />{t("appAdd")}
+            </button>
+            <button class="standard" aria-haspopup="menu" disabled={items.length < 2} onClick={(e) => sortMenu(e.currentTarget, null)}>
+              <Glyph name="sort" />{t("sort")}
+            </button>
+          </div>
+        </header>
+        {adding && !folder && <AppPicker add={(item) => addAppPin(item, null)} close={closePicker} />}
+        {items.length > 1 && <p class="app-home-hint muted">{t("appArrangeHelp")}</p>}
+        {items.length ? grid(null) : <div class="app-home-empty"><Glyph name="tiles" /><p>{t("appEmpty")}</p></div>}
+      </div>
+      {folder && (
+        <div class="app-folder-backdrop" onClick={(e) => {
+          if (e.target === e.currentTarget && !skipClick.current) openFolder(null);
         }}>
-          <input aria-label={t("appFolderName")} placeholder={t("appFolderName")} value={naming.name} autoFocus maxLength={80}
-            onInput={(e) => setNaming({ ...naming, name: e.currentTarget.value })} />
-          <button class="standard" type="submit" disabled={!naming.name.trim()}>{t("save")}</button>
-          <button class="standard" type="button" onClick={() => setNaming(null)}>{t("cancel")}</button>
-        </form>
-      )}
-      {adding && <AppPicker add={(item) => addAppPin(item, here)} close={closePicker} />}
-      {editing && <p class="app-home-hint muted">{t("appArrangeHelp")}</p>}
-      {!tiles.length ? (
-        <div class="app-home-empty"><Glyph name={folder ? "open" : "tiles"} /><p>{t(folder ? "appFolderEmpty" : "appEmpty")}</p></div>
-      ) : (
-        <ul class="app-tile-grid">
-          {tiles.map((tile, index) => (
-            <li key={appTileKey(tile)} data-app-tile={index} data-target={drop?.index === index ? drop.place : undefined}>
-              <button class={`app-tile${editing ? " arranging" : ""}`} title={tile.name}
-                aria-haspopup={editing ? "menu" : undefined}
-                onMouseDown={(e) => startMove(e, tile, index)}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  openAt(e.clientX, e.clientY, tileMenu(tile, index), undefined, e.currentTarget);
-                }}
+          <section ref={sheet} class="app-folder-sheet" role="dialog" aria-modal="true" aria-label={folder.name}>
+            <header class="app-home-head">
+              <input key={folder.id} class="app-folder-name" aria-label={t("appFolderName")} defaultValue={folder.name} maxLength={80}
+                spellcheck={false}
                 onKeyDown={(e) => {
-                  if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey)) return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  dropDown(e.currentTarget, tileMenu(tile, index));
+                  if (e.key === "Enter") e.currentTarget.blur();
                 }}
-                onClick={(e) => {
-                  if (skipClick.current) return;
-                  if (editing) dropDown(e.currentTarget, tileMenu(tile, index));
-                  else if (tile.kind === "folder") openFolder(tile.id);
-                  else void api.launchInstalledApp(tile.id).catch(fail);
-                }}>
-                <span class="app-tile-art">
-                  {tile.kind === "app" ? <FileIcon icon={{ kind: "app", value: tile.id }} size={38} /> : (
-                    <span class="app-folder-icons">
-                      {tile.apps.slice(0, 9).map((app) => <FileIcon key={app.id} icon={{ kind: "app", value: app.id }} size={15} />)}
-                    </span>
-                  )}
-                </span>
-                <span class="app-tile-label">{tile.name}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+                onBlur={(e) => {
+                  const name = e.currentTarget.value.trim();
+                  if (name && name !== folder.name) renameAppFolder(folder.id, name);
+                  else e.currentTarget.value = folder.name;
+                }} />
+              <button ref={addButton} class="icon" title={t("appAdd")} aria-label={t("appAdd")} aria-expanded={adding}
+                onClick={() => setAdding(!adding)}><Glyph name="add" /></button>
+              <button class="icon" title={t("sort")} aria-label={t("sort")} aria-haspopup="menu" disabled={folder.apps.length < 2}
+                onClick={(e) => sortMenu(e.currentTarget, folder.id)}><Glyph name="sort" /></button>
+              <button class="icon" title={t("close")} aria-label={t("close")} onClick={() => openFolder(null)}><Glyph name="close" /></button>
+            </header>
+            {adding && <AppPicker add={(item) => addAppPin(item, folder.id)} close={closePicker} />}
+            {grid(folder.id)}
+          </section>
+        </div>
+      )}
+      {ghost && (
+        <div class="app-tile-ghost" style={{ left: `${ghost.x}px`, top: `${ghost.y}px` }}><TileArt tile={ghost.tile} /></div>
       )}
     </section>
   );

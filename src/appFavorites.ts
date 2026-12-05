@@ -19,7 +19,8 @@ function read(): AppTile[] {
     return value.flatMap<AppTile>((item) => {
       if (pin(item)) return [item];
       if (item?.kind === "folder" && typeof item.id === "string" && typeof item.name === "string" && Array.isArray(item.apps)) {
-        return [{ kind: "folder", id: item.id, name: item.name, apps: item.apps.filter(pin) }];
+        const apps = item.apps.filter(pin);
+        return apps.length ? [{ kind: "folder", id: item.id, name: item.name, apps }] : [];
       }
       return [];
     });
@@ -36,9 +37,11 @@ if (typeof window !== "undefined") window.addEventListener("storage", ({ key }) 
 export const appsIn = (items: AppTile[], folder: string | null): AppTile[] =>
   folder === null ? items : items.find((item): item is AppFolder => item.kind === "folder" && item.id === folder)?.apps ?? [];
 
+/** A folder goes away with its last app. */
 function write(items: AppTile[]) {
-  localStorage.setItem(KEY, JSON.stringify(items));
-  appTiles.value = items;
+  const kept = items.filter((item) => item.kind === "app" || item.apps.length > 0);
+  localStorage.setItem(KEY, JSON.stringify(kept));
+  appTiles.value = kept;
 }
 
 function changeApps(items: AppTile[], folder: string | null, change: (apps: AppTile[]) => AppTile[]): AppTile[] {
@@ -60,11 +63,18 @@ export function sortAppTiles(folder: string | null, descending: boolean) {
   write(changeApps(appTiles.peek(), folder, (items) => items.toSorted((a, b) => direction * compare(a.name, b.name))));
 }
 
-export function nameAppFolder(name: string, id?: string) {
+export function renameAppFolder(id: string, name: string) {
+  write(appTiles.peek().map((item) => item.kind === "folder" && item.id === id ? { ...item, name } : item));
+}
+
+/** Puts an app and the one it was dropped on into a new folder, where the latter was. */
+export function groupAppTiles(app: AppPin, onto: AppPin, name: string) {
   const items = appTiles.peek();
-  write(id === undefined
-    ? [...items, { kind: "folder", id: crypto.randomUUID(), name, apps: [] }]
-    : items.map((item) => item.kind === "folder" && item.id === id ? { ...item, name } : item));
+  const [key, target] = [appTileKey(app), appTileKey(onto)];
+  const keys = new Set(items.map(appTileKey));
+  if (key === target || !keys.has(key) || !keys.has(target)) return;
+  write(items.flatMap<AppTile>((item) => appTileKey(item) === key ? []
+    : appTileKey(item) === target ? [{ kind: "folder", id: crypto.randomUUID(), name, apps: [onto, app] }] : [item]));
 }
 
 /** Removing a folder puts its apps back where the folder was. */
