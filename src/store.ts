@@ -2204,7 +2204,8 @@ export type UpdateState =
   /** `notice` shows it outside the settings, after the check at startup. */
   | { state: "available"; update: Update; notice: boolean }
   | { state: "installing"; update: Update; status: Status | null }
-  | { state: "failed"; error: AppError };
+  /** With `update` when it was found but could not be downloaded. */
+  | { state: "failed"; error: AppError; update?: Update };
 export const updateState = signal<UpdateState>({ state: "idle" });
 export const portable = signal(false);
 export const appVersion = signal("");
@@ -2225,6 +2226,14 @@ export async function checkUpdate(quiet = false) {
 export function dismissUpdate() {
   const now = updateState.peek();
   if (now.state === "available") updateState.value = { ...now, notice: false };
+  else if (now.state === "failed" && now.update) updateState.value = { state: "failed", error: now.error };
+}
+
+/** For networks the app cannot get through, such as some company proxies. */
+export function updateInBrowser() {
+  const now = updateState.peek();
+  const page = now.state === "available" || now.state === "failed" ? now.update?.page || null : null;
+  void api.updatePage(page).catch(fail);
 }
 
 /** The app closes once the installer has started. */
@@ -2242,7 +2251,7 @@ export async function installUpdate() {
     }, 300);
     await api.updateInstall(id, update);
   } catch (e) {
-    updateState.value = { state: "failed", error: asError(e) };
+    updateState.value = { state: "failed", error: asError(e), update };
   } finally {
     clearInterval(timer);
   }

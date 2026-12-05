@@ -12,7 +12,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use url::Url;
 
-const LATEST: &str = "https://api.github.com/repos/geniuskey/folderai/releases/latest";
+macro_rules! repo {
+    () => {
+        "geniuskey/folderai"
+    };
+}
+
+const LATEST: &str = concat!("https://api.github.com/repos/", repo!(), "/releases/latest");
+/// The pages and installers of this app's releases.
+const RELEASES: &str = concat!("https://github.com/", repo!(), "/releases");
 const HOSTS: [&str; 4] =
     ["api.github.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"];
 const MAX_INSTALLER: u64 = 512 << 20;
@@ -29,7 +37,7 @@ pub struct Update {
     pub url: String,
     pub name: String,
     pub size: u64,
-    /// Hex SHA-256 of the installer, if GitHub reports one.
+    /// Hex SHA-256 of the installer, as GitHub reports it.
     pub sha256: Option<String>,
 }
 
@@ -53,78 +61,247 @@ fn allowed(url: &str) -> Result<Url> {
     }
 }
 
+/// An allowed URL below `RELEASES` and `sub`, such as `download/`.
+fn release_url(url: &str, sub: &str) -> Result<Url> {
+    let url = allowed(url)?;
+    if url.as_str().starts_with(&format!("{RELEASES}/{sub}")) {
+        Ok(url)
+    } else {
+        Err(failed(format!("not one of the app's releases: {url}")))
+    }
+}
+
+/// 64 lowercase hex digits.
+fn sha256_hex(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn newer_version(update: &str, current: &str) -> bool {
+    version(update).zip(version(current)).is_some_and(|(update, current)| update > current)
+}
+
 /// Only an x64 setup program, named by its own release.
 fn installer_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.ends_with("_x64-setup.exe") && !name.contains(['/', '\\', ':']) && !name.starts_with('.')
 }
 
-/// The release, if it is newer than `current` and has an installer.
-fn newer(release: &Value, current: &str) -> Option<Update> {
+/// The release, if it is newer than `current`. A newer one without an
+/// installer and its digest fails, so that the user gets it by hand.
+fn newer(release: &Value, current: &str) -> Result<Option<Update>> {
     if release["draft"].as_bool() == Some(true) || release["prerelease"].as_bool() == Some(true) {
-        return None;
+        return Ok(None);
     }
-    let tag = release["tag_name"].as_str()?;
-    if version(tag)? <= version(current)? {
-        return None;
-    }
-    let asset = release["assets"].as_array()?.iter().find(|a| a["name"].as_str().is_some_and(installer_name))?;
-    let url = asset["browser_download_url"].as_str()?;
-    allowed(url).ok()?;
-    let sha256 = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(str::to_ascii_lowercase);
-    Some(Update {
-        version: tag.trim_start_matches(['v', 'V']).into(),
-        notes: release["body"].as_str().unwrap_or("").chars().take(MAX_NOTES).collect(),
-        page: release["html_url"].as_str().filter(|p| allowed(p).is_ok()).unwrap_or("").into(),
-        url: url.into(),
-        name: asset["name"].as_str()?.into(),
-        size: asset["size"].as_u64()?,
-        sha256,
-    })
+    let Some(tag) = release["tag_name"].as_str().filter(|tag| newer_version(tag, current)) else { return Ok(None) };
+    let update = || {
+        let asset = release["assets"].as_array()?.iter().find(|a| a["name"].as_str().is_some_and(installer_name))?;
+        let url = asset["browser_download_url"].as_str()?;
+        release_url(url, "download/").ok()?;
+        let sha256 = Some(asset["digest"].as_str()?.strip_prefix("sha256:")?.to_ascii_lowercase()).filter(|d| sha256_hex(d))?;
+        Some(Update {
+            version: tag.trim_start_matches(['v', 'V']).into(),
+            notes: release["body"].as_str().unwrap_or("").chars().take(MAX_NOTES).collect(),
+            page: release["html_url"].as_str().filter(|p| release_url(p, "").is_ok()).unwrap_or("").into(),
+            url: url.into(),
+            name: asset["name"].as_str()?.into(),
+            size: asset["size"].as_u64()?,
+            sha256: Some(sha256),
+        })
+    };
+    update().map(Some).ok_or_else(|| failed(format!("{tag} has no installer with a SHA-256 digest")))
 }
 
-fn agent(timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .https_only(true)
-        // Each redirect is checked against the allowed hosts.
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .user_agent("FolderAI-updater")
-        .timeout_connect(Some(Duration::from_secs(10)))
-        .timeout_global(Some(timeout))
-        .build()
-        .into()
+/// The response to a request that has been sent: its status, where it
+/// redirects to, and its body.
+struct Response {
+    status: u16,
+    location: Option<String>,
+    body: Box<dyn Read + Send>,
 }
 
-fn get(http: &ureq::Agent, url: &str, accept: &str) -> Result<ureq::http::Response<ureq::Body>> {
+/// Follows redirects itself, so that each one is checked against the allowed hosts.
+fn get(url: &str, accept: &str, stall: Duration) -> Result<Box<dyn Read + Send>> {
     let mut url = allowed(url)?;
     for _ in 0..5 {
-        let response = http.get(url.as_str()).header("Accept", accept).call().map_err(failed)?;
-        let status = response.status().as_u16();
+        let Response { status, location, body } = net::open(url.as_str(), accept, stall)?;
         if !(300..400).contains(&status) {
-            return if status == 200 { Ok(response) } else { Err(failed(format!("HTTP {status}"))) };
+            return match status {
+                200 => Ok(body),
+                407 => Err(failed("HTTP 407: the proxy server asks for a sign-in")),
+                _ => Err(failed(format!("HTTP {status}"))),
+            };
         }
-        let location = response.headers().get("location").and_then(|l| l.to_str().ok());
-        let next = url.join(location.ok_or_else(|| failed(format!("HTTP {status}")))?).map_err(failed)?;
+        let next = url.join(&location.ok_or_else(|| failed(format!("HTTP {status}")))?).map_err(failed)?;
         url = allowed(next.as_str())?;
     }
     Err(failed("too many redirects"))
 }
 
-/// The latest release, if it is newer than `current`.
-pub fn check(current: &str) -> Result<Option<Update>> {
-    let mut response = get(&agent(Duration::from_secs(20)), LATEST, "application/vnd.github+json")?;
-    let text = response.body_mut().with_config().limit(4 << 20).read_to_string().map_err(failed)?;
-    let release: Value = serde_json::from_str(&text).map_err(failed)?;
-    Ok(newer(&release, current))
+/// Through Windows' own internet settings, as the browser goes: the proxy
+/// they name or find (WPAD, PAC), the proxy sign-in with the Windows account,
+/// and the certificates Windows trusts, such as those of a company's proxy
+/// that inspects https.
+#[cfg(windows)]
+mod net {
+    use super::{failed, Response};
+    use crate::Result;
+    use std::ffi::c_void;
+    use std::io::{self, Read};
+    use std::time::Duration;
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::Networking::WinInet::*;
+
+    struct Handle(*mut c_void);
+
+    // A WinINet handle may be used from any thread, one at a time.
+    unsafe impl Send for Handle {}
+
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = InternetCloseHandle(self.0);
+            }
+        }
+    }
+
+    /// The request is declared first, so that it closes before its session.
+    struct Body {
+        request: Handle,
+        _session: Handle,
+    }
+
+    impl Read for Body {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let mut n = 0u32;
+            let want = buf.len().min(u32::MAX as usize) as u32;
+            unsafe { InternetReadFile(self.request.0, buf.as_mut_ptr().cast(), want, &mut n) }
+                .map_err(|e| io::Error::other(describe(e)))?;
+            Ok(n as usize)
+        }
+    }
+
+    /// WinINet's messages live in its own module, which the usual lookup misses.
+    fn describe(e: windows::core::Error) -> String {
+        let code = (e.code().0 as u32) & 0xffff;
+        let what = match code {
+            12002 => "the connection timed out",
+            12007 => "the server name could not be resolved",
+            12029 | 12030 => "the connection to the server failed",
+            12031 => "the connection was reset",
+            12038 | 12044 | 12045 | 12057 | 12169 | 12175 | 12179 => "the server's certificate is not trusted",
+            12180 => "the proxy settings could not be found",
+            _ => "",
+        };
+        if what.is_empty() { format!("WinINet {code}") } else { format!("{what} (WinINet {code})") }
+    }
+
+    fn handle(raw: *mut c_void) -> Result<Handle> {
+        if raw.is_null() { Err(failed(describe(windows::core::Error::from_thread()))) } else { Ok(Handle(raw)) }
+    }
+
+    fn query(request: &Handle, level: u32) -> Option<String> {
+        let mut buf = vec![0u16; 512];
+        loop {
+            let mut size = (buf.len() * 2) as u32;
+            match unsafe { HttpQueryInfoW(request.0, level, Some(buf.as_mut_ptr().cast()), &mut size, None) } {
+                Ok(()) => return Some(String::from_utf16_lossy(&buf[..size as usize / 2])),
+                Err(e) if e.code() == windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER.to_hresult() => {
+                    buf.resize(size as usize / 2 + 1, 0);
+                }
+                Err(_) => return None,
+            }
+        }
+    }
+
+    pub(super) fn open(url: &str, accept: &str, stall: Duration) -> Result<Response> {
+        let session = handle(unsafe {
+            InternetOpenW(&HSTRING::from("FolderAI-updater"), INTERNET_OPEN_TYPE_PRECONFIG.0, PCWSTR::null(), PCWSTR::null(), 0)
+        })?;
+        let ms = stall.as_millis().min(u32::MAX as u128) as u32;
+        for (option, value) in [
+            (INTERNET_OPTION_CONNECT_TIMEOUT, 15_000u32),
+            (INTERNET_OPTION_SEND_TIMEOUT, ms),
+            (INTERNET_OPTION_RECEIVE_TIMEOUT, ms),
+        ] {
+            let value = &value as *const u32;
+            unsafe { InternetSetOptionW(Some(session.0), option, Some(value.cast()), 4) }.map_err(|e| failed(describe(e)))?;
+        }
+        let headers: Vec<u16> = format!("Accept: {accept}\r\n").encode_utf16().collect();
+        let flags = INTERNET_FLAG_SECURE
+            | INTERNET_FLAG_NO_AUTO_REDIRECT
+            | INTERNET_FLAG_RELOAD
+            | INTERNET_FLAG_PRAGMA_NOCACHE
+            | INTERNET_FLAG_NO_CACHE_WRITE
+            | INTERNET_FLAG_NO_COOKIES
+            | INTERNET_FLAG_NO_UI;
+        let request = handle(unsafe { InternetOpenUrlW(session.0, &HSTRING::from(url), Some(&headers), flags, None) })?;
+        let status = query(&request, HTTP_QUERY_STATUS_CODE)
+            .and_then(|s| s.trim().parse().ok())
+            .ok_or_else(|| failed("no HTTP status"))?;
+        let location = query(&request, HTTP_QUERY_LOCATION);
+        Ok(Response { status, location, body: Box::new(Body { request, _session: session }) })
+    }
 }
 
-/// Downloads the installer into `dir`, and checks its size and digest.
-pub fn download(update: &Update, dir: &Path, progress: &Progress) -> Result<PathBuf> {
+/// Development builds on macOS and Linux.
+#[cfg(not(windows))]
+mod net {
+    use super::{failed, Response};
+    use crate::Result;
+    use std::time::Duration;
+
+    pub(super) fn open(url: &str, accept: &str, stall: Duration) -> Result<Response> {
+        let http: ureq::Agent = ureq::Agent::config_builder()
+            .https_only(true)
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .user_agent("FolderAI-updater")
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_recv_body(Some(stall))
+            .build()
+            .into();
+        let response = http.get(url).header("Accept", accept).call().map_err(failed)?;
+        let status = response.status().as_u16();
+        let location = response.headers().get("location").and_then(|l| l.to_str().ok()).map(str::to_owned);
+        let body = Box::new(response.into_body().into_with_config().limit(u64::MAX).reader());
+        Ok(Response { status, location, body })
+    }
+}
+
+/// `page` if it is one of the app's releases, else the latest one.
+fn page_url(page: &str) -> String {
+    release_url(page, "").map_or_else(|_| format!("{RELEASES}/latest"), String::from)
+}
+
+/// Where to get it by hand, when the app cannot reach it itself.
+pub fn open_page(page: &str) -> Result<()> {
+    crate::platform::open_url(&page_url(page))
+}
+
+/// The latest release, if it is newer than `current`.
+pub fn check(current: &str) -> Result<Option<Update>> {
+    let mut text = String::new();
+    get(LATEST, "application/vnd.github+json", Duration::from_secs(20))?
+        .take(4 << 20)
+        .read_to_string(&mut text)
+        .map_err(failed)?;
+    let release: Value = serde_json::from_str(&text).map_err(failed)?;
+    newer(&release, current)
+}
+
+/// Downloads the installer of a release newer than `current` into `dir`, and
+/// checks its size and digest.
+pub fn download(update: &Update, current: &str, dir: &Path, progress: &Progress) -> Result<PathBuf> {
     if !installer_name(&update.name) || update.size == 0 || update.size > MAX_INSTALLER {
         return Err(failed("unexpected installer"));
     }
-    allowed(&update.url)?;
+    if !update.sha256.as_deref().is_some_and(sha256_hex) {
+        return Err(failed("no SHA-256 digest"));
+    }
+    if !newer_version(&update.version, current) {
+        return Err(failed(format!("{} is not newer than {current}", update.version)));
+    }
+    release_url(&update.url, "download/")?;
     fs::create_dir_all(dir)?;
     let file = dir.join(&update.name);
     let part = dir.join(format!("{}.part", update.name));
@@ -141,8 +318,7 @@ pub fn download(update: &Update, dir: &Path, progress: &Progress) -> Result<Path
 }
 
 fn fetch(update: &Update, part: &Path, progress: &Progress) -> Result<()> {
-    let mut response = get(&agent(Duration::from_secs(30 * 60)), &update.url, "application/octet-stream")?;
-    let mut reader = response.body_mut().with_config().limit(update.size + 1).reader();
+    let mut reader = get(&update.url, "application/octet-stream", Duration::from_secs(60))?.take(update.size + 1);
     let mut out = fs::File::create(part)?;
     let mut hash = Sha256::new();
     let (mut buf, mut total) = (vec![0; 64 * 1024], 0u64);
@@ -162,10 +338,7 @@ fn fetch(update: &Update, part: &Path, progress: &Progress) -> Result<()> {
         return Err(failed(format!("size {total}, expected {}", update.size)));
     }
     let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    match &update.sha256 {
-        Some(expected) if *expected != digest => Err(failed("digest mismatch")),
-        _ => Ok(()),
-    }
+    if update.sha256.as_deref() == Some(digest.as_str()) { Ok(()) } else { Err(failed("digest mismatch")) }
 }
 
 /// Starts the installer without questions. It closes this app if it still
@@ -187,7 +360,7 @@ mod tests {
             "assets": [
                 { "name": "notes.txt", "size": 1, "browser_download_url": "https://github.com/x/notes.txt" },
                 {
-                    "name": "Folderai_0.3.0_x64-setup.exe", "size": 1234, "digest": "sha256:ABCD",
+                    "name": "Folderai_0.3.0_x64-setup.exe", "size": 1234, "digest": format!("sha256:{}", "AB".repeat(32)),
                     "browser_download_url":
                         "https://github.com/geniuskey/folderai/releases/download/v0.3.0/Folderai_0.3.0_x64-setup.exe",
                 },
@@ -206,20 +379,32 @@ mod tests {
 
     #[test]
     fn only_a_newer_release_with_an_installer_is_offered() {
-        let found = newer(&release("v0.3.0"), "0.2.0").unwrap();
+        let found = newer(&release("v0.3.0"), "0.2.0").unwrap().unwrap();
         assert_eq!((found.version.as_str(), found.size), ("0.3.0", 1234));
         assert_eq!(found.name, "Folderai_0.3.0_x64-setup.exe");
-        assert_eq!(found.sha256.as_deref(), Some("abcd"));
-        assert!(newer(&release("v0.2.0"), "0.2.0").is_none());
-        assert!(newer(&release("v0.1.9"), "0.2.0").is_none());
+        assert_eq!(found.sha256, Some("ab".repeat(32)));
+        assert!(newer(&release("v0.2.0"), "0.2.0").unwrap().is_none());
+        assert!(newer(&release("v0.1.9"), "0.2.0").unwrap().is_none());
         let mut draft = release("v0.3.0");
         draft["prerelease"] = json!(true);
-        assert!(newer(&draft, "0.2.0").is_none());
+        assert!(newer(&draft, "0.2.0").unwrap().is_none());
         let mut elsewhere = release("v0.3.0");
         elsewhere["assets"][1]["browser_download_url"] = json!("http://github.com/a_x64-setup.exe");
-        assert!(newer(&elsewhere, "0.2.0").is_none());
+        assert!(newer(&elsewhere, "0.2.0").is_err());
         elsewhere["assets"][1]["browser_download_url"] = json!("https://example.com/a_x64-setup.exe");
-        assert!(newer(&elsewhere, "0.2.0").is_none());
+        assert!(newer(&elsewhere, "0.2.0").is_err());
+        elsewhere["assets"][1]["browser_download_url"] =
+            json!("https://github.com/someone/else/releases/download/v0.3.0/Folderai_0.3.0_x64-setup.exe");
+        assert!(newer(&elsewhere, "0.2.0").is_err());
+    }
+
+    #[test]
+    fn an_installer_without_a_digest_is_not_offered() {
+        for digest in [json!(null), json!("sha256:abcd"), json!("sha1:".to_owned() + &"a".repeat(40))] {
+            let mut release = release("v0.3.0");
+            release["assets"][1]["digest"] = digest;
+            assert_eq!(newer(&release, "0.2.0").unwrap_err().code, Code::Update);
+        }
     }
 
     #[test]
@@ -232,11 +417,50 @@ mod tests {
     }
 
     #[test]
+    fn only_this_apps_releases_are_downloaded() {
+        let ok = "https://github.com/geniuskey/folderai/releases/download/v0.3.0/a_x64-setup.exe";
+        assert!(release_url(ok, "download/").is_ok());
+        for url in [
+            "https://github.com/someone/folderai/releases/download/v0.3.0/a_x64-setup.exe",
+            "https://github.com/geniuskey/folderai-x/releases/download/v0.3.0/a_x64-setup.exe",
+            "https://github.com/geniuskey/folderai/releases/download/../../../../evil/x/releases/download/a.exe",
+            "https://user@github.com/geniuskey/folderai/releases/download/v0.3.0/a_x64-setup.exe",
+            "https://objects.githubusercontent.com/geniuskey/folderai/releases/download/v0.3.0/a.exe",
+        ] {
+            assert!(release_url(url, "download/").is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn only_this_apps_release_pages_are_opened() {
+        let tag = "https://github.com/geniuskey/folderai/releases/tag/v0.3.0";
+        assert_eq!(page_url(tag), tag);
+        let latest = "https://github.com/geniuskey/folderai/releases/latest";
+        assert_eq!(page_url(latest), latest);
+        for page in ["", "https://github.com/someone/else/releases/tag/v1", "https://github.com/geniuskey/folderai/releasesx"] {
+            assert_eq!(page_url(page), latest);
+        }
+    }
+
+    #[test]
     fn odd_installers_are_not_downloaded() {
         let dir = tempfile::tempdir().unwrap();
-        let mut update = newer(&release("v0.3.0"), "0.2.0").unwrap();
+        let refused = |update: &Update| download(update, "0.2.0", dir.path(), &Progress::default()).unwrap_err().code;
+        let good = newer(&release("v0.3.0"), "0.2.0").unwrap().unwrap();
+        let mut update = good.clone();
         update.name = "..\\evil_x64-setup.exe".into();
-        assert_eq!(download(&update, dir.path(), &Progress::default()).unwrap_err().code, Code::Update);
+        assert_eq!(refused(&update), Code::Update);
+        for sha256 in [None, Some("abcd".into()), Some("AB".repeat(32)), Some("g".repeat(64))] {
+            update = Update { sha256, ..good.clone() };
+            assert_eq!(refused(&update), Code::Update);
+        }
+        update = Update { url: "https://github.com/x/y/releases/download/v0.3.0/Folderai_0.3.0_x64-setup.exe".into(), ..good.clone() };
+        assert_eq!(refused(&update), Code::Update);
+        for version in ["0.2.0", "0.1.9", "v0.2", "0.3.0-beta"] {
+            update = Update { version: version.into(), ..good.clone() };
+            assert_eq!(refused(&update), Code::Update);
+        }
+        assert!(!dir.path().join(&good.name).exists());
         assert!(!installer_name("x64-setup.exe.zip"));
         assert!(installer_name("Folderai_1.0.0_x64-setup.exe"));
     }

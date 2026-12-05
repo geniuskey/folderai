@@ -603,6 +603,20 @@ mod imp {
         })
     }
 
+    /// In the default browser. Only callers that checked the address use it.
+    pub fn open_url(url: &str) -> Result<()> {
+        let wide_url: Vec<u16> = url.encode_utf16().chain([0]).collect();
+        on_sta(move || {
+            let code = unsafe {
+                ShellExecuteW(None, windows::core::w!("open"), PCWSTR(wide_url.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL)
+            };
+            match code.0 as usize {
+                n if n > 32 => Ok(()),
+                n => Err(Error::new(Code::OpenFailed, format!("browser ({n})"))),
+            }
+        })
+    }
+
     /// Starts a program as an administrator, once the user agrees to it.
     pub fn run_as_admin(path: &Path) -> Result<()> {
         check_shell_name(path, Code::OpenFailed)?;
@@ -1651,6 +1665,10 @@ mod imp {
 
     pub fn open_recent_settings() -> Result<()> {
         Err(Code::Unsupported.into())
+    }
+
+    pub fn open_url(url: &str) -> Result<()> {
+        open_default(Path::new(url))
     }
 
     pub fn open_default(path: &Path) -> Result<()> {

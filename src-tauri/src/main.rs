@@ -87,6 +87,8 @@ struct App {
     history: Mutex<History>,
     tags: Mutex<TagStore>,
     recent: Mutex<RecentStore>,
+    /// The release that the last check found: the only one that may be installed.
+    update: Mutex<Option<Update>>,
     shell: ShellHost,
     drops: Arc<DropZone>,
     watcher: Watcher,
@@ -1316,21 +1318,36 @@ async fn organize(app: State<'_, Shared>, token: u64, picked: Vec<usize>) -> Res
 async fn update_check(app: State<'_, Shared>, handle: AppHandle) -> Result<Option<Update>> {
     if !is_installed(&handle) { return Ok(None); }
     let current = handle.package_info().version.to_string();
-    pool(app, move |_| update::check(&current)).await
+    pool(app, move |app| {
+        let found = update::check(&current);
+        *lock(&app.update) = found.as_ref().ok().cloned().flatten();
+        found
+    })
+    .await
 }
 
-/// Downloads the installer as job `job`, starts it and closes the app.
+/// Downloads the installer as job `job`, starts it and closes the app. Only
+/// the release that `update_check` found is installed.
 #[tauri::command]
 async fn update_install(app: State<'_, Shared>, handle: AppHandle, job: u64, update: Update) -> Result<()> {
     if !is_installed(&handle) { return Err(Code::Unsupported.into()); }
+    let current = handle.package_info().version.to_string();
     pool(app, move |app| {
+        if lock(&app.update).as_ref() != Some(&update) {
+            return Err(Code::Expired.into());
+        }
         let dir = std::env::temp_dir().join("FolderAI-update");
-        let installer = app.job(job, |progress| update::download(&update, &dir, progress))?;
+        let installer = app.job(job, |progress| update::download(&update, &current, &dir, progress))?;
         update::launch(&installer)?;
         handle.exit(0);
         Ok(())
     })
     .await
+}
+
+#[tauri::command]
+async fn update_page(app: State<'_, Shared>, page: Option<String>) -> Result<()> {
+    pool(app, move |_| update::open_page(page.as_deref().unwrap_or(""))).await
 }
 
 const PORTABLE_ID: &str = "com.euiyun.folderai.portable";
@@ -1553,6 +1570,7 @@ fn main() {
                 history: Mutex::default(),
                 tags: Mutex::new(TagStore::load(&settings_file.with_file_name("tags.json"))),
                 recent: Mutex::new(RecentStore::load(&settings_file.with_file_name("recent.json"))),
+                update: Mutex::default(),
                 shell: ShellHost::default(),
                 drops: Arc::default(),
                 watcher,
@@ -1676,6 +1694,7 @@ fn main() {
             tag_delete,
             update_check,
             update_install,
+            update_page,
         ])
         .build(context)
         .expect("failed to start FolderAI")

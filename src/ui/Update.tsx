@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import type { Status } from "../api";
 import { bytes } from "../format";
 import { errorText, t } from "../i18n";
-import { appVersion, checkUpdate, dismissUpdate, installUpdate, portable, updateState } from "../store";
+import { appVersion, checkUpdate, dismissUpdate, installUpdate, portable, updateInBrowser, updateState } from "../store";
 
 function Downloading({ status }: { status: Status | null }) {
   const total = status?.bytes ?? 0;
@@ -28,6 +28,19 @@ export function UpdateNotice() {
       <section id="update-notice" class="job" aria-label={t("updates")}>
         <strong>{t("updateDownloading", now.update.version)}</strong>
         <Downloading status={now.status} />
+      </section>
+    );
+  }
+  if (now.state === "failed" && now.update) {
+    return (
+      <section id="update-notice" class="job" role="alert" aria-label={t("updates")}>
+        <strong>{t("updateFailedNotice", now.update.version)}</strong>
+        <small>{now.error.detail || errorText(now.error.code)}</small>
+        <small class="muted">{t("updateProxyHelp")}</small>
+        <header style={{ justifyContent: "flex-end" }}>
+          <button class="standard" onClick={dismissUpdate}>{t("close")}</button>
+          <button class="primary" onClick={updateInBrowser}>{t("updateInBrowser")}</button>
+        </header>
       </section>
     );
   }
@@ -72,8 +85,12 @@ export function UpdateSection({ children }: { children: ComponentChildren }) {
         {now.state === "available" && (
           <button id="install-update" class="primary" onClick={() => void installUpdate()}>{t("updateInstall")}</button>
         )}
+        {(now.state === "available" || now.state === "failed") && (
+          <button class="standard" onClick={updateInBrowser}>{t("updateInBrowser")}</button>
+        )}
       </div>
       {message && <p id="update-message" role="status">{message}</p>}
+      {now.state === "failed" && <small class="muted">{t("updateProxyHelp")}</small>}
       {now.state === "installing" && <Downloading status={now.status} />}
       {now.state === "available" && now.update.notes && (
         <details>
