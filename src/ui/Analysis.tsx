@@ -6,7 +6,7 @@ import { locale, t } from "../i18n";
 import { layout, setLayout } from "../layout";
 import type { ChartView } from "../layout";
 import {
-  cancelScan, chart as chartData, chartMatches, dialog, enterNode, navigate, selectNode, showOther, startScan, tick,
+  cancelScan, chart as chartData, chartMatches, dialog, enterNode, navigate, panes, selectNode, showOther, startScan, tick,
 } from "../store";
 import type { Tab } from "../store";
 import { AiPanel } from "./AiPanel";
@@ -17,6 +17,7 @@ import type { GlyphName } from "./Icon";
 import { fitText, FONT, measurer } from "./label";
 import { arcLabel, arcPath, CENTER, colorSlots, RING } from "./sunburst";
 import { HEADER, treemap } from "./treemap";
+import { Splitter } from "./Splitter";
 
 /** Size text that never shows an unreadable or skipped item as zero. */
 function nodeSize(n: NodeView): string {
@@ -45,6 +46,8 @@ export function Analysis({ tab }: { tab: Tab }) {
 
   return (
     <section class="analysis" aria-label={t("analyze")}>
+      {/* Beside one list it is as wide as the panes it takes turns with. */}
+      {!panes.value && <Splitter size="aside" left />}
       <ScanBar tab={tab} />
       {tab.scan && tab.focus ? (
         <>

@@ -103,7 +103,6 @@ export type ChatSummary = {
 };
 
 export type Dialog =
-  | { type: "settings"; page?: "general" | "view" | "search" | "preview" | "ai" }
   | { type: "trash"; token: number; plan: TrashPlan; permanent: boolean }
   /** `cut` holds the files to take off the clipboard afterwards. */
   | { type: "paste"; token: number; plan: PastePlan; cut: PathKey[] | null }
@@ -1132,7 +1131,26 @@ export async function showOther(id: number, { parent, offset }: Pick<ArcData, "p
  * The analysis, the preview or details pane and the assistant take turns: opening
  * one closes the others. The analysis belongs to its tab, so it ends in the active one.
  */
-export function closeOtherPanels(keep: "analysis" | "preview" | "details" | "assistant") {
+export type SettingsPage = "general" | "view" | "search" | "preview" | "ai";
+/** The settings, in the place of the other panes. Each request to show them, `n`, starts afresh. */
+export const settingsPane = signal<{ page?: SettingsPage; n: number } | null>(null);
+let settingsAsked = 0;
+
+export function openSettings(page?: SettingsPage) {
+  closeOtherPanels("settings");
+  settingsPane.value = { page, n: ++settingsAsked };
+}
+
+export function closeSettings() {
+  if (!settingsPane.peek()) return;
+  settingsPane.value = null;
+  document.getElementById("list")?.focus();
+}
+
+export const toggleSettings = () => (settingsPane.peek() ? closeSettings() : openSettings());
+
+export function closeOtherPanels(keep: "analysis" | "preview" | "details" | "assistant" | "settings") {
+  if (keep !== "settings") settingsPane.value = null;
   const change: Partial<Layout> = {};
   if (keep !== "preview" && layout.peek().previewPane) change.previewPane = false;
   if (keep !== "details" && layout.peek().detailsPane) change.detailsPane = false;

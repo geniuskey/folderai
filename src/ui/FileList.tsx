@@ -10,7 +10,7 @@ import type { Column, View } from "../layout";
 import {
   activeId, analyzing, chart, chartMatches, clearSelection, clipboard, endRename, getTab, goBack, held, inFolder, newTab,
   openRow, placeName, renameNext, renaming, select, selectAll, selectedPaths, selectWithin, setSort, settings, startRename, tabTitle,
-  tick, topRow,
+  panes, tick, topRow,
 } from "../store";
 import type { Tab } from "../store";
 import { touched } from "./band";
@@ -684,7 +684,7 @@ export function FileList({ tab }: { tab: Tab }) {
           </div>
         )}
       </div>
-      {analysis && <Splitter size="files" />}
+      {analysis && panes.value && <Splitter size="files" />}
     </section>
   );
 }

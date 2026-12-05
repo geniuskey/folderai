@@ -486,7 +486,7 @@ try {
       await page.click("#settings");
       for (const change of changes) await change();
       await page.click("#save-settings");
-      await page.locator("dialog").waitFor({ state: "detached" });
+      await page.locator(".settings-pane").waitFor({ state: "detached" });
     };
     const show = (name) => () => page.click(`#page-${name}`);
     await save(
@@ -1020,7 +1020,7 @@ try {
     assert.equal(await page.inputValue("#ai-model"), "stub-model");
     await shot("settings-ko");
     await page.click("#save-settings");
-    await page.locator("dialog").waitFor({ state: "detached" });
+    await page.locator(".settings-pane").waitFor({ state: "detached" });
   });
 
   await step("answers link only to scanned items, in the list and chart", async () => {

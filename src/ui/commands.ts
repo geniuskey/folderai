@@ -4,7 +4,7 @@ import type { Key } from "../i18n";
 import { GROUPS, layout, setLayout, stepFrom, TOOLS, VIEWS } from "../layout";
 import type { Tool, View } from "../layout";
 import {
-  active, analyzing, appliesBelow, hasRecentTerm, applyViewToAll, clearSelection, createFolder, createNew, dialog, fail, favorites, getTab, history,
+  active, analyzing, appliesBelow, hasRecentTerm, applyViewToAll, clearSelection, createFolder, createNew, fail, openSettings, favorites, getTab, history,
   inFolder, invertSelection, mapDrive, newTypes, onDrives, placeAt, placeProperties, resetFolderView, saveSettings, selectAll, setGroup, setTabView, settings,
   showProperties, sortBy, THIS_PC, toggleFavorite, toggleViewBelow, undo,
 } from "../store";
@@ -91,7 +91,8 @@ export function setView(view: View | undefined) {
 
 /** The preview and details panes take the same place, as in Explorer. */
 export function togglePreview() {
-  if (!layout.peek().previewPane) return openPreview();
+  const { previewPane, detailsPane } = layout.peek();
+  if (!previewPane && !detailsPane) return openPreview();
   setLayout({ previewPane: false, detailsPane: false });
 }
 
@@ -208,6 +209,6 @@ export function moreItems(id: number): Item[] {
       label: t("properties"), icon: "wrench", keys: "Alt+Enter", disabled: !pc && !inFolder(tab) && tab.selected.size === 0,
       run: () => (pc ? placeAt(THIS_PC).then(placeProperties) : showProperties(id)), line: true,
     },
-    { label: t("options"), icon: "settings", run: () => (dialog.value = { type: "settings" }) },
+    { label: t("options"), icon: "settings", run: () => openSettings() },
   ];
 }

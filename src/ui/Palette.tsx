@@ -9,9 +9,9 @@ import {
   history, inFolder, invertSelection, mapDrive, navigate, newTab, newTypes, newWindow, onDrives, openAssistant, openTerminal, openWith, paste,
   pasteShortcut, placeName, reload, reopenTab, revealInTree, runAsAdmin, search, selectAll, settings, setWallpaper, shortcutsHere, shownDrives,
   showProperties, startRename, startScan, tabs, tabTitle, tabToNewWindow, THIS_PC, toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite,
-  toggleFullscreen, undo, createNew, clearChat, compactChat,
+  toggleFullscreen, undo, createNew, clearChat, compactChat, openSettings,
 } from "../store";
-import type { Dialog, Tab } from "../store";
+import type { SettingsPage, Tab } from "../store";
 import { groupItems, newItems, sortItems, viewItems } from "./commands";
 import type { Item } from "./commands";
 import { find, inAll, looksLikePath, recentFirst, remember } from "./find";
@@ -86,8 +86,7 @@ function commands(tab: Tab): Entry[] {
       const all = [...names, ...inAll(key).map((name, i) => `${name}: ${names[i]}`)];
       return [{ icon, ...item, id: `${key}.${item.text}`, label: `${t(key)}: ${item.label}`, names: all }];
     });
-  const page = (text: Key, name: Extract<Dialog, { type: "settings" }>["page"]): Item =>
-    ({ text, label: t(text), run: () => (dialog.value = { type: "settings", page: name }) });
+  const page = (text: Key, name: SettingsPage): Item => ({ text, label: t(text), run: () => openSettings(name) });
 
   return [
     command("newTab", "add", "Ctrl+T", () => newTab()),
@@ -143,7 +142,7 @@ function commands(tab: Tab): Entry[] {
     ...group("view", "details", viewItems()),
     ...(pc ? [] : group("sort", "sort", sortItems(id))),
     ...(pc ? [] : group("groupBy", "group", groupItems(id))),
-    command("settings", "settings", "", () => (dialog.value = { type: "settings" })),
+    command("settings", "settings", "", () => openSettings()),
     ...group("settings", "settings", [
       page("pageGeneral", "general"), page("pageView", "view"), page("pageSearch", "search"),
       page("pagePreview", "preview"), page("pageAi", "ai"),

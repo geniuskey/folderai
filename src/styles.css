@@ -86,6 +86,8 @@ small { font-size: 12px; }
 .splitter { position: absolute; z-index: 3; top: 0; right: -3px; bottom: 0; width: 7px; cursor: col-resize; touch-action: none; }
 
 .shell {
+  /* Of the analysis, the preview or details pane and the assistant, which take turns. */
+  --aside-width: clamp(300px, var(--aside), 60vw);
   display: grid; height: 100%;
   grid:
     "tabs tabs tabs tabs" 36px "tools tools tools tools" auto "side main preview chat" minmax(0, 1fr)
@@ -144,6 +146,11 @@ small { font-size: 12px; }
 .toolbar .icon.picker { display: flex; align-items: center; justify-content: center; gap: 2px; width: 40px; }
 .toolbar .icon.picker .glyph:last-child:not(:first-child) { font-size: 7px; color: var(--muted); }
 .command[aria-pressed="true"] { background: var(--press); }
+/* One control with a part for each pane; pressing the chosen part again closes it. */
+.segmented { display: flex; flex: none; padding: 1px; gap: 1px; border: 1px solid var(--line); border-radius: 5px; background: var(--field); }
+.toolbar .segmented .icon { height: 24px; border-radius: 3px; }
+.segmented .command[aria-pressed="true"] { background: var(--accent); }
+.segmented .command[aria-pressed="true"] :is(.glyph, .label) { color: var(--on-accent); }
 .divider { flex: none; height: 18px; margin: 0 3px; border-left: 1px solid var(--line); }
 /* The commands on a line of their own, named where they open a menu or a pane. */
 .toolbar.two .commands { flex: 1; margin-left: 0; }
@@ -222,7 +229,8 @@ small { font-size: 12px; }
   grid-area: main; display: grid; grid-template-rows: minmax(0, 1fr); overflow: clip; min-width: 0; min-height: 0;
   background: var(--surface);
 }
-.main.split { grid-template-columns: clamp(230px, var(--files), min(65%, 100% - 300px)) minmax(0, 1fr); }
+/* The analysis is as wide as the preview pane and the assistant, which take turns with it. */
+.main.split { grid-template-columns: minmax(230px, 1fr) min(var(--aside-width), max(0px, 100% - 230px)); }
 .main.panes { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .pane { display: grid; grid-template-rows: 26px minmax(0, 1fr); min-width: 0; min-height: 0; border-top: 2px solid transparent; }
 .pane + .pane { border-left: 1px solid var(--line); }
@@ -365,7 +373,7 @@ small { font-size: 12px; }
 .empty { display: grid; gap: 10px; justify-items: center; align-content: center; margin: 0; padding: 40px 20px; color: var(--muted); text-align: center; }
 .empty p { margin: 0; }
 
-.analysis { display: flex; flex-direction: column; overflow: clip; min-width: 0; min-height: 0; }
+.analysis { position: relative; display: flex; flex-direction: column; overflow: clip; min-width: 0; min-height: 0; }
 .analysis > * { flex: none; min-width: 0; }
 .analysis > .chart, .analysis > .empty { flex: 1; min-height: 0; }
 .scanbar { position: relative; border-bottom: 1px solid var(--line); padding: 10px 16px; }
@@ -515,10 +523,25 @@ dialog .actions button { min-width: 110px; }
 .pages [aria-selected="true"]::after {
   content: ""; position: absolute; inset: auto 12px -1px; height: 3px; border-radius: 2px; background: var(--accent);
 }
-dialog.settings { height: min(620px, 86vh); }
-dialog.settings .body { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
-.settings .pages { flex: none; }
-#settings-page { flex: 1; min-height: 0; overflow: auto; align-content: start; padding-bottom: 20px; scrollbar-gutter: stable; }
+/* The settings, in the place of the panes they take turns with. */
+.settings-pane {
+  position: relative; grid-area: chat; display: flex; flex-direction: column; width: var(--aside-width);
+  min-width: 0; min-height: 0; border-left: 1px solid var(--line); background: var(--surface); font-size: 13px;
+}
+.settings-pane > header { display: flex; align-items: center; gap: 8px; flex: none; height: 40px; padding: 0 4px 0 14px; }
+.settings-pane > header > .glyph { color: var(--accent); }
+.settings-pane > header h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.settings-pane > header .icon { width: 30px; height: 28px; }
+.settings-pane .pages { flex: none; flex-wrap: wrap; margin: 0 0 12px; padding: 0 8px; }
+.settings-pane .pages button { padding: 4px 10px; }
+#settings-page { flex: 1; min-height: 0; overflow: auto; align-content: start; padding: 0 16px 20px; scrollbar-gutter: stable; }
+#settings-page p { margin: 0 0 10px; }
+#settings-page .scope p { margin: 4px 0 0; }
+.settings-pane .actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: none; border-top: 1px solid var(--line);
+  padding: 12px 16px; background: var(--footer);
+}
+.settings-pane .actions button { min-width: 80px; }
 fieldset { display: grid; gap: 8px; margin: 4px 0 8px; border: 0; padding: 0; }
 legend { margin-bottom: 8px; padding: 0; font-weight: 600; }
 input[type="radio"] { width: 18px; height: 18px; min-height: 0 !important; margin: 0; padding: 0 !important; accent-color: var(--accent); }
@@ -543,7 +566,7 @@ dialog .scope p { margin: 4px 0 0; }
   .toolbar:not(.two) .commands :is(#sort, #view, #new-folder, #trash), .toolbar:not(.two) .commands .divider { display: none; }
 }
 .assistant {
-  position: relative; grid-area: chat; display: flex; flex-direction: column; width: clamp(300px, var(--chat), 45vw);
+  position: relative; grid-area: chat; display: flex; flex-direction: column; width: var(--aside-width);
   min-height: 0; border-left: 1px solid var(--line); background: var(--raised);
 }
 .assistant > header { display: flex; align-items: center; gap: 8px; flex: none; height: 40px; padding: 0 4px 0 14px; }
@@ -605,7 +628,7 @@ textarea:disabled { opacity: 0.5; }
 .scope-chip .glyph { font-size: 9px; }
 
 .preview-pane {
-  position: relative; grid-area: preview; display: flex; flex-direction: column; width: clamp(220px, var(--preview), 45vw);
+  position: relative; grid-area: preview; display: flex; flex-direction: column; width: var(--aside-width);
   min-width: 0; min-height: 0; border-left: 1px solid var(--line); background: var(--surface);
 }
 .preview-pane > header { display: flex; align-items: center; gap: 8px; flex: none; height: 40px; padding: 0 4px 0 14px; }
@@ -727,7 +750,7 @@ pre.wrap .hl { width: auto; }
 
 @media (max-width: 1100px) {
   /* There is no room beside the list, so it covers a part of that. */
-  .assistant { grid-area: main; z-index: 3; justify-self: end; width: clamp(280px, var(--chat), 70vw); box-shadow: var(--shadow); }
+  .assistant { grid-area: main; z-index: 3; justify-self: end; width: clamp(280px, var(--aside), 70vw); box-shadow: var(--shadow); }
 }
 @media (max-width: 1000px) {
   .shell:not(.wide) { grid-template-columns: clamp(150px, var(--side), 22vw) minmax(0, 1fr) auto auto; }

@@ -76,7 +76,7 @@ export function DetailsPane({ tab }: { tab: Tab }) {
   const shown = one === null ? null : row;
   return (
     <aside id="details-pane" class="preview-pane details-pane" aria-label={t("detailsPane")}>
-      <Splitter size="preview" left />
+      <Splitter size="aside" left />
       <header>
         <Glyph name="info" />
         <strong class="grow text">{t("detailsPane")}</strong>

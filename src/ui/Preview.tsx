@@ -28,7 +28,7 @@ export function PreviewPane({ tab }: { tab: Tab }) {
   const shown = one === null ? null : row;
   return (
     <aside id="preview" class="preview-pane" aria-label={t("previewPane")}>
-      <Splitter size="preview" left />
+      <Splitter size="aside" left />
       <header>
         <Glyph name="preview" />
         <strong class="grow text">{shown ? shown.name : t("previewPane")}</strong>
@@ -143,7 +143,7 @@ function Body({ row, tab }: { row: Row; tab: number }) {
 
 /** At the pixel size of the pane on this screen. */
 const thumbnailSource = (row: Row, version: string) =>
-  previewSource("thumbnail", row.path, version, Math.min(1024, Math.round(layout.peek().preview * devicePixelRatio)));
+  previewSource("thumbnail", row.path, version, Math.min(1024, Math.round(layout.peek().aside * devicePixelRatio)));
 
 /** The item's own icon, large, when there is nothing else to show. */
 function Big({ row, note }: { row: Row; note?: string }) {

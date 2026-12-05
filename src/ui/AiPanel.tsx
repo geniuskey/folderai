@@ -1,7 +1,7 @@
 import type { Answer, Pick } from "../api";
 import { bytes, dateTime, number } from "../format";
 import { errorText, t } from "../i18n";
-import { ask, dialog, patch, settings, showAnswerItem } from "../store";
+import { ask, openSettings, patch, settings, showAnswerItem } from "../store";
 import type { Tab } from "../store";
 
 export function AiPanel({ tab }: { tab: Tab }) {
@@ -9,7 +9,7 @@ export function AiPanel({ tab }: { tab: Tab }) {
     return (
       <div class="ai off">
         <span>{t("aiOff")}</span>
-        <button class="link" onClick={() => (dialog.value = { type: "settings", page: "ai" })}>{t("aiOpenSettings")}</button>
+        <button class="link" onClick={() => openSettings("ai")}>{t("aiOpenSettings")}</button>
       </div>
     );
   }

@@ -39,7 +39,8 @@ export const TOOLS = [
   "more", "analyze", "toggle-preview", "toggle-assistant", "palette", "settings",
 ] as const;
 export type Tool = (typeof TOOLS)[number];
-export type Widths = Record<Column | "side" | "files" | "chat" | "preview", number>;
+/** `aside` is shared by the analysis, the preview or details pane and the assistant, which take turns. */
+export type Widths = Record<Column | "side" | "files" | "aside", number>;
 export type Layout = Widths & {
   /** From left to right. The location is only shown in search results. */
   columns: readonly Column[];
@@ -65,7 +66,7 @@ export type Layout = Widths & {
 
 const KEY = "layout";
 export const DEFAULTS: Layout = {
-  side: 250, files: 540, chat: 380, preview: 360, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, columns: COLUMNS, view: "details", sort: "name", desc: false, group: null,
+  side: 250, files: 540, aside: 380, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, columns: COLUMNS, view: "details", sort: "name", desc: false, group: null,
   iconSize: null, hiddenColumns: ["created"], chart: "sunburst",
   compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, wrap: false, tagColumn: false,
   hiddenTools: ["cut", "copy", "paste", "rename", "trash"], twoLineToolbar: true,
@@ -87,6 +88,10 @@ function restore(): Layout {
     if ((saved.previewPane || saved.detailsPane) && saved.assistant) saved.assistant = false;
     if (!(GROUPS as readonly unknown[]).includes(saved.group)) saved.group = null;
     saved.iconSize = iconSizeIn(saved.view, saved.iconSize);
+    // Version 0.3 kept a width for each of them, of which the assistant's was the one most often set.
+    if (typeof saved.aside !== "number") saved.aside = typeof saved.chat === "number" ? saved.chat : DEFAULTS.aside;
+    delete saved.chat;
+    delete saved.preview;
     const { hiddenTools } = saved;
     saved.hiddenTools = Array.isArray(hiddenTools)
       ? hiddenTools.filter((x) => (TOOLS as readonly string[]).includes(x))

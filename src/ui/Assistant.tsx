@@ -6,7 +6,7 @@ import type { AgentReply, Draft, Look, PathKey, Step } from "../api";
 import { bytes, number } from "../format";
 import { errorText, locale, t } from "../i18n";
 import {
-  applyDraft, askAgent, busy, clearChat, compactChat, dialog, dismissDraft, inFolder, patch, patchMessage, placeName, settings,
+  applyDraft, askAgent, busy, clearChat, compactChat, dismissDraft, openSettings, inFolder, patch, patchMessage, placeName, settings,
   stopAgent, toggleAssistant,
 } from "../store";
 import type { Message, Tab } from "../store";
@@ -45,7 +45,7 @@ export function Assistant({ tab }: { tab: Tab }) {
   const on = settings.value?.ai.enabled === true;
   return (
     <aside id="assistant" class="assistant" aria-label={t("assistant")} data-attach="">
-      <Splitter size="chat" left />
+      <Splitter size="aside" left />
       <header>
         <Glyph name="chat" />
         <strong class="grow">{t("assistant")}</strong>
@@ -87,7 +87,7 @@ function Log({ tab, on }: { tab: Tab; on: boolean }) {
       {!on && (
         <div class="intro">
           <p>{t("agentOff")}</p>
-          <button class="standard" onClick={() => (dialog.value = { type: "settings", page: "ai" })}>
+          <button class="standard" onClick={() => openSettings("ai")}>
             {t("aiOpenSettings")}
           </button>
         </div>

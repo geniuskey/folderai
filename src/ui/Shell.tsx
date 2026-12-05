@@ -12,12 +12,13 @@ import {
   driveName, editAddress, favorites, getTab, goBack, goForward, goToText, goUp, inFolder, job, navigate, newTab, newWindow, onDrives, paste,
   placeName, reload, reopenTab, revealInTree, selectAll, settings, shellMenu, shownDrives, showProperties, startRename, subfolders, tabs,
   tabTitle, THIS_PC, toast, toClipboard, toggleAnalysis, toggleAssistant, toggleFullscreen, travel, undo,
+  settingsPane, toggleSettings,
 } from "../store";
 import type { Stop, Tab } from "../store";
 import { Analysis } from "./Analysis";
 import { Assistant } from "./Assistant";
 import { moreItems, newItems, setView, toggleDetails, toolChoices, togglePreview } from "./commands";
-import { Dialogs } from "./Dialogs";
+import { Dialogs, SettingsPane } from "./Dialogs";
 import { FileList } from "./FileList";
 import { DetailsPane, useSelectedSize } from "./Details";
 import { dropOn, FileIcon, Glyph, placeIcon, rowIcon } from "./Icon";
@@ -65,14 +66,14 @@ export function Shell() {
   const pc = onDrives(tab);
   const analysis = analyzing(tab);
   const {
-    side, files, chat, preview, assistant, previewPane, detailsPane, name, location, modified, type, size, created, sidebar, compact,
+    side, files, aside, assistant, previewPane, detailsPane, name, location, modified, type, size, created, sidebar, compact,
   } = layout.value;
   const status = settings.value?.statusBar !== false;
   return (
     <div
       class={`shell${sidebar ? "" : " wide"}${compact ? " compact" : ""}${status ? "" : " bare"}`}
       style={{
-        "--side": `${side}px`, "--files": `${files}px`, "--chat": `${chat}px`, "--preview": `${preview}px`,
+        "--side": `${side}px`, "--files": `${files}px`, "--aside": `${aside}px`,
         "--name": `${name}px`, "--location": `${location}px`, "--modified": `${modified}px`,
         "--type": `${type}px`, "--size": `${size}px`, "--created": `${created}px`,
       }}
@@ -91,6 +92,7 @@ export function Shell() {
       {previewPane && <PreviewPane key={`preview-${tab.id}`} tab={tab} />}
       {!previewPane && detailsPane && <DetailsPane key={`details-${tab.id}`} tab={tab} />}
       {assistant && <Assistant key={`assistant-${tab.id}`} tab={tab} />}
+      {settingsPane.value && <SettingsPane key={settingsPane.value.n} page={settingsPane.value.page} />}
       {status && <StatusBar tab={tab} />}
       {toast.value && <div class="toast" role="alert">{toast.value}</div>}
       <JobPanel />
@@ -189,7 +191,7 @@ function Toolbar({ tab }: { tab: Tab }) {
   );
   const toggle = (id: Tool, glyph: GlyphName, label: string, keys: string, on: boolean, run: () => unknown, disabled = false) => (
     <button
-      key={id} id={id} class="icon command" aria-pressed={on} aria-label={label} title={`${label} (${keys})`} disabled={disabled}
+      key={id} id={id} class="icon command" aria-pressed={on} aria-label={label} title={keys ? `${label} (${keys})` : label} disabled={disabled}
       onClick={() => void run()}
     >
       <Glyph name={glyph} />
@@ -230,25 +232,28 @@ function Toolbar({ tab }: { tab: Tab }) {
     ],
     [
       ["analyze", toggle("analyze", "pie", t("analyze"), "Ctrl+Shift+U", analyzing(tab), () => toggleAnalysis(tab.id), !folder)],
-      ["toggle-preview", toggle("toggle-preview", "preview", t("previewPane"), "Alt+P", layout.value.previewPane, togglePreview)],
+      [
+        "toggle-preview",
+        toggle("toggle-preview", "preview", t("previewPane"), "Alt+P", layout.value.previewPane || layout.value.detailsPane, togglePreview),
+      ],
       ["toggle-assistant", toggle("toggle-assistant", "chat", t("assistant"), "Ctrl+I", layout.value.assistant, toggleAssistant)],
+      ["settings", toggle("settings", "settings", t("settings"), "", settingsPane.value !== null, toggleSettings)],
     ],
-    [
-      ["palette", icon("palette", "palette", t("palette"), "Ctrl+Shift+P", togglePalette)],
-      ["settings", icon("settings", "settings", t("settings"), "", () => (dialog.value = { type: "settings" }))],
-    ],
+    [["palette", icon("palette", "palette", t("palette"), "Ctrl+Shift+P", togglePalette)]],
   ];
   // The panes and the app's own commands go to the right end of their own line.
   const RIGHT = 3;
   const shown = groups
-    .map((g, i) => ({ right: i >= RIGHT, tools: g.filter(([tool]) => !hidden.has(tool)).map(([, el]) => el) }))
+    .map((g, i) => ({ right: i >= RIGHT, panes: i === RIGHT, tools: g.filter(([tool]) => !hidden.has(tool)).map(([, el]) => el) }))
     .filter((g) => g.tools.length);
   const commands = shown.length > 0 && (
     <div class="commands" role="toolbar" aria-label={t("commands")}>
       {shown.flatMap((g, i) => {
-        if (!i) return g.tools;
+        // The panes take turns, so they are shown as one control with a part for each.
+        const tools = g.panes && g.tools.length > 1 ? [<span key="panes" class="segmented">{g.tools}</span>] : g.tools;
+        if (!i) return tools;
         const apart = two && g.right && !shown[i - 1].right;
-        return [<span key={`divider-${i}`} class={apart ? "spacer" : "divider"} />, ...g.tools];
+        return [<span key={`divider-${i}`} class={apart ? "spacer" : "divider"} />, ...tools];
       })}
     </div>
   );

@@ -10,9 +10,10 @@ import type { Layout } from "../layout";
 import { DEFAULT_TYPES, defaultsByKind, KINDS, parseExtensions, withType } from "../preview";
 import { toolChoices } from "./commands";
 import { Glyph } from "./Icon";
+import { Splitter } from "./Splitter";
 import { UpdateSection } from "./Update";
-import { asError, confirmPlan, confirmUndo, dialog, discardPlan, portable, saveSettings, settings } from "../store";
-import type { Dialog } from "../store";
+import { asError, closeSettings, confirmPlan, confirmUndo, dialog, discardPlan, portable, saveSettings, settings } from "../store";
+import type { Dialog, SettingsPage } from "../store";
 
 type Of<T extends Dialog["type"]> = Extract<Dialog, { type: T }>;
 const close = () => (dialog.value = null);
@@ -21,8 +22,6 @@ export function Dialogs() {
   const d = dialog.value;
   if (!d) return null;
   switch (d.type) {
-    case "settings":
-      return <SettingsDialog d={d} />;
     case "trash":
       return <TrashDialog d={d} />;
     case "paste":
@@ -292,8 +291,10 @@ const PAGE_NAMES: Record<Page, Key> = {
 
 type Flags<T> = { [K in keyof T]-?: T[K] extends boolean ? K : never }[keyof T];
 
-function SettingsDialog({ d }: { d: Of<"settings"> }) {
-  const [page, setPage] = useState<Page>(d.page ?? "general");
+/** The settings, in the place of the panes beside the list. Nothing applies until they are saved. */
+export function SettingsPane({ page: first }: { page?: SettingsPage }) {
+  const close = closeSettings;
+  const [page, setPage] = useState<Page>(first ?? "general");
   const [draft, setDraft] = useState<Settings>(settings.peek()!);
   const [view, setView] = useState<Partial<Layout>>({});
   const [models, setModels] = useState<string[]>([]);
@@ -361,12 +362,7 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
     </fieldset>
   );
 
-  return (
-    <Modal
-      title={t("settings")}
-      class="settings"
-      onCancel={close}
-      actions={
+  const actions = (
         <>
           {defaults && (
             <button
@@ -397,8 +393,25 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
             {t("save")}
           </button>
         </>
-      }
+  );
+
+  return (
+    <aside
+      class="settings-pane"
+      aria-labelledby="settings-title"
+      onKeyDown={(e) => {
+        // Typing here must not reach the list's keys, and Escape leaves as it did the dialog.
+        e.stopPropagation();
+        if (e.key === "Escape" && !(e.target instanceof HTMLSelectElement)) close();
+      }}
     >
+      <Splitter size="aside" left />
+      <header>
+        <Glyph name="settings" />
+        <h2 id="settings-title">{t("settings")}</h2>
+        <span class="grow" />
+        <button class="icon" aria-label={t("close")} title={t("close")} onClick={close}><Glyph name="close" /></button>
+      </header>
       <div
         class="pages"
         role="tablist"
@@ -566,7 +579,8 @@ function SettingsDialog({ d }: { d: Of<"settings"> }) {
         )}
         {message && page === "ai" && <p id="settings-message" role="status">{message}</p>}
       </div>
-    </Modal>
+      <div class="actions">{actions}</div>
+    </aside>
   );
 }
 
