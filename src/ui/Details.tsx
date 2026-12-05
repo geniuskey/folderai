@@ -136,7 +136,7 @@ function ItemDetails({ row }: { row: Row }) {
         {fact("accessed", info && dateTime(info.accessed))}
         {fact("attributes", attributes)}
         {fact("linkTarget", shownPath(info?.target ?? null))}
-        {props.map((p) => <Fact key={`p:${p.label}`} label={p.label} value={p.value} />)}
+        {props.map((p) => <Fact key={p.name} label={p.label} value={p.value} />)}
       </Facts>
     </>
   );

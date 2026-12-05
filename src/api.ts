@@ -372,7 +372,7 @@ export type ItemInfo = {
   attributes: Attribute[]; target: PathKey | null;
 };
 /** One of the properties that Windows shows for a type of file, as Windows words it. */
-export type Property = { label: string; value: string };
+export type Property = { name: string; label: string; value: string };
 export type Update = {
   version: string;
   notes: string;

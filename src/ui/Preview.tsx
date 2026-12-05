@@ -1,12 +1,12 @@
 import type { JSX } from "preact";
+import { Fragment } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { api } from "../api";
-import type { PreviewKind, Row, TextPreview } from "../api";
+import type { ImageInfo, PreviewKind, Property, Row, TextPreview } from "../api";
 import { bytes, dateTime, number, sizeCell, typeName } from "../format";
 import { guessLanguage, plainCode, previewLanguage } from "../highlight";
 import type { Code, Guess } from "../highlight";
 import { errorText, t } from "../i18n";
-import type { Key } from "../i18n";
 import { layout, setLayout } from "../layout";
 import { DEFAULT_TYPES, isArchive, KINDS, previewKind, previewSource, TEXT_LIMIT, withType } from "../preview";
 import type { Resolved } from "../preview";
@@ -88,8 +88,13 @@ function Body({ row, tab }: { row: Row; tab: number }) {
   const s = settings.value?.preview;
   const kind: Resolved | "folder" | "archive" =
     row.folder ? "folder" : isArchive(row.ext, s) ? "archive" : previewKind(row.ext, s);
-  const [dimensions, setDimensions] = useState("");
+  const [dimensions, setDimensions] = useState<{ kind: "image" | "video"; pixels: [number, number] } | null>(null);
+  const [duration, setDuration] = useState<{ kind: "audio" | "video"; seconds: number } | null>(null);
   const version = String(row.modified ?? 0);
+  const readDuration = (media: HTMLMediaElement) => {
+    const kind = media instanceof HTMLVideoElement ? "video" : "audio";
+    setDuration(Number.isFinite(media.duration) ? { kind, seconds: media.duration } : null);
+  };
   const content = () => {
     switch (kind) {
       case "folder":
@@ -106,7 +111,7 @@ function Body({ row, tab }: { row: Row; tab: number }) {
           <ImageEditor tab={tab} row={row}>
             <Picture
               row={row} src={previewSource("image", row.path, version)}
-              onSize={(w, h) => setDimensions(`${number(w)} × ${number(h)}`)}
+              onSize={(w, h) => setDimensions({ kind: "image", pixels: [w, h] })}
             />
           </ImageEditor>
         );
@@ -118,7 +123,17 @@ function Body({ row, tab }: { row: Row; tab: number }) {
         return (
           <Playable row={row}>
             {(broken) => (
-              <video class="preview-media" controls preload="metadata" src={previewSource("video", row.path, version)} onError={broken} />
+              <video
+                class="preview-media" controls preload="metadata" src={previewSource("video", row.path, version)} onError={broken}
+                onLoadedMetadata={(e) => {
+                  const video = e.currentTarget;
+                  if (video.videoWidth && video.videoHeight) {
+                    setDimensions({ kind: "video", pixels: [video.videoWidth, video.videoHeight] });
+                  }
+                  readDuration(video);
+                }}
+                onDurationChange={(e) => readDuration(e.currentTarget)}
+              />
             )}
           </Playable>
         );
@@ -128,7 +143,8 @@ function Body({ row, tab }: { row: Row; tab: number }) {
             {(broken) => (
               <div class="preview-audio">
                 <FileIcon icon={rowIcon(row)} size={96} />
-                <audio controls preload="metadata" src={previewSource("audio", row.path, version)} onError={broken} />
+                <audio controls preload="metadata" src={previewSource("audio", row.path, version)} onError={broken}
+                  onDurationChange={(e) => readDuration(e.currentTarget)} />
               </div>
             )}
           </Playable>
@@ -138,7 +154,20 @@ function Body({ row, tab }: { row: Row; tab: number }) {
   return (
     <>
       <div class={`preview-view ${kind}`}>{content()}</div>
-      <Details row={row} dimensions={dimensions} />
+      {!row.folder && (
+        <Metadata key={kind} row={row} image={kind === "image"}
+          dimensions={dimensions?.kind === kind ? dimensions.pixels : null}
+          duration={duration?.kind === kind ? duration.seconds : null}
+        />
+      )}
+      <footer class="preview-details">
+        {row.folder ? (
+          <>
+            <span>{typeName(row)}</span>
+            {row.modified !== null && <time dateTime={new Date(row.modified).toISOString()}>{dateTime(row.modified)}</time>}
+          </>
+        ) : <KindChoice ext={row.ext} />}
+      </footer>
     </>
   );
 }
@@ -275,19 +304,68 @@ function TextView({ row, tab, force }: { row: Row; tab: number; force: boolean }
   );
 }
 
-/** One line of facts; each names itself when pointed at. */
-function Details({ row, dimensions }: { row: Row; dimensions: string }) {
-  const fact = (label: Key, value: string) => <span class="fact" title={`${t(label)}: ${value}`}>{value}</span>;
+function playbackTime(seconds: number): string {
+  const whole = Math.floor(seconds);
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor(whole / 60) % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return hours ? `${hours}:${pad(minutes)}:${pad(whole % 60)}` : `${minutes}:${pad(whole % 60)}`;
+}
+
+const mediaDimensions = new Set([
+  "System.Image.Dimensions", "System.Image.HorizontalSize", "System.Image.VerticalSize", "System.Video.FrameWidth", "System.Video.FrameHeight",
+]);
+
+function Metadata({ row, image, dimensions, duration }: {
+  row: Row; image: boolean; dimensions: [number, number] | null; duration: number | null;
+}) {
+  const [requested, setRequested] = useState(false);
+  const [properties, setProperties] = useState<Property[] | null>(null);
+  const [imageInfo, setImageInfo] = useState<ImageInfo | null>(null);
+  useEffect(() => {
+    if (!requested) return;
+    let alive = true;
+    api.itemProperties(row.path).then(
+      (found) => { if (alive) setProperties(found); },
+      () => { if (alive) setProperties([]); },
+    );
+    if (image) api.imageInfo(row.path).then(
+      (found) => { if (alive) setImageInfo(found); },
+      () => {},
+    );
+    return () => { alive = false; };
+  }, [requested, row.path, image]);
+
+  const pixels = dimensions ?? (imageInfo && [imageInfo.width, imageInfo.height]);
+  const bits = imageInfo?.bits;
+  const facts = [
+    { name: "type", label: t("type"), value: typeName(row) },
+    { name: "size", label: t("size"), value: sizeCell(row.size) },
+    { name: "dimensions", label: t("previewResolution"), value: pixels && `${number(pixels[0])} × ${number(pixels[1])} px` },
+    { name: "bit-depth", label: t("previewBitDepth"), value: bits != null && t("previewBits", number(bits)) },
+    { name: "duration", label: t("previewDuration"), value: duration !== null && playbackTime(duration) },
+    { name: "modified", label: t("modified"), value: dateTime(row.modified) },
+    { name: "created", label: t("created"), value: dateTime(row.created) },
+    ...(properties ?? []).filter(({ name }) => !(
+      (pixels && mediaDimensions.has(name)) || (duration !== null && name === "System.Media.Duration") ||
+      (bits != null && name === "System.Image.BitDepth")
+    )),
+  ];
   return (
-    <footer class="preview-details">
-      <p class="facts">
-        {fact("type", typeName(row))}
-        {!row.folder && fact("size", sizeCell(row.size))}
-        {dimensions && fact("dimensions", dimensions)}
-        {row.modified !== null && fact("modified", dateTime(row.modified))}
-      </p>
-      {!row.folder && <KindChoice ext={row.ext} />}
-    </footer>
+    <details class="preview-metadata" onToggle={(e) => { if (e.currentTarget.open) setRequested(true); }}>
+      <summary><span aria-hidden="true" />{t("previewMetadata")}</summary>
+      <div class="preview-metadata-body">
+        <dl class="details-facts">
+          {facts.map(({ name, label, value }) => value && (
+            <Fragment key={name}>
+              <dt>{label}</dt>
+              <dd title={value}>{value}</dd>
+            </Fragment>
+          ))}
+        </dl>
+        {requested && !properties && <p class="muted" role="status">{t("loading")}</p>}
+      </div>
+    </details>
   );
 }
 

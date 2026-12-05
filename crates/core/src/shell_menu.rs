@@ -686,7 +686,7 @@ mod imp {
                     continue;
                 }
                 let label = description.GetDisplayName().map(take).ok().filter(|l| !l.trim().is_empty());
-                found.push(Property { label: label.unwrap_or(name), value: value.to_owned() });
+                found.push(Property { label: label.unwrap_or_else(|| name.clone()), name, value: value.to_owned() });
                 if found.len() == DETAILS_LIMIT {
                     break;
                 }

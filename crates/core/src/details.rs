@@ -34,6 +34,7 @@ pub enum Attribute {
 /// One of Windows' own details, already in the user's language and format.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Property {
+    pub name: String,
     pub label: String,
     pub value: String,
 }
