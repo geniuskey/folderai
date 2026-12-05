@@ -1,6 +1,8 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
+import { DEFAULT_RULE, plan, splitStem, TOKENS } from "../batchRename";
+import type { Casing, Order, Rule, Token } from "../batchRename";
 import type { Failure, IndexStatus, Issue, PathKey, PlanItem, PreviewKind, Settings } from "../api";
 import { bytes, number } from "../format";
 import { errorText, t } from "../i18n";
@@ -13,7 +15,7 @@ import type { GlyphName } from "./Icon";
 import { Splitter } from "./Splitter";
 import { UpdateSection } from "./Update";
 import {
-  active, analyzing, applyViewToAll, asError, clearRecent, closeSettings, confirmPlan, confirmUndo, dialog, discardPlan,
+  active, analyzing, applyViewToAll, asError, clearRecent, closeSettings, confirmBatchRename, confirmPlan, confirmUndo, dialog, discardPlan,
   fail, inFolder, portable, resetFolderView, saveSettings, settings, tabTitle,
 } from "../store";
 import type { Dialog, SettingsPage } from "../store";
@@ -37,6 +39,8 @@ export function Dialogs() {
       return <IssuesDialog d={d} />;
     case "clearRecent":
       return <ClearRecentDialog />;
+    case "batchRename":
+      return <BatchRenameDialog d={d} />;
   }
 }
 
@@ -278,6 +282,130 @@ function ClearRecentDialog() {
 }
 
 /** What "Restore defaults" sets on each page, as in the core. */
+const DATE_FORMATS = ["YYYY-MM-DD", "YYYYMMDD", "YYYY-MM-DD HH.mm.ss", "YYYYMMDD_HHmmss", "YY.MM.DD"];
+const ORDERS: Order[] = ["list", "name", "modified", "created"];
+const CASINGS: Casing[] = ["keep", "lower", "upper", "title"];
+
+/** Names follow a pattern, shown for every item as it is typed. Any of them can also be typed by hand. */
+function BatchRenameDialog({ d }: { d: Of<"batchRename"> }) {
+  const [rule, setRule] = useState<Rule>(DEFAULT_RULE);
+  const [typed, setTyped] = useState<ReadonlyMap<PathKey, string>>(new Map());
+  const [limit, setLimit] = useState(200);
+  const pattern = useRef<HTMLInputElement>(null);
+  const formats = useId();
+  const planned = useMemo(() => plan(d.items, rule, typed), [d.items, rule, typed]);
+  const changes = planned.filter((item) => item.changed);
+  const blocked = planned.some((item) => item.problem);
+  const set = <K extends keyof Rule>(key: K, value: Rule[K]) => setRule((now) => ({ ...now, [key]: value }));
+  const whole = (text: string, min: number, max: number, fallback: number) => {
+    const value = Number.parseInt(text, 10);
+    return Number.isNaN(value) ? fallback : Math.min(max, Math.max(min, value));
+  };
+  const insert = (token: Token) => {
+    const input = pattern.current;
+    if (!input) return;
+    const text = `{${token}}`;
+    const from = input.selectionStart ?? input.value.length;
+    const to = input.selectionEnd ?? from;
+    set("template", input.value.slice(0, from) + text + input.value.slice(to));
+    requestAnimationFrame(() => {
+      input.focus();
+      input.setSelectionRange(from + text.length, from + text.length);
+    });
+  };
+  const edit = (path: PathKey, name: string | null) => setTyped((now) => {
+    const next = new Map(now);
+    if (name === null) next.delete(path);
+    else next.set(path, name);
+    return next;
+  });
+  return (
+    <Modal
+      title={t("batchTitle")}
+      class="batch-rename"
+      onCancel={close}
+      actions={<>
+        <button class="standard" onClick={close}>{t("cancel")}</button>
+        <button id="confirm" class="primary" disabled={blocked || !changes.length}
+          onClick={() => void confirmBatchRename(d.tab, changes.map((item) => ({ path: item.source.path, name: item.name })))}>
+          {t("batchApply", number(changes.length))}
+        </button>
+      </>}
+    >
+      <div class="batch-rules">
+        <label class="batch-pattern">
+          <span>{t("batchPattern")}</span>
+          <input ref={pattern} autofocus spellcheck={false} value={rule.template} onInput={(e) => set("template", e.currentTarget.value)} />
+        </label>
+        <div class="batch-tokens" role="group" aria-label={t("batchPattern")}>
+          {TOKENS.map((token) => (
+            <button key={token} class="standard" onMouseDown={(e) => e.preventDefault()} onClick={() => insert(token)}>
+              <code>{`{${token}}`}</code>{t(`token_${token}`)}
+            </button>
+          ))}
+        </div>
+        <p class="muted">{t("batchPatternHelp")}</p>
+        <label><span>{t("batchFind")}</span>
+          <input spellcheck={false} value={rule.find} onInput={(e) => set("find", e.currentTarget.value)} />
+        </label>
+        <label><span>{t("batchReplace")}</span>
+          <input spellcheck={false} value={rule.replace} onInput={(e) => set("replace", e.currentTarget.value)} />
+        </label>
+        <label class="check">
+          <input type="checkbox" checked={rule.matchCase} onChange={(e) => set("matchCase", e.currentTarget.checked)} />
+          {t("batchMatchCase")}
+        </label>
+        <label><span>{t("batchStart")}</span>
+          <input type="number" min={0} value={rule.start}
+            onInput={(e) => set("start", whole(e.currentTarget.value, 0, 1e9, rule.start))} />
+        </label>
+        <label><span>{t("batchDigits")}</span>
+          <input type="number" min={1} max={10} value={rule.digits}
+            onInput={(e) => set("digits", whole(e.currentTarget.value, 1, 10, rule.digits))} />
+        </label>
+        <label><span>{t("batchOrder")}</span>
+          <select value={rule.order} onChange={(e) => set("order", e.currentTarget.value as Order)}>
+            {ORDERS.map((order) => <option key={order} value={order}>{t(`order_${order}`)}</option>)}
+          </select>
+        </label>
+        <label><span>{t("batchDateFormat")}</span>
+          <input list={formats} spellcheck={false} value={rule.dateFormat} onInput={(e) => set("dateFormat", e.currentTarget.value)} />
+          <datalist id={formats}>{DATE_FORMATS.map((format) => <option key={format} value={format} />)}</datalist>
+        </label>
+        <label><span>{t("batchCase")}</span>
+          <select value={rule.casing} onChange={(e) => set("casing", e.currentTarget.value as Casing)}>
+            {CASINGS.map((casing) => <option key={casing} value={casing}>{t(`case_${casing}`)}</option>)}
+          </select>
+        </label>
+      </div>
+      <p id="batch-summary">{t("batchPreview", number(planned.length), number(changes.length))} <span class="muted">{t("batchTypedHelp")}</span></p>
+      <ul class="batch-preview" aria-describedby="batch-summary">
+        <li class="batch-head muted" aria-hidden="true"><span /><span>{t("batchOriginal")}</span><span /><span>{t("batchNew")}</span></li>
+        {planned.slice(0, limit).map(({ source, name, changed, problem }) => (
+          <li key={source.path} class={changed ? undefined : "same"}>
+            <FileIcon icon={source.folder ? { kind: "folder" } : { kind: "file", value: splitStem(source.name, false)[1].slice(1).toLowerCase() }}
+              size={16} loading="lazy" />
+            <span class="path" title={source.path}>{source.name}</span>
+            <Glyph name="forward" />
+            <input spellcheck={false} value={name} aria-label={`${t("batchNew")}: ${source.name}`} aria-invalid={!!problem}
+              title={problem ? t(`naming_${problem}`) : undefined}
+              onInput={(e) => edit(source.path, e.currentTarget.value)} />
+            {typed.has(source.path)
+              ? <button class="icon" title={t("batchReset")} aria-label={t("batchReset")} onClick={() => edit(source.path, null)}><Glyph name="undo" /></button>
+              : <span />}
+            {problem && <span class="badge">{t(`naming_${problem}`)}</span>}
+          </li>
+        ))}
+        {planned.length > limit && (
+          <li>
+            <button class="link" onClick={() => setLimit(limit + 1000)}>{t("showMore", number(planned.length - limit))}</button>
+          </li>
+        )}
+      </ul>
+    </Modal>
+  );
+}
+
 const PAGES = {
   general: {
     saved: { language: "system", start: "home", singleClick: false, confirmTrash: false, tray: true, autostart: false, winE: false, hotkey: "Alt+Space", autoUpdate: true },

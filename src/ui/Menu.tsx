@@ -4,7 +4,7 @@ import { api } from "../api";
 import type { ImageInfo, PathKey, Row } from "../api";
 import { t } from "../i18n";
 import {
-  askClearRecent, askTrash, clipboard, forgetRecent, hasRecentTerm, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
+  askBatchRename, askClearRecent, askTrash, clipboard, forgetRecent, hasRecentTerm, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
   inFolder, isFixed, mapDrive, navigate, newTab, newWindow, openLocation, openPreview, openRow, openTargetLocation, openTerminal, openWith, paste,
   pasteShortcut, placeAt, saveSettings, settings, placeProperties, placeShellMenu, reload, runAsAdmin, setWallpaper, shellMenu, shortcutsHere, showProperties,
   startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo,
@@ -252,7 +252,8 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
       ...(file && ARCHIVES.has(row.ext)
         ? [{ label: t("extractAll"), icon: "archive" as const, run: () => extract(id, row.path), line: true }]
         : []),
-      { label: t("compress"), icon: "archive", run: () => compress(id), line: !file || !ARCHIVES.has(row.ext) },
+      { label: t("batchRename"), icon: "rename", run: () => askBatchRename(id), line: !file || !ARCHIVES.has(row.ext) },
+      { label: t("compress"), icon: "archive", run: () => compress(id) },
       { label: t("copyPath"), icon: "path", keys: "Ctrl+Shift+C", run: () => copyPaths(id) },
       { label: t("createShortcut"), icon: "link", run: () => shortcutsHere(id), disabled: !folder },
       { label: t("tags"), icon: "tag", run: () => tagItems(id).then((items) => openAt(at.x, at.y, items), fail) },

@@ -603,6 +603,28 @@ dialog .actions button { min-width: 110px; }
 .targets li > span:not(.path) { flex: none; }
 .targets .path { user-select: text; }
 .failures { color: var(--danger); }
+dialog.batch-rename { width: min(860px, 94vw); }
+.batch-rules { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px 12px; margin-bottom: 14px; }
+.batch-rules label:not(.check) { display: grid; gap: 4px; align-content: start; }
+.batch-rules .check { align-self: end; min-height: 30px; }
+.batch-rules > p { margin: 0 !important; }
+.batch-pattern, .batch-tokens, .batch-rules > p { grid-column: 1 / -1; }
+.batch-pattern input { font-size: 14px; }
+.batch-tokens { display: flex; flex-wrap: wrap; gap: 6px; }
+.batch-tokens button { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 3px 9px; }
+.batch-tokens code { color: var(--accent); font-size: 12px; }
+.batch-preview { max-height: 38vh; overflow: auto; border: 1px solid var(--line); border-radius: 4px; }
+.batch-preview li {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr) 12px minmax(0, 1.25fr) 32px auto; align-items: center; gap: 8px;
+  padding: 3px 10px;
+}
+.batch-preview .batch-head { position: sticky; top: 0; z-index: 1; padding-block: 6px; background: var(--surface); font-size: 12px; }
+.batch-preview li:last-child:has(> .link) { display: block; padding: 6px 10px; }
+.batch-preview li > .glyph { font-size: 10px; color: var(--muted); }
+.batch-preview li input { min-height: 26px; padding: 2px 8px; }
+.batch-preview li.same input { color: var(--muted); }
+.batch-preview [aria-invalid="true"] { border-color: var(--danger); }
+.batch-preview .icon { width: 30px; height: 26px; }
 .form, #name-form { display: grid; gap: 8px; }
 .form hr { width: 100%; margin: 6px 0; border: 0; border-top: 1px solid var(--line); }
 .pages { display: flex; gap: 4px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }

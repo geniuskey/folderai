@@ -4,7 +4,7 @@ import { t } from "../i18n";
 import type { Key } from "../i18n";
 import { layout } from "../layout";
 import {
-  activeId, analyzing, askTrash, busy, canReopenTab, closedTabs, cancelScan, clipboard, clearSelection, closeOtherTabs, compress, closeTab, copyPath,
+  activeId, analyzing, askBatchRename, askTrash, busy, canReopenTab, closedTabs, cancelScan, clipboard, clearSelection, closeOtherTabs, compress, closeTab, copyPath,
   copyPaths, createFolder, createTextFile, dialog, driveName, duplicateTab, editAddress, fail, favorites, goBack, goForward, goToText, goUp,
   history, inFolder, invertSelection, mapDrive, navigate, newTab, newTypes, newWindow, onDrives, openAssistant, openTerminal, openWith, paste,
   pasteShortcut, placeName, reload, reopenTab, revealInTree, runAsAdmin, search, selectAll, settings, setWallpaper, shortcutsHere, shownDrives,
@@ -102,6 +102,7 @@ function commands(tab: Tab): Entry[] {
     command("copy", "copy", "Ctrl+C", () => toClipboard(id, "copy"), { disabled: none }),
     command("paste", "paste", "Ctrl+V", () => paste(id), { disabled: !folder || !clipboard.peek() || busy.peek() }),
     command("rename", "rename", "F2", () => startRename(id), { disabled: none }),
+    command("batchRename", "rename", "", () => askBatchRename(id), { disabled: none || busy.peek() }),
     command("selectAll", "checkboxes", "Ctrl+A", () => selectAll(id), { disabled: pc || tab.total === 0 }),
     command("selectNone", "selectNone", "", () => clearSelection(id), { disabled: none }),
     command("invertSelection", "checkboxes", "", () => invertSelection(id), { disabled: pc || tab.total === 0 }),

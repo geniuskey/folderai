@@ -7,6 +7,8 @@ import type {
   AgentReply, Answer, AppError, ArcData, ChartData, Chosen, Clip, Drive, Group, GroupBy, History, Located, Look, MenuCommand, MenuTarget, Mode, NewType, OnConflict, PastePlan, PathKey, Place, Preview, Report, Row,
   SearchSummary, Settings, SortBy, Status, Summary, TrashPlan, Turn, Update,
 } from "./api";
+import { withIds } from "./batchRename";
+import type { Source } from "./batchRename";
 import { splitName } from "./format";
 import { errorText, locale, t } from "./i18n";
 import { forgetAllViews, forgetView, ownView, rememberView, viewFor } from "./folderViews";
@@ -111,7 +113,8 @@ export type Dialog =
   | { type: "undo"; preview: Preview; redo: boolean }
   | { type: "report"; report: Report }
   | { type: "issues"; scan: number; total: number }
-  | { type: "clearRecent" };
+  | { type: "clearRecent" }
+  | { type: "batchRename"; tab: number; items: Source[] };
 
 export const tabs = signal<Tab[]>([]);
 export const activeId = signal(0);
@@ -1520,6 +1523,30 @@ function renameAll(id: number, paths: PathKey[], row: Row, name: string, hidden:
     const report = await api.renameMany(paths, base);
     for (const [from, to] of report.movedFolders ?? []) await followMove(from, to);
     await finish(id, report, select);
+  });
+}
+
+/** The selected items, in list order, for the batch rename dialog. */
+export async function askBatchRename(id: number) {
+  const tab = getTab(id);
+  if (!tab || tab.listing === null || tab.selected.size === 0 || busy.peek() || handsOn() || dialog.peek()) return;
+  const { listing, selected } = tab;
+  const rows = await selectedRows([...selected].sort((a, b) => a - b), (start, count) => api.listPage(listing, start, count, null));
+  const now = getTab(id);
+  if (now?.listing !== listing || now.selected !== selected || dialog.peek()) return;
+  dialog.value = {
+    type: "batchRename", tab: id,
+    items: withIds(rows.map(({ path, name, folder, modified, created }) => ({ path, name, folder, modified, created }))),
+  };
+}
+
+export function confirmBatchRename(id: number, items: { path: PathKey; name: string }[]) {
+  dialog.value = null;
+  const folder = getTab(id)?.path ?? null;
+  return working(async () => {
+    const report = await api.renameEach(items);
+    for (const [from, to] of report.movedFolders ?? []) await followMove(from, to);
+    await finish(id, report, folder);
   });
 }
 

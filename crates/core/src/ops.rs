@@ -320,6 +320,106 @@ pub fn rename_many(items: &[PathKey], name: &str) -> Result<Report> {
     Ok(report)
 }
 
+#[derive(Clone, Debug, Deserialize)]
+pub struct NewName {
+    pub path: PathKey,
+    pub name: String,
+}
+
+/// Gives each item its own new name in its own folder, without replacing
+/// anything. Items may trade names or pass them along: one whose new name
+/// another item still holds waits under a name of its own first, and undoing
+/// the chains last to first puts every name back.
+pub fn rename_each(items: &[NewName]) -> Report {
+    let mut results: Vec<Result<PathBuf>> = Vec::with_capacity(items.len());
+    let mut folders = Vec::with_capacity(items.len());
+    for NewName { path: PathKey(path), name } in items {
+        // A link to a folder counts as one, as in the list.
+        let folder = fs::metadata(paths::io(path)).map(|m| m.is_dir());
+        folders.push(folder.as_ref().is_ok_and(|&f| f));
+        let target = folder.map_err(Error::from).and_then(|_| {
+            paths::validate_name(name)?;
+            let parent = path.parent().filter(|_| path.file_name().is_some());
+            let target = parent.ok_or_else(|| Error::new(Code::InvalidPath, path.display().to_string()))?.join(name);
+            if results.iter().flatten().any(|t| same_path(t, &target)) {
+                return Err(Error::new(Code::AlreadyExists, target.display().to_string()));
+            }
+            Ok(target)
+        });
+        results.push(target);
+    }
+    let moving: Vec<(usize, PathBuf)> = results
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| r.as_ref().ok().filter(|t| **t != items[i].path.0).map(|t| (i, t.clone())))
+        .collect();
+    let (hopping, direct): (Vec<_>, Vec<_>) = moving
+        .iter()
+        .cloned()
+        .partition(|(i, target)| moving.iter().any(|(j, _)| j != i && same_path(target, &items[*j].path.0)));
+
+    let mut first = Vec::new();
+    let mut waiting = Vec::new();
+    for (i, target) in hopping {
+        let from = &items[i].path.0;
+        let temp = own_name(from, "renaming");
+        match move_item(from, &temp) {
+            Ok(change) => {
+                waiting.push((i, temp, target, first.len()));
+                first.push(Some(vec![change]));
+            }
+            Err(e) => results[i] = Err(e),
+        }
+    }
+    let mut then = Vec::new();
+    for (i, target) in direct {
+        match move_item(&items[i].path.0, &target) {
+            Ok(change) => then.push(vec![change]),
+            Err(e) => results[i] = Err(e),
+        }
+    }
+    for (i, temp, target, n) in waiting {
+        match move_item(&temp, &target) {
+            Ok(change) => then.push(vec![change]),
+            Err(e) => {
+                // Back where it was, nothing is left to undo.
+                if platform::rename_noreplace(&paths::io(&temp), &paths::io(&items[i].path.0)).is_ok() {
+                    first[n] = None;
+                }
+                results[i] = Err(e);
+            }
+        }
+    }
+
+    let mut report = Report { chains: first.into_iter().flatten().chain(then).collect(), ..Report::default() };
+    for ((item, result), folder) in items.iter().zip(results).zip(folders) {
+        let path = &item.path.0;
+        match result {
+            Ok(target) => {
+                report.done += 1;
+                report.touch(path);
+                if folder && &target != path {
+                    report.moved_folders.push((item.path.clone(), PathKey(target.clone())));
+                }
+                report.created.push(PathKey(target));
+            }
+            Err(e) => report.fail(path, e),
+        }
+    }
+    report
+}
+
+fn move_item(from: &Path, to: &Path) -> Result<Change> {
+    let state = FileState::read(from)?;
+    platform::rename_noreplace(&paths::io(from), &paths::io(to))?;
+    Ok(Change::Moved { from: from.to_path_buf(), to: to.to_path_buf(), state })
+}
+
+/// The same item's path, though its case may differ.
+fn same_path(a: &Path, b: &Path) -> bool {
+    a == b || (paths::is_within(a, b) && paths::is_within(b, a))
+}
+
 /// Another program has taken these items, and may be moving them.
 pub fn handed_over(items: &[PathKey]) -> Report {
     let mut report = Report::default();
@@ -628,10 +728,15 @@ pub(crate) fn is_own_temp(name: &OsStr) -> bool {
 }
 
 fn temp_name(target: &Path) -> PathBuf {
+    own_name(target, "partial")
+}
+
+/// A name beside `target` that nothing else would use.
+fn own_name(target: &Path, ext: &str) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    target.with_file_name(format!(".folderai-{}-{t:x}-{n}.partial", std::process::id()))
+    target.with_file_name(format!(".folderai-{}-{t:x}-{n}.{ext}", std::process::id()))
 }
 
 /// Removes our own unfinished copy. It never receives a user path.
@@ -848,6 +953,118 @@ mod tests {
         assert_eq!(rename_many(&items[..1], "bad/name").unwrap_err().code, Code::InvalidName);
         let gone = rename_many(&[key(&dir.join("gone.txt"))], "z").unwrap();
         assert_eq!((gone.done, gone.failures.len()), (0, 1));
+    }
+
+    fn new_names(items: &[(&Path, &str)]) -> Vec<NewName> {
+        items.iter().map(|(path, name)| NewName { path: key(path), name: (*name).to_owned() }).collect()
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn each_item_gets_its_own_name_in_its_own_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+        fs::create_dir_all(a.join("폴더")).unwrap();
+        fs::create_dir(&b).unwrap();
+        fs::write(a.join("IMG_1.jpg"), "1").unwrap();
+        fs::write(b.join("IMG_2.jpg"), "2").unwrap();
+        let items = new_names(&[
+            (&a.join("IMG_1.jpg"), "2024-01-01 001.jpg"),
+            (&b.join("IMG_2.jpg"), "2024-01-01 001.jpg"),
+            (&a.join("폴더"), "2024-01-02 폴더"),
+        ]);
+        let report = rename_each(&items);
+        assert_eq!((report.done, report.failures.len(), report.chains.len()), (3, 0, 3));
+        assert_eq!(read(&a.join("2024-01-01 001.jpg")), "1");
+        assert_eq!(read(&b.join("2024-01-01 001.jpg")), "2");
+        assert!(a.join("2024-01-02 폴더").is_dir());
+        assert_eq!(report.moved_folders, [(key(&a.join("폴더")), key(&a.join("2024-01-02 폴더")))]);
+        assert_eq!(report.created.len(), 3);
+        assert_eq!(report.changed.len(), 2);
+    }
+
+    #[test]
+    fn swaps_and_chains_of_names_work() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        for f in ["a", "b", "x", "y"] {
+            fs::write(dir.join(f), f).unwrap();
+        }
+        let items = new_names(&[(&dir.join("a"), "b"), (&dir.join("b"), "a"), (&dir.join("x"), "y"), (&dir.join("y"), "z")]);
+        let report = rename_each(&items);
+        assert_eq!((report.done, report.failures.len()), (4, 0));
+        assert_eq!(report.created, [key(&dir.join("b")), key(&dir.join("a")), key(&dir.join("y")), key(&dir.join("z"))]);
+        assert_eq!((read(&dir.join("a")), read(&dir.join("b"))), ("b".into(), "a".into()));
+        assert_eq!((read(&dir.join("y")), read(&dir.join("z"))), ("x".into(), "y".into()));
+        assert_eq!(names(dir), ["a", "b", "y", "z"]);
+    }
+
+    #[test]
+    fn undoing_a_swap_puts_names_and_contents_back() {
+        use crate::history::{History, Kind as HistoryKind};
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::write(dir.join("a.txt"), "a").unwrap();
+        fs::create_dir(dir.join("b")).unwrap();
+        fs::write(dir.join("b").join("in.txt"), "in").unwrap();
+        let mut report = rename_each(&new_names(&[(&dir.join("a.txt"), "b"), (&dir.join("b"), "a.txt")]));
+        assert_eq!(report.done, 2);
+        assert!(dir.join("a.txt").is_dir() && read(&dir.join("b")) == "a");
+        assert_eq!(report.moved_folders, [(key(&dir.join("b")), key(&dir.join("a.txt")))]);
+        let mut history = History::default();
+        history.record(1, HistoryKind::Rename, &mut report);
+        let (result, _) = crate::history::reverse(history.take(1, false).unwrap(), &Progress::default());
+        assert!(result.failures.is_empty());
+        assert_eq!(read(&dir.join("a.txt")), "a");
+        assert_eq!(read(&dir.join("b").join("in.txt")), "in");
+        assert_eq!(names(dir), ["a.txt", "b"]);
+    }
+
+    #[test]
+    fn renaming_each_never_replaces_and_reports_what_it_cannot_do() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        for f in ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "taken.txt"] {
+            fs::write(dir.join(f), f).unwrap();
+        }
+        let items = new_names(&[
+            (&dir.join("a.txt"), "same.txt"),
+            (&dir.join("b.txt"), "same.txt"),
+            (&dir.join("c.txt"), "bad/name"),
+            (&dir.join("d.txt"), "taken.txt"),
+            (&dir.join("e.txt"), "E.txt"),
+            (&dir.join("gone.txt"), "x.txt"),
+        ]);
+        let report = rename_each(&items);
+        assert_eq!(report.done, 2);
+        let failed: Vec<_> = report.failures.iter().map(|f| (Path::new(&f.path).file_name().unwrap().to_owned(), f.error.code)).collect();
+        assert_eq!(
+            failed,
+            [
+                ("b.txt".into(), Code::AlreadyExists),
+                ("c.txt".into(), Code::InvalidName),
+                ("d.txt".into(), Code::AlreadyExists),
+                ("gone.txt".into(), Code::NotFound),
+            ]
+        );
+        assert_eq!(read(&dir.join("same.txt")), "a.txt");
+        assert_eq!(read(&dir.join("taken.txt")), "taken.txt");
+        assert_eq!(names(dir), ["E.txt", "b.txt", "c.txt", "d.txt", "same.txt", "taken.txt"]);
+
+        // `b` cannot move on, so `a` comes back from waiting for its name.
+        let report = rename_each(&new_names(&[(&dir.join("same.txt"), "b.txt"), (&dir.join("b.txt"), "taken.txt")]));
+        assert_eq!((report.done, report.failures.len(), report.chains.len()), (0, 2, 0));
+        assert_eq!(names(dir), ["E.txt", "b.txt", "c.txt", "d.txt", "same.txt", "taken.txt"]);
+        assert_eq!(read(&dir.join("same.txt")), "a.txt");
+
+        let unchanged = rename_each(&new_names(&[(&dir.join("E.txt"), "E.txt")]));
+        assert_eq!((unchanged.done, unchanged.chains.len()), (1, 0));
+        assert_eq!(unchanged.created, [key(&dir.join("E.txt"))]);
     }
 
     struct Fixture {

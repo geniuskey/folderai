@@ -23,7 +23,7 @@ use folderai_core::complete::{self, Completion};
 use folderai_core::details::{self, ItemInfo};
 use folderai_core::listing::{Group, GroupSpec, Listing, Row, SortBy};
 use folderai_core::nlsearch::{self, Day};
-use folderai_core::ops::{self, Mode, OnConflict, PastePlan, Report, TrashPlan};
+use folderai_core::ops::{self, Mode, NewName, OnConflict, PastePlan, Report, TrashPlan};
 use folderai_core::platform::{self, Accent, Drive};
 use folderai_core::preview::{self as file_preview, Media};
 use folderai_core::progress::{Progress, Status};
@@ -910,6 +910,21 @@ async fn rename_many(app: State<'_, Shared>, paths: Vec<PathKey>, name: String) 
     .await
 }
 
+/// Gives each item its own new name. One undo puts them all back.
+#[tauri::command]
+async fn rename_each(app: State<'_, Shared>, items: Vec<NewName>) -> Result<Report> {
+    pool(app, move |app| {
+        let report = ops::rename_each(&items);
+        for change in report.chains.iter().flatten() {
+            if let history::Change::Moved { from, to, .. } = change {
+                lock(&app.searches).values().for_each(|search| search.rebase(from, to));
+            }
+        }
+        Ok(app.recorded(history::Kind::Rename, report))
+    })
+    .await
+}
+
 /// Updates the paths of a renamed folder and what is inside it.
 #[tauri::command]
 async fn rebase(app: State<'_, Shared>, paths: Vec<PathKey>, from: PathKey, to: PathKey) -> Result<Vec<PathKey>> {
@@ -1604,6 +1619,7 @@ fn main() {
             map_drive,
             disconnect_drive,
             rename_many,
+            rename_each,
             compress,
             extract,
             image_bytes,
