@@ -1,8 +1,11 @@
 //! New releases on GitHub, and installing one. Only GitHub's own hosts are
-//! contacted, over https.
+//! contacted, over https, and only an installer signed with one of the app's
+//! keys is started.
 
 use crate::progress::Progress;
 use crate::{Code, Error, Result};
+use base64::Engine;
+use minisign_verify::{PublicKey, Signature, StreamVerifier};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -24,6 +27,9 @@ const RELEASES: &str = concat!("https://github.com/", repo!(), "/releases");
 const HOSTS: [&str; 4] =
     ["api.github.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"];
 const MAX_INSTALLER: u64 = 512 << 20;
+/// Minisign keys that release installers are signed with, as `tauri signer`
+/// makes them. A new key is added a release before the old one is dropped.
+const KEYS: [&str; 1] = ["RWQX6KUv0n3P3QT/CC66/RpQbB/GkizKvFUALiB1kRl/qM8/+TElLOAN"];
 const MAX_NOTES: usize = 4000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,7 +93,7 @@ fn installer_name(name: &str) -> bool {
 }
 
 /// The release, if it is newer than `current`. A newer one without an
-/// installer and its digest fails, so that the user gets it by hand.
+/// installer, its digest and its signature fails, so that the user gets it by hand.
 fn newer(release: &Value, current: &str) -> Result<Option<Update>> {
     if release["draft"].as_bool() == Some(true) || release["prerelease"].as_bool() == Some(true) {
         return Ok(None);
@@ -97,6 +103,8 @@ fn newer(release: &Value, current: &str) -> Result<Option<Update>> {
         let asset = release["assets"].as_array()?.iter().find(|a| a["name"].as_str().is_some_and(installer_name))?;
         let url = asset["browser_download_url"].as_str()?;
         release_url(url, "download/").ok()?;
+        let signed = format!("{url}.sig");
+        release["assets"].as_array()?.iter().find(|a| a["browser_download_url"].as_str() == Some(&signed))?;
         let sha256 = Some(asset["digest"].as_str()?.strip_prefix("sha256:")?.to_ascii_lowercase()).filter(|d| sha256_hex(d))?;
         Some(Update {
             version: tag.trim_start_matches(['v', 'V']).into(),
@@ -108,7 +116,7 @@ fn newer(release: &Value, current: &str) -> Result<Option<Update>> {
             sha256: Some(sha256),
         })
     };
-    update().map(Some).ok_or_else(|| failed(format!("{tag} has no installer with a SHA-256 digest")))
+    update().map(Some).ok_or_else(|| failed(format!("{tag} has no signed installer with a SHA-256 digest")))
 }
 
 /// The response to a request that has been sent: its status, where it
@@ -290,7 +298,7 @@ pub fn check(current: &str) -> Result<Option<Update>> {
 }
 
 /// Downloads the installer of a release newer than `current` into `dir`, and
-/// checks its size and digest.
+/// checks its size, digest and signature.
 pub fn download(update: &Update, current: &str, dir: &Path, progress: &Progress) -> Result<PathBuf> {
     if !installer_name(&update.name) || update.size == 0 || update.size > MAX_INSTALLER {
         return Err(failed("unexpected installer"));
@@ -302,13 +310,16 @@ pub fn download(update: &Update, current: &str, dir: &Path, progress: &Progress)
         return Err(failed(format!("{} is not newer than {current}", update.version)));
     }
     release_url(&update.url, "download/")?;
+    let signature = signature(&fetch_text(&format!("{}.sig", update.url))?)?;
+    let keys = keys(&KEYS);
+    let verifier = verifier(&keys, &signature)?;
     fs::create_dir_all(dir)?;
     let file = dir.join(&update.name);
     let part = dir.join(format!("{}.part", update.name));
     progress.start(1);
     progress.expect(update.size);
     progress.working_on(&file);
-    let result = fetch(update, &part, progress).and_then(|()| Ok(fs::rename(&part, &file)?));
+    let result = fetch(update, verifier, &part, progress).and_then(|()| Ok(fs::rename(&part, &file)?));
     if result.is_err() {
         let _ = fs::remove_file(&part);
     }
@@ -317,7 +328,29 @@ pub fn download(update: &Update, current: &str, dir: &Path, progress: &Progress)
     Ok(file)
 }
 
-fn fetch(update: &Update, part: &Path, progress: &Progress) -> Result<()> {
+/// A small file, such as a signature.
+fn fetch_text(url: &str) -> Result<String> {
+    let mut text = String::new();
+    get(url, "application/octet-stream", Duration::from_secs(20))?.take(4096).read_to_string(&mut text).map_err(failed)?;
+    Ok(text)
+}
+
+/// A `.sig` file of `tauri signer`: a minisign signature, in base64.
+fn signature(text: &str) -> Result<Signature> {
+    let bytes = base64::engine::general_purpose::STANDARD.decode(text.trim()).map_err(failed)?;
+    Signature::decode(&String::from_utf8(bytes).map_err(failed)?).map_err(failed)
+}
+
+fn keys(list: &[&str]) -> Vec<PublicKey> {
+    list.iter().filter_map(|key| PublicKey::from_base64(key).ok()).collect()
+}
+
+/// Checks what it is given against `signature`, with whichever of `keys` made it.
+fn verifier<'a>(keys: &'a [PublicKey], signature: &'a Signature) -> Result<StreamVerifier<'a>> {
+    keys.iter().find_map(|key| key.verify_stream(signature).ok()).ok_or_else(|| failed("not signed with the app's key"))
+}
+
+fn fetch(update: &Update, mut verifier: StreamVerifier, part: &Path, progress: &Progress) -> Result<()> {
     let mut reader = get(&update.url, "application/octet-stream", Duration::from_secs(60))?.take(update.size + 1);
     let mut out = fs::File::create(part)?;
     let mut hash = Sha256::new();
@@ -330,6 +363,7 @@ fn fetch(update: &Update, part: &Path, progress: &Progress) -> Result<()> {
         }
         out.write_all(&buf[..n])?;
         hash.update(&buf[..n]);
+        verifier.update(&buf[..n]);
         total += n as u64;
         progress.copied(n as u64);
     }
@@ -338,7 +372,10 @@ fn fetch(update: &Update, part: &Path, progress: &Progress) -> Result<()> {
         return Err(failed(format!("size {total}, expected {}", update.size)));
     }
     let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    if update.sha256.as_deref() == Some(digest.as_str()) { Ok(()) } else { Err(failed("digest mismatch")) }
+    if update.sha256.as_deref() != Some(digest.as_str()) {
+        return Err(failed("digest mismatch"));
+    }
+    verifier.finalize().map_err(|_| failed("signature mismatch"))
 }
 
 /// Starts the installer without questions. It closes this app if it still
@@ -363,6 +400,11 @@ mod tests {
                     "name": "Folderai_0.3.0_x64-setup.exe", "size": 1234, "digest": format!("sha256:{}", "AB".repeat(32)),
                     "browser_download_url":
                         "https://github.com/geniuskey/folderai/releases/download/v0.3.0/Folderai_0.3.0_x64-setup.exe",
+                },
+                {
+                    "name": "Folderai_0.3.0_x64-setup.exe.sig", "size": 400,
+                    "browser_download_url":
+                        "https://github.com/geniuskey/folderai/releases/download/v0.3.0/Folderai_0.3.0_x64-setup.exe.sig",
                 },
             ],
         })
@@ -405,6 +447,39 @@ mod tests {
             release["assets"][1]["digest"] = digest;
             assert_eq!(newer(&release, "0.2.0").unwrap_err().code, Code::Update);
         }
+    }
+
+    #[test]
+    fn an_installer_without_a_signature_is_not_offered() {
+        let mut release = release("v0.3.0");
+        release["assets"].as_array_mut().unwrap().pop();
+        assert_eq!(newer(&release, "0.2.0").unwrap_err().code, Code::Update);
+    }
+
+    /// Made with `tauri signer` and a key for these tests only.
+    const TEST_KEY: &str = "RWRE0r2RrCu0dkM2wZv13h3WI9QEUIIFwZTnd6dgEgR7XKy02D9c9K10";
+    const TEST_SIG: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSRTByMlJyQ3UwZGhJeVZIMTFjWDlOYnV1Y1pnQzRVMlk1RzRFWElZNUFDQkZOS1BzelRobU14cS9Dcm9lbGNNZjB2V0R6TXdQbG5kc2c2K0pUa1VCMHJxY2g1NktWREE4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDg4MDIwCWZpbGU6VGVzdF94NjQtc2V0dXAuZXhlCnVIcW9DTHJiRy9qaTJZWjd4a3NWK3ZQL0svU3Qwblc0M1MwWjlpQWtTQ1l1M1JEbmtET3JXa0d3UFBnOVV3RzVEYi96RUR5REtWeVNzT2lCczdqOUNRPT0K";
+    const SIGNED: &[u8] = b"FolderAI test installer\n";
+
+    fn verified(keys: &[PublicKey], parts: &[&[u8]]) -> Result<()> {
+        let signature = signature(TEST_SIG)?;
+        let mut verifier = verifier(keys, &signature)?;
+        parts.iter().for_each(|part| verifier.update(part));
+        verifier.finalize().map_err(failed)
+    }
+
+    #[test]
+    fn only_installers_signed_with_a_known_key_pass() {
+        assert_eq!(keys(&KEYS).len(), KEYS.len());
+        let test = keys(&[TEST_KEY]);
+        assert!(verified(&test, &[SIGNED]).is_ok());
+        let (head, tail) = SIGNED.split_at(7);
+        assert!(verified(&test, &[head, tail]).is_ok());
+        assert!(verified(&test, &[b"FolderAI test installer!\n"]).is_err());
+        assert!(verified(&keys(&KEYS), &[SIGNED]).is_err());
+        assert!(verified(&[], &[SIGNED]).is_err());
+        assert!(signature("not base64!").is_err());
+        assert!(signature(&base64::engine::general_purpose::STANDARD.encode("untrusted comment: x\nRWQ=")).is_err());
     }
 
     #[test]

@@ -121,6 +121,22 @@ jobs:
           Copy-Item LICENSE portable/LICENSE.txt
           Copy-Item THIRD_PARTY_LICENSES.md portable/
           Compress-Archive -Path portable/* -DestinationPath packages/FolderAI_x64-portable.zip
+      # The app's updater only starts an installer signed with a key it knows.
+      - name: Sign the installer
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $setup = (Get-Item packages/*_x64-setup.exe).FullName
+          pnpm tauri signer sign $setup
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Its key ID must be one of those in update.rs.
+          $text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((Get-Content "$setup.sig" -Raw).Trim()))
+          $id = [Convert]::FromBase64String($text.Split("`n")[1].Trim())[2..9] -join ','
+          $keys = (Select-String crates/core/src/update.rs -Pattern '^const KEYS').Line | Select-String '"(RW[^"]+)"' -AllMatches
+          $ids = $keys.Matches | ForEach-Object { [Convert]::FromBase64String($_.Groups[1].Value)[2..9] -join ',' }
+          if ($ids -notcontains $id) { throw "The installer is signed with a key the app does not know." }
       - uses: actions/upload-artifact@v7
         with:
           name: folderai-windows-x64
@@ -150,5 +166,6 @@ jobs:
         # A name without a version keeps the site's latest/download link working.
         # The tag is made here, on the commit that was tested.
         run: |
+          mv dist/FolderAI_*_x64-setup.exe.sig dist/FolderAI_x64-setup.exe.sig
           mv dist/FolderAI_*_x64-setup.exe dist/FolderAI_x64-setup.exe
-          gh release create "$TAG" dist/FolderAI_x64-setup.exe dist/FolderAI_x64-portable.zip --target "$GITHUB_SHA" --title "FolderAI $TAG" --generate-notes
+          gh release create "$TAG" dist/FolderAI_x64-setup.exe dist/FolderAI_x64-setup.exe.sig dist/FolderAI_x64-portable.zip --target "$GITHUB_SHA" --title "FolderAI $TAG" --generate-notes
