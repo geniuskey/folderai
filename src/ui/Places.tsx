@@ -102,36 +102,9 @@ export function Sidebar({ tab }: { tab: Tab }) {
               <button class="pin" title={t("removeFavorite")} aria-label={t("removeFavorite") + " " + item.name} onClick={() => removeItem(item.key)}><Glyph name="pinnedFill" /><Glyph name="pinned" /></button>
             </div></li>
           ))}
-          {favorites.value.map((f, i) => {
-            const name = placeName(f);
-            return (
-              <li key={f.path}>
-                <div
-                  class={f.path === tab.path ? "entry on" : "entry"} data-favorite={i}
-                  onContextMenu={(e) => void openPlaceMenu(e, tab.id, f.path, "favorites")}
-                  {...dropOn(f.path, name)}
-                >
-                  {editor(f.path, "favorites", placeIcon(f)) ?? (
-                    <button
-                      class="place" title={f.display}
-                      aria-current={f.path === tab.path ? "page" : undefined}
-                      onClick={() => void navigate(tab.id, f.path)}
-                      onAuxClick={(e) => e.button === 1 && void newTab(f.path)}
-                    >
-                      <FileIcon icon={placeIcon(f)} />
-                      <span class="text">{name}</span>
-                    </button>
-                  )}
-                  <button
-                    class="pin" aria-label={`${t("removeFavorite")}: ${name}`} title={t("removeFavorite")}
-                    onClick={() => void toggleFavorite(f.path)}
-                  >
-                    <Glyph name="pinnedFill" /><Glyph name="pinned" />
-                  </button>
-                </div>
-              </li>
-            );
-          })}
+          {favorites.value.map((f, i) => (
+            <Branch key={f.path} tab={tab} path={f.path} name={placeName(f)} icon={placeIcon(f)} level={0} section="favorites" favorite={i} title={f.display} />
+          ))}
         </ul>
         {showThisPc && <>
           <hr />
@@ -153,9 +126,15 @@ async function trashPlace(id: number, path: PathKey, permanent: boolean) {
   else askTrash(id, [path], permanent);
 }
 
-type BranchProps = { tab: Tab; path: PathKey; name: string; icon: Icon; level: number; drive?: Drive };
+type BranchProps = {
+  tab: Tab; path: PathKey; name: string; icon: Icon; level: number; drive?: Drive;
+  section?: Section;
+  title?: string;
+  /** Its place among the favorites, when it is one rather than a folder inside one. */
+  favorite?: number;
+};
 
-function Branch({ tab, path, name, icon, level, drive }: BranchProps) {
+function Branch({ tab, path, name, icon, level, drive, section = "tree", favorite, title = name }: BranchProps) {
   const used = drive?.total && drive.free !== null ? 1 - drive.free / drive.total : null;
   const pc = path === THIS_PC;
   const [open, setOpen] = useState(pc);
@@ -164,7 +143,11 @@ function Branch({ tab, path, name, icon, level, drive }: BranchProps) {
   const here = path === tab.path;
   const expandable = pc || folders === null || folders.length > 0;
   const entry = useRef<HTMLDivElement>(null);
-  const follows = settings.value?.expandToFolder ?? false;
+  // Only the tree under This PC follows the folder that is open.
+  const tree = section === "tree";
+  const follows = tree && (settings.value?.expandToFolder ?? false);
+  // Drives stay put, and so do favorites.
+  const movable = level >= (tree ? 2 : 1);
   const above = !here && (pc || (tab.place?.crumbs.some((c) => c.path === path) ?? false));
   const asked = reveal.value;
 
@@ -178,7 +161,7 @@ function Branch({ tab, path, name, icon, level, drive }: BranchProps) {
 
   // Ctrl+Shift+E opens the way down to this folder, whatever the setting.
   useEffect(() => {
-    if (!asked) return;
+    if (!asked || !tree) return;
     if (above) setOpen(true);
     if (!here) return;
     // The folders above it may have only just opened.
@@ -205,11 +188,11 @@ function Branch({ tab, path, name, icon, level, drive }: BranchProps) {
     <li>
       <div
         ref={entry}
-        class={here ? "entry on" : "entry"}
+        class={here ? "entry on" : "entry"} data-favorite={favorite}
         style={{ paddingLeft: `${level * 14}px` }}
         onContextMenu={(e) => {
           const branch = expandable ? { open, toggle: () => setOpen(!open) } : undefined;
-          void openPlaceMenu(e, tab.id, path, "tree", branch);
+          void openPlaceMenu(e, tab.id, path, section, branch);
         }}
         {...dropOn(path, name)}
       >
@@ -220,15 +203,14 @@ function Branch({ tab, path, name, icon, level, drive }: BranchProps) {
         >
           {expandable && <Glyph name={open ? "down" : "right"} />}
         </button>
-        {editor(path, "tree", icon) ?? (
+        {editor(path, section, icon) ?? (
           <button
-            class="place" title={used === null ? name : `${name}
+            class="place" title={used === null ? title : `${name}
 ${t("freeOf", bytes(drive!.free!), bytes(drive!.total!))}`}
             aria-expanded={expandable ? open : undefined}
             aria-current={here ? "page" : undefined}
             onMouseDown={(e) => {
-              // Folders can be dragged from here, but drives stay put.
-              if (level < 2 || (e.button !== 0 && e.button !== 2)) return;
+              if (!movable || (e.button !== 0 && e.button !== 2)) return;
               const drag = () => {
                 void dragFiles([path]);
                 return false;
@@ -239,7 +221,7 @@ ${t("freeOf", bytes(drive!.free!), bytes(drive!.total!))}`}
             onAuxClick={(e) => e.button === 1 && void newTab(path)}
             onDblClick={() => expandable && setOpen(true)}
             onKeyDown={(e) => {
-              if (e.key === "Delete" && !e.altKey && !e.ctrlKey && level >= 2) {
+              if (e.key === "Delete" && !e.altKey && !e.ctrlKey && movable) {
                 e.preventDefault();
                 e.stopPropagation();
                 void trashPlace(tab.id, path, e.shiftKey);
@@ -275,6 +257,14 @@ ${t("freeOf", bytes(drive!.free!), bytes(drive!.total!))}`}
             )}
           </button>
         )}
+        {favorite !== undefined && (
+          <button
+            class="pin" aria-label={`${t("removeFavorite")}: ${name}`} title={t("removeFavorite")}
+            onClick={() => void toggleFavorite(path)}
+          >
+            <Glyph name="pinnedFill" /><Glyph name="pinned" />
+          </button>
+        )}
       </div>
       {open && (
         <ul>
@@ -286,7 +276,7 @@ ${t("freeOf", bytes(drive!.free!), bytes(drive!.total!))}`}
                 />
               ))
             : folders?.map((f) => (
-                <Branch key={f.path} tab={tab} path={f.path} name={f.name} icon={rowIcon(f)} level={level + 1} />
+                <Branch key={f.path} tab={tab} path={f.path} name={f.name} icon={rowIcon(f)} level={level + 1} section={section} />
               ))}
         </ul>
       )}

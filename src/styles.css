@@ -198,7 +198,7 @@ small { font-size: 12px; }
 .entry:has([data-menu]) { box-shadow: inset 0 0 0 1px var(--accent); }
 .entry button:hover:not(:disabled), .entry button:active:not(:disabled) { background: none; }
 .place { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 100%; padding: 0 8px 0 2px; text-align: left; }
-#favorites .place, #recent .place { padding-left: 24px; }
+#favorites .entry > .place:first-child, #recent .place { padding-left: 24px; }
 /* Where dragged folders would go among the favorites. */
 #favorites { position: relative; }
 #favorites[data-insert]::after {

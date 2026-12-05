@@ -94,7 +94,8 @@ const GAP_SHARE = 0.25;
 function favoriteGap(at: Element | null, y: number) {
   const list = document.getElementById("favorites");
   const nav = list?.closest("nav");
-  if (!list || !at || !nav?.contains(at)) return null;
+  // Folders inside a favorite take what is dropped on them.
+  if (!list || !at || !nav?.contains(at) || at.closest("#favorites li ul")) return null;
   const top = document.getElementById("recent")?.getBoundingClientRect().bottom ?? -Infinity;
   const bottom = document.getElementById("drives")?.getBoundingClientRect().top ?? Infinity;
   if (y < top || y > bottom) return null;
