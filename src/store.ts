@@ -889,6 +889,14 @@ export async function openRow(id: number, row: Row, keys?: { altKey: boolean; ct
   else await api.openFile(row.path).catch(fail);
 }
 
+/** Takes the selected items off the recent items. They stay where they are. */
+export async function forgetRecent(id: number) {
+  const paths = await selectedPaths(id);
+  if (!paths.length) return;
+  await api.recentRemove(paths);
+  await reload(id, [], true);
+}
+
 /** Shows where a search result is. */
 export async function openLocation(id: number, path: PathKey) {
   const { parent } = await placeAt(path);

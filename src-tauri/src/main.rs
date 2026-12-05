@@ -358,6 +358,16 @@ async fn open_file(app: State<'_, Shared>, path: PathKey) -> Result<()> {
     .await
 }
 
+/// Takes items off the recent items, the app's own and Windows'.
+#[tauri::command]
+async fn recent_remove(app: State<'_, Shared>, paths: Vec<PathKey>) -> Result<()> {
+    pool(app, move |app| {
+        let paths: Vec<_> = paths.into_iter().map(|p| p.0).collect();
+        folderai_core::recent::forget(&mut lock(&app.recent), &paths)
+    })
+    .await
+}
+
 /// Remembers a folder that was opened, among the app's own recent items.
 #[tauri::command]
 async fn recent_add(app: State<'_, Shared>, path: PathKey) -> Result<()> {
@@ -1532,6 +1542,7 @@ fn main() {
             resolve,
             open_file,
             recent_add,
+            recent_remove,
             preview_text,
             open_text_editor,
             save_text_editor,

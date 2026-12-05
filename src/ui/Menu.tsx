@@ -4,7 +4,7 @@ import { api } from "../api";
 import type { ImageInfo, PathKey, Row } from "../api";
 import { t } from "../i18n";
 import {
-  askTrash, clipboard, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
+  askTrash, clipboard, forgetRecent, hasRecentTerm, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
   inFolder, isFixed, mapDrive, navigate, newTab, newWindow, openLocation, openPreview, openRow, openTargetLocation, openTerminal, openWith, paste,
   pasteShortcut, placeAt, saveSettings, settings, placeProperties, placeShellMenu, reload, runAsAdmin, setWallpaper, shellMenu, shortcutsHere, showProperties,
   startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo,
@@ -224,6 +224,9 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
   if (file && row.ext === "lnk") open.push({ label: t("openTargetLocation"), icon: "location", run: () => openTargetLocation(id, row.path) });
   if (file) open.push({ label: t("openWith"), icon: "openWith", run: () => openWith(id, row.path) });
   if (file && RUNNABLE.has(row.ext)) open.push({ label: t("runAsAdmin"), icon: "shield", run: () => runAsAdmin(id, row.path) });
+  if (tab && hasRecentTerm(tab.query)) {
+    open.push({ label: t("removeRecent"), icon: "history", run: () => forgetRecent(id).catch(fail), line: true });
+  }
   // A picture the preview pane can draw is shown here too, as image viewers do.
   if (canPreview) {
     open.unshift({

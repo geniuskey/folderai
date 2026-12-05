@@ -397,6 +397,8 @@ export const api = {
   openFile: (path: PathKey) => invoke<void>("open_file", { path }),
   /** Remembers an opened folder among the app's own recent items. */
   recentAdd: (path: PathKey) => invoke<void>("recent_add", { path }),
+  /** Takes items off the recent items, also off Windows' list. */
+  recentRemove: (paths: PathKey[]) => invoke<void>("recent_remove", { paths }),
   /** Windows' settings page that turns the list of recent items on or off. */
   openRecentSettings: () => invoke<void>("open_recent_settings"),
   installedApps: (refresh = false) => invoke<InstalledApp[]>("installed_apps", { refresh }),

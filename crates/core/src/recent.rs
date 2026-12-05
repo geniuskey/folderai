@@ -67,6 +67,48 @@ impl RecentStore {
     pub fn items(&self) -> Vec<Opened> {
         self.items.clone()
     }
+
+    /// Takes `paths` off the app's own list.
+    pub fn forget(&mut self, paths: &[PathBuf]) -> crate::Result<()> {
+        let gone: HashSet<String> = paths.iter().map(|p| key(p)).collect();
+        let before = self.items.len();
+        self.items.retain(|o| !gone.contains(&key(&o.path)));
+        if self.items.len() == before {
+            return Ok(());
+        }
+        self.save()
+    }
+}
+
+/// Takes `paths` off both lists: the app's own, and Windows' by deleting
+/// each shortcut in its Recent folder that leads to one of them.
+pub fn forget(own: &mut RecentStore, paths: &[PathBuf]) -> crate::Result<()> {
+    own.forget(paths)?;
+    match platform::recent_folder() {
+        Some(dir) => forget_in_folder(&dir, paths),
+        None => Ok(()),
+    }
+}
+
+fn forget_in_folder(dir: &Path, paths: &[PathBuf]) -> crate::Result<()> {
+    let Ok(entries) = fs::read_dir(paths::io(dir)) else { return Ok(()) };
+    let links: Vec<PathBuf> = entries
+        .filter_map(|e| Some(e.ok()?.path()))
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")))
+        .collect();
+    // A shortcut may give the long form of a path that was asked for in its 8.3 form.
+    let long = |p: &Path| fs::canonicalize(paths::io(p)).map(|c| key(&c)).ok();
+    let gone: HashSet<String> = paths.iter().flat_map(|p| [Some(key(p)), long(p)]).flatten().collect();
+    for (link, target) in links.iter().zip(platform::shortcut_targets(&links)) {
+        let Some(target) = target else { continue };
+        if gone.contains(&key(&target)) || long(&target).is_some_and(|k| gone.contains(&k)) {
+            match fs::remove_file(link) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Opened last first, from both lists. Only items on this computer's own
@@ -147,6 +189,11 @@ mod tests {
         assert_eq!(resolved(10), expected);
         assert_eq!(resolved(1), expected[..1]);
         assert!(in_folder(&dir.path().join("none"), 10).is_empty());
+
+        forget_in_folder(&recent, &[expected[0].clone()]).unwrap();
+        assert_eq!(resolved(10), expected[1..]);
+        assert!(!recent.join("again.LNK").exists());
+        assert!(forget_in_folder(&dir.path().join("none"), &[expected[1].clone()]).is_ok());
     }
 
     #[test]
@@ -173,6 +220,11 @@ mod tests {
         let names = |limit| merged(&own, windows.clone(), limit).iter().map(|p| key(p)).collect::<Vec<_>>();
         assert_eq!(names(10), [&c, &a, &b].map(|p| key(p)));
         assert_eq!(names(1), [key(&c)]);
+
+        let mut store = RecentStore::load(&file);
+        store.forget(&[PathBuf::from(b.to_string_lossy().to_uppercase())]).unwrap();
+        let own = RecentStore::load(&file).items();
+        assert_eq!(own.iter().map(|o| key(&o.path)).collect::<Vec<_>>(), [key(&a), key(&gone)]);
 
         let mut store = RecentStore::load(&file);
         for i in 0..OWN + 5 {
