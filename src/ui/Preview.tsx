@@ -17,7 +17,7 @@ import { FileIcon, Glyph, rowIcon } from "./Icon";
 import { ImageEditor } from "./ImageEditor";
 import { ArchiveList, FolderList } from "./PreviewList";
 import { Splitter } from "./Splitter";
-import { textEditor } from "./TextEditorDialog";
+import { endTextEdit, startTextEdit, TextEditor, textEdit } from "./TextEditor";
 import "../previewSyntax.css";
 
 /** Arrow keys move quickly through a list, so wait for them to settle. */
@@ -27,13 +27,20 @@ const SETTLE = 60;
 export function PreviewPane({ tab }: { tab: Tab }) {
   const one = tab.selected.size === 1 && !onDrives(tab) ? [...tab.selected][0] : null;
   const row = useRow(tab.listing, one);
-  const shown = one === null ? null : row;
+  const edit = textEdit.value?.tab === tab.id ? textEdit.value : null;
+  const selected = one === null ? null : row;
+  // An edit keeps the pane on its file until it is saved or given up.
+  const moved = !!edit && !!selected && selected.path !== edit.row.path;
+  useEffect(() => {
+    if (moved && !edit.dirty) endTextEdit();
+  }, [moved]);
+  const shown = edit ? (moved ? edit.row : selected ?? edit.row) : selected;
   return (
     <aside id="preview" class="preview-pane" aria-label={t("previewPane")}>
       <Splitter size="aside" left />
       <header>
         <Glyph name="preview" />
-        <strong class="grow text">{shown ? shown.name : t("previewPane")}</strong>
+        <strong class="grow text">{edit?.dirty && "● "}{shown ? shown.name : t("previewPane")}</strong>
         {shown && !shown.folder && (
           <button
             id="preview-open" class="icon" aria-label={t("open")} title={t("open")}
@@ -50,7 +57,7 @@ export function PreviewPane({ tab }: { tab: Tab }) {
         </button>
       </header>
       {shown ? (
-        <Body key={`${shown.path}|${shown.modified}|${size(shown)}`} row={shown} tab={tab.id} />
+        <Body key={edit?.key ?? bodyKey(shown)} row={shown} tab={tab.id} />
       ) : (
         <p class="preview-empty muted">
           {tab.selected.size > 1 ? t("selectedCount", number(tab.selected.size)) : t("previewSelect")}
@@ -60,7 +67,7 @@ export function PreviewPane({ tab }: { tab: Tab }) {
   );
 }
 
-const size = (row: Row) => (row.size.state === "known" ? row.size.bytes : -1);
+const bodyKey = (row: Row) => `${row.path}|${row.modified}|${row.size.state === "known" ? row.size.bytes : -1}`;
 
 /** The row at a position in a listing, once the position has settled. */
 export function useRow(listing: number | null, index: number | null): Row | null {
@@ -389,6 +396,13 @@ function useCode(text: string | null, name: string, ext: string): Code | null {
 }
 
 function TextView({ row, tab, force }: { row: Row; tab: number; force: boolean }) {
+  const edit = textEdit.value;
+  return edit?.tab === tab && edit.row.path === row.path
+    ? <TextEditor edit={edit} />
+    : <TextReader row={row} tab={tab} force={force} />;
+}
+
+function TextReader({ row, tab, force }: { row: Row; tab: number; force: boolean }) {
   const [text, setText] = useState<TextPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { wrap } = layout.value;
@@ -416,7 +430,7 @@ function TextView({ row, tab, force }: { row: Row; tab: number; force: boolean }
         <span class="grow" />
         <button
           id="preview-edit-text" class="text-edit-button" title={t("textEditorTitle")}
-          onClick={() => { textEditor.value = { row, tab }; }}
+          onClick={() => startTextEdit(tab, row, bodyKey(row))}
         >
           <Glyph name="edit" /> {t("edit")}
         </button>

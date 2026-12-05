@@ -5,7 +5,7 @@ import { bytes } from "../format";
 import { t } from "../i18n";
 import { layout } from "../layout";
 import {
-  activeId, askClearRecent, askTrash, driveName, endRenamePlace, favorites, foldersChanged, goBack, navigate, newTab, placeName, renamingPlace,
+  activeId, askClearRecent, askTrash, driveName, endRenamePlace, favorites, foldersChanged, goBack, moveFavorite, navigate, newTab, placeName, renamingPlace,
   fail, isFixed, isRecent, onAppFavorites, showAppFavorites, showRecent, newWindow, notify, placeAt, placeProperties, reveal, settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
 } from "../store";
 import type { Section, Tab } from "../store";
@@ -126,6 +126,40 @@ export function Sidebar({ tab }: { tab: Tab }) {
   );
 }
 
+/** Dragging a favorite moves it among the others. */
+function dragFavorite(e: MouseEvent, path: PathKey, dragged: () => void) {
+  const list = document.getElementById("favorites")!;
+  const entry = (e.currentTarget as HTMLElement).closest(".entry")!;
+  let before: PathKey | null | undefined;
+  const hide = () => {
+    before = undefined;
+    list.removeAttribute("data-insert");
+  };
+  follow(e, {
+    drag() {
+      dragged();
+      entry.setAttribute("data-moving", "");
+      return true;
+    },
+    move({ clientX: x, clientY: y }) {
+      const items = [...list.querySelectorAll("[data-favorite]")].map((el) => el.parentElement!.getBoundingClientRect());
+      const box = list.getBoundingClientRect();
+      if (!items.length || x < box.left || x > box.right || y < box.top - 16 || y > box.bottom + 16) return hide();
+      const index = items.filter((b) => (b.top + b.bottom) / 2 < y).length;
+      before = favorites.peek()[index]?.path ?? null;
+      const line = index > 0 ? items[index - 1].bottom : items[0].top;
+      list.style.setProperty("--insert", `${line - box.top}px`);
+      list.setAttribute("data-insert", "");
+    },
+    end() {
+      entry.removeAttribute("data-moving");
+      const to = before;
+      hide();
+      if (to !== undefined) void moveFavorite(path, to);
+    },
+  });
+}
+
 async function trashPlace(id: number, path: PathKey, permanent: boolean) {
   const place = await placeAt(path).catch(fail);
   if (!place) return;
@@ -150,6 +184,7 @@ function Branch({ tab, path, name, icon, level, drive, section = "tree", favorit
   const here = path === tab.path;
   const expandable = pc || folders === null || folders.length > 0;
   const entry = useRef<HTMLDivElement>(null);
+  const skipClick = useRef(false);
   // Only the tree under This PC follows the folder that is open.
   const tree = section === "tree";
   const follows = tree && (settings.value?.expandToFolder ?? false);
@@ -217,6 +252,11 @@ ${t("freeOf", bytes(drive!.free!), bytes(drive!.total!))}`}
             aria-expanded={expandable ? open : undefined}
             aria-current={here ? "page" : undefined}
             onMouseDown={(e) => {
+              skipClick.current = false;
+              if (favorite !== undefined) {
+                if (e.button === 0) dragFavorite(e, path, () => (skipClick.current = true));
+                return;
+              }
               if (!movable || (e.button !== 0 && e.button !== 2)) return;
               const drag = () => {
                 void dragFiles([path]);
@@ -224,7 +264,7 @@ ${t("freeOf", bytes(drive!.free!), bytes(drive!.total!))}`}
               };
               follow(e, { drag, end: () => {} });
             }}
-            onClick={() => void navigate(tab.id, path)}
+            onClick={() => !skipClick.current && void navigate(tab.id, path)}
             onAuxClick={(e) => e.button === 1 && void newTab(path)}
             onDblClick={() => expandable && setOpen(true)}
             onKeyDown={(e) => {

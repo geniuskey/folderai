@@ -34,7 +34,6 @@ import { focusSearch, interpreting, SearchBox, SearchChips } from "./SearchBox";
 import { ExplorerPane, SplitView } from "./SplitView";
 import { TagPrompt } from "./Tags";
 import { TabBar } from "./Tabs";
-import { TextEditorDialog, textEditor } from "./TextEditorDialog";
 import { followSplit, switchPane, toggleSplit } from "../split";
 import { StartNotice } from "./StartNotice";
 import { UpdateNotice } from "./Update";
@@ -106,7 +105,6 @@ export function Shell() {
       <TagPrompt />
       {palette.value && <Palette key={`palette-${tab.id}`} tab={tab} />}
       <Dialogs />
-      {textEditor.value && <TextEditorDialog request={textEditor.value} />}
     </div>
   );
 }
@@ -679,7 +677,6 @@ async function showHistory(e: MouseEvent, tab: Tab) {
 
 /** The mouse's back and forward buttons, as in Explorer. */
 function sideButtons(e: MouseEvent) {
-  if (textEditor.peek()) return;
   const tab = active();
   if (!tab || (e.button !== 3 && e.button !== 4)) return;
   e.preventDefault();
@@ -688,7 +685,6 @@ function sideButtons(e: MouseEvent) {
 
 /** Windows Explorer's shortcuts. Text fields and dialogs keep their own. */
 function shortcuts(e: KeyboardEvent) {
-  if (textEditor.peek()) return;
   const tab = active();
   if (!tab) return;
   const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement ||

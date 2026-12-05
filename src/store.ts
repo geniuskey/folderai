@@ -331,6 +331,18 @@ export async function toggleFavorite(path: PathKey) {
   await saveSettings({ ...s, favorites: next }).catch(fail);
 }
 
+/** Moves a favorite before another one, or to the end. */
+export async function moveFavorite(path: PathKey, before: PathKey | null) {
+  const s = settings.peek();
+  if (!s || path === before) return;
+  const list = s.favorites ?? [];
+  const rest = list.filter((p) => p !== path);
+  const at = before === null ? rest.length : rest.indexOf(before);
+  if (at < 0) return;
+  const next = [...rest.slice(0, at), path, ...rest.slice(at)];
+  if (next.some((p, i) => p !== list[i])) await saveSettings({ ...s, favorites: next }).catch(fail);
+}
+
 /** Puts folders among the favorites before the `at`th one, moving those already there. */
 export async function placeFavorites(paths: PathKey[], at: number) {
   const s = settings.peek();
