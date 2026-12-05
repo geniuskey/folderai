@@ -620,16 +620,17 @@ mod imp {
     }
 
     /// Windows' window to choose the app that opens a file, which may also
-    /// make it the default. Waits until it closes.
-    pub fn open_with(window: isize, target: &Target) -> Result<()> {
+    /// make it the default. Waits until it closes, and tells whether the
+    /// file was opened.
+    pub fn open_with(window: isize, target: &Target) -> Result<bool> {
         let file = wide(one(target)?);
         // It is modal, so it gets a thread of its own rather than the host's.
         crate::platform::on_sta(move || unsafe {
             let flags = OPEN_AS_INFO_FLAGS(OAIF_ALLOW_REGISTRATION.0 | OAIF_REGISTER_EXT.0 | OAIF_EXEC.0);
             let info = OPENASINFO { pcszFile: PCWSTR(file.as_ptr()), pcszClass: PCWSTR::null(), oaifInFlags: flags };
             match SHOpenWithDialog(Some(HWND(window as _)), &info) {
-                Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => Ok(()),
-                done => done.map_err(failed),
+                Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => Ok(false),
+                done => done.map(|_| true).map_err(failed),
             }
         })
     }
@@ -739,7 +740,7 @@ mod imp {
         Err(Code::Unsupported.into())
     }
 
-    pub fn open_with(_window: isize, _target: &Target) -> Result<()> {
+    pub fn open_with(_window: isize, _target: &Target) -> Result<bool> {
         Err(Code::OpenFailed.into())
     }
 

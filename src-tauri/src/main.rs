@@ -377,7 +377,12 @@ async fn preview_text(app: State<'_, Shared>, path: PathKey, force: bool) -> Res
 
 #[tauri::command]
 async fn open_text_editor(app: State<'_, Shared>, path: PathKey) -> Result<folderai_core::text_edit::Document> {
-    pool(app, move |_| folderai_core::text_edit::open(&path.0)).await
+    pool(app, move |app| {
+        let document = folderai_core::text_edit::open(&path.0)?;
+        let _ = lock(&app.recent).add(&path.0, now_ms());
+        Ok(document)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1106,7 +1111,12 @@ async fn properties(
 /// Windows' window to choose the app that opens a file. Answers once it closes.
 #[tauri::command]
 async fn open_with(app: State<'_, Shared>, window: WebviewWindow, path: PathKey) -> std::result::Result<Value, Value> {
-    ask_shell(app, window, MenuTarget::Items(vec![path]), Action::OpenWith).await
+    let shared = Arc::clone(&app);
+    let answer = ask_shell(app, window, MenuTarget::Items(vec![path.clone()]), Action::OpenWith).await;
+    if answer == Ok(Value::Bool(true)) {
+        let _ = lock(&shared.recent).add(&path.0, now_ms());
+    }
+    answer
 }
 
 /// Runs an entry of Explorer's menu by its verb, such as `eject` for a drive.
