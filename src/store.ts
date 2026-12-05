@@ -57,6 +57,8 @@ export type Tab = Stop & {
   /** The order from before the analysis, which sorts by size. */
   order: { sort: SortBy; desc: boolean } | null;
   scan: Summary | null;
+  /** Root requested while the scan is being opened. */
+  scanStarting: PathKey | null;
   /** Current folder within the scan, if the scan covers it. */
   focus: Located | null;
   /** Item selected across list, tree and chart. */
@@ -353,7 +355,7 @@ async function addTab({ selected, ...kept }: Handoff, index = tabs.peek().length
     id, place: null, back: [], forward: [], search: null, listing: null, total: 0, error: null, loading: true,
     sort, desc, view, iconSize: iconSizeIn(view, size), group, groups: [], selected: new Set(), anchor: 0, cursor: 0, still: false, contains: null,
     analysis: false,
-    order: null, scan: null, focus: null, node: null, question: "", asking: false, answer: null, aiError: null,
+    order: null, scan: null, scanStarting: null, focus: null, node: null, question: "", asking: false, answer: null, aiError: null,
     chat: [], summary: null, compacting: false, prompt: "", agent: null, attached: [], onlySelected: true,
     ...kept,
   };
@@ -555,7 +557,10 @@ async function load(
   if (!tab) return;
   const current = begin(id, "list");
   const moved = tab.path !== path || tab.query !== query;
-  if (moved) begin(id, "address");
+  if (moved) {
+    begin(id, "address");
+    begin(id, "scan");
+  }
   // Rows of the old folder must not be usable under the new address.
   if (moved && tab.listing !== null) void api.listClose(tab.listing);
   if (moved && tab.search) void api.searchRelease(tab.search.search);
@@ -571,7 +576,7 @@ async function load(
   const group = own ? (own.group ?? null) : tab.group;
   patch(id, {
     path, query, sort, desc, group, ...(own ? shownAs(own) : {}), loading: true,
-    ...(moved ? { listing: null, total: 0, groups: [], error: null, selected: new Set<number>(), cursor: 0, anchor: 0, contains: null, focus: null, place: null, search: null } : {}),
+    ...(moved ? { listing: null, total: 0, groups: [], error: null, selected: new Set<number>(), cursor: 0, anchor: 0, contains: null, focus: null, place: null, search: null, scanStarting: null } : {}),
     ...(moved && !keepNode ? { node: null } : {}),
   });
   if (onAppFavorites({ path, query })) return patch(id, { place: thisPc, loading: false });
@@ -585,7 +590,7 @@ async function load(
     if (!current()) return;
     patch(id, { place });
   }
-  void syncFocus(id);
+  void syncFocus(id, moved);
 
   let opened: { listing: number; total: number; groups: Group[] } | null = null;
   let error: AppError | null = null;
@@ -1032,41 +1037,52 @@ export async function enterNode(id: number, node: number) {
 
 // ---- Analysis
 
-async function syncFocus(id: number) {
+async function syncFocus(id: number, autoScan = false) {
   const tab = getTab(id);
-  if (!tab?.scan || !inFolder(tab)) return patch(id, { focus: null });
+  if (!tab || !inFolder(tab)) return patch(id, { focus: null });
   const current = begin(id, "focus");
-  const { scan } = tab.scan;
-  const focus = await api.scanLocate(scan, tab.path).catch(() => null);
+  const scan = tab.scan?.scan;
+  const focus = scan === undefined ? null : await api.scanLocate(scan, tab.path).catch(() => null);
   const now = getTab(id);
-  if (current() && now?.scan?.scan === scan && now.path === tab.path && inFolder(now)) patch(id, { focus });
+  if (!now || now.scan?.scan !== scan || now.path !== tab.path || !inFolder(now)) return;
+  if (current()) patch(id, { focus });
+  if (!autoScan || !analyzing(now) || focus || now.scanStarting !== null || now.scan?.root === now.path) return;
+  // A running ancestor scan can still reach this folder.
+  if (now.scan?.status === "running" && now.place?.crumbs.some(({ path }) => path === now.scan?.root)) return;
+  void startScan(id);
 }
 
 export async function startScan(id: number, path?: PathKey) {
   const tab = getTab(id);
-  if (!tab || (path ?? tab.path) === THIS_PC) return;
+  if (!tab) return;
+  const root = path ?? tab.path;
+  if (root === THIS_PC || tab.scanStarting === root) return;
   const current = begin(id, "scan");
+  patch(id, { scanStarting: root });
   try {
-    const summary = await api.scanStart(path ?? tab.path);
+    const summary = await api.scanStart(root);
     if (!current()) {
-      void api.scanRelease(summary.scan);
+      void api.scanRelease(summary.scan).catch(() => {});
       return;
     }
     // Swap results in one step, so a rescan does not blank the view.
     const at = getTab(id)?.path;
     const focus = at === undefined ? null : await api.scanLocate(summary.scan, at).catch(() => null);
     if (!current()) {
-      void api.scanRelease(summary.scan);
+      void api.scanRelease(summary.scan).catch(() => {});
       return;
     }
     const old = getTab(id)?.scan;
-    patch(id, { scan: summary, focus: getTab(id)?.path === at ? focus : null, node: null, contains: null });
+    patch(id, { scan: summary, scanStarting: null, focus: getTab(id)?.path === at ? focus : null, node: null, contains: null });
     if (old) void api.scanRelease(old.scan);
     await syncFocus(id);
     // Polling only notices scans that take longer.
     if (summary.status !== "running") await resort(id);
   } catch (e) {
-    if (current()) fail(e);
+    if (current()) {
+      patch(id, { scanStarting: null });
+      fail(e);
+    }
   }
 }
 
@@ -1105,7 +1121,7 @@ export async function toggleAnalysis(id: number) {
   }
   if (id === activeId.peek()) closeOtherPanels("analysis");
   patch(id, { analysis: true, order: { sort, desc } });
-  await Promise.all([reorder(id, "size", true), tab.scan ? null : startScan(id)]);
+  await Promise.all([reorder(id, "size", true), syncFocus(id, true)]);
 }
 
 /** Shows the first of the items that a chart combines, in its own folder. */
@@ -1205,6 +1221,7 @@ async function poll() {
     for (const { id, scan } of tabs.peek()) {
       // Finished results can still change while they are kept up to date.
       if (!scan || (scan.status !== "running" && !scan.live && !scan.refreshing && scan.cached === null)) continue;
+      let completed = false;
       try {
         const summary = await api.scanSummary(scan.scan);
         const now = getTab(id)?.scan;
@@ -1213,13 +1230,14 @@ async function poll() {
         if (now.status !== "running" && !changed && summary.refreshing === now.refreshing &&
           summary.live === now.live && summary.cached === now.cached) continue;
         patch(id, { scan: summary });
+        completed = now.status === "running" && summary.status === "done";
         if (now.status === "running" && summary.status !== "running") await resort(id);
         else if (changed) outdated.add(id);
       } catch {
         // Released while the request was in flight.
       }
       // The folder may have been found only now, in any tab.
-      await syncFocus(id);
+      await syncFocus(id, completed);
       if (id === activeId.peek()) {
         await refreshNode(id);
         tick.value++;

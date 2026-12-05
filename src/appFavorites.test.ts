@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addAppPin, appsIn, appTiles, moveAppTile, nameAppFolder, removeAppTile } from "./appFavorites";
+import { addAppPin, appsIn, appTiles, moveAppTile, nameAppFolder, removeAppTile, sortAppTiles } from "./appFavorites";
 import type { AppFolder } from "./appFavorites";
 
 const app = (id: string) => ({ id, name: id });
@@ -37,5 +37,28 @@ describe("app favorites", () => {
     expect(appTiles.value[1].name).toBe("Writing");
     removeAppTile(work, null);
     expect(appTiles.value.map((item) => item.name)).toEqual(["mail", "editor"]);
+  });
+
+  it("sorts the current list once and persists the resulting manual order", () => {
+    addAppPin(app("Zebra"), null);
+    nameAppFolder("Work");
+    const work = appTiles.value[1] as AppFolder;
+    addAppPin(app("Editor 10"), work.id);
+    addAppPin(app("Editor 2"), work.id);
+
+    sortAppTiles(null, false);
+    expect(appTiles.value.map((item) => item.name)).toEqual(["Work", "Zebra"]);
+    expect(appsIn(appTiles.value, work.id).map((item) => item.name)).toEqual(["Editor 10", "Editor 2"]);
+
+    sortAppTiles(work.id, false);
+    addAppPin(app("Editor 1"), work.id);
+    expect(appsIn(appTiles.value, work.id).map((item) => item.name)).toEqual(["Editor 2", "Editor 10", "Editor 1"]);
+
+    sortAppTiles(work.id, true);
+    const [last, , first] = appsIn(appTiles.value, work.id);
+    expect(last.name).toBe("Editor 10");
+    moveAppTile(first, work.id, work.id, 0);
+    expect(appsIn(appTiles.value, work.id).map((item) => item.name)).toEqual(["Editor 1", "Editor 10", "Editor 2"]);
+    expect(storage.get("folderai.appFavorites")).toBe(JSON.stringify(appTiles.value));
   });
 });

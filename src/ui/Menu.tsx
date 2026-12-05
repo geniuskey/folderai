@@ -14,7 +14,7 @@ import { groupItems, newItems, sortItems, viewItems } from "./commands";
 import type { Item } from "./commands";
 import { FileIcon, Glyph, rowIcon } from "./Icon";
 import { ARCHIVES, imageLabel, isArchive, previewKind, previewSource } from "../preview";
-import { layout } from "../layout";
+import { layout, setLayout } from "../layout";
 import { tagItems } from "../tags";
 
 type Open = {
@@ -86,6 +86,14 @@ function computerItems(): Item[] {
   ];
 }
 
+export function sidebarVisibilityItems(): Item[] {
+  const { showRecentShortcut, showAppFavoritesShortcut } = layout.peek();
+  return [
+    { label: t("recentItems"), checked: showRecentShortcut, run: () => setLayout({ showRecentShortcut: !showRecentShortcut }) },
+    { label: t("appFavorites"), checked: showAppFavoritesShortcut, run: () => setLayout({ showAppFavoritesShortcut: !showAppFavoritesShortcut }) },
+  ];
+}
+
 /**
  * For a folder in the navigation pane, or a drive on This PC. No keys are
  * shown: those are for the selection in the list.
@@ -118,7 +126,8 @@ export async function openPlaceMenu(
       { label: t("openNewWindow"), icon: "newWindow", run: () => newWindow(path) },
       ...computerItems(),
     );
-    menu.value = { x, y, on, items: [...first, ...last] };
+    const [recent, apps] = sidebarVisibilityItems();
+    menu.value = { x, y, on, items: [...first, ...last, { ...recent, line: true }, apps] };
     return;
   }
   const fixed = isFixed(place);

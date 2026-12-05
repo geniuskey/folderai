@@ -40,14 +40,14 @@ const source = (kind: Icon["kind"], value: string, size: number) =>
   `${base}?${new URLSearchParams({ kind, value, size: String(size), rev: REVISION })}`;
 
 /** The icon Windows itself uses, at the exact pixel size of this screen. */
-export function FileIcon({ icon, size = 16 }: { icon: Icon; size?: number }) {
+export function FileIcon({ icon, size = 16, loading }: { icon: Icon; size?: number; loading?: "eager" | "lazy" }) {
   const [broken, setBroken] = useState("");
   const px = Math.round(size * devicePixelRatio);
   const own = source(icon.kind, icon.value ?? "", px);
   const src = own === broken ? source(icon.folder ? "folder" : "file", "", px) : own;
   return (
     <span class={icon.link ? "file-icon link" : "file-icon"} style={{ width: `${size}px`, height: `${size}px` }}>
-      <img src={src} alt="" draggable={false} onError={() => src === own && setBroken(own)} />
+      <img src={src} alt="" loading={loading} draggable={false} onError={() => src === own && setBroken(own)} />
     </span>
   );
 }

@@ -6,7 +6,7 @@ import { locale, t } from "../i18n";
 import { layout, setLayout } from "../layout";
 import type { ChartView } from "../layout";
 import {
-  cancelScan, chart as chartData, chartMatches, dialog, enterNode, navigate, panes, selectNode, showOther, startScan, tick,
+  cancelScan, chart as chartData, chartMatches, dialog, enterNode, panes, selectNode, showOther, startScan, tick,
 } from "../store";
 import type { Tab } from "../store";
 import { AiPanel } from "./AiPanel";
@@ -55,24 +55,8 @@ export function Analysis({ tab }: { tab: Tab }) {
           <Details tab={tab} />
           <Compare key={tab.scan.scan} tab={tab} />
         </>
-      ) : tab.scan ? (
-        <div class="empty">
-          {tab.scan.status === "running" ? (
-            // The scan may simply not have reached this folder yet.
-            <p>{t("computing")}</p>
-          ) : (
-            <>
-              <p>{t("notCovered")}</p>
-              <button class="primary" onClick={() => void startScan(tab.id)}>{t("analyzeFolder")}</button>
-            </>
-          )}
-          <button class="standard" onClick={() => void navigate(tab.id, tab.scan!.root)}>{t("backToScan")}</button>
-        </div>
-      ) : (
-        <div class="empty">
-          <p>{t("notCovered")}</p>
-          <button class="primary" onClick={() => void startScan(tab.id)}>{t("analyzeFolder")}</button>
-        </div>
+      ) : (tab.loading || tab.scanStarting !== null || tab.scan?.status === "running") && (
+        <div class="empty" role="status"><p>{t("computing")}</p></div>
       )}
       {/* Stays mounted during a rescan, so typing is not interrupted. */}
       {tab.scan && <SpaceTools key={tab.id} tab={tab} />}

@@ -3,6 +3,7 @@ import type { Drive, PathKey, Row } from "../api";
 import { dragFiles, follow } from "../drag";
 import { bytes } from "../format";
 import { t } from "../i18n";
+import { layout } from "../layout";
 import {
   activeId, askTrash, driveName, endRenamePlace, favorites, foldersChanged, goBack, navigate, newTab, placeName, renamingPlace,
   fail, isFixed, isRecent, onAppFavorites, showAppFavorites, showRecent, newWindow, notify, placeAt, placeProperties, reveal, settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
@@ -10,7 +11,7 @@ import {
 import type { Section, Tab } from "../store";
 import { dropOn, FileIcon, Glyph, placeIcon, rowIcon } from "./Icon";
 import type { Icon } from "./Icon";
-import { openComputerMenu, openPlaceMenu } from "./Menu";
+import { openAt, openComputerMenu, openPlaceMenu, sidebarVisibilityItems } from "./Menu";
 import { NameEditor } from "./NameEditor";
 import { Splitter } from "./Splitter";
 import { removeItem, savedItems } from "../savedItems";
@@ -53,10 +54,17 @@ function SavedSearch({ item, tab }: { item: Extract<typeof savedItems.value[numb
 }
 
 export function Sidebar({ tab }: { tab: Tab }) {
+  const { showRecentShortcut, showAppFavoritesShortcut } = layout.value;
   return (
     <div class="sidebar">
       <nav
         aria-label={t("navigation")}
+        tabIndex={-1}
+        onContextMenu={(e) => {
+          if (e.defaultPrevented || e.target instanceof HTMLInputElement) return;
+          e.preventDefault();
+          openAt(e.clientX, e.clientY, sidebarVisibilityItems(), undefined, e.currentTarget);
+        }}
         onKeyDown={(e) => {
           if (e.altKey || e.ctrlKey || e.target instanceof HTMLInputElement) return;
           if (e.key === "ArrowDown") focusNext(e, "button.place", 1);
@@ -66,7 +74,7 @@ export function Sidebar({ tab }: { tab: Tab }) {
         }}
       >
         <ul id="recent">
-          <li>
+          {showRecentShortcut && <li>
             <div class={isRecent(tab.query) ? "entry on" : "entry"}>
               <button
                 class="place" aria-current={isRecent(tab.query) ? "page" : undefined}
@@ -76,8 +84,8 @@ export function Sidebar({ tab }: { tab: Tab }) {
                 <span class="text">{t("recentItems")}</span>
               </button>
             </div>
-          </li>
-          <li>
+          </li>}
+          {showAppFavoritesShortcut && <li>
             <div class={onAppFavorites(tab) ? "entry on" : "entry"}>
               <button class="place" aria-current={onAppFavorites(tab) ? "page" : undefined}
                 onClick={() => void showAppFavorites(tab.id).catch(fail)}>
@@ -85,7 +93,7 @@ export function Sidebar({ tab }: { tab: Tab }) {
                 <span class="text">{t("appFavorites")}</span>
               </button>
             </div>
-          </li>
+          </li>}
         </ul>
         <ul id="favorites" aria-label={t("favorites")}>
           {savedItems.value.map(item => item.kind === "search" && (

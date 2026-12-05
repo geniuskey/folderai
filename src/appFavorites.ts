@@ -1,5 +1,6 @@
 import { signal } from "@preact/signals";
 import type { InstalledApp } from "./api";
+import { locale } from "./i18n";
 
 export type AppPin = InstalledApp & { kind: "app" };
 export type AppFolder = { kind: "folder"; id: string; name: string; apps: AppPin[] };
@@ -51,6 +52,12 @@ export function addAppPin(app: InstalledApp, folder: string | null) {
   const items = appTiles.peek();
   if (items.some((item) => item.kind === "app" ? item.id === app.id : item.apps.some((pin) => pin.id === app.id))) return;
   write(changeApps(items, folder, (apps) => [...apps, { ...app, kind: "app" }]));
+}
+
+export function sortAppTiles(folder: string | null, descending: boolean) {
+  const { compare } = new Intl.Collator(locale.peek(), { numeric: true, sensitivity: "base" });
+  const direction = descending ? -1 : 1;
+  write(changeApps(appTiles.peek(), folder, (items) => items.toSorted((a, b) => direction * compare(a.name, b.name))));
 }
 
 export function nameAppFolder(name: string, id?: string) {

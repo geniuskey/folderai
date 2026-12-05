@@ -1099,10 +1099,12 @@ try {
     await sleep(1500);
     assert.equal(await bytes(), frozen);
 
-    // Replace it with a small scan: nothing from the old one may return.
+    // Moving to an uncovered folder starts a small scan automatically.
     await go(at("받는 곳"));
-    await page.locator(".analysis .primary").first().click();
-    await page.waitForFunction((old) => document.querySelector(".scanbar")?.dataset.scan !== old, first);
+    await page.waitForFunction((old) => {
+      const scan = document.querySelector(".scanbar")?.dataset.scan;
+      return scan && scan !== old;
+    }, first);
     await scanDone();
     const now = await scanId();
     await sleep(1500);
