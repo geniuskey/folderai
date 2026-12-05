@@ -879,9 +879,9 @@ export async function resetFolderView(id: number) {
   await reorder(id, saved.sort, saved.desc);
 }
 
-/** As in Explorer, Alt shows the item's properties, and Ctrl opens a folder in a new window. */
+/** Alt shows the item in the preview pane. Ctrl opens a folder in a new window, as in Explorer. */
 export async function openRow(id: number, row: Row, keys?: { altKey: boolean; ctrlKey: boolean }) {
-  if (keys?.altKey) await api.properties({ items: [row.path] }).catch(fail);
+  if (keys?.altKey) openPreview();
   else if (keys?.ctrlKey && row.folder) await newWindow(row.path);
   else if (row.folder) await navigate(id, row.path);
   else await api.openFile(row.path).catch(fail);
