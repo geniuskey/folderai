@@ -950,7 +950,7 @@ packages:
     engines: {node: ^10 || ^12 || >=14}
 
   monaco-editor@0.52.2:
-    resolution: {tarball: 'https://registry.npmjs.org/monaco-editor/-/monaco-editor-0.52.2.tgz'}
+    resolution: {integrity: sha512-GEQWEZmfkOGLdd3XK8ryrfWz3AIP8YymVXiPHEdewrUq7mh0qrKrfHLNCXcbB6sTnMLnOZ3ztSiKcciFUkIJwQ==}
 
   preact@11.2.0:
     resolution: {integrity: sha512-/HfHI/7N84e6GrWBJ3J280z3mLaRJiDcSvj/A+y/4AbLnND/1UlGHe1sR6oYuTGwId0nP7dqDU9OnLxMPZ7xBg==}
