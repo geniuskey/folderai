@@ -38,12 +38,12 @@ export const TOOL_GROUPS = {
   toolbarNavigation: ["back", "forward", "up", "refresh"],
   toolbarEditing: ["cut", "copy", "paste", "rename", "trash"],
   toolbarView: ["sort", "view"],
-  toolbarPanes: ["analyze", "toggle-preview", "toggle-assistant"],
+  toolbarPanes: ["analyze", "toggle-preview", "toggle-explorer", "toggle-assistant"],
 } as const;
 export type ToolGroup = keyof typeof TOOL_GROUPS;
 export type Tool = (typeof TOOL_GROUPS)[ToolGroup][number] | "new-folder" | "more" | "palette" | "settings";
 export const TOOL_GROUP_NAMES = Object.keys(TOOL_GROUPS) as ToolGroup[];
-/** `aside` is shared by the analysis, the preview or details pane and the assistant, which take turns. */
+/** `aside` is shared by the analysis, the preview or details pane, the folder pane and the assistant, which take turns. */
 export type Widths = Record<Column | "side" | "files" | "aside", number>;
 export type Layout = Widths & {
   /** From left to right. The location is only shown in search results. */
@@ -63,6 +63,8 @@ export type Layout = Widths & {
   /** The preview pane, and whether its text wraps. The details pane takes its place. */
   previewPane: boolean;
   detailsPane: boolean;
+  /** The other tab of the split, in the place of those panes instead of beside the first. */
+  explorerPane: boolean;
   wrap: boolean;
   /** Toolbar groups that are left out. Keys and menus still do what they do. */
   hiddenToolGroups: readonly ToolGroup[];
@@ -74,7 +76,7 @@ const KEY = "layout";
 export const DEFAULTS: Layout = {
   side: 250, files: 540, aside: 380, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, columns: COLUMNS, view: "details", sort: "name", desc: false, group: null,
   iconSize: null, hiddenColumns: ["created"], chart: "sunburst",
-  compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, wrap: false, tagColumn: false,
+  compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, explorerPane: false, wrap: false, tagColumn: false,
   showRecentShortcut: true, showAppFavoritesShortcut: true,
   hiddenToolGroups: [], twoLineToolbar: true,
 };
@@ -94,6 +96,7 @@ function restore(): Layout {
     if (saved.previewPane && saved.detailsPane) saved.detailsPane = false;
     // The preview or details pane and the assistant take turns, as the analysis does with them.
     if ((saved.previewPane || saved.detailsPane) && saved.assistant) saved.assistant = false;
+    if (saved.previewPane || saved.detailsPane || saved.assistant) saved.explorerPane = false;
     if (!(GROUPS as readonly unknown[]).includes(saved.group)) saved.group = null;
     saved.iconSize = iconSizeIn(saved.view, saved.iconSize);
     // Version 0.3 kept a width for each of them, of which the assistant's was the one most often set.

@@ -1172,11 +1172,12 @@ export function closeSettings() {
 
 export const toggleSettings = () => (settingsPane.peek() ? closeSettings() : openSettings());
 
-export function closeOtherPanels(keep: "analysis" | "preview" | "details" | "assistant" | "settings") {
+export function closeOtherPanels(keep: "analysis" | "preview" | "details" | "explorer" | "assistant" | "settings") {
   if (keep !== "settings") settingsPane.value = null;
   const change: Partial<Layout> = {};
   if (keep !== "preview" && layout.peek().previewPane) change.previewPane = false;
   if (keep !== "details" && layout.peek().detailsPane) change.detailsPane = false;
+  if (keep !== "explorer" && layout.peek().explorerPane) change.explorerPane = false;
   if (keep !== "assistant" && layout.peek().assistant) change.assistant = false;
   if (Object.keys(change).length) setLayout(change);
   const tab = getTab(activeId.peek());

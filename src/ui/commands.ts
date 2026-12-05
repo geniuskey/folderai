@@ -10,7 +10,7 @@ import {
 } from "../store";
 import type { GlyphName, Icon } from "./Icon";
 import { toggleSplit } from "../split";
-import { openDetails, openPreview, panes } from "../store";
+import { closeOtherPanels, openDetails, openPreview, panes } from "../store";
 
 export type Item = {
   label: string;
@@ -101,6 +101,13 @@ export function toggleDetails() {
   setLayout({ detailsPane: false, previewPane: false });
 }
 
+/** A second folder, with a tab of its own, in the place of the other panes. */
+export function toggleExplorerPane() {
+  if (layout.peek().explorerPane) return setLayout({ explorerPane: false });
+  closeOtherPanels("explorer");
+  setLayout({ explorerPane: true });
+}
+
 /** Ctrl with the wheel, which grows or shrinks the icons before it moves to another view. */
 export const stepView = (step: number) => {
   const tab = active();
@@ -109,7 +116,7 @@ export const stepView = (step: number) => {
 };
 
 export function viewItems(): Item[] {
-  const { compact, sidebar, checkboxes, extensions, previewPane, detailsPane, tagColumn } = layout.peek();
+  const { compact, sidebar, checkboxes, extensions, previewPane, detailsPane, explorerPane, tagColumn } = layout.peek();
   const now = settings.peek();
   const tab = active();
   const shown = !tab || onDrives(tab) ? null : analyzing(tab) ? "details" : tab.view;
@@ -143,7 +150,11 @@ export function viewItems(): Item[] {
       run: toggleDetails,
     },
     {
-      label: t("splitView"), text: "splitView", icon: "splitView", keys: "Ctrl+\\", checked: panes.peek() !== null,
+      label: t("explorerPane"), text: "explorerPane", icon: "splitView", checked: explorerPane,
+      run: toggleExplorerPane,
+    },
+    {
+      label: t("splitView"), text: "splitView", icon: "splitView", keys: "Ctrl+\\", checked: panes.peek() !== null && !explorerPane,
       run: toggleSplit,
     },
     {

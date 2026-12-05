@@ -1,4 +1,5 @@
 import { batch, effect } from "@preact/signals";
+import { layout, setLayout } from "./layout";
 import { activeId, duplicateTab, getTab, panes, tabs } from "./store";
 
 type Panes = readonly [number, number];
@@ -27,6 +28,8 @@ export function fitPanes(now: Panes, side: 0 | 1, active: number, open: readonly
 }
 
 let side: 0 | 1 = 0;
+/** Whether the other tab is in the folder pane, as last followed. */
+let aside = false;
 /** The other pane from the last split, which is shown again if it is still open. */
 let partner: number | null = null;
 
@@ -80,10 +83,18 @@ export function closeSplit() {
   if (!now) return;
   partner = now[1 - side];
   panes.value = null;
+  if (layout.peek().explorerPane) setLayout({ explorerPane: false });
   save();
 }
 
-export const toggleSplit = () => (panes.peek() ? closeSplit() : openSplit());
+/** From the folder pane, the other tab moves beside the first. */
+export function toggleSplit() {
+  if (panes.peek() && layout.peek().explorerPane) {
+    aside = false;
+    return setLayout({ explorerPane: false });
+  }
+  return panes.peek() ? closeSplit() : openSplit();
+}
 
 export function switchPane() {
   const now = panes.peek();
@@ -104,7 +115,17 @@ export function followSplit() {
     const other = tabs.peek()[last.partner];
     void openSplit(other && other.id !== activeId.peek() ? other.id : null);
   }
-  return effect(() => {
+  // The folder pane is the split's other tab in another place: it opens and closes the split.
+  aside = layout.peek().explorerPane;
+  const placed = effect(() => {
+    const now = layout.value.explorerPane;
+    if (now === aside) return;
+    aside = now;
+    if (now) void openSplit();
+    else closeSplit();
+  });
+  if (aside && !panes.peek()) void openSplit();
+  const fitted = effect(() => {
     const now = panes.value;
     if (!now) return;
     const next = fitPanes(now, side, activeId.value, tabs.value.map((x) => x.id));
@@ -113,4 +134,8 @@ export function followSplit() {
     if (next !== now) panes.value = next;
     save();
   });
+  return () => {
+    placed();
+    fitted();
+  };
 }

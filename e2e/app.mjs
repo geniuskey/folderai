@@ -645,6 +645,35 @@ try {
     await page.waitForFunction(() => document.querySelectorAll(".tab").length === 1);
   });
 
+  await step("the folder pane shows another tab, and takes turns with the other panes", async () => {
+    await go(root);
+    const head = () => page.locator("#explorer-pane .pane-head .text").textContent();
+    await page.click("#toggle-explorer");
+    await page.locator('#explorer-pane .row[data-name="문서"]').waitFor();
+    assert.equal(await page.locator(".tab").count(), 2);
+    // It goes its own way, and the toolbar follows the pane in use.
+    await page.locator('#explorer-pane .row[data-name="문서"] .text').dblclick();
+    await page.waitForFunction(() => document.querySelector("#explorer-pane .pane-head .text")?.textContent === "문서");
+    await waitAt(at("문서"));
+    await page.locator('.main .row[data-name="zero.txt"] .text').click();
+    await waitAt(root);
+    await shot("folder-pane-ko");
+    await page.click("#toggle-preview");
+    await page.locator("#explorer-pane").waitFor({ state: "detached" });
+    await page.click("#toggle-explorer");
+    await page.locator(".preview-pane").waitFor({ state: "detached" });
+    await page.locator("#explorer-pane .pane-head").waitFor();
+    assert.equal(await head(), "문서");
+    assert.equal(await page.locator(".tab").count(), 2);
+    await page.click("#close-explorer");
+    await page.locator("#explorer-pane").waitFor({ state: "detached" });
+    await page.locator(".tab", { hasText: "문서" }).click();
+    await waitAt(at("문서"));
+    await page.keyboard.press("Control+w");
+    await page.waitForFunction(() => document.querySelectorAll(".tab").length === 1);
+    await waitAt(root);
+  });
+
   await step("bad addresses report an error and stay put", async () => {
     await page.keyboard.press("Control+l");
     await page.locator("#address-input").fill(at("없는 폴더"));
