@@ -85,8 +85,8 @@ pub(crate) fn entries(archive: &Path) -> Result<(Format, Vec<Raw>)> {
     Ok((format, raws))
 }
 
-/// Gives `sink` the data of the entries at `wanted`, which are files with
-/// none of the problems that `Raw` tells, in the order they are in.
+/// Gives `sink` the data of the entries at `wanted`, sorted, which are files
+/// with none of the problems that `Raw` tells, in the order they are in.
 pub(crate) fn read(archive: &Path, format: Format, raws: &[Raw], wanted: &[usize], sink: &mut dyn Sink) -> Result<()> {
     match format {
         Format::Zip => zip_read(archive, raws, wanted, sink),
@@ -271,7 +271,7 @@ mod seven {
             let decoder = BlockDecoder::new(threads, block, &read, &password, &mut file);
             let decoded = decoder.for_each_entries(&mut |_, data| {
                 let Some(index) = streams.next() else { return Ok(false) };
-                if !wanted.contains(&index) {
+                if wanted.binary_search(&index).is_err() {
                     // Read past to reach the next one.
                     return Ok(!sink.stopped());
                 }
@@ -291,7 +291,7 @@ mod seven {
             if let Err(e) = decoded {
                 // The block could not be decoded. What it had left is reported.
                 let e = error(archive, e);
-                for &index in wanted.iter().filter(|i| !reached.contains(i)) {
+                for &index in wanted.iter().filter(|i| reached.binary_search(i).is_err()) {
                     sink.begin(index, &raws[index])?;
                     sink.end(index, Some(e.clone()));
                 }
@@ -467,7 +467,7 @@ mod rar {
     pub(super) fn read(archive: &Path, raws: &[Raw], wanted: &[usize], sink: &mut dyn Sink) -> Result<()> {
         let Some(&last) = wanted.last() else { return Ok(()) };
         walk(archive, sys::RAR_OM_EXTRACT, |handle, index, _| {
-            if !wanted.contains(&index) || sink.stopped() {
+            if wanted.binary_search(&index).is_err() || sink.stopped() {
                 skip(archive, handle)?;
                 return Ok(index < last && !sink.stopped());
             }
@@ -570,7 +570,7 @@ mod tests {
         assert_eq!(modified.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis(), 1_714_979_290_000);
 
         // All of it, next to the archive.
-        let report = super::super::extract(&archive).unwrap();
+        let report = super::super::extract(&archive, &Progress::default()).unwrap();
         let folder = dir.path().join("a");
         assert_eq!(report.created[0].0, folder);
         assert_eq!(fs::read_to_string(folder.join("문서/한글.txt")).unwrap(), "안녕하세요");
@@ -578,6 +578,20 @@ mod tests {
         let codes: Vec<_> = report.failures.iter().map(|f| f.error.code).collect();
         assert_eq!(codes, [Code::LinkUnsupported, Code::InvalidName]);
         assert!(!dir.path().join("evil.txt").exists());
+    }
+
+    #[test]
+    fn times_past_what_windows_holds_are_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("far.7z");
+        let mut writer = ArchiveWriter::create(&archive).unwrap();
+        let mut far = file("far.txt");
+        far.last_modified_date = u64::MAX.into();
+        writer.push_archive_entry(far, Some(&b"far"[..])).unwrap();
+        writer.finish().unwrap();
+        let report = super::super::extract(&archive, &Progress::default()).unwrap();
+        assert_eq!((report.done, report.failures.len()), (1, 0));
+        assert_eq!(fs::read(dir.path().join("far/far.txt")).unwrap(), b"far");
     }
 
     #[test]

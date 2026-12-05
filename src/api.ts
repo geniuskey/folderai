@@ -497,7 +497,8 @@ export const api = {
   renameEach: (items: { path: PathKey; name: string }[]) => invoke<Report>("rename_each", { items }),
   openTerminal: (dir: PathKey) => invoke<void>("open_terminal", { dir }),
   compress: (items: PathKey[]) => invoke<Report>("compress", { items }),
-  extract: (path: PathKey) => invoke<Report>("extract", { path }),
+  /** As job `job` (from `agentStart`), which can be followed and cancelled. */
+  extract: (path: PathKey, job: number) => invoke<Report>("extract", { path, job }),
   rename: (path: PathKey, name: string) => invoke<Report>("rename", { path, name }),
   createShortcuts: (targets: PathKey[], dest: PathKey, label: string) =>
     invoke<Report>("create_shortcuts", { targets, dest, label }),

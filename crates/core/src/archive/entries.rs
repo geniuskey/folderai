@@ -12,7 +12,7 @@ use std::fs::{self, File};
 use std::hash::{BuildHasher, RandomState};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Entries shown at most. The totals still count all of them.
 pub const MAX_LISTED: usize = 20_000;
@@ -163,11 +163,20 @@ pub fn extract_entries(archive: &Path, picks: &[String], dest: &Path, progress: 
         .iter()
         .map(|p| safe_parts(p).ok_or_else(|| Error::new(Code::InvalidName, p.clone())))
         .collect::<Result<Vec<_>>>()?;
+    // By their first part, so that extracting all of a large archive stays quick.
+    let mut by_first: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, pick) in picks.iter().enumerate() {
+        by_first.entry(pick[0]).or_default().push(i);
+    }
     let mut work = Vec::new();
     let mut folder = vec![false; picks.len()];
     for (index, raw) in raws.iter().enumerate() {
         let Some(parts) = safe_parts(&raw.name) else { continue };
-        let found = picks.iter().position(|p| parts.len() >= p.len() && parts[..p.len()] == p[..]);
+        let candidates = by_first.get(parts[0]).map_or(&[][..], Vec::as_slice);
+        let found = candidates.iter().copied().find(|&i| {
+            let p = &picks[i];
+            parts.len() >= p.len() && parts[..p.len()] == p[..]
+        });
         let Some(pick) = found else { continue };
         let rest: Vec<String> = parts[picks[pick].len()..].iter().map(|s| (*s).to_owned()).collect();
         folder[pick] |= raw.dir || !rest.is_empty();
@@ -289,8 +298,8 @@ impl Sink for Writer<'_> {
         let failure = failure.or_else(|| file.flush().err().map(Error::from));
         match failure {
             None => {
-                if let Some(ms) = modified.and_then(|ms| u64::try_from(ms).ok()) {
-                    let _ = file.set_modified(UNIX_EPOCH + Duration::from_millis(ms));
+                if let Some(time) = modified.and_then(system_time) {
+                    let _ = file.set_modified(time);
                 }
                 self.report.done += 1;
             }
@@ -310,6 +319,11 @@ impl Sink for Writer<'_> {
     fn stopped(&self) -> bool {
         self.progress.is_cancelled()
     }
+}
+
+/// None for times before 1970 or past what the system can hold.
+fn system_time(ms: i64) -> Option<SystemTime> {
+    UNIX_EPOCH.checked_add(Duration::from_millis(u64::try_from(ms).ok()?))
 }
 
 /// Extracts the picks into a new private folder, to hand them on like any
@@ -500,6 +514,13 @@ mod tests {
         assert!(folder.file_name().unwrap().to_str().unwrap().starts_with(STAGE_PREFIX));
         sweep(folder.parent().unwrap());
         assert!(!folder.exists());
+    }
+
+    #[test]
+    fn times_out_of_range_are_left_out() {
+        assert_eq!(system_time(1_000), UNIX_EPOCH.checked_add(Duration::from_secs(1)));
+        assert_eq!(system_time(-1), None);
+        assert!(cfg!(not(windows)) || system_time(i64::MAX).is_none());
     }
 
     #[test]

@@ -835,9 +835,17 @@ async fn compress(app: State<'_, Shared>, items: Vec<PathKey>) -> Result<Report>
     pool(app, move |app| Ok(app.recorded(history::Kind::Compress, archive::compress(&items)?))).await
 }
 
+/// With `job`, it can be followed and cancelled.
 #[tauri::command]
-async fn extract(app: State<'_, Shared>, path: PathKey) -> Result<Report> {
-    pool(app, move |app| Ok(app.recorded(history::Kind::Extract, archive::extract(&path.0)?))).await
+async fn extract(app: State<'_, Shared>, path: PathKey, job: Option<u64>) -> Result<Report> {
+    pool(app, move |app| {
+        let report = match job {
+            Some(job) => app.job(job, |progress| archive::extract(&path.0, progress)),
+            None => archive::extract(&path.0, &Progress::default()),
+        }?;
+        Ok(app.recorded(history::Kind::Extract, report))
+    })
+    .await
 }
 
 /// An image's bytes for the editor. Unlike `preview:` URLs, they do not

@@ -6,14 +6,16 @@ pub mod entries;
 pub mod formats;
 
 use crate::ops::{self, Report};
+use crate::progress::Progress;
 use crate::{paths, platform, Code, Error, PathKey, Result};
+use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter, Write};
+use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use zip::result::ZipError;
 use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
+use zip::{CompressionMethod, DateTime, ZipWriter};
 
 fn zip_error(path: &Path, e: ZipError) -> Error {
     match e {
@@ -158,100 +160,35 @@ fn zip_time(meta: &fs::Metadata) -> DateTime {
 }
 
 /// Into a new folder next to the archive, named after it. Entries that can't
-/// be written, or whose names would lead out of that folder, are reported.
-pub fn extract(archive: &Path) -> Result<Report> {
+/// be extracted, or whose names would lead out of that folder, are reported.
+pub fn extract(archive: &Path, progress: &Progress) -> Result<Report> {
     let parent = archive.parent().ok_or_else(|| invalid(archive))?;
     let stem = archive.file_stem().ok_or_else(|| invalid(archive))?;
-    if formats::Format::of(archive).is_some_and(|f| f != formats::Format::Zip) {
-        return extract_other(archive, &parent.join(stem));
+    let (_, raws) = formats::entries(archive)?;
+    let (mut tops, mut seen, mut unsafe_names) = (Vec::new(), HashSet::new(), Vec::new());
+    for raw in &raws {
+        match entries::safe_parts(&raw.name) {
+            Some(parts) if seen.insert(parts[0]) => tops.push(parts[0].to_owned()),
+            Some(_) => {}
+            None => unsafe_names.push(&raw.name),
+        }
     }
-    let file = platform::open_present(archive)?;
-    let mut zip = ZipArchive::new(BufReader::new(file)).map_err(|e| zip_error(archive, e))?;
     let (target, ()) = create_new(&parent.join(stem), |path| fs::create_dir(paths::io(path)))?;
-    let mut report = Report {
-        done: 1,
-        ..Report::default()
+    let mut report = match entries::extract_entries(archive, &tops, &target, progress) {
+        Ok(report) => report,
+        Err(e) => {
+            let _ = fs::remove_dir(paths::io(&target));
+            return Err(e);
+        }
     };
-    for i in 0..zip.len() {
-        let mut entry = match zip.by_index(i) {
-            Ok(entry) => entry,
-            Err(e) => {
-                report.fail(archive, zip_error(archive, e));
-                continue;
-            }
-        };
-        let Some(relative) = entry_path(entry.name_raw()) else {
-            let name = String::from_utf8_lossy(entry.name_raw()).into_owned();
-            report.fail(&target.join(&name), Error::new(Code::InvalidName, name));
-            continue;
-        };
-        let path = target.join(relative);
-        let written = if entry.is_dir() {
-            fs::create_dir_all(paths::io(&path)).map_err(Error::from)
-        } else if entry.is_symlink() {
-            Err(Error::new(
-                Code::LinkUnsupported,
-                path.display().to_string(),
-            ))
-        } else {
-            write_entry(&mut entry, &path)
-        };
-        if let Err(e) = written {
-            report.fail(&path, e);
-        }
-    }
-    report.touch(&target);
-    report.added(&target);
-    report.created.push(PathKey(target));
-    Ok(report)
-}
-
-/// A 7z or RAR file: all that is in it, entry by entry, into a new folder.
-/// Entries that can't be extracted are reported, as for ZIP files.
-fn extract_other(archive: &Path, folder: &Path) -> Result<Report> {
-    let contents = entries::list(archive)?;
-    if contents.truncated {
-        return Err(Error::new(Code::TooLarge, archive.display().to_string()));
-    }
-    let mut tops: Vec<String> = Vec::new();
-    for entry in contents.entries.iter().filter(|e| e.problem != Some(entries::Problem::Name)) {
-        let top = entry.path.split('/').next().unwrap_or_default().to_owned();
-        if !tops.contains(&top) {
-            tops.push(top);
-        }
-    }
-    let (target, ()) = create_new(folder, |path| fs::create_dir(paths::io(path)))?;
-    let mut report = entries::extract_entries(archive, &tops, &target, &crate::progress::Progress::default())?;
     report.done = 1;
-    for entry in contents.entries.iter().filter(|e| e.problem == Some(entries::Problem::Name)) {
-        report.fail(&target.join(&entry.path), Error::new(Code::InvalidName, entry.path.clone()));
+    for name in unsafe_names {
+        report.fail(&target.join(name), Error::new(Code::InvalidName, name.clone()));
     }
     report.created = vec![PathKey(target.clone())];
     report.touch(&target);
     report.added(&target);
     Ok(report)
-}
-
-fn write_entry(entry: &mut impl io::Read, path: &Path) -> Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(paths::io(dir))?;
-    }
-    let mut out = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(paths::io(path))?;
-    let copied = io::copy(entry, &mut out).and_then(|_| out.flush());
-    if let Err(e) = copied {
-        drop(out);
-        let _ = fs::remove_file(paths::io(path));
-        return Err(e.into());
-    }
-    Ok(())
-}
-
-/// Names are UTF-8, CP949 or CP437. None may climb out.
-fn entry_path(raw: &[u8]) -> Option<PathBuf> {
-    Some(entries::safe_parts(&entries::decode_name(raw))?.into_iter().collect())
 }
 
 #[cfg(test)]
@@ -275,7 +212,7 @@ mod tests {
             [PathKey(root.join("자료 (2).zip"))]
         );
 
-        let report = extract(&root.join("자료.zip")).unwrap();
+        let report = extract(&root.join("자료.zip"), &Progress::default()).unwrap();
         assert!(report.failures.is_empty());
         assert_eq!(report.created, [PathKey(root.join("자료 (2)"))]);
         let out = root.join("자료 (2)");
@@ -288,13 +225,61 @@ mod tests {
 
     #[test]
     fn names_never_lead_out_of_the_folder() {
-        assert_eq!(
-            entry_path(b"a/b.txt"),
-            Some(PathBuf::from("a").join("b.txt"))
-        );
-        assert_eq!(entry_path(b"./a\\b"), Some(PathBuf::from("a").join("b")));
-        for bad in [&b"../x"[..], b"a/../../x", b"C:/x", b"", b"/", b"a/b:c"] {
-            assert_eq!(entry_path(bad), None, "{}", String::from_utf8_lossy(bad));
+        assert_eq!(entries::safe_parts("a/b.txt"), Some(vec!["a", "b.txt"]));
+        assert_eq!(entries::safe_parts("./a\\b"), Some(vec!["a", "b"]));
+        for bad in ["../x", "a/../../x", "C:/x", "", "/", "a/b:c"] {
+            assert_eq!(entries::safe_parts(bad), None, "{bad}");
         }
+    }
+
+    /// A ZIP whose second entry says it unpacks to far more than it takes up.
+    fn bomb_zip(path: &Path) {
+        let mut zip = ZipWriter::new(io::Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        zip.start_file("ok.txt", options).unwrap();
+        io::Write::write_all(&mut zip, b"fine").unwrap();
+        zip.start_file("bomb.bin", options).unwrap();
+        io::Write::write_all(&mut zip, b"zero").unwrap();
+        let mut bytes = zip.finish().unwrap().into_inner();
+        let huge = (1u32 << 30).to_le_bytes();
+        // The name follows the local header after 30 bytes, the central one after 46.
+        let local = bytes.windows(8).position(|w| w == b"bomb.bin").unwrap() - 30;
+        bytes[local + 22..local + 26].copy_from_slice(&huge);
+        let central = bytes.windows(8).rposition(|w| w == b"bomb.bin").unwrap() - 46;
+        bytes[central + 24..central + 28].copy_from_slice(&huge);
+        fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn zip_bombs_are_refused_on_extract_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("a.zip");
+        bomb_zip(&zip);
+        assert!(entries::list(&zip).unwrap().entries[1].problem == Some(entries::Problem::Bomb));
+        let progress = Progress::default();
+        let report = extract(&zip, &progress).unwrap();
+        let out = dir.path().join("a");
+        assert_eq!(report.created, [PathKey(out.clone())]);
+        assert_eq!(report.failures.len(), 1);
+        assert_eq!(report.failures[0].error.code, Code::TooLarge);
+        assert_eq!(fs::read_to_string(out.join("ok.txt")).unwrap(), "fine");
+        assert!(!out.join("bomb.bin").exists());
+        let status = progress.status();
+        assert_eq!((status.done, status.items), (2, 2));
+    }
+
+    #[test]
+    fn a_cancelled_extract_all_writes_nothing_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("a.zip");
+        fs::write(dir.path().join("x.txt"), "x").unwrap();
+        compress(&[PathKey(dir.path().join("x.txt"))]).unwrap();
+        fs::rename(dir.path().join("x.zip"), &zip).unwrap();
+        let progress = Progress::default();
+        progress.cancel();
+        let report = extract(&zip, &progress).unwrap();
+        assert!(report.cancelled);
+        assert_eq!(report.created, [PathKey(dir.path().join("a"))]);
+        assert!(!dir.path().join("a/x.txt").exists());
     }
 }

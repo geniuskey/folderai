@@ -1461,7 +1461,10 @@ export async function compress(id: number) {
 }
 
 export const extract = (id: number, path: PathKey) =>
-  working(async () => finish(id, await api.extract(path), openFolder(id) ?? null));
+  working(async () => {
+    const job = await api.agentStart();
+    await finish(id, await track(job, "extract", () => api.extract(path, job)), openFolder(id) ?? null);
+  });
 
 /** In the open folder, unless another one is given. */
 export async function openTerminal(id: number, dir = openFolder(id)) {
