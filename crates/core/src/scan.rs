@@ -77,6 +77,8 @@ struct Node {
     size: u64,
     files: u64,
     modified: i64,
+    /// Tells an item from a later one with the same name; 0 when unknown.
+    ident: u64,
     parent: NodeId,
     /// Unfinished folders in this subtree, itself included.
     pending: u32,
@@ -98,6 +100,7 @@ struct Found {
     kind: Kind,
     size: u64,
     modified: i64,
+    ident: u64,
     issue: Option<Issue>,
 }
 
@@ -239,6 +242,7 @@ impl Scan {
                 size: 0,
                 files: 0,
                 modified: NO_TIME,
+                ident: 0,
                 parent: ROOT,
                 pending: 1,
                 kind: Kind::Dir,
@@ -398,7 +402,7 @@ impl Scan {
             let (mut size, mut files, mut incomplete) = (0u64, 0u64, !dir_issues.is_empty());
             for f in found {
                 let id = tree.nodes.len() as NodeId;
-                let enter = f.kind == Kind::Dir && f.issue.is_none() && !(dir == ROOT && self.keep.skips(&f.name));
+                let enter = f.kind == Kind::Dir && f.issue.is_none() && !(dir == ROOT && self.keep.skips(&f.name, f.ident));
                 if f.kind == Kind::Dir {
                     tree.dirs += 1;
                 }
@@ -418,6 +422,7 @@ impl Scan {
                     size: f.size,
                     files: u64::from(is_file),
                     modified: f.modified,
+                    ident: f.ident,
                     parent: dir,
                     pending: u32::from(enter),
                     kind: f.kind,
@@ -583,14 +588,18 @@ impl Scan {
         if !paths::is_within(path, &self.root) {
             return None;
         }
-        let tree = self.read();
-        path.components().skip(self.root.components().count()).try_fold(ROOT, |at, part| {
-            let children = &tree.nodes[at as usize].children;
-            let name = |c: &&NodeId| &*tree.nodes[**c as usize].name;
-            // Exact first: NTFS folders can be case-sensitive.
-            let exact = children.iter().find(|c| name(c) == part.as_os_str());
-            exact.or_else(|| children.iter().find(|c| paths::same_name(name(c), part.as_os_str()))).copied()
-        })
+        let depth = self.root.components().count();
+        let find = |path: &Path| {
+            let tree = self.read();
+            path.components().skip(depth).try_fold(ROOT, |at, part| {
+                let children = &tree.nodes[at as usize].children;
+                let name = |c: &&NodeId| &*tree.nodes[**c as usize].name;
+                // Exact first: NTFS folders can be case-sensitive.
+                let exact = children.iter().find(|c| name(c) == part.as_os_str());
+                exact.or_else(|| children.iter().find(|c| paths::same_name(name(c), part.as_os_str()))).copied()
+            })
+        };
+        find(path).or_else(|| find(&long_names(path, depth)?))
     }
 
     /// Recursive totals for the direct children of a folder, by name.
@@ -778,7 +787,7 @@ fn inspect(entry: &std::fs::DirEntry) -> Found {
         Ok(m) => m,
         Err(e) => {
             let kind = entry.file_type().map_or(Kind::File, kind_of);
-            return Found { name, kind, size: 0, modified: NO_TIME, issue: Some(Issue::from_io(&e)) };
+            return Found { name, kind, size: 0, modified: NO_TIME, ident: 0, issue: Some(Issue::from_io(&e)) };
         }
     };
     let kind = kind_of(meta.file_type());
@@ -788,7 +797,39 @@ fn inspect(entry: &std::fs::DirEntry) -> Found {
         _ => None,
     };
     let size = if kind == Kind::File { meta.len() } else { 0 };
-    Found { name, kind, size, modified: modified_ms(&meta), issue }
+    Found { name, kind, size, modified: modified_ms(&meta), ident: ident(&meta), issue }
+}
+
+/// Creation time on Windows, which a rename keeps; the inode elsewhere.
+fn ident(meta: &std::fs::Metadata) -> u64 {
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::MetadataExt::creation_time(meta)
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::MetadataExt::ino(meta)
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = meta;
+        0
+    }
+}
+
+/// `path` with 8.3 short names below its first `depth` components spelled
+/// out, as change notifications may report them. `None` if it has none.
+fn long_names(path: &Path, depth: usize) -> Option<PathBuf> {
+    let short = |c: std::path::Component| {
+        let name = c.as_os_str().to_string_lossy();
+        name.split('~').skip(1).any(|n| n.starts_with(|d: char| d.is_ascii_digit()))
+    };
+    if !path.components().skip(depth).any(short) {
+        return None;
+    }
+    // Only an existing path can be spelled out; the rest is joined back on.
+    let below = path.components().count().saturating_sub(depth);
+    path.ancestors().take(below).find_map(|at| Some(platform::long_path(at)?.join(path.strip_prefix(at).ok()?)))
 }
 
 /// `is_symlink` covers every name-surrogate reparse point on Windows:

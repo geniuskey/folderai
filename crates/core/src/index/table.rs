@@ -227,6 +227,11 @@ impl Table {
         run.chain(more.iter().copied()).filter(|c| !self.is_dead(*c))
     }
 
+    /// How many items the folder has held, removed ones too.
+    pub fn held(&self, id: u32) -> usize {
+        self.kids.get(&id).map_or(0, |k| k.count as usize + k.more.len())
+    }
+
     pub fn child(&self, id: u32, lower: &str) -> Option<u32> {
         self.children(id).find(|c| self.lower(*c) == lower)
     }
@@ -294,6 +299,16 @@ impl Table {
             p.partial |= partial;
         }
         out
+    }
+
+    /// Whether the table already knows the item just as it was read.
+    pub fn holds(&self, id: u32, found: &Found) -> bool {
+        let size = if found.kind == Kind::File { found.size } else { 0 };
+        self.name(id) == found.name
+            && self.size(id) == size
+            && self.modified(id) == found.modified
+            && self.created(id) == found.created
+            && self.attributes(id) == found.attributes
     }
 
     /// Takes in what was read again for an item that is still there.

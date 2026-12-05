@@ -13,7 +13,7 @@ use crate::watch::{TreeChange, TreeWatcher};
 use crate::{lock, paths, platform};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, RwLock, RwLockReadGuard, Weak};
@@ -640,19 +640,7 @@ impl Drive {
         }
         let mut guard = self.table.write().unwrap_or_else(PoisonError::into_inner);
         let Some(t) = guard.as_mut() else { return };
-        for op in ops {
-            match op {
-                Op::Update(id, found) => t.update(id, &found),
-                Op::Remove(id) => t.remove(id),
-                Op::Add(parent, items) => {
-                    let mut ids: Vec<u32> = Vec::with_capacity(items.len());
-                    for (up, found) in items {
-                        let at = ids.get(up).copied().unwrap_or(parent);
-                        ids.push(t.push(at, &found));
-                    }
-                }
-            }
-        }
+        take_in(t, ops);
         drop(guard);
         let packed = self.read().as_ref().filter(|t| t.dead() > TOMBSTONES.max(t.live() / 4)).map(Table::compacted);
         if packed.is_some() {
@@ -669,44 +657,225 @@ enum Op {
     Add(u32, Vec<(usize, Found)>),
 }
 
+fn take_in(t: &mut Table, ops: Vec<Op>) {
+    for op in ops {
+        match op {
+            Op::Update(id, found) => t.update(id, &found),
+            Op::Remove(id) => t.remove(id),
+            Op::Add(parent, items) => {
+                let mut ids: Vec<u32> = Vec::with_capacity(items.len());
+                for (up, found) in items {
+                    let at = ids.get(up).copied().unwrap_or(parent);
+                    ids.push(t.push(at, &found));
+                }
+            }
+        }
+    }
+}
+
 /// What the changed items mean for the table. Folders nearer the root come
 /// first; a folder added or removed as a whole covers everything inside it.
-fn plan(t: &Table, mut changed: Vec<PathBuf>, ex: &Exclude, stop: &AtomicBool) -> Vec<Op> {
-    changed.sort_by_key(|p| p.components().count());
-    let mut whole: Vec<PathBuf> = Vec::new();
-    let mut ops = Vec::new();
-    for path in changed {
+fn plan(t: &Table, changed: Vec<PathBuf>, ex: &Exclude, stop: &AtomicBool) -> Vec<Op> {
+    let mut names = Lookup { t, large: HashMap::new() };
+    let work: HashSet<(PathBuf, bool)> = changed.into_iter().map(|p| spelled(t, p)).collect();
+    let mut work = crowded(&mut names, work.into_iter().collect());
+    work.sort_by_cached_key(|(p, folder)| (p.components().count(), *folder));
+    let mut p = Planner { t, ex, stop, names, whole: HashSet::new(), ops: Vec::new() };
+    for (path, folder) in work {
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        if whole.iter().any(|w| paths::is_within(&path, w)) {
+        let key = fold(&path);
+        if p.covered(&key) {
             continue;
         }
-        let (Some(up), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else { continue };
-        let Some(parent) = t.locate(up).filter(|id| t.is_whole_dir(*id)) else { continue };
-        let existing = t.child(parent, &lower(name));
-        let Ok(now) = sys::stat(&path) else { continue };
+        if let Some(dir) = folder.then(|| p.names.locate(&path)).flatten().filter(|id| t.is_whole_dir(*id)) {
+            p.reread(dir, &path);
+        } else {
+            p.item(&path, key);
+        }
+    }
+    p.ops
+}
+
+/// More changed items than this in one folder, and more than a small share
+/// of what it holds, are taken in by reading the folder once instead.
+const CROWD: usize = 256;
+
+/// The changed items with crowded folders marked to be read again in place
+/// of the items in them.
+fn crowded(names: &mut Lookup<'_>, mut work: Vec<(PathBuf, bool)>) -> Vec<(PathBuf, bool)> {
+    let mut per: HashMap<&Path, usize> = HashMap::new();
+    for up in work.iter().filter(|(_, folder)| !folder).filter_map(|(p, _)| p.parent()) {
+        *per.entry(up).or_default() += 1;
+    }
+    let busy: HashSet<PathBuf> = per
+        .into_iter()
+        .filter(|(up, n)| *n > CROWD && names.locate(up).is_some_and(|id| names.t.held(id) <= n * 64))
+        .map(|(up, _)| up.to_path_buf())
+        .collect();
+    if busy.is_empty() {
+        return work;
+    }
+    work.retain(|(p, folder)| *folder || !p.parent().is_some_and(|up| busy.contains(up)));
+    work.extend(busy.into_iter().map(|up| (up, true)));
+    work
+}
+
+/// `path` in lowercase with one kind of separator, for comparing.
+fn fold(path: &Path) -> String {
+    let key = lower(&path.to_string_lossy());
+    if cfg!(windows) && key.contains('/') { key.replace('/', "\\") } else { key }
+}
+
+/// Whether a name may be a short 8.3 alias, such as `PROGRA~1`.
+fn short(name: &std::ffi::OsStr) -> bool {
+    cfg!(windows) && name.len() <= 12 && name.as_encoded_bytes().windows(2).any(|w| w[0] == b'~' && w[1].is_ascii_digit())
+}
+
+/// The changed item with any short 8.3 names in its path spelled in full,
+/// as the table has them; change notices may use either. When the item is
+/// no longer there to spell out, the deepest folder above it that is comes
+/// instead, marked to be read again.
+fn spelled(t: &Table, path: PathBuf) -> (PathBuf, bool) {
+    let below = t.root.components().count();
+    if !path.components().skip(below).any(|c| short(c.as_os_str())) || !paths::is_within(&path, &t.root) {
+        return (path, false);
+    }
+    let parts: Vec<_> = path.components().collect();
+    for (up, at) in path.ancestors().enumerate().take_while(|(up, _)| parts.len() - up >= below) {
+        let Some(long) = platform::long_path(at) else { continue };
+        let mut out = t.root.clone();
+        out.extend(long.components().skip(below));
+        let rest = &parts[parts.len() - up..];
+        if rest.iter().any(|c| short(c.as_os_str())) {
+            return (out, true);
+        }
+        out.extend(rest);
+        return (out, false);
+    }
+    (path, false)
+}
+
+/// Folders holding more items than this have their names gathered once for
+/// a batch of changes instead of looked through for each.
+const LARGE: usize = 64;
+
+/// Finds items in the table for one batch of changes.
+struct Lookup<'a> {
+    t: &'a Table,
+    large: HashMap<u32, HashMap<&'a str, u32>>,
+}
+
+impl<'a> Lookup<'a> {
+    fn child(&mut self, dir: u32, low: &str) -> Option<u32> {
+        let t = self.t;
+        if t.held(dir) <= LARGE {
+            return t.child(dir, low);
+        }
+        let names = self.large.entry(dir).or_insert_with(|| {
+            let mut names = HashMap::new();
+            for c in t.children(dir) {
+                names.entry(t.lower(c)).or_insert(c);
+            }
+            names
+        });
+        names.get(low).copied()
+    }
+
+    fn locate(&mut self, path: &Path) -> Option<u32> {
+        if !paths::is_within(path, &self.t.root) {
+            return None;
+        }
+        path.components()
+            .skip(self.t.root.components().count())
+            .try_fold(ROOT, |at, part| self.child(at, &lower(part.as_os_str().to_str()?)))
+    }
+}
+
+struct Planner<'a> {
+    t: &'a Table,
+    ex: &'a Exclude,
+    stop: &'a AtomicBool,
+    names: Lookup<'a>,
+    /// `fold`ed paths of items added or removed with everything inside.
+    whole: HashSet<String>,
+    ops: Vec<Op>,
+}
+
+impl Planner<'_> {
+    fn covered(&self, key: &str) -> bool {
+        !self.whole.is_empty()
+            && (self.whole.contains(key)
+                || key.match_indices(std::path::MAIN_SEPARATOR).any(|(i, _)| self.whole.contains(&key[..i])))
+    }
+
+    fn item(&mut self, path: &Path, key: String) {
+        let (Some(up), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else { return };
+        let Some(parent) = self.names.locate(up).filter(|id| self.t.is_whole_dir(*id)) else { return };
+        let existing = self.names.child(parent, &lower(name));
+        let Ok(now) = sys::stat(path) else { return };
+        self.judge(parent, existing, now, path, key);
+    }
+
+    /// Takes in what a folder holds now, item by item.
+    fn reread(&mut self, dir: u32, path: &Path) {
+        let t = self.t;
+        let Some(found) = sys::read_dir(path) else { return };
+        let mut left: HashMap<&str, u32> = t.children(dir).map(|c| (t.lower(c), c)).collect();
+        for f in found {
+            let existing = left.remove(lower(&f.name).as_str());
+            let at = path.join(&f.name);
+            let key = fold(&at);
+            if !self.covered(&key) {
+                self.judge(dir, existing, Some(f), &at, key);
+            }
+        }
+        for id in left.into_values() {
+            let at = path.join(t.name(id));
+            let key = fold(&at);
+            if !self.covered(&key) {
+                self.judge(dir, Some(id), None, &at, key);
+            }
+        }
+    }
+
+    fn judge(&mut self, parent: u32, existing: Option<u32>, now: Option<Found>, path: &Path, key: String) {
+        let t = self.t;
         let now = now.map(|mut f| {
-            ex.close(&path, &mut f);
+            self.ex.close(path, &mut f);
             f
         });
         match (existing, now) {
             (None, None) => {}
             (Some(id), None) => {
-                ops.push(Op::Remove(id));
-                whole.push(path);
+                self.ops.push(Op::Remove(id));
+                self.whole.insert(key);
             }
-            (Some(id), Some(f)) if t.kind(id) == f.kind && t.is_whole_dir(id) == descends(&f) => {
-                ops.push(Op::Update(id, f));
+            (Some(id), Some(f)) if same(t, id, &f) => {
+                if !t.holds(id, &f) {
+                    self.ops.push(Op::Update(id, f));
+                }
             }
             (existing, Some(f)) => {
-                ops.extend(existing.map(Op::Remove));
-                ops.push(Op::Add(parent, subtree(&path, f, ex, stop)));
-                whole.push(path);
+                self.ops.extend(existing.map(Op::Remove));
+                self.ops.push(Op::Add(parent, subtree(path, f, self.ex, self.stop)));
+                self.whole.insert(key);
             }
         }
     }
-    ops
+}
+
+/// Whether the item read again is the one in the table, so that only what
+/// is known about it changes. A folder created at another time has taken
+/// the place of the indexed one, by a rename or a move, and holds other
+/// things; Windows carries creation times over to files that replace
+/// others, but not to folders.
+fn same(t: &Table, id: u32, f: &Found) -> bool {
+    let (was, now) = (t.created(id), f.created);
+    t.kind(id) == f.kind
+        && t.is_whole_dir(id) == descends(f)
+        && (!descends(f) || was == now || was == NO_TIME || now == NO_TIME)
 }
 
 fn descends(f: &Found) -> bool {
@@ -976,6 +1145,78 @@ mod sys {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "writes 70,000 files"]
+    fn many_new_files_in_one_large_folder_are_taken_in_quickly() {
+        const OLD: usize = 20_000;
+        const NEW: usize = 50_000;
+        let dir = tempfile::tempdir().unwrap();
+        let big = dir.path().join("big");
+        std::fs::create_dir(&big).unwrap();
+        for i in 0..OLD {
+            std::fs::write(big.join(format!("old{i}.txt")), "").unwrap();
+        }
+        let stop = AtomicBool::new(false);
+        let mut t = build(dir.path(), &Exclude::default(), &stop, &AtomicU64::new(0)).unwrap();
+        let changed: Vec<PathBuf> = (0..NEW).map(|i| big.join(format!("new{i}.txt"))).collect();
+        for p in &changed {
+            std::fs::write(p, "").unwrap();
+        }
+        let start = Instant::now();
+        let ops = plan(&t, changed, &Exclude::default(), &stop);
+        let planned = start.elapsed();
+        take_in(&mut t, ops);
+        let took = start.elapsed();
+        println!("{NEW} new files beside {OLD}: planned in {planned:?}, taken in after {took:?}");
+        assert_eq!(t.live(), 1 + OLD + NEW);
+        assert!(t.locate(&big.join("NEW49999.txt")).is_some());
+        assert!(took < Duration::from_secs(20), "{took:?}");
+    }
+
+    /// `path` below `root` as Windows' short 8.3 names spell it.
+    fn short_below(root: &Path, path: &Path) -> PathBuf {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::GetShortPathNameW;
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let mut buf = vec![0u16; 1024];
+        let n = unsafe { GetShortPathNameW(PCWSTR(wide.as_ptr()), Some(&mut buf)) } as usize;
+        assert!(n > 0 && n < buf.len());
+        let short = PathBuf::from(std::ffi::OsString::from_wide(&buf[..n]));
+        root.join(short.components().skip(root.components().count()).collect::<PathBuf>())
+    }
+
+    #[test]
+    fn changes_named_by_short_names_are_taken_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let folder = root.join("A folder with a long name");
+        std::fs::create_dir(&folder).unwrap();
+        let [kept, gone, plain, added] =
+            ["a file kept for long.txt", "a file deleted soon.txt", "plain.txt", "a file added later.txt"]
+                .map(|n| folder.join(n));
+        for f in [&kept, &gone, &plain] {
+            std::fs::write(f, "").unwrap();
+        }
+        if short_below(root, &folder) == folder {
+            println!("skipped: no short names on this volume");
+            return;
+        }
+        let stop = AtomicBool::new(false);
+        let mut t = build(root, &Exclude::default(), &stop, &AtomicU64::new(0)).unwrap();
+        let changed = vec![short_below(root, &gone), short_below(root, &plain)];
+        std::fs::write(&added, "").unwrap();
+        let changed = [changed, vec![short_below(root, &added)]].concat();
+        assert!(changed.iter().all(|p| p.to_string_lossy().contains('~')), "{changed:?}");
+        std::fs::remove_file(&gone).unwrap();
+        std::fs::remove_file(&plain).unwrap();
+        let ops = plan(&t, changed, &Exclude::default(), &stop);
+        take_in(&mut t, ops);
+        assert!(t.locate(&gone).is_none() && t.locate(&plain).is_none());
+        assert!(t.locate(&added).is_some() && t.locate(&kept).is_some());
+        assert_eq!(t.live(), 3);
+    }
 
     #[test]
     #[ignore = "reads all of C:"]

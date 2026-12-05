@@ -101,6 +101,60 @@ fn a_shallow_refresh_keeps_folder_totals_and_a_deep_one_does_not() {
     assert_eq!(s.refresh(&root, true), Refresh::Stopped);
 }
 
+/// A folder that takes the name of another is read in full, even though its
+/// contents raise no changes of their own.
+#[test]
+fn a_folder_moved_in_under_a_known_name_is_read_in_full() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("root");
+    write(&root.join("a/old.bin"), 100);
+    write(&root.join("a/inner/o.bin"), 10);
+    write(&root.join("keep/k.bin"), 1);
+    let s = scan(&root);
+    let keep = s.locate(&root.join("keep")).unwrap();
+
+    write(&root.join("staged/new.bin"), 5_000);
+    write(&root.join("staged/inner/n.bin"), 20);
+    fs::rename(root.join("a"), root.join("a_old")).unwrap();
+    fs::rename(root.join("staged"), root.join("a")).unwrap();
+    scan_live::apply(&s, false, vec![root.clone()]);
+    assert_eq!(flat(&s.export(0)), flat(&scan(&root).export(0)));
+    assert_eq!(s.node(s.locate(&root.join("a")).unwrap()).unwrap().view.size, 5_020);
+    assert_eq!(s.locate(&root.join("keep")), Some(keep));
+
+    // Gone, then replaced by a folder from outside.
+    fs::remove_dir_all(root.join("a_old")).unwrap();
+    write(&tmp.path().join("outside/x.bin"), 70);
+    fs::rename(tmp.path().join("outside"), root.join("a_old")).unwrap();
+    scan_live::apply(&s, false, vec![root.clone()]);
+    assert_eq!(flat(&s.export(0)), flat(&scan(&root).export(0)));
+    assert_eq!(s.summary().size, 5_020 + 70 + 1);
+}
+
+/// Changes may be reported under 8.3 short names.
+#[cfg(windows)]
+#[test]
+fn changes_reported_under_short_names_are_found() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("root");
+    write(&root.join("Longfoldername/inner/x.bin"), 10);
+    write(&root.join("other/y.bin"), 1);
+    let short = root.join("LONGFO~1");
+    if !short.join("inner").is_dir() {
+        eprintln!("skipped: no 8.3 names on this volume");
+        return;
+    }
+    let s = scan(&root);
+    let inner = s.locate(&root.join("Longfoldername/inner")).unwrap();
+    assert_eq!(s.locate(&short.join("inner")), Some(inner));
+    assert_eq!(s.locate(&short.join("missing")), None);
+
+    write(&root.join("Longfoldername/inner/z.bin"), 500);
+    scan_live::apply(&s, false, vec![short.join("inner")]);
+    assert_eq!(s.node(inner).unwrap().view.size, 510);
+    assert_eq!(s.summary().size, 511);
+}
+
 #[test]
 fn restored_results_are_updated_and_compared() {
     let tmp = tempfile::tempdir().unwrap();

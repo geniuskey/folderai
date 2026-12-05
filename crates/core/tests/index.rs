@@ -183,6 +183,34 @@ fn changes_on_disk_are_followed() {
 }
 
 #[test]
+fn a_folder_replaced_by_another_of_the_same_name_shows_the_new_contents() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    tree(root);
+    let outside = tempfile::tempdir().unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    for d in ["a_new/inner", "b"] {
+        fs::create_dir_all(outside.path().join(d)).unwrap();
+    }
+    fs::write(outside.path().join("a_new/inner/fresh.txt"), "x").unwrap();
+    fs::write(outside.path().join("b/moved.txt"), "x").unwrap();
+    fs::rename(outside.path().join("a_new"), root.join("a_new")).unwrap();
+    let (index, _saved) = ready(&[root]);
+    let all = || names(&index, &[root], true, "", root);
+
+    // Swapped by renames, and deleted then replaced by one moved in, all at once.
+    fs::rename(root.join("a"), root.join("a_old")).unwrap();
+    fs::rename(root.join("a_new"), root.join("a")).unwrap();
+    fs::remove_dir_all(root.join("b")).unwrap();
+    fs::rename(outside.path().join("b"), root.join("b")).unwrap();
+    let want = [
+        "Other", "Other/four.txt", "a", "a/inner", "a/inner/fresh.txt", "a_old", "a_old/deep", "a_old/deep/two.TXT",
+        "a_old/one.txt", "b", "b/moved.txt", "top.txt",
+    ];
+    eventually("the new contents", || all() == want);
+}
+
+#[test]
 fn copies_are_saved_and_damaged_ones_ignored() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

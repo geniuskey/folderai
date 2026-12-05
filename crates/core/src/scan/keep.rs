@@ -16,8 +16,9 @@ use std::sync::OnceLock;
 const NONE: i64 = i64::MIN;
 
 pub(super) struct State {
-    /// Folders right below the root that a helper scan does not enter.
-    skip: OnceLock<Vec<Box<OsStr>>>,
+    /// Folders right below the root that a helper scan does not enter, by
+    /// name and identity, so that one moved in under the same name is read.
+    skip: OnceLock<Vec<(Box<OsStr>, u64)>>,
     /// When the copy that is shown was saved, until it has been read again.
     cached: AtomicI64,
     refreshing: AtomicBool,
@@ -57,8 +58,8 @@ impl Default for State {
 }
 
 impl State {
-    pub(super) fn skips(&self, name: &OsStr) -> bool {
-        self.skip.get().is_some_and(|s| s.iter().any(|n| **n == *name))
+    pub(super) fn skips(&self, name: &OsStr, ident: u64) -> bool {
+        self.skip.get().is_some_and(|s| s.iter().any(|(n, i)| **n == *name && *i == ident))
     }
 
     pub(super) fn close(&self) {
@@ -224,6 +225,7 @@ impl Scan {
                 size: s.size,
                 files: s.files,
                 modified: s.modified,
+                ident: 0,
                 parent,
                 pending: 0,
                 kind: s.kind,
@@ -280,14 +282,15 @@ impl Scan {
 
     /// Reads the folder at `dir` again and puts the result in place. `deep`
     /// reads everything below it; otherwise folders that are still there keep
-    /// their totals, and only new ones are read in full.
+    /// their totals, and only new ones, or ones that took the name of another,
+    /// are read in full.
     pub fn refresh(&self, dir: &Path, deep: bool) -> Refresh {
         let _serial = crate::lock(&self.keep.serial);
         if self.closed() || self.status() == Status::Running {
             return Refresh::Stopped;
         }
         let Some(at) = self.locate(dir) else { return Refresh::Missing };
-        let keep: Vec<Box<OsStr>> = {
+        let keep: Vec<(Box<OsStr>, u64)> = {
             let tree = self.read();
             let n = &tree.nodes[at as usize];
             if n.kind != Kind::Dir {
@@ -300,7 +303,7 @@ impl Scan {
                 vec![]
             } else {
                 let dirs = n.children.iter().map(|c| &tree.nodes[*c as usize]);
-                dirs.filter(|c| c.kind == Kind::Dir && c.issue.is_none()).map(|c| c.name.clone()).collect()
+                dirs.filter(|c| c.kind == Kind::Dir && c.issue.is_none()).map(|c| (c.name.clone(), c.ident)).collect()
             }
         };
         let path = self.path(at).unwrap_or_else(|_| dir.to_path_buf());
@@ -330,7 +333,7 @@ impl Scan {
     }
 
     /// Replaces what is below `at` with `fresh`, matching items by name.
-    fn graft(&self, tree: &mut Tree, at: NodeId, fresh: &Tree, keep: &[Box<OsStr>]) {
+    fn graft(&self, tree: &mut Tree, at: NodeId, fresh: &Tree, keep: &[(Box<OsStr>, u64)]) {
         let before = {
             let n = &tree.nodes[at as usize];
             (n.size, n.files, n.pending)
@@ -358,6 +361,7 @@ impl Scan {
                         size: 0,
                         files: 0,
                         modified: NO_TIME,
+                        ident: 0,
                         parent: live,
                         pending: 0,
                         kind: f.kind,
@@ -367,13 +371,13 @@ impl Scan {
                     (tree.nodes.len() - 1) as NodeId
                 });
                 let n = &mut tree.nodes[id as usize];
-                n.modified = f.modified;
                 let kept = reused.is_some()
                     && from == ROOT
                     && f.kind == Kind::Dir
                     && f.issue.is_none()
                     && n.issue.is_none()
-                    && keep.iter().any(|k| **k == *f.name);
+                    && keep.iter().any(|(k, i)| **k == *f.name && *i == f.ident);
+                (n.modified, n.ident) = (f.modified, f.ident);
                 if !kept {
                     n.issue = f.issue;
                     if f.kind == Kind::Dir {

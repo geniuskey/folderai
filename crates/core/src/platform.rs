@@ -1121,6 +1121,23 @@ mod imp {
         !needs_recall(meta) && meta.file_attributes() & ATTR_OFFLINE == 0
     }
 
+    /// The long form of a path that may use 8.3 short names. Only a path that
+    /// exists can be expanded.
+    pub(crate) fn long_path(path: &Path) -> Option<PathBuf> {
+        let short = wide(path);
+        let mut buf = vec![0u16; 512];
+        loop {
+            let n = unsafe { GetLongPathNameW(PCWSTR(short.as_ptr()), Some(&mut buf)) } as usize;
+            if n == 0 {
+                return None;
+            }
+            if n < buf.len() {
+                return Some(PathBuf::from(std::ffi::OsString::from_wide(&buf[..n])));
+            }
+            buf.resize(n, 0);
+        }
+    }
+
     /// Opens a file for reading once. Even if its contents have just been
     /// moved to the cloud, reading it does not bring them back.
     pub(crate) fn open_present(path: &Path) -> std::io::Result<File> {
@@ -1528,6 +1545,10 @@ mod imp {
 
     pub(crate) fn is_present(_meta: &std::fs::Metadata) -> bool {
         true
+    }
+
+    pub(crate) fn long_path(_path: &Path) -> Option<PathBuf> {
+        None
     }
 
     pub(crate) fn open_present(path: &Path) -> std::io::Result<std::fs::File> {
