@@ -1,4 +1,3 @@
-import type { RefObject } from "preact";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import type { InstalledApp } from "../api";
@@ -11,33 +10,23 @@ import type { Item } from "./commands";
 import { FileIcon, Glyph } from "./Icon";
 import { dropDown, openAt } from "./Menu";
 
-type PickerProps = {
-  add: (app: InstalledApp) => void;
-  close: () => void;
-  dismiss: () => void;
-  opener: RefObject<HTMLElement | null>;
-};
-
-function AppPicker({ add, close, dismiss, opener }: PickerProps) {
+/** Adds installed apps to the home screen or a folder; it stays open so several can be added in a row. */
+function AppPicker({ add, close }: { add: (app: InstalledApp) => void; close: () => void }) {
   const [catalog, setCatalog] = useState<InstalledApp[] | null>(null);
   const [filter, setFilter] = useState("");
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const [active, setActive] = useState<string | null>(null);
-  const box = useRef<HTMLElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const activeOption = useRef<HTMLLIElement>(null);
   const listId = useId();
+  const titleId = useId();
   useLayoutEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
     search.current?.focus();
-  }, []);
-  useEffect(() => {
-    const away = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (!box.current?.contains(target) && !opener.current?.contains(target)) dismiss();
-    };
-    document.addEventListener("pointerdown", away, true);
-    return () => document.removeEventListener("pointerdown", away, true);
+    return () => el.close();
   }, []);
   useEffect(() => {
     let alive = true;
@@ -68,55 +57,70 @@ function AppPicker({ add, close, dismiss, opener }: PickerProps) {
     search.current?.focus();
   };
   return (
-    <section ref={box} class="app-picker" aria-label={t("appCatalog")}>
-      <header>
-        <input ref={search} type="text" role="combobox" aria-autocomplete="list" autocomplete="off" spellcheck={false}
-          aria-label={t("appFilter")} placeholder={t("appFilter")} value={filter}
-          aria-expanded={!!found?.length} aria-controls={found?.length ? listId : undefined}
-          aria-activedescendant={selected >= 0 ? optionId(selected) : undefined}
-          onInput={(e) => {
-            setFilter(e.currentTarget.value);
+    <dialog ref={dialog} class="app-picker" aria-labelledby={titleId}
+      onKeyDown={(e) => e.stopPropagation()}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      onClick={(e) => {
+        if (e.target !== e.currentTarget) return;
+        const box = e.currentTarget.getBoundingClientRect();
+        if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) close();
+      }}>
+      <h2 id={titleId}>{t("appAdd")}</h2>
+      <div class="body">
+        <header>
+          <input ref={search} type="text" role="combobox" aria-autocomplete="list" autocomplete="off" spellcheck={false}
+            aria-label={t("appFilter")} placeholder={t("appFilter")} value={filter}
+            aria-expanded={!!found?.length} aria-controls={found?.length ? listId : undefined}
+            aria-activedescendant={selected >= 0 ? optionId(selected) : undefined}
+            onInput={(e) => {
+              setFilter(e.currentTarget.value);
+              setActive(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.isComposing || !found?.length) return;
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                const down = e.key === "ArrowDown";
+                setActive((previous) => {
+                  const at = found.findIndex((app) => app.id === previous);
+                  const next = down ? Math.min(at + 1, found.length - 1)
+                    : at < 0 ? found.length - 1 : Math.max(at - 1, 0);
+                  return found[next].id;
+                });
+              } else if (e.key === "Enter" && selected >= 0) {
+                e.preventDefault();
+                choose(found[selected]);
+              }
+            }} />
+          <button class="icon" title={t("refresh")} aria-label={t("refresh")} onClick={() => {
+            setError("");
+            setCatalog(null);
             setActive(null);
-          }}
-          onKeyDown={(e) => {
-            if (e.isComposing || !found?.length) return;
-            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-              e.preventDefault();
-              const down = e.key === "ArrowDown";
-              setActive((previous) => {
-                const at = found.findIndex((app) => app.id === previous);
-                const next = down ? Math.min(at + 1, found.length - 1)
-                  : at < 0 ? found.length - 1 : Math.max(at - 1, 0);
-                return found[next].id;
-              });
-            } else if (e.key === "Enter" && selected >= 0) {
-              e.preventDefault();
-              choose(found[selected]);
-            }
-          }} />
-        <button class="icon" title={t("refresh")} aria-label={t("refresh")} onClick={() => {
-          setError("");
-          setCatalog(null);
-          setActive(null);
-          setRevision((next) => next + 1);
-        }}><Glyph name="refresh" /></button>
-        <button class="icon" title={t("close")} aria-label={t("close")} onClick={close}><Glyph name="close" /></button>
-      </header>
-      {error ? <p role="alert">{error}</p> : !found ? <p role="status">{t("loading")}</p> : !found.length ? (
-        <p role="status">{t("appNoMatches")}</p>
-      ) : (
-        <ul id={listId} role="listbox" aria-label={t("appCatalog")}>
-          {found.map((app, index) => (
-            <li key={app.id} id={optionId(index)} role="option" aria-selected={index === selected} title={app.name}
-              ref={index === selected ? activeOption : undefined}
-              onMouseDown={(e) => e.preventDefault()} onClick={() => choose(app)}>
-              <FileIcon icon={{ kind: "app", value: app.id }} size={22} loading="lazy" />
-              <span class="text">{app.name}</span><Glyph name="add" />
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+            setRevision((next) => next + 1);
+          }}><Glyph name="refresh" /></button>
+        </header>
+        {error ? <p role="alert">{error}</p> : !found ? <p role="status">{t("loading")}</p> : !found.length ? (
+          <p role="status">{t("appNoMatches")}</p>
+        ) : (
+          <ul id={listId} role="listbox" aria-label={t("appCatalog")}>
+            {found.map((app, index) => (
+              <li key={app.id} id={optionId(index)} role="option" aria-selected={index === selected} title={app.name}
+                ref={index === selected ? activeOption : undefined}
+                onMouseDown={(e) => e.preventDefault()} onClick={() => choose(app)}>
+                <FileIcon icon={{ kind: "app", value: app.id }} size={22} loading="lazy" />
+                <span class="text">{app.name}</span><Glyph name="add" />
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div class="actions">
+        <button class="primary" onClick={close}>{t("close")}</button>
+      </div>
+    </dialog>
   );
 }
 
@@ -342,8 +346,7 @@ export function AppFavorites() {
   return (
     <section ref={panel} class="app-favorites" aria-label={t("appFavorites")} onKeyDown={(e) => {
       if (e.isComposing || e.key !== "Escape") return;
-      if (adding) closePicker();
-      else if (folder) openFolder(null);
+      if (folder) openFolder(null);
       else return;
       e.preventDefault();
       e.stopPropagation();
@@ -352,7 +355,7 @@ export function AppFavorites() {
         <header class="app-home-head">
           <h1 class="text">{t("appFavorites")}</h1>
           <div class="app-home-actions">
-            <button ref={folder ? undefined : addButton} class="primary" aria-expanded={adding && !folder} onClick={() => setAdding(!adding)}>
+            <button ref={folder ? undefined : addButton} class="primary" aria-haspopup="dialog" onClick={() => setAdding(true)}>
               <Glyph name="add" />{t("appAdd")}
             </button>
             <button class="standard" aria-haspopup="menu" disabled={items.length < 2} onClick={(e) => sortMenu(e.currentTarget, null)}>
@@ -360,9 +363,6 @@ export function AppFavorites() {
             </button>
           </div>
         </header>
-        {adding && !folder && (
-          <AppPicker add={(item) => addAppPin(item, null)} close={closePicker} dismiss={() => setAdding(false)} opener={addButton} />
-        )}
         {items.length > 1 && <p class="app-home-hint muted">{t("appArrangeHelp")}</p>}
         {items.length ? grid(null) : <div class="app-home-empty"><Glyph name="tiles" /><p>{t("appEmpty")}</p></div>}
       </div>
@@ -382,19 +382,17 @@ export function AppFavorites() {
                   if (name && name !== folder.name) renameAppFolder(folder.id, name);
                   else e.currentTarget.value = folder.name;
                 }} />
-              <button ref={addButton} class="icon" title={t("appAdd")} aria-label={t("appAdd")} aria-expanded={adding}
-                onClick={() => setAdding(!adding)}><Glyph name="add" /></button>
+              <button ref={addButton} class="icon" title={t("appAdd")} aria-label={t("appAdd")} aria-haspopup="dialog"
+                onClick={() => setAdding(true)}><Glyph name="add" /></button>
               <button class="icon" title={t("sort")} aria-label={t("sort")} aria-haspopup="menu" disabled={folder.apps.length < 2}
                 onClick={(e) => sortMenu(e.currentTarget, folder.id)}><Glyph name="sort" /></button>
               <button class="icon" title={t("close")} aria-label={t("close")} onClick={() => openFolder(null)}><Glyph name="close" /></button>
             </header>
-            {adding && (
-              <AppPicker add={(item) => addAppPin(item, folder.id)} close={closePicker} dismiss={() => setAdding(false)} opener={addButton} />
-            )}
             {grid(folder.id)}
           </section>
         </div>
       )}
+      {adding && <AppPicker add={(item) => addAppPin(item, folder?.id ?? null)} close={closePicker} />}
       {ghost && (
         <div class="app-tile-ghost" style={{ left: `${ghost.x}px`, top: `${ghost.y}px` }}><TileArt tile={ghost.tile} /></div>
       )}
