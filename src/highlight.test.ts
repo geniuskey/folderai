@@ -1,6 +1,7 @@
 import hljs from "highlight.js";
-import { describe, expect, it } from "vitest";
-import { AUTO_LANGUAGES, escapeHtml, guessLanguage, plainCode, toLines } from "./highlight";
+import { describe, expect, it, vi } from "vitest";
+import { AUTO_LANGUAGES, escapeHtml, guessLanguage, plainCode, previewLanguage, toLines } from "./highlight";
+import type { Code, Guess } from "./highlight";
 
 const lang = (name: string, text = "") => {
   const dot = name.lastIndexOf(".");
@@ -45,6 +46,33 @@ describe("highlighting", () => {
 
   it("escapes plain text", () => {
     expect(escapeHtml(`<a href="x">&'`)).toBe("&lt;a href=&quot;x&quot;&gt;&amp;&#x27;");
-    expect(plainCode("a\r\n<b>")).toEqual({ html: '<div class="l">a</div><div class="l">&lt;b&gt;</div>', lines: 2, language: null });
+    expect(plainCode("a\r\n<b>")).toEqual({
+      html: '<div class="l">a</div><div class="l">&lt;b&gt;</div>', lines: 2, language: null, languageId: null,
+    });
+  });
+
+  it("routes aliases and shared grammars to their preview palettes", async () => {
+    const worker = {
+      onmessage: null as ((message: { data: { text: string; guess: Guess } }) => void) | null,
+      postMessage: vi.fn<(code: Code) => void>(),
+    };
+    vi.stubGlobal("self", worker);
+    try {
+      await import("./highlight.worker");
+      const preview = (name: string, ext: string, text: string) => {
+        worker.onmessage!({ data: { text, guess: guessLanguage(name, ext, text) } });
+        return previewLanguage(worker.postMessage.mock.lastCall![0], name, ext);
+      };
+      expect(preview("main.rs", "rs", "fn main() {}")).toBe("rust");
+      expect(preview("main.js", "js", "const n = 1;")).toBe("javascript");
+      expect(preview("settings.yml", "yml", "enabled: true")).toBe("yaml");
+      expect(preview("index.htm", "htm", '<a href="/">Home</a>')).toBe("html");
+      expect(preview("settings.xml", "xml", '<setting name="home"/>')).toBe("xml");
+      expect(preview("Cargo.lock", "lock", "[[package]]")).toBe("toml");
+      expect(preview("settings.ini", "ini", "[General]")).toBe("ini");
+      expect(preview("notes.txt", "txt", "simple content")).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

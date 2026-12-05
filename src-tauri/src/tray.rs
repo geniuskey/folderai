@@ -59,7 +59,7 @@ pub fn sync(app: &AppHandle, settings: &Settings) -> Result<()> {
         ],
     )?;
     let mut tray = TrayIconBuilder::with_id(ID)
-        .tooltip("FolderAI")
+        .tooltip(&app.config().app.windows[0].title)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {

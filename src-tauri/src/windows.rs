@@ -421,8 +421,8 @@ fn build(app: &AppHandle, label: &str, visible: bool) -> tauri::Result<WebviewWi
         ..app.config().app.windows[0].clone()
     };
     let mut builder = WebviewWindowBuilder::from_config(app, &config)?;
-    if crate::is_portable(app) {
-        builder = builder.data_directory(crate::portable_data()?.join("webview"));
+    if let Some(dir) = crate::local_data(app)? {
+        builder = builder.data_directory(dir.join("webview"));
     }
     builder.build()
 }

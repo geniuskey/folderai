@@ -175,6 +175,9 @@ importers:
       highlight.js:
         specifier: ^11.12.0
         version: 11.12.0
+      monaco-editor:
+        specifier: 0.52.2
+        version: 0.52.2
       preact:
         specifier: ^11.2.0
         version: 11.2.0
@@ -946,6 +949,9 @@ packages:
     resolution: {integrity: sha512-P1Qzj0XXZjMda74C7qiVnBG90UKNbyNUAOeQRBW8X63RsIMV57gevRqjnkELdwtZ/S2/uQFksJhmwuN8xShLPw==}
     engines: {node: ^10 || ^12 || >=14}
 
+  monaco-editor@0.52.2:
+    resolution: {tarball: 'https://registry.npmjs.org/monaco-editor/-/monaco-editor-0.52.2.tgz'}
+
   preact@11.2.0:
     resolution: {integrity: sha512-/HfHI/7N84e6GrWBJ3J280z3mLaRJiDcSvj/A+y/4AbLnND/1UlGHe1sR6oYuTGwId0nP7dqDU9OnLxMPZ7xBg==}
     peerDependencies:
@@ -1582,6 +1588,8 @@ snapshots:
   he@1.2.0: {}
 
   highlight.js@11.12.0: {}
+
+  monaco-editor@0.52.2: {}
 
   js-tokens@4.0.0: {}
 

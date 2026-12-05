@@ -2,8 +2,8 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import type { Row } from "./api";
 import type { View } from "./layout";
 
-/** Views whose icons are large enough for a thumbnail, as in Explorer. */
-const THUMB_VIEWS: ReadonlySet<View> = new Set(["huge", "large", "medium", "tiles"]);
+/** Views that show thumbnails in place of file icons. */
+const THUMB_VIEWS: ReadonlySet<View> = new Set(["huge", "large", "medium", "small", "tiles"]);
 
 export const showsThumbnails = (view: View, iconsOnly: boolean) => !iconsOnly && THUMB_VIEWS.has(view);
 

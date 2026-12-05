@@ -4,7 +4,7 @@
   "version": "0.3.6",
   "identifier": "com.euiyun.folderai",
   "build": {
-    "beforeDevCommand": "pnpm dev",
+    "beforeDevCommand": "pnpm run dev:web",
     "devUrl": "http://127.0.0.1:1420",
     "beforeBuildCommand": "pnpm build",
     "frontendDist": "../dist"

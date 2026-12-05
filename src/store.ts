@@ -188,6 +188,9 @@ export function patch(id: number, change: Partial<Tab>) {
 /** Lists what was opened lately, on This PC, opened last first. */
 export const RECENT = "recent:";
 export const isRecent = (query: string) => query.trim().toLowerCase() === RECENT;
+/** An internal tab location that is never sent to the file search engine. */
+const APP_FAVORITES = "\0apps";
+export const onAppFavorites = ({ path, query }: Stop) => path === THIS_PC && query === APP_FAVORITES;
 /** Whether a search has a `recent:` term, and so has an order of its own. */
 export const hasRecentTerm = (query: string) => /(^|[\s|<!])recent:/i.test(query);
 export const inFolder = ({ path, query }: Stop) => path !== THIS_PC && !query;
@@ -206,7 +209,9 @@ export function driveName(d: Drive) {
 
 export const shownDrives = () => drives.value.filter((d) => !d.empty || settings.value?.hideEmptyDrives === false);
 
-export function tabTitle({ place, query }: Tab): string {
+export function tabTitle(tab: Tab): string {
+  const { place, query } = tab;
+  if (onAppFavorites(tab)) return t("appFavorites");
   if (!place) return "…";
   if (isRecent(query)) return t("recentItems");
   if (query) return t("resultsIn", query, placeName(place));
@@ -274,7 +279,7 @@ export async function start() {
   window.addEventListener("focus", () => void readClipboard());
   void poll();
   appVersion.value = boot.version;
-  if (!boot.portable && thisWindow() === "main") {
+  if (!import.meta.env.DEV && !boot.portable && thisWindow() === "main") {
     window.setTimeout(() => void (settings.peek()?.autoUpdate && checkUpdate(true)), 8000);
   }
   return boot.splash;
@@ -569,6 +574,7 @@ async function load(
     ...(moved ? { listing: null, total: 0, groups: [], error: null, selected: new Set<number>(), cursor: 0, anchor: 0, contains: null, focus: null, place: null, search: null } : {}),
     ...(moved && !keepNode ? { node: null } : {}),
   });
+  if (onAppFavorites({ path, query })) return patch(id, { place: thisPc, loading: false });
   if (path === THIS_PC) {
     patch(id, { place: thisPc });
     drives.value = await api.drives().catch(() => drives.peek());
@@ -645,6 +651,7 @@ export function navigate(id: number, path: PathKey, options: { select?: PathKey[
 /** Shows a search below `path`, such as `tag:name` on This PC. */
 export const showSearch = (id: number, path: PathKey, query: string) => go(id, { path, query });
 export const showRecent = (id: number) => showSearch(id, THIS_PC, RECENT);
+export const showAppFavorites = (id: number) => go(id, { path: THIS_PC, query: APP_FAVORITES });
 
 /** Searches the open folder. Without a text, goes back to showing it. */
 export async function search(id: number, text: string) {

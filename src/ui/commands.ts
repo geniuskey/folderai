@@ -1,11 +1,11 @@
 import type { GroupBy, SortBy } from "../api";
 import { t } from "../i18n";
 import type { Key } from "../i18n";
-import { GROUPS, layout, setLayout, stepFrom, TOOLS, VIEWS } from "../layout";
-import type { Tool, View } from "../layout";
+import { GROUPS, layout, setLayout, stepFrom, VIEWS } from "../layout";
+import type { View } from "../layout";
 import {
   active, analyzing, appliesBelow, hasRecentTerm, applyViewToAll, clearSelection, createFolder, createNew, fail, openSettings, favorites, getTab, history,
-  inFolder, invertSelection, mapDrive, newTypes, onDrives, placeAt, placeProperties, resetFolderView, saveSettings, selectAll, setGroup, setTabView, settings,
+  inFolder, invertSelection, mapDrive, newTypes, onAppFavorites, onDrives, placeAt, placeProperties, resetFolderView, saveSettings, selectAll, setGroup, setTabView, settings,
   showProperties, sortBy, THIS_PC, toggleFavorite, toggleViewBelow, undo,
 } from "../store";
 import type { GlyphName, Icon } from "./Icon";
@@ -81,7 +81,7 @@ export function newItems(id: number): Item[] {
 /** An analysis needs the columns, and This PC has no list. */
 function canChangeView() {
   const tab = active();
-  return tab !== undefined && !onDrives(tab) && !analyzing(tab);
+  return tab !== undefined && !onDrives(tab) && !onAppFavorites(tab) && !analyzing(tab);
 }
 
 export function setView(view: View | undefined) {
@@ -163,16 +163,6 @@ export function viewItems(): Item[] {
       run: () => now && saveSettings({ ...now, showHidden: !now.showHidden }).catch(fail),
     },
   ];
-}
-
-/** The toolbar's buttons as items to show or hide, for its context menu and the settings. */
-export function toolChoices(): { tool: Tool; label: string }[] {
-  const labels: Record<Tool, Key> = {
-    back: "back", forward: "forward", up: "up", refresh: "refresh", "new-folder": "newMenu",
-    cut: "cut", copy: "copy", paste: "paste", rename: "rename", trash: "trash", sort: "sort", view: "view", more: "seeMore",
-    analyze: "analyze", "toggle-preview": "previewPane", "toggle-assistant": "assistant", palette: "palette", settings: "settings",
-  };
-  return TOOLS.map((tool) => ({ tool, label: t(labels[tool]) }));
 }
 
 /** Explorer's "See more" menu, for what the toolbar has no room for. */

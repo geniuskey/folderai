@@ -285,10 +285,10 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
             ai::endpoint_base(&settings.ai.endpoint)?;
         }
         let mut current = lock(&app.settings);
-        if !is_portable(window.app_handle()) && current.autostart != settings.autostart {
+        if is_installed(window.app_handle()) && current.autostart != settings.autostart {
             tray::run_at_login(settings.autostart)?;
         }
-        if !is_portable(window.app_handle()) && current.win_e != settings.win_e {
+        if is_installed(window.app_handle()) && current.win_e != settings.win_e {
             tray::take_explorer(settings.win_e)?;
         }
         if current.hotkey != settings.hotkey {
@@ -336,6 +336,16 @@ async fn open_recent_settings(app: State<'_, Shared>) -> Result<()> {
 }
 
 #[tauri::command]
+async fn installed_apps(app: State<'_, Shared>, refresh: bool) -> Result<Vec<platform::InstalledApp>> {
+    pool(app, move |_| platform::installed_apps(refresh)).await
+}
+
+#[tauri::command]
+async fn launch_installed_app(app: State<'_, Shared>, id: String) -> Result<()> {
+    pool(app, move |_| platform::launch_app(&id)).await
+}
+
+#[tauri::command]
 async fn open_file(app: State<'_, Shared>, path: PathKey) -> Result<()> {
     pool(app, move |_| {
         std::fs::symlink_metadata(paths::io(&path.0))?;
@@ -353,6 +363,22 @@ async fn image_info(app: State<'_, Shared>, path: PathKey) -> Result<Option<Imag
 #[tauri::command]
 async fn preview_text(app: State<'_, Shared>, path: PathKey, force: bool) -> Result<file_preview::Text> {
     pool(app, move |_| file_preview::text(&path.0, force)).await
+}
+
+#[tauri::command]
+async fn open_text_editor(app: State<'_, Shared>, path: PathKey) -> Result<folderai_core::text_edit::Document> {
+    pool(app, move |_| folderai_core::text_edit::open(&path.0)).await
+}
+
+#[tauri::command]
+async fn save_text_editor(
+    app: State<'_, Shared>,
+    path: PathKey,
+    revision: String,
+    text: String,
+    encoding: folderai_core::text_edit::Encoding,
+) -> Result<String> {
+    pool(app, move |_| folderai_core::text_edit::save(&path.0, &revision, &text, encoding)).await
 }
 
 /// Each argument is one the page names.
@@ -1226,7 +1252,7 @@ async fn organize(app: State<'_, Shared>, token: u64, picked: Vec<usize>) -> Res
 
 #[tauri::command]
 async fn update_check(app: State<'_, Shared>, handle: AppHandle) -> Result<Option<Update>> {
-    if is_portable(&handle) { return Ok(None); }
+    if !is_installed(&handle) { return Ok(None); }
     let current = handle.package_info().version.to_string();
     pool(app, move |_| update::check(&current)).await
 }
@@ -1234,7 +1260,7 @@ async fn update_check(app: State<'_, Shared>, handle: AppHandle) -> Result<Optio
 /// Downloads the installer as job `job`, starts it and closes the app.
 #[tauri::command]
 async fn update_install(app: State<'_, Shared>, handle: AppHandle, job: u64, update: Update) -> Result<()> {
-    if is_portable(&handle) { return Err(Code::Unsupported.into()); }
+    if !is_installed(&handle) { return Err(Code::Unsupported.into()); }
     pool(app, move |app| {
         let dir = std::env::temp_dir().join("FolderAI-update");
         let installer = app.job(job, |progress| update::download(&update, &dir, progress))?;
@@ -1246,13 +1272,25 @@ async fn update_install(app: State<'_, Shared>, handle: AppHandle, job: u64, upd
 }
 
 const PORTABLE_ID: &str = "com.euiyun.folderai.portable";
+const DEV_ID: &str = "com.euiyun.folderai.dev";
 
 fn is_portable(app: &AppHandle) -> bool {
     app.config().identifier == PORTABLE_ID
 }
 
-fn portable_data() -> std::io::Result<PathBuf> {
-    Ok(std::env::current_exe()?.with_file_name("data"))
+fn is_installed(app: &AppHandle) -> bool {
+    !tauri::is_dev() && !is_portable(app)
+}
+
+fn local_data(app: &AppHandle) -> std::io::Result<Option<PathBuf>> {
+    let folder = if tauri::is_dev() {
+        "folderai-dev-data"
+    } else if is_portable(app) {
+        "data"
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(std::env::current_exe()?.with_file_name(folder)))
 }
 
 /// The portable ZIP ships the installer's exe with `portable.txt` beside it,
@@ -1369,9 +1407,12 @@ fn main() {
         return shell_host::serve();
     }
     let mut context = tauri::generate_context!();
-    // Its own identifier keeps it apart from an installed copy, single
-    // instance lock included.
-    if runs_portable() {
+    // Separate identifiers give each edition its own single-instance lock.
+    if tauri::is_dev() {
+        let config = context.config_mut();
+        config.identifier = DEV_ID.into();
+        config.app.windows[0].title = "FolderAI Dev".into();
+    } else if runs_portable() {
         context.config_mut().identifier = PORTABLE_ID.into();
     }
     tauri::Builder::default()
@@ -1404,8 +1445,7 @@ fn main() {
             tauri::async_runtime::spawn_blocking(move || responder.respond(thumb::response(&request)));
         })
         .setup(|app| {
-            let (config_dir, data_dir) = if is_portable(app.handle()) {
-                let dir = portable_data()?;
+            let (config_dir, data_dir) = if let Some(dir) = local_data(app.handle())? {
                 (dir.clone(), dir)
             } else {
                 (app.path().app_config_dir()?, app.path().app_local_data_dir()?)
@@ -1420,7 +1460,7 @@ fn main() {
             });
             let settings = Settings::load(&settings_file);
             let _ = tray::sync(app.handle(), &settings);
-            if !is_portable(app.handle()) {
+            if is_installed(app.handle()) {
                 let _ = tray::run_at_login(settings.autostart);
                 let _ = tray::take_explorer(settings.win_e);
             }
@@ -1468,6 +1508,8 @@ fn main() {
             resolve,
             open_file,
             preview_text,
+            open_text_editor,
+            save_text_editor,
             image_info,
             list_open,
             list_page,
@@ -1498,6 +1540,8 @@ fn main() {
             paths_present,
             paths_are_folders,
             open_recent_settings,
+            installed_apps,
+            launch_installed_app,
             search_start,
             search_summary,
             index_status,

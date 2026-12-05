@@ -8,6 +8,7 @@ pub mod complete;
 pub mod details;
 pub mod dupes;
 pub mod edit;
+pub mod text_edit;
 pub mod ai;
 pub mod error;
 mod hint;

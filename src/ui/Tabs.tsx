@@ -6,7 +6,7 @@ import { api } from "../api";
 import { t } from "../i18n";
 import {
   activeId, panes, canReopenTab, closeOtherTabs, closeTab, copyPath, dropTab, duplicateTab, fail, favorites, inFolder, moveTab,
-  newTab, newWindow, onDrives, openAssistant, physical, placeName, placeProperties, receiveTab, reload, reopenTab, tabs,
+  newTab, newWindow, onAppFavorites, onDrives, openAssistant, physical, placeName, placeProperties, receiveTab, reload, reopenTab, tabs,
   tabTitle, tabToNewWindow, THIS_PC, toggleFavorite,
 } from "../store";
 import type { Tab } from "../store";
@@ -286,6 +286,8 @@ export function TabBar() {
               >
                 {x.scan?.status === "running" || x.search?.running ? (
                   <span class="spinner" role="img" aria-label={t(x.search?.running ? "searching" : "scanning")} />
+                ) : onAppFavorites(x) ? (
+                  <Glyph name="tiles" />
                 ) : x.query ? (
                   <Glyph name="search" />
                 ) : (

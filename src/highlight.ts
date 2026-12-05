@@ -1,7 +1,7 @@
 /** What the text preview colors a file as. `lang` is a highlight.js name or alias. */
 export type Guess = { lang: string | null; auto: boolean };
 
-export type Code = { html: string; lines: number; language: string | null };
+export type Code = { html: string; lines: number; language: string | null; languageId: string | null };
 
 /** Detecting a language reads the whole text with every grammar, so only short ones. */
 export const AUTO_LIMIT = 64 * 1024;
@@ -14,6 +14,7 @@ export const AUTO_LANGUAGES = [
 const BY_EXT: Record<string, string> = {
   ps1: "powershell", psm1: "powershell", psd1: "powershell", bat: "dos", cmd: "dos",
   vue: "xml", svelte: "xml", xaml: "xml", svg: "xml", csproj: "xml", vbproj: "xml", fsproj: "xml", vcxproj: "xml",
+  htm: "html", xhtml: "xml",
   props: "xml", targets: "xml", resx: "xml", config: "xml", manifest: "xml", plist: "xml", nuspec: "xml", xsd: "xml",
   xsl: "xml", xslt: "xml", wsdl: "xml", rss: "xml", atom: "xml", kml: "xml",
   tsx: "typescript", mts: "typescript", cts: "typescript", jsx: "javascript", mjs: "javascript", cjs: "javascript",
@@ -62,6 +63,13 @@ export const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => ENTI
 
 export const normalize = (text: string) => text.replace(/\r\n?/g, "\n");
 
+/** These formats share a grammar but have distinct preview colors. */
+export function previewLanguage(code: Code, filename: string, ext: string): string | undefined {
+  if (code.languageId === "xml" && (ext === "htm" || ext === "html")) return "html";
+  if (code.languageId === "ini" && (ext === "toml" || filename.toLowerCase() === "cargo.lock")) return "toml";
+  return code.languageId ?? undefined;
+}
+
 /**
  * One `div` per line, for numbering them. A span that goes on over a line
  * break, such as a block comment, is closed and opened again around it.
@@ -85,5 +93,5 @@ export function toLines(html: string): { html: string; lines: number } {
 }
 
 export const plainCode = (text: string): Code => ({
-  ...toLines(escapeHtml(normalize(text))), language: null,
+  ...toLines(escapeHtml(normalize(text))), language: null, languageId: null,
 });

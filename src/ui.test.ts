@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ArcData, ChartData } from "./api";
 import { bytes, percent, sizeCell, splitName } from "./format";
 import { errorText, locale, messages } from "./i18n";
@@ -68,6 +68,28 @@ describe("hidden extensions", () => {
     expect(split(".gitignore")).toEqual([".gitignore", ""]);
     expect(split("v1.2", true)).toEqual(["v1.2", ""]);
     setLayout({ extensions: true });
+  });
+});
+
+describe("toolbar button sets", () => {
+  it("keeps a legacy set visible when any of its buttons were visible", async () => {
+    vi.resetModules();
+    const setItem = vi.fn();
+    vi.stubGlobal("localStorage", {
+      getItem: () => JSON.stringify({ hiddenTools: ["back", "cut", "copy", "paste", "rename", "trash", "sort", "view"] }),
+      setItem,
+    });
+    try {
+      const { layout, setLayout } = await import("./layout");
+      expect(layout.value.hiddenToolGroups).toEqual(["toolbarEditing", "toolbarView"]);
+      setLayout({ hiddenToolGroups: ["toolbarNavigation"] });
+      const saved = JSON.parse(setItem.mock.calls[0][1]);
+      expect(saved.hiddenToolGroups).toEqual(["toolbarNavigation"]);
+      expect(saved).not.toHaveProperty("hiddenTools");
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 });
 

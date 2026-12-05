@@ -5,19 +5,20 @@ import { api } from "../api";
 import type { Completion, Crumb, PathKey } from "../api";
 import { bytes, number } from "../format";
 import { errorText, t } from "../i18n";
-import { DEFAULTS, layout, setLayout, VIEWS } from "../layout";
+import { DEFAULTS, layout, setLayout, TOOL_GROUP_NAMES, TOOL_GROUPS, VIEWS } from "../layout";
 import type { Tool, View } from "../layout";
 import {
   active, activeId, address, panes, analyzing, askTrash, asError, busy, clipboard, closeTab, copyPaths, createFolder, cycleTab, dialog,
-  driveName, editAddress, favorites, getTab, goBack, goForward, goToText, goUp, inFolder, job, navigate, newTab, newWindow, onDrives, paste,
+  driveName, editAddress, favorites, getTab, goBack, goForward, goToText, goUp, inFolder, job, navigate, newTab, newWindow, onAppFavorites, onDrives, paste,
   placeName, reload, reopenTab, revealInTree, selectAll, settings, shellMenu, shownDrives, showProperties, startRename, subfolders, tabs,
   tabTitle, THIS_PC, toast, toClipboard, toggleAnalysis, toggleAssistant, toggleFullscreen, travel, undo,
   settingsPane, toggleSettings,
 } from "../store";
 import type { Stop, Tab } from "../store";
 import { Analysis } from "./Analysis";
+import { AppFavorites } from "./AppFavorites";
 import { Assistant } from "./Assistant";
-import { moreItems, newItems, setView, toggleDetails, toolChoices, togglePreview } from "./commands";
+import { moreItems, newItems, setView, toggleDetails, togglePreview } from "./commands";
 import { Dialogs, SettingsPane } from "./Dialogs";
 import { FileList } from "./FileList";
 import { DetailsPane, useSelectedSize } from "./Details";
@@ -33,6 +34,7 @@ import { focusSearch, interpreting, SearchBox, SearchChips } from "./SearchBox";
 import { SplitView } from "./SplitView";
 import { TagPrompt } from "./Tags";
 import { TabBar } from "./Tabs";
+import { TextEditorDialog, textEditor } from "./TextEditorDialog";
 import { followSplit, switchPane, toggleSplit } from "../split";
 import { StartNotice } from "./StartNotice";
 import { UpdateNotice } from "./Update";
@@ -56,7 +58,8 @@ export function Shell() {
     };
   }, []);
 
-  const title = tab?.place ? `${tabTitle(tab)} - FolderAI` : "FolderAI";
+  const appTitle = import.meta.env.DEV ? "FolderAI Dev" : "FolderAI";
+  const title = tab?.place ? `${tabTitle(tab)} - ${appTitle}` : appTitle;
   useEffect(() => {
     document.title = title;
     getCurrentWindow().setTitle(title).catch(() => {});
@@ -64,11 +67,12 @@ export function Shell() {
 
   if (!tab) return null;
   const pc = onDrives(tab);
+  const launcher = onAppFavorites(tab);
   const analysis = analyzing(tab);
   const {
     side, files, aside, assistant, previewPane, detailsPane, name, location, modified, type, size, created, sidebar, compact,
   } = layout.value;
-  const status = settings.value?.statusBar !== false;
+  const status = !launcher && settings.value?.statusBar !== false;
   return (
     <div
       class={`shell${sidebar ? "" : " wide"}${compact ? " compact" : ""}${status ? "" : " bare"}`}
@@ -85,13 +89,13 @@ export function Shell() {
         <SplitView ids={panes.value} />
       ) : (
         <main class={analysis ? "main split" : "main"}>
-          {pc ? <Drives tab={tab} /> : <FileList key={`list-${tab.id}`} tab={tab} />}
+          {launcher ? <AppFavorites key={`apps-${tab.id}`} /> : pc ? <Drives tab={tab} /> : <FileList key={`list-${tab.id}`} tab={tab} />}
           {analysis && <Analysis key={`analysis-${tab.id}`} tab={tab} />}
         </main>
       )}
-      {previewPane && <PreviewPane key={`preview-${tab.id}`} tab={tab} />}
-      {!previewPane && detailsPane && <DetailsPane key={`details-${tab.id}`} tab={tab} />}
-      {assistant && <Assistant key={`assistant-${tab.id}`} tab={tab} />}
+      {!launcher && previewPane && <PreviewPane key={`preview-${tab.id}`} tab={tab} />}
+      {!launcher && !previewPane && detailsPane && <DetailsPane key={`details-${tab.id}`} tab={tab} />}
+      {!launcher && assistant && <Assistant key={`assistant-${tab.id}`} tab={tab} />}
       {settingsPane.value && <SettingsPane key={settingsPane.value.n} page={settingsPane.value.page} />}
       {status && <StatusBar tab={tab} />}
       {toast.value && <div class="toast" role="alert">{toast.value}</div>}
@@ -102,6 +106,7 @@ export function Shell() {
       <TagPrompt />
       {palette.value && <Palette key={`palette-${tab.id}`} tab={tab} />}
       <Dialogs />
+      {textEditor.value && <TextEditorDialog request={textEditor.value} />}
     </div>
   );
 }
@@ -154,30 +159,30 @@ function ViewButton({ tab, view }: { tab: Tab; view: View }) {
   );
 }
 
-function showTool(tool: Tool, on: boolean) {
-  const hidden = layout.peek().hiddenTools.filter((x) => x !== tool);
-  setLayout({ hiddenTools: on ? hidden : [...hidden, tool] });
-}
-
 function customize(e: MouseEvent) {
   if (e.target instanceof HTMLInputElement) return;
   e.preventDefault();
-  const { hiddenTools, twoLineToolbar } = layout.peek();
-  const items: Item[] = toolChoices().map(({ tool, label }) => ({
-    label, checked: !hiddenTools.includes(tool), run: () => showTool(tool, hiddenTools.includes(tool)),
+  const { hiddenToolGroups, twoLineToolbar } = layout.peek();
+  const items: Item[] = TOOL_GROUP_NAMES.map((group) => ({
+    label: t(group), checked: !hiddenToolGroups.includes(group),
+    run: () => {
+      const hidden = layout.peek().hiddenToolGroups;
+      setLayout({ hiddenToolGroups: hidden.includes(group) ? hidden.filter((x) => x !== group) : [...hidden, group] });
+    },
   }));
   items.push(
     { label: t("twoLineToolbar"), checked: twoLineToolbar, run: () => setLayout({ twoLineToolbar: !twoLineToolbar }), line: true },
-    { label: t("resetToolbar"), run: () => setLayout({ hiddenTools: DEFAULTS.hiddenTools }), line: true },
+    { label: t("resetToolbar"), run: () => setLayout({ hiddenToolGroups: DEFAULTS.hiddenToolGroups }), line: true },
   );
   openAt(e.clientX, e.clientY, items);
 }
 
 function Toolbar({ tab }: { tab: Tab }) {
   const pc = onDrives(tab);
+  const launcher = onAppFavorites(tab);
   const folder = inFolder(tab);
   const none = tab.selected.size === 0;
-  const hidden = new Set(layout.value.hiddenTools);
+  const hidden = new Set<Tool>(layout.value.hiddenToolGroups.flatMap((group) => TOOL_GROUPS[group]));
   const two = layout.value.twoLineToolbar;
   // With a line of their own, the commands that open menus or panes are named, as in Explorer.
   const named = (text: string) => two && <span class="label">{text}</span>;
@@ -256,6 +261,18 @@ function Toolbar({ tab }: { tab: Tab }) {
         return [<span key={`divider-${i}`} class={apart ? "spacer" : "divider"} />, ...tools];
       })}
     </div>
+  );
+  if (launcher) return (
+    <header class="toolbar">
+      <div class="line">
+        <span class="travel" onContextMenu={(e) => showHistory(e, tab)}>
+          {icon("back", "back", t("back"), "Alt+←", () => goBack(tab.id), tab.back.length === 0)}
+          {icon("forward", "forward", t("forward"), "Alt+→", () => goForward(tab.id), tab.forward.length === 0)}
+        </span>
+        <span class="app-address text"><Glyph name="tiles" />{t("appFavorites")}</span>
+        {!hidden.has("settings") && toggle("settings", "settings", t("settings"), "", settingsPane.value !== null, toggleSettings)}
+      </div>
+    </header>
   );
   return (
     <header class={two ? "toolbar two" : "toolbar"} onContextMenu={customize}>
@@ -598,6 +615,7 @@ async function showHistory(e: MouseEvent, tab: Tab) {
 
 /** The mouse's back and forward buttons, as in Explorer. */
 function sideButtons(e: MouseEvent) {
+  if (textEditor.peek()) return;
   const tab = active();
   if (!tab || (e.button !== 3 && e.button !== 4)) return;
   e.preventDefault();
@@ -606,6 +624,7 @@ function sideButtons(e: MouseEvent) {
 
 /** Windows Explorer's shortcuts. Text fields and dialogs keep their own. */
 function shortcuts(e: KeyboardEvent) {
+  if (textEditor.peek()) return;
   const tab = active();
   if (!tab) return;
   const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement ||
@@ -681,7 +700,7 @@ function shortcuts(e: KeyboardEvent) {
   // A tree item can differ from the list selection, so only the list itself
   // (or no specific control) may start an operation on files.
   const target = e.target as HTMLElement;
-  const filesFocused = !typing && (target === document.body || target.closest?.(".list") !== null);
+  const filesFocused = !onAppFavorites(tab) && !typing && (target === document.body || target.closest?.(".list") !== null);
   const run = anywhere[combo] ?? (filesFocused ? onFiles[combo] : undefined);
   if (!run || (dialog.peek() && combo !== "F5" && combo !== "C-r")) return;
   e.preventDefault();

@@ -1,18 +1,21 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import type { Failure, IndexStatus, Issue, PathKey, PlanItem, PreviewKind, Settings } from "../api";
 import { bytes, number } from "../format";
 import { errorText, t } from "../i18n";
 import type { Key } from "../i18n";
-import { DEFAULTS, layout, setLayout } from "../layout";
+import { DEFAULTS, layout, setLayout, TOOL_GROUP_NAMES } from "../layout";
 import type { Layout } from "../layout";
 import { DEFAULT_TYPES, defaultsByKind, KINDS, parseExtensions, withType } from "../preview";
-import { toolChoices } from "./commands";
-import { Glyph } from "./Icon";
+import { FileIcon, Glyph } from "./Icon";
+import type { GlyphName } from "./Icon";
 import { Splitter } from "./Splitter";
 import { UpdateSection } from "./Update";
-import { asError, closeSettings, confirmPlan, confirmUndo, dialog, discardPlan, portable, saveSettings, settings } from "../store";
+import {
+  active, analyzing, applyViewToAll, asError, closeSettings, confirmPlan, confirmUndo, dialog, discardPlan,
+  fail, inFolder, portable, resetFolderView, saveSettings, settings, tabTitle,
+} from "../store";
 import type { Dialog, SettingsPage } from "../store";
 
 type Of<T extends Dialog["type"]> = Extract<Dialog, { type: T }>;
@@ -270,7 +273,7 @@ const PAGES = {
     },
     view: {
       compact: DEFAULTS.compact, sidebar: DEFAULTS.sidebar, checkboxes: DEFAULTS.checkboxes,
-      extensions: DEFAULTS.extensions, columns: DEFAULTS.columns, hiddenTools: DEFAULTS.hiddenTools,
+      extensions: DEFAULTS.extensions, columns: DEFAULTS.columns, hiddenToolGroups: DEFAULTS.hiddenToolGroups,
       twoLineToolbar: DEFAULTS.twoLineToolbar,
     },
   },
@@ -291,6 +294,40 @@ const PAGE_NAMES: Record<Page, Key> = {
 
 type Flags<T> = { [K in keyof T]-?: T[K] extends boolean ? K : never }[keyof T];
 
+function SettingsCard({ title, icon, children }: { title: Key; icon: GlyphName | "folder"; children: ComponentChildren }) {
+  const heading = useId();
+  return (
+    <section class="settings-card" aria-labelledby={heading}>
+      <header>
+        <span class="settings-card-icon">
+          {icon === "folder" ? <FileIcon icon={{ kind: "folder" }} size={20} /> : <Glyph name={icon} />}
+        </span>
+        <h3 id={heading}>{t(title)}</h3>
+      </header>
+      <div class="settings-card-body">{children}</div>
+    </section>
+  );
+}
+
+function FolderViewCard() {
+  const tab = active();
+  return (
+    <SettingsCard title="groupFolderView" icon="folder">
+      {tab && inFolder(tab) && !analyzing(tab) ? (
+        <>
+          <strong class="text" title={tab.path}>{tabTitle(tab)}</strong>
+          <p>{t("folderViewCurrent", t(`view_${tab.view}`))}</p>
+          <small>{t("folderViewApplyHelp")}</small>
+          <div class="inline">
+            <button class="standard" onClick={() => applyViewToAll(tab.id)}>{t("viewToAll")}</button>
+            <button class="standard" onClick={() => void resetFolderView(tab.id).catch(fail)}>{t("viewReset")}</button>
+          </div>
+        </>
+      ) : <small>{t("folderViewUnavailable")}</small>}
+    </SettingsCard>
+  );
+}
+
 /** The settings, in the place of the panes beside the list. Nothing applies until they are saved. */
 export function SettingsPane({ page: first }: { page?: SettingsPage }) {
   const close = closeSettings;
@@ -299,6 +336,10 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
   const [view, setView] = useState<Partial<Layout>>({});
   const [models, setModels] = useState<string[]>([]);
   const [message, setMessage] = useState("");
+  const pageBody = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (pageBody.current) pageBody.current.scrollTop = 0;
+  }, [page]);
   const ai = (change: Partial<Settings["ai"]>) => setDraft((s) => ({ ...s, ai: { ...s.ai, ...change } }));
   const problem = (e: unknown) => {
     const { code, detail } = asError(e);
@@ -348,8 +389,7 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
   const viewOption = (key: Flags<Layout>, label: Key) =>
     box(`option-${key}`, label, view[key] ?? layout.peek()[key], (on) => setView((v) => ({ ...v, [key]: on })));
   const choice = (key: "singleClick" | "typeToSearch", label: Key, off: Key, on: Key) => (
-    <fieldset>
-      <legend>{t(label)}</legend>
+    <div role="radiogroup" aria-label={t(label)} class="settings-options">
       {[false, true].map((value) => (
         <label key={String(value)} class="check">
           <input
@@ -359,7 +399,7 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
           {t(value ? on : off)}
         </label>
       ))}
-    </fieldset>
+    </div>
   );
 
   const actions = (
@@ -434,44 +474,56 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
           </button>
         ))}
       </div>
-      <div id="settings-page" class="form" role="tabpanel" aria-labelledby={`page-${page}`}>
+      <div ref={pageBody} id="settings-page" role="tabpanel" aria-labelledby={`page-${page}`}>
         {page === "general" && (
           <>
-            <label for="language">{t("language")}</label>
-            <select
-              id="language"
-              value={draft.language}
-              onChange={(e) => setDraft({ ...draft, language: e.currentTarget.value as Settings["language"] })}
-            >
-              <option value="system">{t("langSystem")}</option>
-              <option value="ko">한국어</option>
-              <option value="en">English</option>
-            </select>
-            <label for="start">{t("startWith")}</label>
-            <select
-              id="start"
-              value={draft.start}
-              onChange={(e) => setDraft({ ...draft, start: e.currentTarget.value as Settings["start"] })}
-            >
-              <option value="home">{t("startHome")}</option>
-              <option value="computer">{t("thisPc")}</option>
-              <option value="restore">{t("startRestore")}</option>
-            </select>
-            {choice("singleClick", "clickItems", "doubleClick", "singleClick")}
-            {option("confirmTrash")}
-            {option("tray")}
-            <small class="muted">{t("trayHelp")}</small>
-            {!portable.value && option("autostart")}
-            {!portable.value && option("winE")}
-            {!portable.value && <small class="muted">{t("winEHelp")}</small>}
-            <HotkeyPick value={draft.hotkey} change={(hotkey) => setDraft((s) => ({ ...s, hotkey }))} />
-            <UpdateSection>{option("autoUpdate")}</UpdateSection>
+            <SettingsCard title="groupStartup" icon="folder">
+              <label for="start">{t("startWith")}</label>
+              <select
+                id="start"
+                value={draft.start}
+                onChange={(e) => setDraft({ ...draft, start: e.currentTarget.value as Settings["start"] })}
+              >
+                <option value="home">{t("startHome")}</option>
+                <option value="computer">{t("thisPc")}</option>
+                <option value="restore">{t("startRestore")}</option>
+              </select>
+              <label for="language">{t("language")}</label>
+              <select
+                id="language"
+                value={draft.language}
+                onChange={(e) => setDraft({ ...draft, language: e.currentTarget.value as Settings["language"] })}
+              >
+                <option value="system">{t("langSystem")}</option>
+                <option value="ko">한국어</option>
+                <option value="en">English</option>
+              </select>
+            </SettingsCard>
+            <SettingsCard title="groupFileActions" icon="open">
+              {choice("singleClick", "clickItems", "doubleClick", "singleClick")}
+              {option("confirmTrash")}
+            </SettingsCard>
+            <SettingsCard title="groupWindowsIntegration" icon="monitor">
+              {option("tray")}
+              <small>{t("trayHelp")}</small>
+              {!import.meta.env.DEV && !portable.value && (
+                <>
+                  {option("autostart")}
+                  {option("winE")}
+                  <small>{t("winEHelp")}</small>
+                </>
+              )}
+              <HotkeyPick value={draft.hotkey} change={(hotkey) => setDraft((s) => ({ ...s, hotkey }))} />
+            </SettingsCard>
+            <SettingsCard title="updates" icon="refresh">
+              <UpdateSection>{option("autoUpdate")}</UpdateSection>
+            </SettingsCard>
           </>
         )}
         {page === "view" && (
           <>
-            <fieldset>
-              <legend>{t("groupFiles")}</legend>
+            <FolderViewCard />
+            <SettingsCard title="groupFiles" icon="details">
               {viewOption("compact", "compact")}
               {viewOption("checkboxes", "itemCheckboxes")}
               {viewOption("extensions", "extensions")}
@@ -480,58 +532,68 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
               {option("colorSpecial")}
               {option("tooltips")}
               {option("iconsOnly")}
-            </fieldset>
-            <fieldset>
-              <legend>{t("groupWindow")}</legend>
+            </SettingsCard>
+            <SettingsCard title="groupWindow" icon="newWindow">
               {viewOption("sidebar", "navigation")}
-              {viewOption("twoLineToolbar", "twoLineToolbar")}
               {option("expandToFolder")}
               {option("fullPathTitle")}
               {option("statusBar")}
               {option("driveLetters")}
               {option("hideEmptyDrives")}
-            </fieldset>
-            {choice("typeToSearch", "whenTyping", "typeSelects", "typeSearches")}
-            <fieldset class="tool-choices">
-              <legend>{t("toolbarButtons")}</legend>
-              {toolChoices().map(({ tool, label }) => {
-                const hidden = view.hiddenTools ?? layout.peek().hiddenTools;
-                return (
-                  <label key={tool} class="check">
-                    <input
-                      id={`tool-${tool}`} type="checkbox" checked={!hidden.includes(tool)}
-                      onChange={(e) => {
-                        const rest = hidden.filter((x) => x !== tool);
-                        setView((v) => ({ ...v, hiddenTools: e.currentTarget.checked ? rest : [...rest, tool] }));
-                      }}
-                    />
-                    {label}
-                  </label>
-                );
-              })}
+            </SettingsCard>
+            <SettingsCard title="toolbarGroups" icon="palette">
+              {viewOption("twoLineToolbar", "twoLineToolbar")}
+              {TOOL_GROUP_NAMES.map((group) => (
+                <label key={group} class="check">
+                  <input
+                    id={`tool-group-${group}`} type="checkbox" checked={!(view.hiddenToolGroups ?? layout.value.hiddenToolGroups).includes(group)}
+                    onChange={(e) => {
+                      const on = e.currentTarget.checked;
+                      setView((v) => {
+                        const hidden = (v.hiddenToolGroups ?? layout.peek().hiddenToolGroups).filter((x) => x !== group);
+                        return { ...v, hiddenToolGroups: on ? hidden : [...hidden, group] };
+                      });
+                    }}
+                  />
+                  {t(group)}
+                </label>
+              ))}
               <small class="muted">{t("toolbarHelp")}</small>
-            </fieldset>
+            </SettingsCard>
+            <SettingsCard title="whenTyping" icon="text">
+              {choice("typeToSearch", "whenTyping", "typeSelects", "typeSearches")}
+            </SettingsCard>
           </>
         )}
         {page === "search" && (
           <>
-            {option("searchSubfolders")}
-            {option("searchContents")}
-            <small class="muted">{t("searchContentsHelp")}</small>
-            {option("searchIndex")}
-            <small class="muted">{t("searchIndexHelp")}</small>
-            <fieldset class="dependent" disabled={!draft.searchIndex}>
-              <IndexState
-                skip={draft.indexSkipDrives}
-                change={(indexSkipDrives) => setDraft((s) => ({ ...s, indexSkipDrives }))}
-              />
-              <ExcludeList value={draft.indexExclude} change={(indexExclude) => setDraft((s) => ({ ...s, indexExclude }))} />
-              {option("sizeRecords")}
-              <small class="muted">{t("sizeRecordsHelp")}</small>
-              <ClearRecords />
-            </fieldset>
-            <small class="muted">{t("searchHelp")}</small>
-            <small class="muted">{t("searchSyntax")}</small>
+            <SettingsCard title="groupSearchScope" icon="search">
+              {option("searchSubfolders")}
+              {option("searchContents")}
+              <small>{t("searchContentsHelp")}</small>
+            </SettingsCard>
+            <SettingsCard title="groupSearchIndex" icon="list">
+              {option("searchIndex")}
+              <small>{t("searchIndexHelp")}</small>
+              <fieldset class="dependent" disabled={!draft.searchIndex}>
+                <IndexState
+                  skip={draft.indexSkipDrives}
+                  change={(indexSkipDrives) => setDraft((s) => ({ ...s, indexSkipDrives }))}
+                />
+                <ExcludeList value={draft.indexExclude} change={(indexExclude) => setDraft((s) => ({ ...s, indexExclude }))} />
+              </fieldset>
+            </SettingsCard>
+            <SettingsCard title="groupSizeRecords" icon="history">
+              <fieldset class="dependent" disabled={!draft.searchIndex}>
+                {option("sizeRecords")}
+                <small>{t("sizeRecordsHelp")}</small>
+                <ClearRecords />
+              </fieldset>
+            </SettingsCard>
+            <SettingsCard title="groupSearchHelp" icon="info">
+              <small>{t("searchHelp")}</small>
+              <small>{t("searchSyntax")}</small>
+            </SettingsCard>
           </>
         )}
         {page === "preview" && (
@@ -539,45 +601,51 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
         )}
         {page === "ai" && (
           <>
-            {box("ai-enabled", "aiEnable", draft.ai.enabled, (enabled) => ai({ enabled }))}
-            <fieldset class="dependent" disabled={!draft.ai.enabled}>
-              <label for="ai-endpoint">{t("aiEndpoint")}</label>
-              <input
-                id="ai-endpoint" value={draft.ai.endpoint} spellcheck={false}
-                onInput={(e) => ai({ endpoint: e.currentTarget.value })}
-              />
-              <small class="muted">{t("aiEndpointHelp")}</small>
-              <label for="ai-model">{t("aiModel")}</label>
-              <div class="inline">
-                <select id="ai-model" value={draft.ai.model} onChange={(e) => ai({ model: e.currentTarget.value })}>
-                  {!choices.length && <option value="">{t("aiNoModels")}</option>}
-                  {choices.map((m) => <option key={m} value={m}>{m}</option>)}
-                </select>
-                <button id="load-models" class="standard" onClick={() => void loadModels()}>{t("aiLoadModels")}</button>
-              </div>
-              {box("ai-send-contents", "aiSendContents", draft.ai.sendContents, (sendContents) => ai({ sendContents }))}
-              <small class="muted">{t("aiSendContentsHelp")}</small>
-              {box("ai-send-images", "aiSendImages", draft.ai.sendImages, (sendImages) => ai({ sendImages }))}
-              <small class="muted">{t("aiSendImagesHelp")}</small>
-              <fieldset class="dependent" disabled={!draft.ai.sendImages}>
-                <label for="ai-vision-model">{t("aiVisionModel")}</label>
-                <select
-                  id="ai-vision-model" value={vision}
-                  onChange={(e) => ai({ visionModel: e.currentTarget.value })}
-                >
-                  <option value="">{t("aiVisionSame")}</option>
-                  {visionChoices.map((m) => <option key={m} value={m}>{m}</option>)}
-                </select>
-                <small class="muted">{t("aiVisionModelHelp")}</small>
+            <SettingsCard title="groupAiConnection" icon="network">
+              {box("ai-enabled", "aiEnable", draft.ai.enabled, (enabled) => ai({ enabled }))}
+              <fieldset class="dependent" disabled={!draft.ai.enabled}>
+                <label for="ai-endpoint">{t("aiEndpoint")}</label>
+                <input
+                  id="ai-endpoint" value={draft.ai.endpoint} spellcheck={false}
+                  onInput={(e) => ai({ endpoint: e.currentTarget.value })}
+                />
+                <small>{t("aiEndpointHelp")}</small>
+                <label for="ai-model">{t("aiModel")}</label>
+                <div class="inline">
+                  <select id="ai-model" value={draft.ai.model} onChange={(e) => ai({ model: e.currentTarget.value })}>
+                    {!choices.length && <option value="">{t("aiNoModels")}</option>}
+                    {choices.map((m) => <option key={m} value={m}>{m}</option>)}
+                  </select>
+                  <button id="load-models" class="standard" onClick={() => void loadModels()}>{t("aiLoadModels")}</button>
+                </div>
               </fieldset>
-              <div class="scope">
-                <strong>{t("aiScope")}</strong>
-                <p>{t("aiScopeText")}</p>
-              </div>
-            </fieldset>
+              {message && <p id="settings-message" role="status">{message}</p>}
+            </SettingsCard>
+            <SettingsCard title="groupAiPrivacy" icon="shield">
+              <fieldset class="dependent" disabled={!draft.ai.enabled}>
+                {box("ai-send-contents", "aiSendContents", draft.ai.sendContents, (sendContents) => ai({ sendContents }))}
+                <small>{t("aiSendContentsHelp")}</small>
+                {box("ai-send-images", "aiSendImages", draft.ai.sendImages, (sendImages) => ai({ sendImages }))}
+                <small>{t("aiSendImagesHelp")}</small>
+                <fieldset class="dependent" disabled={!draft.ai.sendImages}>
+                  <label for="ai-vision-model">{t("aiVisionModel")}</label>
+                  <select
+                    id="ai-vision-model" value={vision}
+                    onChange={(e) => ai({ visionModel: e.currentTarget.value })}
+                  >
+                    <option value="">{t("aiVisionSame")}</option>
+                    {visionChoices.map((m) => <option key={m} value={m}>{m}</option>)}
+                  </select>
+                  <small>{t("aiVisionModelHelp")}</small>
+                </fieldset>
+                <div class="scope">
+                  <strong>{t("aiScope")}</strong>
+                  <p>{t("aiScopeText")}</p>
+                </div>
+              </fieldset>
+            </SettingsCard>
           </>
         )}
-        {message && page === "ai" && <p id="settings-message" role="status">{message}</p>}
       </div>
       <div class="actions">{actions}</div>
     </aside>
@@ -696,15 +764,17 @@ function PreviewPage({ value, change }: { value: Settings["preview"]; change: (n
   );
   return (
     <>
-      <label class="check">
-        <input
-          id="option-sniffText" type="checkbox" checked={value.sniffText}
-          onChange={(e) => change({ ...value, sniffText: e.currentTarget.checked })}
-        />
-        {t("previewSniff")}
-      </label>
-      <fieldset>
-        <legend>{t("previewTypes")}</legend>
+      <SettingsCard title="groupPreviewBehavior" icon="preview">
+        <label class="check">
+          <input
+            id="option-sniffText" type="checkbox" checked={value.sniffText}
+            onChange={(e) => change({ ...value, sniffText: e.currentTarget.checked })}
+          />
+          {t("previewSniff")}
+        </label>
+        <small>{t("previewThumbHelp")}</small>
+      </SettingsCard>
+      <SettingsCard title="previewTypes" icon="extensions">
         <small class="muted">{t("previewTypesHelp")}</small>
         <form
           class="inline preview-add"
@@ -740,16 +810,15 @@ function PreviewPage({ value, change }: { value: Settings["preview"]; change: (n
             ))}
           </ul>
         )}
-      </fieldset>
-      <details class="preview-defaults">
-        <summary>{t("previewBuiltIn")}</summary>
-        <ul>
-          {defaultsByKind().map(([k, exts]) => (
-            <li key={k}><strong>{t(`kind_${k}`)}</strong> {exts.join(", ")}</li>
-          ))}
-        </ul>
-      </details>
-      <small class="muted">{t("previewThumbHelp")}</small>
+        <details class="preview-defaults">
+          <summary>{t("previewBuiltIn")}</summary>
+          <ul>
+            {defaultsByKind().map(([k, exts]) => (
+              <li key={k}><strong>{t(`kind_${k}`)}</strong> {exts.join(", ")}</li>
+            ))}
+          </ul>
+        </details>
+      </SettingsCard>
     </>
   );
 }

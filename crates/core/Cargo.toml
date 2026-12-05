@@ -13,6 +13,7 @@ sevenz-rust2 = { version = "0.27", default-features = false, features = ["aes256
 serde ={ version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
+tempfile = "3"
 # TLS only for GitHub releases; the model server is reached over plain http on loopback.
 ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
 unrar_sys = "0.5"
@@ -64,7 +65,6 @@ test = false
 [dev-dependencies]
 # Only to make 7z files for the tests.
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["aes256", "compress"] }
-tempfile = "3"
 
 [target.'cfg(windows)'.dev-dependencies]
 windows = { version = "0.62", features = ["Win32_System_StationsAndDesktops"] }

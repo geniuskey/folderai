@@ -4,17 +4,18 @@ import type { GroupBy, SortBy } from "./api";
 /** In Explorer's order, which its shortcuts and Ctrl with the wheel follow. */
 export const VIEWS = ["huge", "large", "medium", "small", "list", "details", "tiles", "content"] as const;
 export type View = (typeof VIEWS)[number];
-/** The size of the icons in each view that shows them large, which Ctrl with the wheel then changes. */
-const ICON_VIEWS: Partial<Record<View, number>> = { medium: 48, large: 96, huge: 256 };
+export const SMALL_ICON_SIZE = 16;
+/** The default size of each icon view that Ctrl with the wheel can resize. */
+const ICON_VIEWS: Partial<Record<View, number>> = { small: SMALL_ICON_SIZE, medium: 48, large: 96, huge: 256 };
 /** What Ctrl with the wheel goes through in those views, smallest first, before it moves to another view. */
-const ICON_SIZES = [48, 56, 64, 72, 80, 96, 112, 128, 160, 192, 224, 256] as const;
+const ICON_SIZES: readonly number[] = [SMALL_ICON_SIZE, 20, 24, 28, 32, 48, 56, 64, 72, 80, 96, 112, 128, 160, 192, 224, 256];
 
 /** The size it was given, if the view shows icons and that is one it can be given. */
 export const iconSizeIn = (view: View, size: unknown): number | null =>
-  ICON_SIZES.includes(size as never) && viewOfSize(size as number) === view && size !== ICON_VIEWS[view] ? (size as number) : null;
+  typeof size === "number" && ICON_SIZES.includes(size) && viewOfSize(size) === view && size !== ICON_VIEWS[view] ? size : null;
 
 /** The view a size of icons belongs to, as in Explorer's menu. */
-const viewOfSize = (size: number): View => (size >= 256 ? "huge" : size >= 96 ? "large" : "medium");
+const viewOfSize = (size: number): View => (size >= 256 ? "huge" : size >= 96 ? "large" : size >= 48 ? "medium" : "small");
 
 /**
  * Where Ctrl with the wheel goes from a view, one notch toward smaller items if
@@ -23,7 +24,7 @@ const viewOfSize = (size: number): View => (size >= 256 ? "huge" : size >= 96 ? 
 export function stepFrom(view: View, size: number | null, step: number): { view: View; size: number | null } | null {
   const base = ICON_VIEWS[view];
   if (base !== undefined) {
-    const to = ICON_SIZES[ICON_SIZES.indexOf((size ?? base) as never) - Math.sign(step)];
+    const to = ICON_SIZES[ICON_SIZES.indexOf(iconSizeIn(view, size) ?? base) - Math.sign(step)];
     if (to !== undefined) return { view: viewOfSize(to), size: iconSizeIn(viewOfSize(to), to) };
   }
   const next = VIEWS[VIEWS.indexOf(view) + Math.sign(step)];
@@ -33,12 +34,15 @@ export type ChartView = "sunburst" | "treemap";
 export const COLUMNS = ["name", "location", "modified", "type", "size", "created", "tags"] as const;
 export type Column = (typeof COLUMNS)[number];
 export const GROUPS: readonly GroupBy[] = ["name", "modified", "created", "type", "size"];
-/** Buttons on the toolbar and in the address bar, in the order they appear. */
-export const TOOLS = [
-  "back", "forward", "up", "refresh", "new-folder", "cut", "copy", "paste", "rename", "trash", "sort", "view",
-  "more", "analyze", "toggle-preview", "toggle-assistant", "palette", "settings",
-] as const;
-export type Tool = (typeof TOOLS)[number];
+export const TOOL_GROUPS = {
+  toolbarNavigation: ["back", "forward", "up", "refresh"],
+  toolbarEditing: ["cut", "copy", "paste", "rename", "trash"],
+  toolbarView: ["sort", "view"],
+  toolbarPanes: ["analyze", "toggle-preview", "toggle-assistant"],
+} as const;
+export type ToolGroup = keyof typeof TOOL_GROUPS;
+export type Tool = (typeof TOOL_GROUPS)[ToolGroup][number] | "new-folder" | "more" | "palette" | "settings";
+export const TOOL_GROUP_NAMES = Object.keys(TOOL_GROUPS) as ToolGroup[];
 /** `aside` is shared by the analysis, the preview or details pane and the assistant, which take turns. */
 export type Widths = Record<Column | "side" | "files" | "aside", number>;
 export type Layout = Widths & {
@@ -58,8 +62,8 @@ export type Layout = Widths & {
   previewPane: boolean;
   detailsPane: boolean;
   wrap: boolean;
-  /** Toolbar buttons that are left out. Keys and menus still do what they do. */
-  hiddenTools: readonly Tool[];
+  /** Toolbar groups that are left out. Keys and menus still do what they do. */
+  hiddenToolGroups: readonly ToolGroup[];
   /** The commands on a line of their own under the address, as in Explorer. */
   twoLineToolbar: boolean;
 };
@@ -69,12 +73,13 @@ export const DEFAULTS: Layout = {
   side: 250, files: 540, aside: 380, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, columns: COLUMNS, view: "details", sort: "name", desc: false, group: null,
   iconSize: null, hiddenColumns: ["created"], chart: "sunburst",
   compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, wrap: false, tagColumn: false,
-  hiddenTools: ["cut", "copy", "paste", "rename", "trash"], twoLineToolbar: true,
+  hiddenToolGroups: [], twoLineToolbar: true,
 };
 
 function restore(): Layout {
   try {
-    const saved = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
+    const stored = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    const saved = { ...DEFAULTS, ...stored };
     const { columns } = saved;
     const known = Array.isArray(columns) && columns.every((c) => (COLUMNS as readonly string[]).includes(c));
     // Columns added since then go last.
@@ -92,10 +97,16 @@ function restore(): Layout {
     if (typeof saved.aside !== "number") saved.aside = typeof saved.chat === "number" ? saved.chat : DEFAULTS.aside;
     delete saved.chat;
     delete saved.preview;
-    const { hiddenTools } = saved;
-    saved.hiddenTools = Array.isArray(hiddenTools)
-      ? hiddenTools.filter((x) => (TOOLS as readonly string[]).includes(x))
-      : DEFAULTS.hiddenTools;
+    const { hiddenToolGroups, hiddenTools } = stored;
+    if (Array.isArray(hiddenToolGroups)) {
+      saved.hiddenToolGroups = TOOL_GROUP_NAMES.filter((group) => hiddenToolGroups.includes(group));
+    } else if (Array.isArray(hiddenTools)) {
+      // Keep a set visible if any of its buttons were visible in the old layout.
+      saved.hiddenToolGroups = TOOL_GROUP_NAMES.filter((group) => TOOL_GROUPS[group].every((tool) => hiddenTools.includes(tool)));
+    } else {
+      saved.hiddenToolGroups = DEFAULTS.hiddenToolGroups;
+    }
+    delete saved.hiddenTools;
     // Version 0.1 had only one size of icons.
     return saved.view === "icons" ? { ...saved, view: "large" } : saved;
   } catch {

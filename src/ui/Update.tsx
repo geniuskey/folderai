@@ -48,6 +48,7 @@ export function UpdateNotice() {
 /** The update part of the general settings. */
 export function UpdateSection({ children }: { children: ComponentChildren }) {
   const now = updateState.value;
+  if (import.meta.env.DEV) return <p>{t("currentVersion", appVersion.value)} · FolderAI Dev</p>;
   if (portable.value) return <p>{t("currentVersion", appVersion.value)} · {t("portableUpdate")}</p>;
   const message = {
     idle: "",
@@ -58,8 +59,7 @@ export function UpdateSection({ children }: { children: ComponentChildren }) {
     failed: now.state === "failed" ? `${errorText(now.error.code)} ${now.error.detail}` : "",
   }[now.state];
   return (
-    <fieldset>
-      <legend>{t("updates")}</legend>
+    <>
       <span>{t("currentVersion", appVersion.value)}</span>
       {children}
       <div class="inline">
@@ -82,6 +82,6 @@ export function UpdateSection({ children }: { children: ComponentChildren }) {
         </details>
       )}
       <small class="muted">{t("updateHelp")}</small>
-    </fieldset>
+    </>
   );
 }

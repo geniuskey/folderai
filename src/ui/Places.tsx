@@ -5,7 +5,7 @@ import { bytes } from "../format";
 import { t } from "../i18n";
 import {
   activeId, askTrash, driveName, endRenamePlace, favorites, foldersChanged, goBack, navigate, newTab, placeName, renamingPlace,
-  fail, isFixed, isRecent, showRecent, newWindow, notify, placeAt, placeProperties, reveal, settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
+  fail, isFixed, isRecent, onAppFavorites, showAppFavorites, showRecent, newWindow, notify, placeAt, placeProperties, reveal, settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
 } from "../store";
 import type { Section, Tab } from "../store";
 import { dropOn, FileIcon, Glyph, placeIcon, rowIcon } from "./Icon";
@@ -74,6 +74,15 @@ export function Sidebar({ tab }: { tab: Tab }) {
               >
                 <span class="glyph-icon"><Glyph name="history" /></span>
                 <span class="text">{t("recentItems")}</span>
+              </button>
+            </div>
+          </li>
+          <li>
+            <div class={onAppFavorites(tab) ? "entry on" : "entry"}>
+              <button class="place" aria-current={onAppFavorites(tab) ? "page" : undefined}
+                onClick={() => void showAppFavorites(tab.id).catch(fail)}>
+                <span class="glyph-icon"><Glyph name="tiles" /></span>
+                <span class="text">{t("appFavorites")}</span>
               </button>
             </div>
           </li>

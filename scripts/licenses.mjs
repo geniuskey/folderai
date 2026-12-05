@@ -39,7 +39,7 @@ function addNpm(name, from) {
 }
 for (const dep of Object.keys(JSON.parse(readFileSync("package.json", "utf8")).dependencies)) addNpm(dep, process.cwd());
 
-// Code bundled inside a crate under its own license, which the crate keeps elsewhere.
+// Bundled code and attribution kept outside the package's own license file.
 const BUNDLED = { unrar_sys: { file: "vendor/unrar/license.txt", license: "UnRAR license (bundled UnRAR source)" } };
 for (const item of items) {
   const bundled = BUNDLED[item.name];
@@ -52,6 +52,7 @@ const missing = [];
 for (const item of items) {
   const files = readdirSync(item.dir).filter((f) => /^(licen[sc]e|copying|notice|unlicense)/i.test(f) && !/\.(rs|js)$/.test(f));
   if (BUNDLED[item.name]) files.push(BUNDLED[item.name].file);
+  if (item.name === "monaco-editor") files.push("ThirdPartyNotices.txt");
   let found = false;
   for (const f of files.sort()) {
     let text;

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 /** Opaque native path. Never split or join it here; ask the core instead. */
 export type PathKey = string;
+export type InstalledApp = { id: string; name: string };
 export type Kind = "dir" | "file" | "link";
 export type Issue = "denied" | "vanished" | "link" | "cloud" | "other";
 export type Coverage = "computing" | "complete" | "partial" | "denied" | "skipped";
@@ -57,6 +58,8 @@ export type PreviewSettings = {
   sniffText: boolean;
 };
 export type TextPreview = { text: string; truncated: boolean; binary: boolean };
+export type TextEncoding = "utf8" | "utf8Bom" | "utf16Le" | "utf16Be" | "cp949" | "windows1252";
+export type EditableText = { text: string; encoding: TextEncoding; revision: string };
 /** Read from the file's header. `bits` is per pixel, over all channels. */
 export type ImageInfo = { width: number; height: number; bits: number | null; format: string };
 export type ArchiveEntry = {
@@ -394,8 +397,13 @@ export const api = {
   openFile: (path: PathKey) => invoke<void>("open_file", { path }),
   /** Windows' settings page that turns the list of recent items on or off. */
   openRecentSettings: () => invoke<void>("open_recent_settings"),
+  installedApps: (refresh = false) => invoke<InstalledApp[]>("installed_apps", { refresh }),
+  launchInstalledApp: (id: string) => invoke<void>("launch_installed_app", { id }),
   /** With `force`, shows even a file that does not look like text. */
   previewText: (path: PathKey, force: boolean) => invoke<TextPreview>("preview_text", { path, force }),
+  openTextEditor: (path: PathKey) => invoke<EditableText>("open_text_editor", { path }),
+  saveTextEditor: (path: PathKey, revision: string, text: string, encoding: TextEncoding) =>
+    invoke<string>("save_text_editor", { path, revision, text, encoding }),
   /** Nothing if the bytes are not an image that the core can read the header of. */
   imageInfo: (path: PathKey) => invoke<ImageInfo | null>("image_info", { path }),
   imageBytes: (path: PathKey) => invoke<ArrayBuffer>("image_bytes", { path }),

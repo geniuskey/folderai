@@ -6,7 +6,7 @@ export function StartNotice() {
   const s = settings.value;
   const update = updateState.value;
   const updating = update.state === "installing" || (update.state === "available" && update.notice);
-  if (!s || portable.value || s.autostart || s.autostartAsked || updating) return null;
+  if (import.meta.env.DEV || !s || portable.value || s.autostart || s.autostartAsked || updating) return null;
   const answer = (autostart: boolean) => void saveSettings({ ...s, autostart, autostartAsked: true }).catch(fail);
   return (
     <section id="start-notice" class="job" role="status" aria-label={t("autostart")}>

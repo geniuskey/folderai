@@ -31,7 +31,7 @@ export function Glyph({ name }: { name: GlyphName }) {
 export const dropOn = (path: PathKey, name: string) =>
   path === THIS_PC ? {} : { "data-drop": path, "data-drop-name": name };
 
-export type Icon = { kind: "folder" | "file" | "path" | "pc"; value?: string; folder?: boolean; link?: boolean };
+export type Icon = { kind: "folder" | "file" | "path" | "pc" | "app"; value?: string; folder?: boolean; link?: boolean };
 
 const base = convertFileSrc("", "icon");
 /** The webview keeps icons of types for a day, so this changes when they do. */

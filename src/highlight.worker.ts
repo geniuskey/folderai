@@ -29,17 +29,24 @@ const gitignore: LanguageFn = () => ({
 hljs.registerLanguage("log", log);
 hljs.registerLanguage("gitignore", gitignore);
 
+const languageIds = new Map(hljs.listLanguages().map((id) => [hljs.getLanguage(id), id]));
+
+function colored(value: string, lang: string): Code {
+  const grammar = hljs.getLanguage(lang);
+  return { ...toLines(value), language: grammar?.name ?? lang, languageId: languageIds.get(grammar) ?? lang };
+}
+
 function highlight(text: string, { lang, auto }: Guess): Code {
   const source = normalize(text);
   const known = lang ? hljs.getLanguage(lang) : undefined;
   if (known && lang !== "plaintext") {
     const { value } = hljs.highlight(source, { language: lang!, ignoreIllegals: true });
-    return { ...toLines(value), language: known.name ?? lang };
+    return colored(value, lang!);
   }
   if (auto && source.length <= AUTO_LIMIT) {
     const found = hljs.highlightAuto(source, AUTO_LANGUAGES);
     if (found.language && found.relevance >= 10) {
-      return { ...toLines(found.value), language: hljs.getLanguage(found.language)?.name ?? found.language };
+      return colored(found.value, found.language);
     }
   }
   return plainCode(text);

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "preact/hooks";
 import { api } from "../api";
 import type { PreviewKind, Row, TextPreview } from "../api";
 import { bytes, dateTime, number, sizeCell, typeName } from "../format";
-import { guessLanguage, plainCode } from "../highlight";
+import { guessLanguage, plainCode, previewLanguage } from "../highlight";
 import type { Code, Guess } from "../highlight";
 import { errorText, t } from "../i18n";
 import type { Key } from "../i18n";
@@ -17,6 +17,8 @@ import { FileIcon, Glyph, rowIcon } from "./Icon";
 import { ImageEditor } from "./ImageEditor";
 import { ArchiveList, FolderList } from "./PreviewList";
 import { Splitter } from "./Splitter";
+import { textEditor } from "./TextEditorDialog";
+import "../previewSyntax.css";
 
 /** Arrow keys move quickly through a list, so wait for them to settle. */
 const SETTLE = 60;
@@ -98,7 +100,7 @@ function Body({ row, tab }: { row: Row; tab: number }) {
         return <Big row={row} note={t("previewOff")} />;
       case "text":
       case "auto":
-        return <TextView row={row} force={kind === "text"} />;
+        return <TextView row={row} tab={tab} force={kind === "text"} />;
       case "image":
         return (
           <ImageEditor tab={tab} row={row}>
@@ -226,7 +228,7 @@ function useCode(text: string | null, name: string, ext: string): Code | null {
   return colored ?? plain;
 }
 
-function TextView({ row, force }: { row: Row; force: boolean }) {
+function TextView({ row, tab, force }: { row: Row; tab: number; force: boolean }) {
   const [text, setText] = useState<TextPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { wrap } = layout.value;
@@ -253,13 +255,20 @@ function TextView({ row, force }: { row: Row; force: boolean }) {
         {text.truncated && <span class="note">{t("previewTruncated", bytes(TEXT_LIMIT))}</span>}
         <span class="grow" />
         <button
+          id="preview-edit-text" class="text-edit-button" title={t("textEditorTitle")}
+          onClick={() => { textEditor.value = { row, tab }; }}
+        >
+          <Glyph name="edit" /> {t("edit")}
+        </button>
+        <button
           id="preview-wrap" class="icon" aria-pressed={wrap} aria-label={t("wrapLines")} title={t("wrapLines")}
           onClick={() => setLayout({ wrap: !wrap })}
         >
           <Glyph name="wrap" />
         </button>
       </div>
-      <pre class={wrap ? "wrap" : ""} tabIndex={0} style={`--digits: ${String(code.lines).length}`}>
+      <pre class={wrap ? "wrap" : ""} tabIndex={0} style={`--digits: ${String(code.lines).length}`}
+        data-code-language={previewLanguage(code, row.name, row.ext)}>
         <code class="hl" dangerouslySetInnerHTML={{ __html: code.html }} />
       </pre>
     </div>

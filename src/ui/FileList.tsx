@@ -5,7 +5,7 @@ import type { Row } from "../api";
 import { dateTime, percent, sizeCell, splitName, typeName } from "../format";
 import { dragFiles, follow, scrollNear } from "../drag";
 import { errorText, t } from "../i18n";
-import { COLUMNS, layout, moveColumn, setLayout } from "../layout";
+import { COLUMNS, layout, moveColumn, setLayout, SMALL_ICON_SIZE } from "../layout";
 import type { Column, View } from "../layout";
 import {
   activeId, analyzing, chart, chartMatches, clearSelection, clipboard, endRename, fail, getTab, goBack, held, inFolder, isRecent, newTab,
@@ -55,12 +55,18 @@ const SHAPES: Record<View, Shape> = {
   huge: iconShape(256),
   large: iconShape(96),
   medium: iconShape(48),
-  small: { look: "names", icon: 16, width: 240 },
+  small: { look: "names", icon: SMALL_ICON_SIZE, width: 240 },
   list: { look: "names", icon: 16, width: 240, down: true },
   details: { look: "table", icon: 16 },
   tiles: { look: "cards", icon: 48, width: 264, height: 66 },
   content: { look: "content", icon: 32, height: 52 },
 };
+
+function shapeOf(view: View, size: number | null): Shape {
+  if (size === null) return SHAPES[view];
+  // Small icons stay beside their names as the rows grow.
+  return view === "small" ? { ...SHAPES.small, icon: size } : iconShape(size);
+}
 
 const PAGE = 100;
 /** Space between the edge of the list and its items, as in the stylesheet. */
@@ -94,7 +100,7 @@ export function FileList({ tab }: { tab: Tab }) {
   const { compact, checkboxes } = layout.value;
   const { view } = tab;
   // Only the details have room for sizes, which an analysis is all about.
-  const shape = analysis ? SHAPES.details : tab.iconSize ? iconShape(tab.iconSize) : SHAPES[view];
+  const shape = analysis ? SHAPES.details : shapeOf(view, tab.iconSize);
   // A split view shows another tab beside the active one, under other names.
   const own = activeId.value === tab.id;
   const rowId = (i: number) => (own ? `row-${i}` : `row-${tab.id}-${i}`);
@@ -112,7 +118,7 @@ export function FileList({ tab }: { tab: Tab }) {
   const margin = grid ? MARGIN.grid : MARGIN.rows;
   const cell = {
     width: shape.width ?? Math.max(1, width - 2 * margin.x),
-    height: shape.height ?? (compact ? COMPACT_ROW : ROW),
+    height: shape.height ?? Math.max(shape.icon + 6, compact ? COMPACT_ROW : ROW),
   };
   // A line is a row, or a column if items run down.
   const across = down ? Math.floor((height - margin.y) / cell.height) : grid ? Math.floor(width / cell.width) : 1;

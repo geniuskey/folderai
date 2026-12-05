@@ -45,6 +45,12 @@ pub struct Accent {
     pub dark: String,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct InstalledApp {
+    pub id: String,
+    pub name: String,
+}
+
 pub use imp::*;
 
 #[cfg(windows)]
@@ -662,6 +668,74 @@ mod imp {
         known(&FOLDERID_Recent, KF_FLAG_DEFAULT)
     }
 
+    struct AppEntry {
+        app: InstalledApp,
+        // A Shell item ID list copied from Windows. Keep it aligned for the Shell API.
+        pidl: Vec<u16>,
+    }
+
+    type AppCatalog = std::collections::HashMap<String, AppEntry>;
+    static APPS: std::sync::Mutex<Option<AppCatalog>> = std::sync::Mutex::new(None);
+
+    fn read_apps() -> Result<AppCatalog> {
+        on_sta(|| unsafe {
+            let shell_error = |e: windows::core::Error| Error::new(Code::Io, e.to_string());
+            let folder: IShellItem = SHCreateItemFromParsingName(windows::core::w!("shell:AppsFolder"), None).map_err(shell_error)?;
+            let items: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems).map_err(shell_error)?;
+            let mut apps = AppCatalog::new();
+            loop {
+                let mut next = [None];
+                items.Next(&mut next, None).map_err(shell_error)?;
+                let Some(item) = next[0].take() else { break };
+                let entry = (|| {
+                    let id = take_path(item.GetDisplayName(SIGDN_PARENTRELATIVEPARSING).ok()?).into_os_string().into_string().ok()?;
+                    let name = take_path(item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?).to_string_lossy().into_owned();
+                    let raw = SHGetIDListFromObject(&item).ok()?;
+                    if raw.is_null() { return None; }
+                    let len = ILGetSize(Some(raw)) as usize;
+                    let mut pidl = vec![0_u16; len.div_ceil(2)];
+                    std::ptr::copy_nonoverlapping(raw.cast::<u8>(), pidl.as_mut_ptr().cast(), len);
+                    CoTaskMemFree(Some(raw.cast()));
+                    (!id.is_empty() && !name.is_empty() && len > 2).then_some(AppEntry { app: InstalledApp { id, name }, pidl })
+                })();
+                if let Some(entry) = entry {
+                    apps.entry(entry.app.id.clone()).or_insert(entry);
+                }
+            }
+            Ok(apps)
+        })
+    }
+
+    fn with_apps<T>(refresh: bool, read: impl FnOnce(&AppCatalog) -> T) -> Result<T> {
+        let mut apps = crate::lock(&APPS);
+        if refresh || apps.is_none() {
+            *apps = Some(read_apps()?);
+        }
+        Ok(read(apps.as_ref().unwrap()))
+    }
+
+    pub fn installed_apps(refresh: bool) -> Result<Vec<InstalledApp>> {
+        with_apps(refresh, |apps| apps.values().map(|item| item.app.clone()).collect())
+    }
+
+    fn app_pidl(id: &str) -> Result<Vec<u16>> {
+        with_apps(false, |apps| apps.get(id).map(|entry| entry.pidl.clone()))?.ok_or_else(|| Code::NotFound.into())
+    }
+
+    pub fn launch_app(id: &str) -> Result<()> {
+        let pidl = app_pidl(id)?;
+        on_sta(move || {
+            let mut info = SHELLEXECUTEINFOW {
+                cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+                fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+                lpIDList: pidl.as_ptr().cast_mut().cast(),
+                nShow: SW_SHOWNORMAL.0,
+                ..Default::default()
+            };
+            unsafe { ShellExecuteExW(&mut info) }.map_err(|e| Error::new(Code::OpenFailed, e.to_string()))
+        })
+    }
+
     /// On a drive of this computer, as its letter tells, so that reading it
     /// can't wait for a network. Nothing on the drive is read.
     pub(crate) fn is_on_local_drive(path: &Path) -> bool {
@@ -1231,6 +1305,14 @@ mod imp {
             Icon::File(ext) => (format!("{}.{ext}", stand_in()?).into(), Some(FILE_ATTRIBUTE_NORMAL)),
             Icon::Folder => (stand_in()?.into(), Some(FILE_ATTRIBUTE_DIRECTORY)),
             Icon::Pc => (THIS_PC.into(), None),
+            Icon::App(id) => {
+                let pidl = app_pidl(id).ok()?;
+                return on_sta(move || unsafe {
+                    let index: IShellItemImageFactory = SHCreateItemFromIDList(pidl.as_ptr().cast())
+                        .map_err(|e| Error::new(Code::Io, e.to_string()))?;
+                    icon_pixels(&index, size)
+                }).ok();
+            }
             Icon::Path(key) if key.0.parent().is_some() => return item_icon(&key.0, size),
             Icon::Path(key) if is_plain_local_drive(&key.0) => (key.0.clone().into_os_string(), None),
             Icon::Path(_) => return None,
@@ -1244,21 +1326,25 @@ mod imp {
         let path = wide(path);
         on_sta(move || {
             let shell = |e: windows::core::Error| Error::new(Code::Io, e.to_string());
-            let size = SIZE { cx: size as i32, cy: size as i32 };
             unsafe {
                 let ctx = attributes.map(pretend).transpose().map_err(shell)?;
                 let item: IShellItemImageFactory =
                     SHCreateItemFromParsingName(PCWSTR(path.as_ptr()), ctx.as_ref()).map_err(shell)?;
-                // Without ICONONLY, making a thumbnail would read the file.
-                let bitmap = item.GetImage(size, SIIGBF_ICONONLY).map_err(shell)?;
-                let pixels = read_bitmap(bitmap);
-                let _ = DeleteObject(bitmap.into());
-                let mut pixels = pixels.ok_or_else(|| Error::from(Code::Io))?;
-                pixels.fill_missing_alpha();
-                Ok(pixels)
+                icon_pixels(&item, size)
             }
         })
         .ok()
+    }
+
+    fn icon_pixels(item: &IShellItemImageFactory, size: u32) -> Result<Pixels> {
+        let size = SIZE { cx: size as i32, cy: size as i32 };
+        // Without ICONONLY, making a thumbnail would read the file.
+        let bitmap = unsafe { item.GetImage(size, SIIGBF_ICONONLY) }.map_err(|e| Error::new(Code::Io, e.to_string()))?;
+        let pixels = unsafe { read_bitmap(bitmap) };
+        let _ = unsafe { DeleteObject(bitmap.into()) };
+        let mut pixels = pixels.ok_or_else(|| Error::from(Code::Io))?;
+        pixels.fill_missing_alpha();
+        Ok(pixels)
     }
 
     unsafe fn read_bitmap(bitmap: HBITMAP) -> Option<Pixels> {
@@ -1577,6 +1663,14 @@ mod imp {
 
     pub fn recent_folder() -> Option<PathBuf> {
         None
+    }
+
+    pub fn installed_apps(_refresh: bool) -> Result<Vec<InstalledApp>> {
+        Ok(Vec::new())
+    }
+
+    pub fn launch_app(_id: &str) -> Result<()> {
+        Err(Code::Unsupported.into())
     }
 
     pub(crate) fn is_on_local_drive(path: &Path) -> bool {

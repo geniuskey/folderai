@@ -10,6 +10,7 @@ pub enum Icon {
     File(String),
     Folder,
     Pc,
+    App(String),
     /// A real item, whose icon may differ from its type's.
     Path(PathKey),
 }
@@ -25,6 +26,7 @@ impl Icon {
             "file" if paths::validate_name(&format!("x.{value}")).is_ok() => Self::File(value.into()),
             "folder" => Self::Folder,
             "pc" => Self::Pc,
+            "app" if !value.is_empty() && value.len() <= 2048 => Self::App(value.into()),
             "path" => Self::Path(PathKey::decode(value).ok()?),
             _ => return None,
         };
@@ -32,7 +34,7 @@ impl Icon {
     }
 
     pub fn is_generic(&self) -> bool {
-        !matches!(self, Self::Path(_))
+        !matches!(self, Self::Path(_) | Self::App(_))
     }
 }
 

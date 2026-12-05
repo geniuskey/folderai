@@ -89,7 +89,7 @@ Windows 11 x64와 WebView2 Runtime이 필요합니다. WebView2는 Windows 11에
 
 ```powershell
 pnpm install --frozen-lockfile
-pnpm tauri dev      # 개발용 실행
+pnpm run dev        # 현재 소스로 FolderAI Dev 창 실행
 pnpm tauri build    # 설치 파일: target\release\bundle\nsis\
 ```
 

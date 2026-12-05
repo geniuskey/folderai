@@ -85,7 +85,8 @@ describe("thumbnails", () => {
     expect(showsThumbnails("large", false)).toBe(true);
     expect(showsThumbnails("tiles", false)).toBe(true);
     expect(showsThumbnails("details", false)).toBe(false);
-    expect(showsThumbnails("small", false)).toBe(false);
+    expect(showsThumbnails("small", false)).toBe(true);
+    expect(showsThumbnails("small", true)).toBe(false);
     expect(showsThumbnails("huge", true)).toBe(false);
   });
 
