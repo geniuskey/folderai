@@ -4,7 +4,7 @@ import { api } from "../api";
 import type { ImageInfo, PathKey, Row } from "../api";
 import { t } from "../i18n";
 import {
-  askTrash, clipboard, forgetRecent, hasRecentTerm, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
+  askClearRecent, askTrash, clipboard, forgetRecent, hasRecentTerm, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
   inFolder, isFixed, mapDrive, navigate, newTab, newWindow, openLocation, openPreview, openRow, openTargetLocation, openTerminal, openWith, paste,
   pasteShortcut, placeAt, saveSettings, settings, placeProperties, placeShellMenu, reload, runAsAdmin, setWallpaper, shellMenu, shortcutsHere, showProperties,
   startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo,
@@ -215,6 +215,7 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
             ...last,
           ]
           : historyItems()),
+        ...(tab && hasRecentTerm(tab.query) ? [{ label: t("clearRecent"), icon: "history" as const, run: askClearRecent, line: true }] : []),
       ],
     };
     return;

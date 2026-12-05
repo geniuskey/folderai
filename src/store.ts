@@ -110,7 +110,8 @@ export type Dialog =
   | { type: "paste"; token: number; plan: PastePlan; cut: PathKey[] | null }
   | { type: "undo"; preview: Preview; redo: boolean }
   | { type: "report"; report: Report }
-  | { type: "issues"; scan: number; total: number };
+  | { type: "issues"; scan: number; total: number }
+  | { type: "clearRecent" };
 
 export const tabs = signal<Tab[]>([]);
 export const activeId = signal(0);
@@ -895,6 +896,14 @@ export async function forgetRecent(id: number) {
   if (!paths.length) return;
   await api.recentRemove(paths);
   await reload(id, [], true);
+}
+
+/** Asks first: Windows' list is emptied too. */
+export const askClearRecent = () => (dialog.value = { type: "clearRecent" });
+
+export async function clearRecent() {
+  await api.recentClear();
+  for (const tab of tabs.peek()) if (hasRecentTerm(tab.query)) await reload(tab.id, [], true);
 }
 
 /** Shows where a search result is. */

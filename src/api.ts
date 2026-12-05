@@ -399,6 +399,8 @@ export const api = {
   recentAdd: (path: PathKey) => invoke<void>("recent_add", { path }),
   /** Takes items off the recent items, also off Windows' list. */
   recentRemove: (paths: PathKey[]) => invoke<void>("recent_remove", { paths }),
+  /** Empties the recent items, also Windows' list. */
+  recentClear: () => invoke<void>("recent_clear"),
   /** Windows' settings page that turns the list of recent items on or off. */
   openRecentSettings: () => invoke<void>("open_recent_settings"),
   installedApps: (refresh = false) => invoke<InstalledApp[]>("installed_apps", { refresh }),

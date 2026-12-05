@@ -5,7 +5,7 @@ import { bytes } from "../format";
 import { t } from "../i18n";
 import { layout } from "../layout";
 import {
-  activeId, askTrash, driveName, endRenamePlace, favorites, foldersChanged, goBack, navigate, newTab, placeName, renamingPlace,
+  activeId, askClearRecent, askTrash, driveName, endRenamePlace, favorites, foldersChanged, goBack, navigate, newTab, placeName, renamingPlace,
   fail, isFixed, isRecent, onAppFavorites, showAppFavorites, showRecent, newWindow, notify, placeAt, placeProperties, reveal, settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
 } from "../store";
 import type { Section, Tab } from "../store";
@@ -79,6 +79,13 @@ export function Sidebar({ tab }: { tab: Tab }) {
               <button
                 class="place" aria-current={isRecent(tab.query) ? "page" : undefined}
                 onClick={() => void showRecent(tab.id).catch(fail)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  openAt(e.clientX, e.clientY, [
+                    { label: t("open"), icon: "open", main: true, run: () => showRecent(tab.id).catch(fail) },
+                    { label: t("clearRecent"), icon: "history", run: askClearRecent, line: true },
+                  ], undefined, e.currentTarget);
+                }}
               >
                 <span class="glyph-icon"><Glyph name="history" /></span>
                 <span class="text">{t("recentItems")}</span>

@@ -13,7 +13,7 @@ import type { GlyphName } from "./Icon";
 import { Splitter } from "./Splitter";
 import { UpdateSection } from "./Update";
 import {
-  active, analyzing, applyViewToAll, asError, closeSettings, confirmPlan, confirmUndo, dialog, discardPlan,
+  active, analyzing, applyViewToAll, asError, clearRecent, closeSettings, confirmPlan, confirmUndo, dialog, discardPlan,
   fail, inFolder, portable, resetFolderView, saveSettings, settings, tabTitle,
 } from "../store";
 import type { Dialog, SettingsPage } from "../store";
@@ -35,6 +35,8 @@ export function Dialogs() {
       return <ReportDialog d={d} />;
     case "issues":
       return <IssuesDialog d={d} />;
+    case "clearRecent":
+      return <ClearRecentDialog />;
   }
 }
 
@@ -256,6 +258,21 @@ function IssuesDialog({ d }: { d: Of<"issues"> }) {
           </li>
         )}
       </ul>
+    </Modal>
+  );
+}
+
+function ClearRecentDialog() {
+  return (
+    <Modal
+      title={t("clearRecent")}
+      onCancel={close}
+      actions={<>
+        <button class="standard" autofocus onClick={close}>{t("cancel")}</button>
+        <button id="confirm" class="danger" onClick={() => { close(); void clearRecent().catch(fail); }}>{t("clear")}</button>
+      </>}
+    >
+      <p>{t("clearRecentConfirm")}</p>
     </Modal>
   );
 }

@@ -80,6 +80,31 @@ impl RecentStore {
     }
 }
 
+/// Empties both lists: the app's own, and Windows' by deleting every
+/// shortcut in its Recent folder, as clearing Explorer's history does.
+pub fn clear(own: &mut RecentStore) -> crate::Result<()> {
+    own.items.clear();
+    own.save()?;
+    match platform::recent_folder() {
+        Some(dir) => clear_folder(&dir),
+        None => Ok(()),
+    }
+}
+
+fn clear_folder(dir: &Path) -> crate::Result<()> {
+    let Ok(entries) = fs::read_dir(paths::io(dir)) else { return Ok(()) };
+    for path in entries.filter_map(|e| Some(e.ok()?.path())) {
+        if !path.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) {
+            continue;
+        }
+        match fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Takes `paths` off both lists: the app's own, and Windows' by deleting
 /// each shortcut in its Recent folder that leads to one of them.
 pub fn forget(own: &mut RecentStore, paths: &[PathBuf]) -> crate::Result<()> {
@@ -194,6 +219,11 @@ mod tests {
         assert_eq!(resolved(10), expected[1..]);
         assert!(!recent.join("again.LNK").exists());
         assert!(forget_in_folder(&dir.path().join("none"), &[expected[1].clone()]).is_ok());
+
+        clear_folder(&recent).unwrap();
+        assert!(resolved(10).is_empty());
+        assert!(recent.join("desktop.ini").exists());
+        assert!(clear_folder(&dir.path().join("none")).is_ok());
     }
 
     #[test]
@@ -225,6 +255,11 @@ mod tests {
         store.forget(&[PathBuf::from(b.to_string_lossy().to_uppercase())]).unwrap();
         let own = RecentStore::load(&file).items();
         assert_eq!(own.iter().map(|o| key(&o.path)).collect::<Vec<_>>(), [key(&a), key(&gone)]);
+
+        let mut store = RecentStore::load(&file);
+        store.items.clear();
+        store.save().unwrap();
+        assert!(RecentStore::load(&file).items().is_empty());
 
         let mut store = RecentStore::load(&file);
         for i in 0..OWN + 5 {
