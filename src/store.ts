@@ -411,6 +411,13 @@ type Closed = { tab: Handoff; index: number; title: string; place: Place | null 
 const closed: Closed[] = [];
 const MAX_CLOSED = 25;
 
+/**
+ * Set by the text editor. True if the tab holds unsaved text, which it then asks about,
+ * going on with `then` if the changes are discarded.
+ */
+let holding: (id: number, then?: () => void) => boolean = () => false;
+export const holdTabs = (hold: typeof holding) => void (holding = hold);
+
 /** Takes a tab out of this window, which closes along with the last one. */
 function removeTab(id: number) {
   const list = tabs.peek();
@@ -431,6 +438,7 @@ function removeTab(id: number) {
 }
 
 export function closeTab(id: number) {
+  if (holding(id, () => closeTab(id))) return;
   const index = tabs.peek().findIndex((x) => x.id === id);
   const tab = tabs.peek()[index];
   if (!tab) return;
@@ -446,8 +454,9 @@ export function closeOtherTabs(id: number, side?: "left" | "right") {
   const list = tabs.peek();
   const at = list.findIndex((x) => x.id === id);
   if (at < 0) return;
-  activeId.value = id;
   const others = list.filter((_, i) => (side === "left" ? i < at : side === "right" ? i > at : i !== at));
+  if (others.some((other) => holding(other.id, () => closeOtherTabs(id, side)))) return;
+  activeId.value = id;
   for (const other of others) closeTab(other.id);
 }
 
@@ -481,6 +490,7 @@ export function newWindow(path = active()?.path ?? home) {
 }
 
 export async function tabToNewWindow(id: number) {
+  if (tabs.peek().length === 1 || holding(id, () => void tabToNewWindow(id))) return;
   const handoff = await pack(id);
   if (!handoff || tabs.peek().length === 1) return;
   try {
@@ -494,7 +504,7 @@ export async function tabToNewWindow(id: number) {
 /** Ends a drag of this tab. Returns a position if it stays in this window. */
 export async function dropTab(id: number, drag: number, step: number, x: number, y: number): Promise<number | null> {
   try {
-    const handoff = await pack(id);
+    const handoff = holding(id) ? null : await pack(id);
     if (!handoff) {
       await api.tabCancel(drag, step);
       return null;

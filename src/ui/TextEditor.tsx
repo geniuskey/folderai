@@ -5,7 +5,7 @@ import { api } from "../api";
 import type { Row, TextEncoding } from "../api";
 import { errorText, t } from "../i18n";
 import { layout, setLayout } from "../layout";
-import { activeId, asError, getTab, notify, openPreview, reload } from "../store";
+import { activeId, asError, getTab, holdTabs, notify, openPreview, reload } from "../store";
 import { Glyph } from "./Icon";
 import type { createEditor } from "./TextEditorEngine";
 
@@ -22,7 +22,8 @@ export type TextEdit = {
   dirty: boolean;
   /** Unsaved text, kept while the pane is hidden. */
   draft?: Saved & { text: string };
-  confirm?: "done" | "window";
+  /** Asks before editing ends, then goes on with what ended it, unless that was finishing. */
+  confirm?: "done" | (() => void);
 };
 export const textEdit = signal<TextEdit | null>(null);
 
@@ -60,6 +61,20 @@ function live() {
   return textEdit.peek();
 }
 
+/** Shows the edit's tab with the question. */
+function ask(tab: number, then: NonNullable<TextEdit["confirm"]>) {
+  activeId.value = tab;
+  if (!layout.peek().previewPane) openPreview();
+  patchEdit({ confirm: then });
+}
+
+holdTabs((id, then) => {
+  const edit = live();
+  if (edit?.tab !== id || !edit.dirty) return false;
+  ask(id, then ?? "done");
+  return true;
+});
+
 /** Closing the window asks first while there are unsaved changes. */
 function guardWindow() {
   if (unguard) return;
@@ -73,9 +88,7 @@ function guardWindow() {
     const edit = live();
     if (!edit?.dirty) return;
     event.preventDefault();
-    activeId.value = edit.tab;
-    if (!layout.peek().previewPane) openPreview();
-    patchEdit({ confirm: "window" });
+    ask(edit.tab, () => void getCurrentWindow().destroy());
   }).catch(() => undefined);
   unguard = () => {
     window.removeEventListener("beforeunload", unload);
@@ -236,7 +249,7 @@ export function TextEditor({ edit }: { edit: TextEdit }) {
           }}>{t("cancel")}</button>
           <button class="danger" onClick={() => {
             endTextEdit();
-            if (confirm === "window") void getCurrentWindow().destroy();
+            if (confirm !== "done") confirm();
           }}>{t("textEditorDiscard")}</button>
         </div>
       )}
