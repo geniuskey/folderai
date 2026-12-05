@@ -634,6 +634,8 @@ async function load(
     selected: new Set(found), cursor, anchor: cursor,
   });
   if (old !== null) void api.listClose(old);
+  // Drives are not worth remembering among recent items.
+  if (moved && opened && !query && getTab(id)?.place?.parent) void api.recentAdd(path).catch(() => {});
   // A restored or new selection wins over the previously analyzed item.
   const node = getTab(id)?.node;
   if (found.length) await syncNodeFromList(id);

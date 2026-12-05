@@ -38,6 +38,7 @@ use folderai_core::search::{Options, Search, SearchSummary};
 use folderai_core::settings::Settings;
 use folderai_core::shell_menu::Target as MenuTarget;
 use folderai_core::shell_new::{self, NewType};
+use folderai_core::recent::RecentStore;
 use folderai_core::tags::{Color, Tag, TagCount, TagStore};
 use folderai_core::transfer::{self, Clip, DropZone, Dropped, Labels, Staging};
 use folderai_core::update::{self, Update};
@@ -85,6 +86,7 @@ struct App {
     jobs: Mutex<HashMap<u64, Arc<Progress>>>,
     history: Mutex<History>,
     tags: Mutex<TagStore>,
+    recent: Mutex<RecentStore>,
     shell: ShellHost,
     drops: Arc<DropZone>,
     watcher: Watcher,
@@ -347,11 +349,19 @@ async fn launch_installed_app(app: State<'_, Shared>, id: String) -> Result<()> 
 
 #[tauri::command]
 async fn open_file(app: State<'_, Shared>, path: PathKey) -> Result<()> {
-    pool(app, move |_| {
+    pool(app, move |app| {
         std::fs::symlink_metadata(paths::io(&path.0))?;
-        platform::open_default(&path.0)
+        platform::open_default(&path.0)?;
+        let _ = lock(&app.recent).add(&path.0, now_ms());
+        Ok(())
     })
     .await
+}
+
+/// Remembers a folder that was opened, among the app's own recent items.
+#[tauri::command]
+async fn recent_add(app: State<'_, Shared>, path: PathKey) -> Result<()> {
+    pool(app, move |app| lock(&app.recent).add(&path.0, now_ms())).await
 }
 
 /// For the menu of a picture: its size, bits per pixel and format.
@@ -676,7 +686,10 @@ async fn search_start(
         let options = Options::from(&*lock(&app.settings));
         let items = |set: &Set| match set {
             Set::Tag(name) => lock(&app.tags).tagged(name, now_ms()),
-            Set::Recent => folderai_core::recent::items(),
+            Set::Recent => {
+                let own = lock(&app.recent).items();
+                folderai_core::recent::items(&own)
+            }
         };
         let search = Search::start_with_sets(app.id(), &roots, &text, options, Some(&app.index), items)?;
         let summary = search.summary();
@@ -1490,6 +1503,7 @@ fn main() {
                 jobs: Mutex::default(),
                 history: Mutex::default(),
                 tags: Mutex::new(TagStore::load(&settings_file.with_file_name("tags.json"))),
+                recent: Mutex::new(RecentStore::load(&settings_file.with_file_name("recent.json"))),
                 shell: ShellHost::default(),
                 drops: Arc::default(),
                 watcher,
@@ -1507,6 +1521,7 @@ fn main() {
             places,
             resolve,
             open_file,
+            recent_add,
             preview_text,
             open_text_editor,
             save_text_editor,

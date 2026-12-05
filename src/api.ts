@@ -395,6 +395,8 @@ export const api = {
   /** Moves paths that are in `from` to the same place in `to`. */
   rebase: (paths: PathKey[], from: PathKey, to: PathKey) => invoke<PathKey[]>("rebase", { paths, from, to }),
   openFile: (path: PathKey) => invoke<void>("open_file", { path }),
+  /** Remembers an opened folder among the app's own recent items. */
+  recentAdd: (path: PathKey) => invoke<void>("recent_add", { path }),
   /** Windows' settings page that turns the list of recent items on or off. */
   openRecentSettings: () => invoke<void>("open_recent_settings"),
   installedApps: (refresh = false) => invoke<InstalledApp[]>("installed_apps", { refresh }),
