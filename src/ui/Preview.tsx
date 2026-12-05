@@ -1,6 +1,6 @@
 import type { JSX } from "preact";
 import { Fragment } from "preact";
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import type { ImageInfo, PreviewKind, Property, Row, TextPreview } from "../api";
 import { bytes, dateTime, number, sizeCell, typeName } from "../format";
@@ -186,15 +186,146 @@ function Big({ row, note }: { row: Row; note?: string }) {
   );
 }
 
+/** The point of the image at the middle of the pane, as a share of its width and height. */
+type View = { zoom: number; x: number; y: number };
+type Size = [number, number];
+const FIT: View = { zoom: 1, x: 0.5, y: 0.5 };
+const PAD = 12;
+const MINIMAP: Size = [120, 90];
+
+function geometry([w, h]: Size, [nw, nh]: Size, view: View) {
+  const fit = Math.max(0, Math.min((w - 2 * PAD) / nw, (h - 2 * PAD) / nh));
+  const scale = fit * view.zoom;
+  const [dw, dh] = [nw * scale, nh * scale];
+  return { fit, scale, dw, dh, left: w / 2 - view.x * dw, top: h / 2 - view.y * dh };
+}
+
+/** Up to 16 screen pixels per image pixel. Within the image, centered on an axis it does not fill. */
+function clampView(box: Size, natural: Size, view: View): View {
+  const { fit } = geometry(box, natural, FIT);
+  const zoom = Math.min(Math.max(4, 16 / (fit || 1)), Math.max(1, view.zoom));
+  const { dw, dh } = geometry(box, natural, { ...view, zoom });
+  const axis = (c: number, size: number, d: number) =>
+    d <= size ? 0.5 : Math.min(1 - size / (2 * d), Math.max(size / (2 * d), c));
+  return { zoom, x: axis(view.x, box[0], dw), y: axis(view.y, box[1], dh) };
+}
+
+/** Wheel zooms around the pointer, dragging pans, double-click fits it again. */
 function Picture({ row, src, onSize }: { row: Row; src: string; onSize?: (w: number, h: number) => void }) {
   const [broken, setBroken] = useState(false);
+  const [natural, setNatural] = useState<Size | null>(null);
+  const [box, setBox] = useState<Size>([0, 0]);
+  const [view, setView] = useState<View>(FIT);
+  const [dragging, setDragging] = useState(false);
+  const frame = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ x: number; y: number; view: View } | null>(null);
+
+  useLayoutEffect(() => {
+    const el = frame.current;
+    if (!el) return;
+    const measure = () => setBox([el.clientWidth, el.clientHeight]);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [broken]);
+
   if (broken) return <Big row={row} note={t("previewUnavailable")} />;
+  const g = natural && geometry(box, natural, view);
+  const zoomed = view.zoom > 1;
+
+  const onWheel = (e: WheelEvent) => {
+    if (!natural) return;
+    e.preventDefault();
+    const r = frame.current!.getBoundingClientRect();
+    const [mx, my] = [e.clientX - r.left, e.clientY - r.top];
+    setView((old) => {
+      const before = geometry(box, natural, old);
+      const [u, v] = [(mx - before.left) / before.dw, (my - before.top) / before.dh];
+      const zoom = clampView(box, natural, { ...old, zoom: old.zoom * Math.exp(-e.deltaY / 400) }).zoom;
+      const after = geometry(box, natural, { ...old, zoom });
+      return clampView(box, natural, {
+        zoom,
+        x: (box[0] / 2 - (mx - u * after.dw)) / after.dw,
+        y: (box[1] / 2 - (my - v * after.dh)) / after.dh,
+      });
+    });
+  };
+
+  const onPointerDown = (e: PointerEvent) => {
+    if (e.button !== 0 || !zoomed) return;
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    drag.current = { x: e.clientX, y: e.clientY, view };
+    setDragging(true);
+  };
+  const onPointerMove = (e: PointerEvent) => {
+    const d = drag.current;
+    if (!d || !natural) return;
+    const { dw, dh } = geometry(box, natural, d.view);
+    setView(clampView(box, natural, { ...d.view, x: d.view.x - (e.clientX - d.x) / dw, y: d.view.y - (e.clientY - d.y) / dh }));
+  };
+  const endDrag = () => {
+    drag.current = null;
+    setDragging(false);
+  };
+
   return (
-    <img
-      class="preview-image" src={src} alt={row.name} draggable={false}
-      onLoad={(e) => onSize?.(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
-      onError={() => setBroken(true)}
-    />
+    <div
+      ref={frame} class={`preview-zoom${zoomed ? " zoomed" : ""}${dragging ? " dragging" : ""}`}
+      onWheel={onWheel} onDblClick={() => setView(FIT)}
+      onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={endDrag} onPointerCancel={endDrag}
+    >
+      <img
+        class={`preview-image${g && g.scale >= 2 ? " pixelated" : ""}`} src={src} alt={row.name} draggable={false}
+        style={g ? { left: `${g.left}px`, top: `${g.top}px`, width: `${g.dw}px`, height: `${g.dh}px` } : { visibility: "hidden" }}
+        onLoad={(e) => {
+          const [w, h] = [e.currentTarget.naturalWidth, e.currentTarget.naturalHeight];
+          setNatural([w, h]);
+          onSize?.(w, h);
+        }}
+        onError={() => setBroken(true)}
+      />
+      {zoomed && natural && g && (
+        <Minimap src={src} natural={natural} box={box} g={g}
+          move={(x, y) => setView((old) => clampView(box, natural, { ...old, x, y }))} />
+      )}
+    </div>
+  );
+}
+
+/** Where the zoomed view is in the whole image. Clicking or dragging in it moves there. */
+function Minimap({ src, natural, box, g, move }: {
+  src: string; natural: Size; box: Size; g: ReturnType<typeof geometry>; move: (x: number, y: number) => void;
+}) {
+  const k = Math.min(MINIMAP[0] / natural[0], MINIMAP[1] / natural[1]);
+  const [mw, mh] = [natural[0] * k, natural[1] * k];
+  const span = (start: number, size: number, d: number) => {
+    const from = Math.max(0, -start / d);
+    return [from, Math.min(1, (size - start) / d) - from];
+  };
+  const [x, w] = span(g.left, box[0], g.dw);
+  const [y, h] = span(g.top, box[1], g.dh);
+  const go = (e: PointerEvent) => {
+    const r = (e.currentTarget as Element).getBoundingClientRect();
+    move((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+  };
+  return (
+    <div class="preview-minimap" onDblClick={(e) => e.stopPropagation()}>
+      <div
+        class="minimap-image" style={{ width: `${mw}px`, height: `${mh}px` }}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          e.stopPropagation();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          go(e);
+        }}
+        onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && go(e)}
+      >
+        <img src={src} alt="" draggable={false} />
+        <span style={{ left: `${x * mw}px`, top: `${y * mh}px`, width: `${w * mw}px`, height: `${h * mh}px` }} />
+      </div>
+      <small>{Math.round(g.scale * 100)}%</small>
+    </div>
   );
 }
 
