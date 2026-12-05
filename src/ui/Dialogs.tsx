@@ -16,7 +16,7 @@ import { Splitter } from "./Splitter";
 import { UpdateSection } from "./Update";
 import {
   active, analyzing, applyViewToAll, asError, clearRecent, closeSettings, confirmBatchRename, confirmPlan, confirmUndo, dialog, discardPlan,
-  fail, inFolder, portable, resetFolderView, saveSettings, settings, tabTitle,
+  fail, inFolder, portable, resetFolderView, saveSettings, settings, storeEdition, tabTitle,
 } from "../store";
 import type { Dialog, SettingsPage } from "../store";
 
@@ -654,8 +654,12 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
               {!import.meta.env.DEV && !portable.value && (
                 <>
                   {option("autostart")}
-                  {option("winE")}
-                  <small>{t("winEHelp")}</small>
+                  {!storeEdition.value && (
+                    <>
+                      {option("winE")}
+                      <small>{t("winEHelp")}</small>
+                    </>
+                  )}
                 </>
               )}
               <HotkeyPick value={draft.hotkey} change={(hotkey) => setDraft((s) => ({ ...s, hotkey }))} />

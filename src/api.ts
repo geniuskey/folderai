@@ -132,6 +132,8 @@ export type Known = "profile" | "desktop" | "documents" | "downloads" | "picture
 export type Crumb = { name: string; path: PathKey; known: Known | null };
 export type Boot = {
   portable: boolean;
+  /** The Microsoft Store edition, which the Store updates. */
+  store: boolean;
   settings: Settings;
   drives: Drive[];
   koreanSystem: boolean | null;

@@ -10,7 +10,8 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Result};
 
 const ID: &str = "folderai";
-/// Started at sign-in, so it opens no window.
+/// Started at sign-in, so it opens no window. The Store edition is started
+/// by its package's startup task instead, without it.
 pub const BACKGROUND: &str = "--background";
 
 /// Starts the app in the notification area when the user signs in, or no

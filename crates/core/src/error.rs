@@ -36,6 +36,7 @@ pub enum Code {
     AiConnection,
     AiResponse,
     Update,
+    StartupBlocked,
     Io,
 }
 

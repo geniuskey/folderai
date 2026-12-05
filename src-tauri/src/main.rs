@@ -3,6 +3,7 @@
 //! Command boundary between the UI and the core. Every command runs on the
 //! blocking pool, so slow disks or a slow model never stall the window.
 
+mod package;
 mod preview;
 mod preview_lists;
 mod shell_host;
@@ -180,6 +181,8 @@ struct Boot {
     accent: Option<Accent>,
     version: String,
     portable: bool,
+    /// The Microsoft Store edition, which the Store updates.
+    store: bool,
     /// From the page that opened this window. Only its first page gets it.
     handoff: Option<Value>,
     /// Whether the window is hidden under the splash until `window_ready`.
@@ -269,9 +272,9 @@ async fn boot(app: State<'_, Shared>, window: WebviewWindow) -> Result<Boot> {
         let (korean_system, accent) = (platform::is_korean_system(), platform::accent());
         // Last, so that it is not lost if anything above fails.
         let handoff = app.start(&window);
-        let portable = is_portable(window.app_handle());
+        let (portable, store) = (is_portable(window.app_handle()), package::is_packaged());
         let splash = splash::covers(window.label());
-        Ok(Boot { portable, settings, drives, korean_system, home, accent, version, handoff, splash })
+        Ok(Boot { portable, store, settings, drives, korean_system, home, accent, version, handoff, splash })
     })
     .await
 }
@@ -289,8 +292,12 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
             ai::endpoint_base(&settings.ai.endpoint)?;
         }
         let mut current = lock(&app.settings);
-        if is_installed(window.app_handle()) && current.autostart != settings.autostart {
-            tray::run_at_login(settings.autostart)?;
+        if current.autostart != settings.autostart {
+            if is_installed(window.app_handle()) {
+                tray::run_at_login(settings.autostart)?;
+            } else if package::is_packaged() {
+                package::run_at_login(settings.autostart)?;
+            }
         }
         if is_installed(window.app_handle()) && current.win_e != settings.win_e {
             tray::take_explorer(settings.win_e)?;
@@ -1357,8 +1364,10 @@ fn is_portable(app: &AppHandle) -> bool {
     app.config().identifier == PORTABLE_ID
 }
 
+/// The edition from the installer, which updates itself and writes its
+/// place in the registry.
 fn is_installed(app: &AppHandle) -> bool {
-    !tauri::is_dev() && !is_portable(app)
+    !tauri::is_dev() && !is_portable(app) && !package::is_packaged()
 }
 
 fn local_data(app: &AppHandle) -> std::io::Result<Option<PathBuf>> {
@@ -1374,10 +1383,11 @@ fn local_data(app: &AppHandle) -> std::io::Result<Option<PathBuf>> {
 
 /// The portable ZIP ships the installer's exe with `portable.txt` beside it,
 /// so one build makes both editions. A `data` folder there also counts, for
-/// a portable copy whose exe alone was replaced.
+/// a portable copy whose exe alone was replaced. A package's folder can't be
+/// written, so the Store edition never is one.
 fn runs_portable() -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
-    exe.with_file_name("portable.txt").is_file() || exe.with_file_name("data").is_dir()
+    !package::is_packaged() && (exe.with_file_name("portable.txt").is_file() || exe.with_file_name("data").is_dir())
 }
 
 fn now_ms() -> i64 {
@@ -1537,14 +1547,21 @@ fn main() {
                 let folders: Vec<_> = folders.into_iter().map(PathKey).collect();
                 let _ = page.emit("changed", folders);
             });
-            let settings = Settings::load(&settings_file);
+            let mut settings = Settings::load(&settings_file);
             let _ = tray::sync(app.handle(), &settings);
             if is_installed(app.handle()) {
                 let _ = tray::run_at_login(settings.autostart);
                 let _ = tray::take_explorer(settings.win_e);
+            } else if package::is_packaged() {
+                // The user can also turn the startup task off in Windows' settings.
+                // Read on a thread of its own, as this one must not wait on WinRT.
+                if let Ok(Some(on)) = std::thread::spawn(package::starts_at_login).join() {
+                    settings.autostart = on;
+                }
             }
             let hotkey = AtomicBool::new(tray::set_hotkey(app.handle(), &settings.hotkey));
-            let hidden = settings.tray && std::env::args().any(|a| a == tray::BACKGROUND);
+            let at_login = std::env::args().any(|a| a == tray::BACKGROUND) || package::started_at_login();
+            let hidden = settings.tray && at_login;
             vision::keep_in(data_dir.join("pictures.jsonl"));
             if !settings.ai.send_images {
                 vision::forget();

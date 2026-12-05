@@ -269,6 +269,7 @@ export async function start() {
   }
   batch(() => {
     portable.value = boot.portable;
+    storeEdition.value = boot.store;
     settings.value = boot.settings;
     drives.value = boot.drives;
   });
@@ -285,7 +286,7 @@ export async function start() {
   window.addEventListener("focus", () => void readClipboard());
   void poll();
   appVersion.value = boot.version;
-  if (!import.meta.env.DEV && !boot.portable && thisWindow() === "main") {
+  if (!import.meta.env.DEV && !boot.portable && !boot.store && thisWindow() === "main") {
     window.setTimeout(() => void (settings.peek()?.autoUpdate && checkUpdate(true)), 8000);
   }
   return boot.splash;
@@ -2208,6 +2209,7 @@ export type UpdateState =
   | { state: "failed"; error: AppError; update?: Update };
 export const updateState = signal<UpdateState>({ state: "idle" });
 export const portable = signal(false);
+export const storeEdition = signal(false);
 export const appVersion = signal("");
 
 /** At startup, `quiet` ignores failures and shows a found release as a notice. */

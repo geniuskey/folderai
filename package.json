@@ -11,7 +11,8 @@
     "test": "vitest run",
     "tauri": "tauri",
     "licenses:update": "node scripts/licenses.mjs",
-    "icons": "node scripts/icons.mjs"
+    "icons": "node scripts/icons.mjs",
+    "msix": "node scripts/msix.mjs"
   },
   "dependencies": {
     "@preact/signals": "^2.11.4",

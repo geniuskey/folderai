@@ -2,7 +2,9 @@ import type { ComponentChildren } from "preact";
 import type { Status } from "../api";
 import { bytes } from "../format";
 import { errorText, t } from "../i18n";
-import { appVersion, checkUpdate, dismissUpdate, installUpdate, portable, updateInBrowser, updateState } from "../store";
+import {
+  appVersion, checkUpdate, dismissUpdate, installUpdate, portable, storeEdition, updateInBrowser, updateState,
+} from "../store";
 
 function Downloading({ status }: { status: Status | null }) {
   const total = status?.bytes ?? 0;
@@ -23,6 +25,7 @@ function Downloading({ status }: { status: Status | null }) {
 /** A release found at startup, and its download. */
 export function UpdateNotice() {
   const now = updateState.value;
+  if (storeEdition.value) return null;
   if (now.state === "installing") {
     return (
       <section id="update-notice" class="job" aria-label={t("updates")}>
@@ -63,6 +66,7 @@ export function UpdateSection({ children }: { children: ComponentChildren }) {
   const now = updateState.value;
   if (import.meta.env.DEV) return <p>{t("currentVersion", appVersion.value)} · FolderAI Dev</p>;
   if (portable.value) return <p>{t("currentVersion", appVersion.value)} · {t("portableUpdate")}</p>;
+  if (storeEdition.value) return <p>{t("currentVersion", appVersion.value)} · {t("storeUpdate")}</p>;
   const message = {
     idle: "",
     checking: t("updateChecking"),
