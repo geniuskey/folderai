@@ -331,6 +331,11 @@ async fn resolve(app: State<'_, Shared>, text: String, dir: Option<PathKey>) -> 
 }
 
 #[tauri::command]
+async fn open_recent_settings(app: State<'_, Shared>) -> Result<()> {
+    pool(app, move |_| platform::open_recent_settings()).await
+}
+
+#[tauri::command]
 async fn open_file(app: State<'_, Shared>, path: PathKey) -> Result<()> {
     pool(app, move |_| {
         std::fs::symlink_metadata(paths::io(&path.0))?;
@@ -1492,6 +1497,7 @@ fn main() {
             scan_cleanup,
             paths_present,
             paths_are_folders,
+            open_recent_settings,
             search_start,
             search_summary,
             index_status,

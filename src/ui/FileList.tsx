@@ -8,7 +8,7 @@ import { errorText, t } from "../i18n";
 import { COLUMNS, layout, moveColumn, setLayout } from "../layout";
 import type { Column, View } from "../layout";
 import {
-  activeId, analyzing, chart, chartMatches, clearSelection, clipboard, endRename, getTab, goBack, held, inFolder, newTab,
+  activeId, analyzing, chart, chartMatches, clearSelection, clipboard, endRename, fail, getTab, goBack, held, inFolder, isRecent, newTab,
   openRow, placeName, renameNext, renaming, select, selectAll, selectedPaths, selectWithin, setSort, settings, startRename, tabTitle,
   panes, tick, topRow,
 } from "../store";
@@ -649,6 +649,14 @@ export function FileList({ tab }: { tab: Tab }) {
             {errorText(tab.error.code)}
             <small>{tab.error.detail}</small>
           </p>
+        ) : total === 0 && isRecent(tab.query) && !tab.search?.running && !tab.loading ? (
+          <div class="empty" role="status">
+            <p>{t("noRecent")}</p>
+            <small>{t("noRecentHelp")}</small>
+            <button id="recent-settings" class="standard" onClick={() => void api.openRecentSettings().catch(fail)}>
+              {t("openRecentSettings")}
+            </button>
+          </div>
         ) : total === 0 ? (
           <p class="empty">
             {t(tab.search?.running ? "searching" : tab.loading ? "loading" : tab.query ? "noResults" : "emptyFolder")}

@@ -576,6 +576,27 @@ mod imp {
         })
     }
 
+    /// Windows' settings page with "Show recently opened items", which
+    /// decides whether the Recent folder is kept at all.
+    pub fn open_recent_settings() -> Result<()> {
+        on_sta(|| {
+            let code = unsafe {
+                ShellExecuteW(
+                    None,
+                    windows::core::w!("open"),
+                    windows::core::w!("ms-settings:personalization-start"),
+                    PCWSTR::null(),
+                    PCWSTR::null(),
+                    SW_SHOWNORMAL,
+                )
+            };
+            match code.0 as usize {
+                n if n > 32 => Ok(()),
+                n => Err(Error::new(Code::OpenFailed, format!("ms-settings ({n})"))),
+            }
+        })
+    }
+
     /// Starts a program as an administrator, once the user agrees to it.
     pub fn run_as_admin(path: &Path) -> Result<()> {
         check_shell_name(path, Code::OpenFailed)?;
@@ -1519,6 +1540,10 @@ mod imp {
 
     pub fn restore(_item: &Recycled, _original: &Path) -> Result<()> {
         Err(Code::RecycleUnavailable.into())
+    }
+
+    pub fn open_recent_settings() -> Result<()> {
+        Err(Code::Unsupported.into())
     }
 
     pub fn open_default(path: &Path) -> Result<()> {

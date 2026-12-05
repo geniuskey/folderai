@@ -392,6 +392,8 @@ export const api = {
   /** Moves paths that are in `from` to the same place in `to`. */
   rebase: (paths: PathKey[], from: PathKey, to: PathKey) => invoke<PathKey[]>("rebase", { paths, from, to }),
   openFile: (path: PathKey) => invoke<void>("open_file", { path }),
+  /** Windows' settings page that turns the list of recent items on or off. */
+  openRecentSettings: () => invoke<void>("open_recent_settings"),
   /** With `force`, shows even a file that does not look like text. */
   previewText: (path: PathKey, force: boolean) => invoke<TextPreview>("preview_text", { path, force }),
   /** Nothing if the bytes are not an image that the core can read the header of. */
