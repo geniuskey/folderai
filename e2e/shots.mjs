@@ -3,6 +3,7 @@
 // D:\Work, and drives and favorites are made up. It puts the app's settings
 // back, but is best used with a build that has its own identifier. The GIFs
 // and the site's WebP screenshots need ffmpeg on the PATH. Names, such as analysis or ask-gif, take only those.
+// The help pages' pictures are taken with the name help, or help-<scene>.
 // Usage: node e2e/shots.mjs <folderai.exe> [name,...]
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -59,6 +60,8 @@ const words = {
     plan: "The two archives go into Archives and the video into Videos. The disk image stays where it is.",
     folders: ["Archives", "Videos"],
     next: ["Sort the rest by year", "Find what I haven't opened in a year"],
+    command: "split",
+    pattern: "launch-{n}",
   },
   ko: {
     text: (a, b) => `[${a}]부터 확인하고, 그다음 [${b}]도 살펴보세요.`, reasons: ["가장 큰 오래된 파일", "2023년 이후 바뀌지 않은 큰 파일"],
@@ -68,6 +71,8 @@ const words = {
     plan: "압축 파일 2개는 ‘압축 파일’ 폴더로, 동영상은 ‘동영상’ 폴더로 옮깁니다. 디스크 이미지는 그대로 둡니다.",
     folders: ["압축 파일", "동영상"],
     next: ["나머지도 연도별로 정리해줘", "1년 넘게 안 연 파일을 찾아줘"],
+    command: "분할",
+    pattern: "발표 영상-{n}",
   },
 };
 let language = "en";
@@ -167,7 +172,7 @@ page.setDefaultTimeout(20000);
 const invoke = (command, args = {}) =>
   page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [command, args]);
 const { settings: before, drives } = await invoke("boot");
-const layout = await page.evaluate(() => localStorage.getItem("layout"));
+const [layout, split] = await page.evaluate(() => ["layout", "split"].map((key) => localStorage.getItem(key)));
 const own = (await invoke("places", { paths: (before.favorites ?? []).flatMap((f) => (typeof f === "string" ? [f] : f.folders)) })).filter((p) => p.known);
 const icons = Object.fromEntries(own.filter((p) => KNOWN[p.known]).map((p) => [`${HOME}\\${KNOWN[p.known]}`, p.path]));
 /** Must not be in any picture. */
@@ -327,7 +332,7 @@ async function start(lang) {
       ai: { enabled: true, endpoint: `http://127.0.0.1:${stub.address().port}/v1`, model: "sample" },
     },
   });
-  await page.evaluate(() => localStorage.removeItem("layout"));
+  await page.evaluate(() => ["layout", "split"].forEach((key) => localStorage.removeItem(key)));
   await page.reload();
   await row("Footage").waitFor();
 }
@@ -414,8 +419,84 @@ const movies = {
   },
 };
 
+/** For the help pages, in both languages: what each part of the app looks like in use. */
+const NOTES = path.join(real, "Documents", "meeting-notes.md");
+const helpScreens = {
+  async overview() {
+    await tab(`${WORK}\\Footage`);
+    await tab(`${WORK}\\Photos`);
+    await page.keyboard.press("Control+1");
+    await row("Footage").click();
+  },
+  async menu() {
+    await row("Footage").click({ button: "right" });
+    await page.locator(".menu").waitFor();
+  },
+  async palette() {
+    await page.keyboard.press("Control+k");
+    await page.locator("#palette-input").fill(words[language].command);
+    await page.locator("#palette-list .option").first().waitFor();
+  },
+  async split() {
+    await page.keyboard.press("Control+\\");
+    await page.locator("#explorer-pane .row[data-name]").first().waitFor();
+    await go(`${WORK}\\Photos`);
+    await page.keyboard.press("F6");
+    await row("Footage").first().click();
+  },
+  async rename() {
+    await go(`${WORK}\\Footage\\Launch video`);
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press("F2");
+    await page.locator(".batch-pattern input").fill(words[language].pattern);
+    await page.locator(".batch-preview input").first().waitFor();
+  },
+  async preview() {
+    await go(`${WORK}\\Documents`);
+    await row("meeting-notes.md").click();
+    await page.keyboard.press("Alt+p");
+    await page.locator("#preview").waitFor();
+    await sleep(800);
+  },
+};
+
+const helpMovies = {
+  async palette() {
+    await press("Control+k");
+    await sleep(400);
+    await typing(words[language].command);
+    await sleep(900);
+    await press("Enter");
+    await page.locator("#explorer-pane .row[data-name]").first().waitFor();
+    await sleep(600);
+    const { x, y } = await point(page.locator('#explorer-pane .row[data-name="Photos"] .name'));
+    await page.mouse.dblclick(x, y);
+    await page.locator('#explorer-pane .row[data-name="2025"]').waitFor();
+    await sleep(600);
+    await press("F6");
+  },
+  async rename() {
+    await go(`${WORK}\\Footage\\Launch video`);
+    await sleep(600);
+    await click(row("launch-final.mp4").locator(".name"));
+    await page.keyboard.down("Shift");
+    await click(row("launch-FINAL-ok.mp4").locator(".name"));
+    await page.keyboard.up("Shift");
+    await sleep(400);
+    await press("F2");
+    await page.locator(".batch-pattern input").waitFor();
+    await sleep(600);
+    await click(page.locator(".batch-pattern input"));
+    await page.keyboard.press("Control+a");
+    await typing(words[language].pattern);
+    await sleep(1200);
+    await click(page.locator("#confirm"));
+    await row(words[language].pattern.replace("{n}", "01") + ".mp4").waitFor();
+  },
+};
+
 const only = process.argv[3]?.split(",");
-const wanted = (name) => !only || only.includes(name);
+const wanted = (name) => !only || only.includes(name) || (name.startsWith("help-") && only.includes("help"));
 
 try {
   await page.addInitScript(disguise, { real, WORK, HOME, KNOWN, icons });
@@ -470,6 +551,38 @@ try {
     await shot(path.join(images, "settings-ko.png"));
     await page.keyboard.press("Escape");
   }
+
+  const help = path.resolve("docs/help/img");
+  fs.mkdirSync(help, { recursive: true });
+  fs.writeFileSync(NOTES, [
+    "# Weekly sync", "", "- Launch video: pick the final cut", "- Move old footage to the archive drive",
+    "- Photos: back up 2025 before Friday", "",
+  ].join("\n"));
+  fs.utimesSync(NOTES, new Date("2026-11-24T10:30:00"), new Date("2026-11-24T10:30:00"));
+  for (const lang of ["en", "ko"]) {
+    await setScale(1);
+    for (const [name, act] of Object.entries(helpMovies)) {
+      if (!wanted(`help-${name}-gif`)) continue;
+      await start(lang);
+      await sleep(500);
+      await record(path.join(help, `${name}-${lang}.gif`), act);
+      if (name === "rename") {
+        await page.keyboard.press("Control+z");
+        await row("launch-final.mp4").waitFor();
+        stamp();
+      }
+    }
+    await setScale(1.5);
+    for (const [name, open] of Object.entries(helpScreens)) {
+      if (!wanted(`help-${name}`)) continue;
+      await start(lang);
+      await open();
+      const png = path.join(temp, `${name}.png`);
+      await shot(png);
+      execFileSync("ffmpeg", ["-v", "error", "-y", "-i", png, "-c:v", "libwebp", "-quality", "88", "-compression_level", "6", path.join(help, `${name}-${lang}.webp`)]);
+      await page.keyboard.press("Escape");
+    }
+  }
 } catch (e) {
   fs.mkdirSync("e2e/out", { recursive: true });
   await page.screenshot({ path: "e2e/out/failure.png" }).catch(() => {});
@@ -477,7 +590,7 @@ try {
 } finally {
   await invoke("save_settings", { settings: before }).catch(console.error);
   await page
-    .evaluate((saved) => (saved ? localStorage.setItem("layout", saved) : localStorage.removeItem("layout")), layout)
+    .evaluate((saved) => Object.entries(saved).forEach(([key, value]) => (value ? localStorage.setItem(key, value) : localStorage.removeItem(key))), { layout, split })
     .catch(console.error);
   await app.close();
   stub.close();

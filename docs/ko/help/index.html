@@ -34,7 +34,9 @@
   .guide .toc li { margin-bottom: 6px; break-inside: avoid; }
   .guide kbd { font-family: var(--mono); font-size: 0.86em; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 0.35em; white-space: nowrap; }
   .guide td:first-child { width: 48%; }
-  .guide .shot { margin-block: 8px; }
+  .guide .shot { margin-block: 8px 14px; display: grid; gap: 10px; width: min(1080px, calc(100vw - 40px)); margin-inline: calc(50% - min(540px, 50vw - 20px)); }
+  .guide .shot figcaption { max-width: 78ch; justify-self: center; width: 100%; }
+  .guide .shot.diagram img { border: 0; box-shadow: none; border-radius: 12px; }
   .guide .top-link { font-size: 0.92rem; }
 </style>
 </head>
@@ -77,6 +79,10 @@
 
   <h2 id="start">시작하기</h2>
   <p>FolderAI는 Windows 11 x64용 파일 탐색기로, 디스크 공간이 어디에 쓰였는지도 보여 줍니다. Windows 탐색기와 비슷하게 생겼고 같은 방식으로 동작하므로 익숙한 클릭과 단축키를 그대로 쓸 수 있습니다. 탐색, 용량 분석, 검색은 인터넷 연결 없이 동작하며, AI는 켜기 전까지 꺼져 있습니다.</p>
+  <figure class="shot diagram">
+    <img src="../../help/img/anatomy-ko.svg" width="960" height="600" loading="lazy" decoding="async" alt="FolderAI 창 구성도. 탭, 주소 표시줄과 검색 상자, 도구 모음, 탐색 창, 파일 목록, 용량 차트, AI 도우미를 차례로 강조합니다.">
+    <figcaption>창의 구성. 각 패널은 도구 모음 단추나 단축키로 엽니다.</figcaption>
+  </figure>
   <ul>
     <li>폴더를 열고 도구 모음의 <strong>용량 분석</strong>(<kbd>Ctrl+Shift+U</kbd>)을 누르면 어떤 항목이 공간을 많이 차지하는지 볼 수 있습니다.</li>
     <li><kbd>Ctrl+F</kbd>를 누르면 현재 폴더를, 내 PC에서는 모든 드라이브를 검색합니다.</li>
@@ -92,6 +98,10 @@
     <li>탭을 우클릭하면 <strong>탭 복제</strong>, <strong>새로 고침</strong>, 즐겨찾기, <strong>현재 폴더 경로 복사</strong>, <strong>AI 도우미로 이 폴더 정리</strong>, <strong>속성</strong>, <strong>새 창으로 탭 이동</strong>, <strong>다른 탭 닫기</strong>, <strong>왼쪽 탭 닫기</strong>, <strong>오른쪽 탭 닫기</strong>를 쓸 수 있습니다. 탭 표시줄의 빈 곳에도 우클릭 메뉴가 있습니다.</li>
     <li>탐색 기록, 선택, 분석 결과는 탭마다 따로 유지됩니다.</li>
   </ul>
+  <figure class="shot">
+    <img src="../../help/img/overview-ko.webp" width="1920" height="1200" loading="lazy" decoding="async" alt="Work, Footage, Photos 탭 세 개와 Work 폴더의 파일 목록. 탐색 창에 즐겨찾기와 드라이브가 있습니다.">
+    <figcaption>탭 세 개를 연 모습. Ctrl+1~9로 해당 탭으로 바로 갑니다.</figcaption>
+  </figure>
 
   <h2 id="navigation">탐색 창과 주소 표시줄</h2>
   <h3>탐색 창</h3>
@@ -119,8 +129,16 @@
     <li>파일 메뉴에는 <strong>연결 프로그램</strong>, <strong>관리자 권한으로 실행</strong>, <strong>바탕 화면 배경으로 설정</strong>, <strong>바로 가기 만들기</strong>, 바로 가기의 <strong>대상 위치 열기</strong>, <strong>경로로 복사</strong>(<kbd>Ctrl+Shift+C</kbd>), <strong>ZIP 파일로 압축</strong>, ZIP·7z·RAR의 <strong>모두 압축 풀기</strong>도 있습니다.</li>
     <li><strong>추가 옵션 표시</strong>(<kbd>Shift+F10</kbd>)를 누르면 다른 프로그램의 항목까지 있는 Windows 메뉴가 열립니다. <strong>속성</strong>(<kbd>Alt+Enter</kbd>)은 Windows의 속성 창을 엽니다.</li>
   </ul>
+  <figure class="shot">
+    <img src="../../help/img/menu-ko.webp" width="1920" height="1200" loading="lazy" decoding="async" alt="폴더를 마우스 오른쪽 단추로 누른 메뉴. 위에 잘라내기, 복사, 이름 바꾸기, 삭제가 있고 새 탭·새 창에서 열기, 즐겨찾기, 여러 이름 바꾸기, 압축, 경로로 복사, 태그, 속성이 이어집니다.">
+    <figcaption>오른쪽 단추 메뉴. 키보드로는 Shift+F10, ‘추가 옵션 표시’를 누르면 Windows 메뉴가 열립니다.</figcaption>
+  </figure>
   <h3>이름 한꺼번에 바꾸기</h3>
   <p>여러 항목을 고르고 <kbd>F2</kbd>를 누르거나 <strong>여러 이름 한꺼번에 바꾸기&hellip;</strong>를 고릅니다. <strong>새 이름 규칙</strong>에 원래 이름, 번호, 날짜, 고유 ID를 넣고, 앞이나 뒤에 붙일 내용, 찾아 바꾸기, 대/소문자를 정합니다. 적용하기 전에 새 이름을 모두 미리 보여 주며, <kbd>Ctrl+Z</kbd> 한 번으로 전체를 되돌립니다.</p>
+  <figure class="shot movie">
+    <img src="../../help/img/rename-ko.gif" width="1280" height="800" loading="lazy" decoding="async" alt="동영상 세 개를 고르고 F2를 누르자 ‘이름 한꺼번에 바꾸기’가 열리고, 규칙에 ‘발표 영상-{n}’을 입력하자 새 이름이 미리 나오며, 적용하자 발표 영상-01~03으로 바뀝니다.">
+    <figcaption>여러 항목을 고르고 F2를 누르면 한꺼번에 바꿉니다. Ctrl+Z로 한 번에 되돌립니다.</figcaption>
+  </figure>
   <h3>끌어서 놓기</h3>
   <ul>
     <li>파일을 폴더, 탭, 탐색 창, 주소 표시줄, 드라이브로 끌어 놓을 수 있고, Windows 탐색기나 다른 앱과도 양방향으로 끌 수 있습니다. 메일 첨부 파일처럼 디스크에 없는 파일도 끌어와 복사합니다.</li>
@@ -145,8 +163,16 @@
     <li>아이콘과 타일 보기에서는 사진, 동영상, 문서의 썸네일을 보여 줍니다. 설정에서 <strong>항상 아이콘만 표시하고 미리 보기 사진은 표시 안 함</strong>을 켜면 끕니다.</li>
     <li>도구 모음은 한 줄로 나옵니다. 도구 모음을 우클릭하거나 설정에서 <strong>파일 편집</strong>(기본으로 숨김) 같은 버튼 세트를 보이거나 숨기고, <strong>주소 표시줄과 도구 모음을 두 줄로 표시</strong>할 수 있습니다.</li>
   </ul>
+  <figure class="shot">
+    <img src="../../images/views-ko.png" width="1920" height="1200" loading="lazy" decoding="async" alt="보기 메뉴. 아주 큰 아이콘부터 내용까지 8가지 보기와 간단히 보기, 항목 확인란, 파일 확장명 같은 표시 옵션이 있습니다.">
+    <figcaption>보기 메뉴. Ctrl+Shift+1~8로 보기를 바로 바꿉니다.</figcaption>
+  </figure>
 
   <h2 id="search">검색</h2>
+  <figure class="shot movie">
+    <img src="../../images/search-ko.gif" width="1280" height="800" loading="lazy" decoding="async" alt="‘10GB 넘는 동영상’을 입력하고 Ctrl+Enter를 누르자 형식, 파일만, 크기 칩이 생기고 맞는 동영상이 나옵니다.">
+    <figcaption>자연어 검색: 찾을 것을 문장으로 쓰고 Ctrl+Enter를 누릅니다.</figcaption>
+  </figure>
   <figure class="shot">
     <img src="../../site/search-ko.webp" width="1920" height="1200" loading="lazy" alt="탭 세 개 중 마지막 탭에 *.mp4 검색 결과가 나온 화면. 결과마다 폴더 경로, 날짜, 형식, 크기가 표시됩니다.">
     <figcaption><code>*.mp4</code> 검색 결과. 파일과 폴더는 예시입니다.</figcaption>
@@ -163,6 +189,10 @@
   <p>&ldquo;지난달에 받은 1GB 넘는 동영상&rdquo;처럼 입력하고 <kbd>Ctrl+Enter</kbd>나 전구 단추를 누릅니다. 입력한 내용을 조건으로 바꿔 칩으로 보여 주며, 칩을 지우면 그 조건이 빠집니다. 날짜, 크기, 파일 종류, 내용 같은 흔한 표현은 AI 없이 해석하고, AI를 켜면 더 다양한 표현을 이해합니다. 모델이 해석하는 동안 <kbd>Esc</kbd>를 누르면 기다리지 않고 원래 검색을 그대로 둡니다.</p>
 
   <h2 id="palette">명령 팔레트</h2>
+  <figure class="shot movie">
+    <img src="../../help/img/palette-ko.gif" width="1280" height="800" loading="lazy" decoding="async" alt="Ctrl+K로 명령 팔레트를 열고 ‘분할’을 입력하자 ‘보기: 분할 보기’가 나오고, Enter로 옆 창이 열린 뒤 F6으로 창을 오갑니다.">
+    <figcaption>이름으로 모든 명령을 찾습니다. 여기서는 팔레트로 분할 보기를 엽니다.</figcaption>
+  </figure>
   <p><kbd>Ctrl+Shift+P</kbd>, <kbd>Ctrl+K</kbd>, <kbd>Ctrl+P</kbd>로 <strong>명령 팔레트</strong>를 엽니다. 명령, 열린 탭과 최근에 닫은 탭, 즐겨찾기, 드라이브, 태그를 찾습니다. 한국어와 영어 이름, 초성(<code>ㅅㅍㄷ</code> &rarr; 새 폴더)으로 찾을 수 있고, 최근에 쓴 명령이 먼저 나옵니다.</p>
   <p>입력한 내용으로 여기에서 검색하기, 자연어로 찾기, 경로로 이동하거나 명령으로 실행하기, AI를 켠 경우 AI 도우미에게 요청하기도 고를 수 있습니다. <kbd>&uarr;</kbd>, <kbd>&darr;</kbd>, <kbd>Enter</kbd>로 고르고 <kbd>Esc</kbd>로 닫습니다.</p>
 
@@ -179,8 +209,16 @@
     <li><strong>이전 분석과 비교</strong>로 무엇이 커지고 줄었는지, 생기고 없어졌는지 봅니다. 폴더 용량 기록이 켜져 있으면 <strong>최근 변화</strong> 열에 지난 7일의 변화와 한 달 추이가 나오고, 여유 공간이 빠르게 줄면 알려 줍니다.</li>
     <li><strong>중복 파일</strong>은 내용이 같은 파일을 확보할 수 있는 용량 순으로 보여 주며, 그룹마다 한 개는 꼭 남깁니다. <strong>정리 후보</strong>는 다운로드 폴더의 오래된 설치 파일, <code>node_modules</code> 같은 다시 만들 수 있는 폴더, 오래된 임시 파일과 캐시를 보여 줍니다. 고른 항목은 휴지통으로 보내므로 되돌릴 수 있습니다.</li>
   </ul>
+  <figure class="shot movie">
+    <img src="../../images/analysis-ko.gif" width="1280" height="800" loading="lazy" decoding="async" alt="용량 분석을 누르자 선버스트 차트가 나타나고, Footage 조각을 눌러 들어갔다가 가운데를 눌러 돌아온 뒤, 질문에 대한 답변에서 고른 파일이 차트에 표시됩니다.">
+    <figcaption>차트에서 폴더로 들어갔다 나오고, AI에게 묻고, 답변에서 파일을 고릅니다.</figcaption>
+  </figure>
 
   <h2 id="assistant">AI와 AI 도우미</h2>
+  <figure class="shot diagram">
+    <img src="../../help/img/assistant-flow-ko.svg" width="960" height="540" loading="lazy" decoding="async" alt="애니메이션 도식: 도우미에게 요청하면 폴더를 살펴보고 옮길 목록을 제안하며, 적용을 누르면 새 폴더로 옮겨지고 Ctrl+Z로 모두 되돌립니다.">
+    <figcaption>AI 도우미로 정리하는 흐름. 적용을 누르기 전에는 아무것도 바뀌지 않습니다.</figcaption>
+  </figure>
   <h3>AI 켜기</h3>
   <ol>
     <li><a href="https://ollama.com/">Ollama</a>나 <a href="https://lmstudio.ai/">LM Studio</a>에 모델을 설치하고 서버를 켭니다.</li>
@@ -188,6 +226,10 @@
     <li><strong>엔드포인트 주소</strong>를 입력합니다. 기본 주소는 Ollama가 <code>http://127.0.0.1:11434/v1</code>, LM Studio가 <code>http://127.0.0.1:1234/v1</code>입니다. OpenAI 호환 http나 https 주소면 다른 컴퓨터의 서버도 쓸 수 있습니다.</li>
     <li>목록에서 <strong>모델</strong>을 고르고 저장합니다.</li>
   </ol>
+  <figure class="shot movie">
+    <img src="../../images/assistant-ko.gif" width="1280" height="800" loading="lazy" decoding="async" alt="다운로드 폴더에서 압축 파일과 동영상을 따로 모아 달라고 하자 새 폴더 두 개로 옮기는 변경 3개를 제안하고, 적용하자 목록에 폴더가 생깁니다.">
+    <figcaption>도우미가 변경을 제안하고, 적용을 눌러야 실행됩니다.</figcaption>
+  </figure>
   <p>기본으로는 이름, 크기, 날짜, 상대 경로만 보냅니다. <strong>데이터 공유</strong>의 두 옵션, <strong>파일 내용 일부를 AI에 보내기</strong>와 <strong>사진과 이미지를 AI에 보여 주기</strong>는 켜기 전까지 꺼져 있습니다. 보내는 정보는 <a href="../../privacy/#ko">개인정보 처리방침</a>을 참고하세요.</p>
   <h3>현재 폴더에 질문하기</h3>
   <p>분석한 뒤 <strong>현재 폴더에 질문하기</strong>에 &ldquo;오래된 대용량 파일은 어디 있어?&rdquo;처럼 질문을 입력합니다. 앱이 스캔 결과에서 후보를 고르고 답변을 검사하며, 답변의 항목을 누르면 목록과 차트에 표시됩니다.</p>
@@ -202,6 +244,10 @@
   <p>모델은 직접 파일을 옮기거나 지우거나 명령을 실행할 수 없고, 현재 폴더 밖의 항목은 바꾸지 못합니다. 적용하기 전에 변경 목록을 확인하세요.</p>
 
   <h2 id="preview">미리 보기와 편집</h2>
+  <figure class="shot">
+    <img src="../../help/img/preview-ko.webp" width="1920" height="1200" loading="lazy" decoding="async" alt="파일 목록 옆 미리 보기 창에 Markdown 파일이 줄 번호와 구문 색과 함께 나오고, 편집 단추가 있습니다.">
+    <figcaption>Alt+P로 미리 보기 창을 엽니다. 텍스트 파일은 그 자리에서 편집할 수 있습니다.</figcaption>
+  </figure>
   <ul>
     <li><kbd>Alt+P</kbd>로 <strong>미리 보기</strong>를 열면 선택한 파일의 텍스트, 이미지, PDF, 동영상, 오디오를 바로 봅니다. Office나 한글 문서는 그 형식을 여는 앱이 설치되어 있으면 Windows 썸네일을 보여 줍니다.</li>
     <li>확장명마다 보기 방식을 미리 보기 창 아래나 설정의 미리 보기 탭에서 바꿀 수 있습니다. 예를 들어 <code>.ini</code>, <code>.cfg</code> 파일을 텍스트로 볼 수 있습니다. 텍스트는 구문 강조로 보여 주고, CP949로 저장한 한글 파일도 읽습니다.</li>
@@ -212,6 +258,14 @@
 
   <h2 id="split">분할 보기</h2>
   <p><kbd>Ctrl+\</kbd>나 <strong>분할 보기</strong> 단추를 누르면 미리 보기와 도우미가 나오는 옆 창에 다른 폴더를 엽니다. 패널마다 폴더, 기록, 선택, 분석이 따로 유지됩니다. <kbd>F6</kbd>으로 패널을 바꾸고, 패널 사이로 끌어서 옮기거나 복사합니다.</p>
+  <figure class="shot">
+    <img src="../../help/img/split-ko.webp" width="1920" height="1200" loading="lazy" decoding="async" alt="왼쪽에 Photos 폴더, 오른쪽 패널에 Work 폴더가 열린 분할 보기. 오른쪽 패널이 활성 상태이고 Footage가 선택되어 있습니다.">
+    <figcaption>패널마다 폴더, 기록, 선택이 따로 유지됩니다.</figcaption>
+  </figure>
+  <figure class="shot diagram">
+    <img src="../../help/img/split-view-ko.svg" width="960" height="520" loading="lazy" decoding="async" alt="애니메이션 도식: Ctrl+\로 창이 파일 패널 두 개로 나뉘고, F6으로 활성 패널이 바뀌며, 파일을 다른 패널로 끌어 옮깁니다.">
+    <figcaption>분할 보기의 세 동작.</figcaption>
+  </figure>
 
   <h2 id="tags">태그와 최근 항목</h2>
   <h3>태그</h3>
@@ -225,6 +279,10 @@
 
   <h2 id="settings">설정과 Windows 연동</h2>
   <p>도구 모음의 톱니바퀴 단추로 <strong>설정</strong>을 엽니다. <strong>일반</strong>, <strong>보기</strong>, <strong>검색</strong>, <strong>미리 보기</strong>, <strong>AI</strong> 다섯 탭이 있습니다.</p>
+  <figure class="shot">
+    <img src="../../images/settings-ko.png" width="1920" height="1200" loading="lazy" decoding="async" alt="설정의 보기 탭. 숨긴 항목, 확장명, 항목 확인란 같은 폴더 옵션이 있습니다.">
+    <figcaption>설정의 보기 탭.</figcaption>
+  </figure>
   <ul>
     <li><strong>일반</strong>: <strong>시작할 때 열 위치</strong>(사용자 폴더 또는 <strong>마지막에 쓰던 창의 탭</strong>), <strong>언어</strong>, 항목을 클릭할 때 열리는 방식, <strong>휴지통으로 이동하기 전에 확인</strong>, Windows 연동, 업데이트.</li>
     <li><strong>알림 영역</strong>: 기본으로 창을 모두 닫아도 알림 영역에서 계속 실행되어 색인이 변경을 따라갑니다. 아이콘을 누르면 창을 다시 열고, 아이콘 메뉴에서 끝냅니다. Windows에 로그인하면 알림 영역에서 시작하도록 할 수도 있습니다.</li>
@@ -236,6 +294,10 @@
   </ul>
 
   <h2 id="shortcuts">단축키</h2>
+  <figure class="shot diagram">
+    <img src="../../help/img/keys-ko.svg" width="960" height="460" loading="lazy" decoding="async" alt="F1, F2, Ctrl+K, Ctrl+F, Ctrl+T, Ctrl+\, Ctrl+Shift+U, Ctrl+I, Alt+P를 차례로 강조하며 하는 일을 보여 주는 키보드 애니메이션.">
+    <figcaption>먼저 익혀 두면 좋은 단축키.</figcaption>
+  </figure>
   <p>파일 단축키는 파일 목록에 포커스가 있을 때 동작합니다. 입력 칸과 대화 상자에서는 그 칸의 키가 먼저입니다.</p>
   <div class="scroll">
     <table>

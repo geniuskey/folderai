@@ -34,7 +34,9 @@
   .guide .toc li { margin-bottom: 6px; break-inside: avoid; }
   .guide kbd { font-family: var(--mono); font-size: 0.86em; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 0.35em; white-space: nowrap; }
   .guide td:first-child { width: 48%; }
-  .guide .shot { margin-block: 8px; }
+  .guide .shot { margin-block: 8px 14px; display: grid; gap: 10px; width: min(1080px, calc(100vw - 40px)); margin-inline: calc(50% - min(540px, 50vw - 20px)); }
+  .guide .shot figcaption { max-width: 78ch; justify-self: center; width: 100%; }
+  .guide .shot.diagram img { border: 0; box-shadow: none; border-radius: 12px; }
   .guide .top-link { font-size: 0.92rem; }
 </style>
 </head>
@@ -77,6 +79,10 @@
 
   <h2 id="start">Getting started</h2>
   <p>FolderAI is a file explorer for Windows 11 x64 that also shows where your disk space went. It looks and works like Windows File Explorer, so the usual clicks and shortcuts work. Browsing, size analysis and search work without an internet connection. AI is off until you turn it on.</p>
+  <figure class="shot diagram">
+    <img src="../help/img/anatomy-en.svg" width="960" height="600" loading="lazy" decoding="async" alt="Diagram of the FolderAI window, highlighting tabs, the address bar and search box, the toolbar, the navigation pane, the file list, the size chart and the assistant in turn.">
+    <figcaption>The parts of the window. Each panel opens from a toolbar button or its shortcut.</figcaption>
+  </figure>
   <ul>
     <li>Open a folder, then press <strong>Analyze size</strong> in the toolbar (<kbd>Ctrl+Shift+U</kbd>) to see what takes up space.</li>
     <li>Press <kbd>Ctrl+F</kbd> to search the current folder, or every drive from This PC.</li>
@@ -92,6 +98,10 @@
     <li>Right-click a tab for <strong>Duplicate tab</strong>, <strong>Refresh</strong>, favorites, <strong>Copy path of this folder</strong>, <strong>Tidy this folder with the assistant</strong>, <strong>Properties</strong>, <strong>Move tab to new window</strong> and <strong>Close other tabs</strong>, <strong>Close tabs to the left</strong> or <strong>to the right</strong>. The empty part of the tab bar has its own menu too.</li>
     <li>Each tab keeps its own history, selection and analysis.</li>
   </ul>
+  <figure class="shot">
+    <img src="../help/img/overview-en.webp" width="1920" height="1200" loading="lazy" decoding="async" alt="Three tabs, Work, Footage and Photos, above a file list of the Work folder, with favorites and drives in the navigation pane.">
+    <figcaption>Three tabs open. Ctrl+1 to Ctrl+9 jump straight to a tab.</figcaption>
+  </figure>
 
   <h2 id="navigation">Navigation pane and address bar</h2>
   <h3>Navigation pane</h3>
@@ -119,8 +129,16 @@
     <li>The file menu also has <strong>Open with</strong>, <strong>Run as administrator</strong>, <strong>Set as desktop background</strong>, <strong>Create shortcut</strong>, <strong>Open target location</strong> for shortcuts, <strong>Copy as path</strong> (<kbd>Ctrl+Shift+C</kbd>), <strong>Compress to ZIP file</strong> and <strong>Extract all</strong> for ZIP, 7z and RAR.</li>
     <li><strong>Show more options</strong> (<kbd>Shift+F10</kbd>) opens the Windows menu with entries from your other programs. <strong>Properties</strong> (<kbd>Alt+Enter</kbd>) opens the Windows properties window.</li>
   </ul>
+  <figure class="shot">
+    <img src="../help/img/menu-en.webp" width="1920" height="1200" loading="lazy" decoding="async" alt="The right-click menu of a folder, with cut, copy, rename and delete on top, then open in a new tab or window, favorites, batch rename, compress, copy as path, tags and properties.">
+    <figcaption>The right-click menu. Shift+F10 opens it from the keyboard, and Show more options opens the Windows menu.</figcaption>
+  </figure>
   <h3>Batch rename</h3>
   <p>Select several items and press <kbd>F2</kbd>, or choose <strong>Batch rename&hellip;</strong>. Set a <strong>New name pattern</strong> with the original name, a number, dates or a unique ID, add text before or after, find and replace, and change case. The preview shows every new name before you apply it, and one <kbd>Ctrl+Z</kbd> undoes the whole rename.</p>
+  <figure class="shot movie">
+    <img src="../help/img/rename-en.gif" width="1280" height="800" loading="lazy" decoding="async" alt="Three video files are selected, F2 opens Batch rename, the pattern launch-{n} is typed, the preview shows the new names, and Rename renames them to launch-01 to launch-03.">
+    <figcaption>Batch rename: select several items and press F2. Ctrl+Z puts every name back at once.</figcaption>
+  </figure>
   <h3>Drag and drop</h3>
   <ul>
     <li>Drag files onto folders, tabs, the navigation pane, the address bar or drives, and to or from File Explorer and other apps. Files that aren&rsquo;t on disk, such as mail attachments, can be dragged in and copied.</li>
@@ -147,6 +165,10 @@
   </ul>
 
   <h2 id="search">Search</h2>
+  <figure class="shot movie">
+    <img src="../site/search.gif" width="1280" height="800" loading="lazy" decoding="async" alt="Typing videos over 10 GB and pressing Ctrl+Enter turns the words into chips for type, files only and size, and lists the matching videos.">
+    <figcaption>Natural language search: type what you want and press Ctrl+Enter.</figcaption>
+  </figure>
   <figure class="shot">
     <img src="../site/search-light.webp" width="2560" height="1600" loading="lazy" alt="Three tabs, the last one showing search results for *.mp4. Each result shows its folder path, date, type and size.">
     <figcaption>Search results for <code>*.mp4</code>. Files and folders are examples.</figcaption>
@@ -163,6 +185,10 @@
   <p>Type something like &ldquo;videos over 1 GB from last month&rdquo; and press <kbd>Ctrl+Enter</kbd>, or the light bulb button. FolderAI turns it into filters and shows them as chips; remove a chip to drop that filter. Common phrases about dates, sizes, file types and contents work without AI. With AI on, the model understands more. While the model reads the request, <kbd>Esc</kbd> stops it and keeps the plain search.</p>
 
   <h2 id="palette">Command palette</h2>
+  <figure class="shot movie">
+    <img src="../help/img/palette-en.gif" width="1280" height="800" loading="lazy" decoding="async" alt="Ctrl+K opens the command palette, typing split finds View: Split view, Enter opens a second pane, and F6 moves between the panes.">
+    <figcaption>Find any command by name. Here, split view is opened from the palette.</figcaption>
+  </figure>
   <p>Press <kbd>Ctrl+Shift+P</kbd>, <kbd>Ctrl+K</kbd> or <kbd>Ctrl+P</kbd> to open the <strong>Command palette</strong>. It finds commands, open and recently closed tabs, favorites, drives and tags. Names work in English and Korean, and Korean initial consonants work too (<code>ㅅㅍㄷ</code> finds New folder). Recently used commands come first.</p>
   <p>If nothing matches, the palette offers to search for what you typed, find it in plain words, go to it as a path or run it as a command, or, with AI on, ask the assistant. Use <kbd>&uarr;</kbd>, <kbd>&darr;</kbd> and <kbd>Enter</kbd> to choose, and <kbd>Esc</kbd> to close.</p>
 
@@ -179,8 +205,16 @@
     <li><strong>Compare with an earlier analysis</strong> to see what grew, shrank, appeared or disappeared. With folder size history on, the <strong>Recent change</strong> column shows the last 7 days and a month&rsquo;s trend, and FolderAI tells you when a drive&rsquo;s free space drops fast.</li>
     <li><strong>Duplicates</strong> finds files with the same contents, ordered by the space you could free, and always keeps one file in each group. <strong>Cleanup</strong> lists old installers in Downloads, rebuildable folders such as <code>node_modules</code>, and old temporary files and caches. Items you pick go to the Recycle Bin, so you can undo.</li>
   </ul>
+  <figure class="shot">
+    <img src="../site/treemap-light.webp" width="2560" height="1600" loading="lazy" decoding="async" alt="The same folder as a treemap, with each rectangle sized by how much space it takes.">
+    <figcaption>The treemap view of the same chart.</figcaption>
+  </figure>
 
   <h2 id="assistant">AI and the assistant</h2>
+  <figure class="shot diagram">
+    <img src="../help/img/assistant-flow-en.svg" width="960" height="540" loading="lazy" decoding="async" alt="Animated diagram: a request in the assistant, the assistant looking through the folder, a list of proposed moves, Apply, the files moving into new folders, and Ctrl+Z undoing it all.">
+    <figcaption>How organizing with the assistant works. Nothing changes until you press Apply.</figcaption>
+  </figure>
   <h3>Turning AI on</h3>
   <ol>
     <li>Install a model in <a href="https://ollama.com/">Ollama</a> or <a href="https://lmstudio.ai/">LM Studio</a> and start its server.</li>
@@ -188,6 +222,10 @@
     <li>Enter the <strong>Endpoint address</strong>. Ollama&rsquo;s default is <code>http://127.0.0.1:11434/v1</code> and LM Studio&rsquo;s is <code>http://127.0.0.1:1234/v1</code>. Any OpenAI-compatible http or https address works, also on another computer.</li>
     <li>Pick a <strong>Model</strong> from the list and save.</li>
   </ol>
+  <figure class="shot movie">
+    <img src="../site/assistant.gif" width="1280" height="800" loading="lazy" decoding="async" alt="Asking the assistant to put archives and videos in separate folders: it proposes three moves into two new folders, and after Apply the folders appear in the list.">
+    <figcaption>The assistant proposes the changes; Apply makes them.</figcaption>
+  </figure>
   <p>Only names, sizes, dates and relative paths are sent by default. Two options under <strong>Data sharing</strong> are off until you turn them on: <strong>Send parts of file contents to the AI</strong> and <strong>Show photos and pictures to the AI</strong>. See the <a href="../privacy/">privacy policy</a> for what is sent.</p>
   <h3>Ask about this folder</h3>
   <p>After an analysis, type a question under <strong>Ask about this folder</strong>, such as &ldquo;Where are the large old files?&rdquo;. FolderAI picks candidates from the scan and checks the answer; click an item in the answer to find it in the list and chart.</p>
@@ -202,6 +240,10 @@
   <p>The model can&rsquo;t move, delete or run anything itself, and it can&rsquo;t change anything outside the open folder. Check the list of changes before you apply them.</p>
 
   <h2 id="preview">Preview and editing</h2>
+  <figure class="shot">
+    <img src="../help/img/preview-en.webp" width="1920" height="1200" loading="lazy" decoding="async" alt="The preview pane beside the file list, showing a Markdown file with syntax colors, line numbers and an Edit button.">
+    <figcaption>Alt+P shows the preview pane. Text files can be edited right there.</figcaption>
+  </figure>
   <ul>
     <li>Press <kbd>Alt+P</kbd> to show the <strong>Preview</strong> of the selected file: text, images, PDFs, video and audio. Office and Hangul documents show the Windows thumbnail when the app that opens them is installed.</li>
     <li>Choose how each extension is shown at the bottom of the preview or in Settings &gt; Preview, for example to show <code>.ini</code> or <code>.cfg</code> files as text. Text is shown with syntax highlighting, and Korean files saved as CP949 are read correctly.</li>
@@ -212,6 +254,14 @@
 
   <h2 id="split">Split view</h2>
   <p>Press <kbd>Ctrl+\</kbd> or the <strong>Split view</strong> button to open another folder in the side pane, where the preview and assistant normally appear. Each pane has its own folder, history, selection and analysis. Press <kbd>F6</kbd> to switch panes, and drag items between them to move or copy.</p>
+  <figure class="shot">
+    <img src="../help/img/split-en.webp" width="1920" height="1200" loading="lazy" decoding="async" alt="Split view with the Photos folder on the left and the Work folder in the right pane, which is active and has Footage selected.">
+    <figcaption>Each pane keeps its own folder, history and selection.</figcaption>
+  </figure>
+  <figure class="shot diagram">
+    <img src="../help/img/split-view-en.svg" width="960" height="520" loading="lazy" decoding="async" alt="Animated diagram: Ctrl+\ splits the window into two file panes, F6 switches the active pane, and a file is dragged from one pane to the other.">
+    <figcaption>Split view in three steps.</figcaption>
+  </figure>
 
   <h2 id="tags">Tags and Recent</h2>
   <h3>Tags</h3>
@@ -236,6 +286,10 @@
   </ul>
 
   <h2 id="shortcuts">Keyboard shortcuts</h2>
+  <figure class="shot diagram">
+    <img src="../help/img/keys-en.svg" width="960" height="460" loading="lazy" decoding="async" alt="Animated keyboard highlighting F1, F2, Ctrl+K, Ctrl+F, Ctrl+T, Ctrl+\, Ctrl+Shift+U, Ctrl+I and Alt+P in turn, each with what it does.">
+    <figcaption>The shortcuts worth learning first.</figcaption>
+  </figure>
   <p>File shortcuts work when the file list has focus. Text boxes and dialogs keep their own keys.</p>
   <div class="scroll">
     <table>
