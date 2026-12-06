@@ -148,7 +148,10 @@ fn get(url: &str, accept: &str, stall: Duration) -> Result<Box<dyn Read + Send>>
 /// Through Windows' own internet settings, as the browser goes: the proxy
 /// they name or find (WPAD, PAC), the proxy sign-in with the Windows account,
 /// and the certificates Windows trusts, such as those of a company's proxy
-/// that inspects https.
+/// that inspects https. When the revocation of a certificate cannot be
+/// checked, as inside many company networks, the request is sent again
+/// without that check, as browsers do: the installer is checked against
+/// its signature anyway.
 #[cfg(windows)]
 mod net {
     use super::{failed, Response};
@@ -156,7 +159,8 @@ mod net {
     use std::ffi::c_void;
     use std::io::{self, Read};
     use std::time::Duration;
-    use windows::core::{HSTRING, PCWSTR};
+    use windows::core::{w, HSTRING, PCWSTR, PWSTR};
+    use windows::Win32::Foundation::{GlobalFree, HGLOBAL};
     use windows::Win32::Networking::WinInet::*;
 
     struct Handle(*mut c_void);
@@ -172,9 +176,10 @@ mod net {
         }
     }
 
-    /// The request is declared first, so that it closes before its session.
+    /// The request is declared first, so that it closes before its connection and session.
     struct Body {
         request: Handle,
+        _connection: Handle,
         _session: Handle,
     }
 
@@ -183,28 +188,54 @@ mod net {
             let mut n = 0u32;
             let want = buf.len().min(u32::MAX as usize) as u32;
             unsafe { InternetReadFile(self.request.0, buf.as_mut_ptr().cast(), want, &mut n) }
-                .map_err(|e| io::Error::other(describe(e)))?;
+                .map_err(|e| io::Error::other(describe(&e)))?;
             Ok(n as usize)
         }
     }
 
+    fn code(e: &windows::core::Error) -> u32 {
+        (e.code().0 as u32) & 0xffff
+    }
+
     /// WinINet's messages live in its own module, which the usual lookup misses.
-    fn describe(e: windows::core::Error) -> String {
-        let code = (e.code().0 as u32) & 0xffff;
+    fn describe(e: &windows::core::Error) -> String {
+        let code = code(e);
         let what = match code {
             12002 => "the connection timed out",
             12007 => "the server name could not be resolved",
             12029 | 12030 => "the connection to the server failed",
             12031 => "the connection was reset",
-            12038 | 12044 | 12045 | 12057 | 12169 | 12175 | 12179 => "the server's certificate is not trusted",
+            12037 | 12038 | 12045 | 12055 | 12169 | 12175 | 12179 => "the server's certificate is not trusted",
+            12044 => "the server asks for a client certificate",
+            12056 | 12057 => "the certificate's revocation could not be checked",
+            12157 => "a secure connection could not be made",
+            12170 => "the server's certificate was revoked",
             12180 => "the proxy settings could not be found",
             _ => "",
         };
         if what.is_empty() { format!("WinINet {code}") } else { format!("{what} (WinINet {code})") }
     }
 
-    fn handle(raw: *mut c_void) -> Result<Handle> {
-        if raw.is_null() { Err(failed(describe(windows::core::Error::from_thread()))) } else { Ok(Handle(raw)) }
+    fn handle(raw: *mut c_void) -> std::result::Result<Handle, windows::core::Error> {
+        if raw.is_null() { Err(windows::core::Error::from_thread()) } else { Ok(Handle(raw)) }
+    }
+
+    /// A text option of a handle, such as the server's certificate.
+    fn option_text(handle: &Handle, option: u32) -> Option<String> {
+        let mut buf = vec![0u16; 1024];
+        loop {
+            let mut size = (buf.len() * 2) as u32;
+            match unsafe { InternetQueryOptionW(Some(handle.0), option, Some(buf.as_mut_ptr().cast()), &mut size) } {
+                Ok(()) => {
+                    let text = String::from_utf16_lossy(&buf[..(size as usize / 2).min(buf.len())]);
+                    return Some(text.trim_end_matches('\0').trim().to_owned()).filter(|t| !t.is_empty());
+                }
+                Err(e) if e.code() == windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER.to_hresult() => {
+                    buf.resize(size as usize / 2 + 1, 0);
+                }
+                Err(_) => return None,
+            }
+        }
     }
 
     fn query(request: &Handle, level: u32) -> Option<String> {
@@ -221,7 +252,26 @@ mod net {
         }
     }
 
-    pub(super) fn open(url: &str, accept: &str, stall: Duration) -> Result<Response> {
+    /// A request that has been sent, and whether its certificate's revocation went unchecked.
+    struct Sent {
+        body: Body,
+        unrevoked: bool,
+    }
+
+    /// Why a request could not be sent, and the certificate the server or the proxy showed.
+    struct Unsent {
+        error: windows::core::Error,
+        certificate: Option<String>,
+    }
+
+    impl From<windows::core::Error> for Unsent {
+        fn from(error: windows::core::Error) -> Self {
+            Self { error, certificate: None }
+        }
+    }
+
+    fn send(url: &str, accept: &str, stall: Duration) -> std::result::Result<Sent, Unsent> {
+        let url = url::Url::parse(url).map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG))?;
         let session = handle(unsafe {
             InternetOpenW(&HSTRING::from("FolderAI-updater"), INTERNET_OPEN_TYPE_PRECONFIG.0, PCWSTR::null(), PCWSTR::null(), 0)
         })?;
@@ -232,9 +282,16 @@ mod net {
             (INTERNET_OPTION_RECEIVE_TIMEOUT, ms),
         ] {
             let value = &value as *const u32;
-            unsafe { InternetSetOptionW(Some(session.0), option, Some(value.cast()), 4) }.map_err(|e| failed(describe(e)))?;
+            unsafe { InternetSetOptionW(Some(session.0), option, Some(value.cast()), 4) }?;
         }
-        let headers: Vec<u16> = format!("Accept: {accept}\r\n").encode_utf16().collect();
+        let host = HSTRING::from(url.host_str().unwrap_or(""));
+        let connection = handle(unsafe {
+            InternetConnectW(session.0, &host, 443, PCWSTR::null(), PCWSTR::null(), INTERNET_SERVICE_HTTP, 0, None)
+        })?;
+        let mut path = url.path().to_owned();
+        if let Some(query) = url.query() {
+            path = format!("{path}?{query}");
+        }
         let flags = INTERNET_FLAG_SECURE
             | INTERNET_FLAG_NO_AUTO_REDIRECT
             | INTERNET_FLAG_RELOAD
@@ -242,12 +299,108 @@ mod net {
             | INTERNET_FLAG_NO_CACHE_WRITE
             | INTERNET_FLAG_NO_COOKIES
             | INTERNET_FLAG_NO_UI;
-        let request = handle(unsafe { InternetOpenUrlW(session.0, &HSTRING::from(url), Some(&headers), flags, None) })?;
-        let status = query(&request, HTTP_QUERY_STATUS_CODE)
-            .and_then(|s| s.trim().parse().ok())
-            .ok_or_else(|| failed("no HTTP status"))?;
-        let location = query(&request, HTTP_QUERY_LOCATION);
-        Ok(Response { status, location, body: Box::new(Body { request, _session: session }) })
+        let request = handle(unsafe {
+            HttpOpenRequestW(connection.0, w!("GET"), &HSTRING::from(path), PCWSTR::null(), PCWSTR::null(), None, flags, None)
+        })?;
+        let headers: Vec<u16> = format!("Accept: {accept}\r\n").encode_utf16().collect();
+        let send = || unsafe { HttpSendRequestW(request.0, Some(&headers), None, 0) };
+        let mut unrevoked = false;
+        let mut sent = send();
+        if let Err(e) = &sent {
+            if matches!(code(e), 12056 | 12057) {
+                let mut security = 0u32;
+                let mut size = 4u32;
+                let _ = unsafe {
+                    InternetQueryOptionW(Some(request.0), INTERNET_OPTION_SECURITY_FLAGS, Some((&mut security as *mut u32).cast()), &mut size)
+                };
+                security |= SECURITY_FLAG_IGNORE_REVOCATION;
+                unsafe {
+                    InternetSetOptionW(Some(request.0), INTERNET_OPTION_SECURITY_FLAGS, Some((&security as *const u32).cast()), 4)
+                }?;
+                unrevoked = true;
+                sent = send();
+            }
+        }
+        if let Err(error) = sent {
+            let certificate = option_text(&request, INTERNET_OPTION_SECURITY_CERTIFICATE);
+            return Err(Unsent { error, certificate });
+        }
+        Ok(Sent { body: Body { request, _connection: connection, _session: session }, unrevoked })
+    }
+
+    fn status(body: &Body) -> Option<u16> {
+        query(&body.request, HTTP_QUERY_STATUS_CODE).and_then(|s| s.trim().parse().ok())
+    }
+
+    pub(super) fn open(url: &str, accept: &str, stall: Duration) -> Result<Response> {
+        let Sent { body, .. } = send(url, accept, stall).map_err(|u| failed(describe(&u.error)))?;
+        let status = status(&body).ok_or_else(|| failed("no HTTP status"))?;
+        let location = query(&body.request, HTTP_QUERY_LOCATION);
+        Ok(Response { status, location, body: Box::new(body) })
+    }
+
+    /// What a request to `url` comes to, in a line or a few.
+    pub(super) fn probe(url: &str) -> String {
+        match send(url, "*/*", Duration::from_secs(15)) {
+            Ok(sent) => {
+                let status = status(&sent.body).map_or_else(|| "no HTTP status".into(), |s| format!("HTTP {s}"));
+                if sent.unrevoked { format!("{status}, certificate revocation not checked") } else { status }
+            }
+            Err(Unsent { error, certificate }) => match certificate {
+                Some(certificate) => format!("{}\n{}", describe(&error), indent(&certificate)),
+                None => describe(&error),
+            },
+        }
+    }
+
+    fn indent(text: &str) -> String {
+        text.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| format!("    {l}")).collect::<Vec<_>>().join("\n")
+    }
+
+    /// Takes a string WinINet allocated for the caller.
+    fn take(text: PWSTR) -> Option<String> {
+        if text.is_null() {
+            return None;
+        }
+        let value = unsafe { text.to_string() }.ok();
+        let _ = unsafe { GlobalFree(Some(HGLOBAL(text.0.cast()))) };
+        value.filter(|v| !v.is_empty())
+    }
+
+    /// The proxy that Windows' internet settings name.
+    pub(super) fn proxy() -> String {
+        let mut options = [
+            INTERNET_PER_CONN_OPTIONW { dwOption: INTERNET_PER_CONN(INTERNET_PER_CONN_FLAGS_UI), ..Default::default() },
+            INTERNET_PER_CONN_OPTIONW { dwOption: INTERNET_PER_CONN_PROXY_SERVER, ..Default::default() },
+            INTERNET_PER_CONN_OPTIONW { dwOption: INTERNET_PER_CONN_AUTOCONFIG_URL, ..Default::default() },
+        ];
+        let mut list = INTERNET_PER_CONN_OPTION_LISTW {
+            dwSize: size_of::<INTERNET_PER_CONN_OPTION_LISTW>() as u32,
+            dwOptionCount: options.len() as u32,
+            pOptions: options.as_mut_ptr(),
+            ..Default::default()
+        };
+        let mut size = list.dwSize;
+        let read = unsafe {
+            InternetQueryOptionW(None, INTERNET_OPTION_PER_CONNECTION_OPTION, Some((&mut list as *mut INTERNET_PER_CONN_OPTION_LISTW).cast()), &mut size)
+        };
+        if let Err(e) = read {
+            return describe(&e);
+        }
+        let flags = unsafe { options[0].Value.dwValue };
+        let server = take(unsafe { options[1].Value.pszValue });
+        let script = take(unsafe { options[2].Value.pszValue });
+        let mut parts = Vec::new();
+        if flags & PROXY_TYPE_AUTO_DETECT != 0 {
+            parts.push("detected automatically (WPAD)".to_owned());
+        }
+        if flags & PROXY_TYPE_AUTO_PROXY_URL != 0 {
+            parts.push(format!("script {}", script.as_deref().unwrap_or("?")));
+        }
+        if flags & PROXY_TYPE_PROXY != 0 {
+            parts.push(format!("server {}", server.as_deref().unwrap_or("?")));
+        }
+        if parts.is_empty() { "none, direct".into() } else { parts.join(", ") }
     }
 }
 
@@ -274,6 +427,25 @@ mod net {
         let body = Box::new(response.into_body().into_with_config().limit(u64::MAX).reader());
         Ok(Response { status, location, body })
     }
+
+    pub(super) fn probe(url: &str) -> String {
+        open(url, "*/*", Duration::from_secs(15)).map_or_else(|e| e.detail, |r| format!("HTTP {}", r.status))
+    }
+
+    pub(super) fn proxy() -> String {
+        "not read on this system".into()
+    }
+}
+
+/// What a company's IT can act on when the app cannot reach GitHub: the proxy
+/// Windows names, and what each host the updater uses answers.
+pub fn diagnose(current: &str) -> String {
+    let mut report = format!("FolderAI {current} update connection\nProxy: {}\n", net::proxy());
+    let urls = [LATEST.to_owned(), format!("{RELEASES}/latest"), format!("https://{}/", HOSTS[2]), format!("https://{}/", HOSTS[3])];
+    for url in urls {
+        report.push_str(&format!("{url}\n  {}\n", net::probe(&url)));
+    }
+    report
 }
 
 /// `page` if it is one of the app's releases, else the latest one.

@@ -2259,6 +2259,25 @@ export function updateInBrowser() {
   void api.updatePage(page).catch(fail);
 }
 
+export const diagnosingUpdate = signal(false);
+
+/** A report of the proxy and the GitHub hosts, with the failure, for a company's IT. */
+export async function copyUpdateDiagnosis() {
+  if (diagnosingUpdate.peek()) return;
+  diagnosingUpdate.value = true;
+  try {
+    const now = updateState.peek();
+    const error = now.state === "failed" ? `Error: ${now.error.code} ${now.error.detail}`.trim() + "\n" : "";
+    const report = await api.updateDiagnose();
+    await navigator.clipboard.writeText(`${report}${error}`);
+    notify(t("updateDiagnosisCopied"));
+  } catch (e) {
+    fail(e);
+  } finally {
+    diagnosingUpdate.value = false;
+  }
+}
+
 /** The app closes once the installer has started. */
 export async function installUpdate() {
   const now = updateState.peek();

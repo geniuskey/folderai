@@ -572,6 +572,7 @@ export const api = {
   updateInstall: (job: number, update: Update) => invoke<void>("update_install", { job, update }),
   /** The release page in the browser, or the latest release's without one. */
   updatePage: (page: string | null) => invoke<void>("update_page", { page }),
+  updateDiagnose: () => invoke<string>("update_diagnose"),
   tagsList: () => invoke<TagCount[]>("tags_list"),
   tagsOf: (paths: PathKey[]) => invoke<string[][]>("tags_of", { paths }),
   /** Adding a tag that does not exist yet creates it. */

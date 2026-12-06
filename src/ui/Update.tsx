@@ -3,8 +3,18 @@ import type { Status } from "../api";
 import { bytes } from "../format";
 import { errorText, t } from "../i18n";
 import {
-  appVersion, checkUpdate, dismissUpdate, installUpdate, portable, storeEdition, updateInBrowser, updateState,
+  appVersion, checkUpdate, copyUpdateDiagnosis, diagnosingUpdate, dismissUpdate, installUpdate, portable, storeEdition,
+  updateInBrowser, updateState,
 } from "../store";
+
+function DiagnoseButton() {
+  const busy = diagnosingUpdate.value;
+  return (
+    <button id="diagnose-update" class="standard" disabled={busy} onClick={() => void copyUpdateDiagnosis()}>
+      {busy ? t("updateDiagnosing") : t("updateDiagnose")}
+    </button>
+  );
+}
 
 function Downloading({ status }: { status: Status | null }) {
   const total = status?.bytes ?? 0;
@@ -42,6 +52,7 @@ export function UpdateNotice() {
         <small class="muted">{t("updateProxyHelp")}</small>
         <header style={{ justifyContent: "flex-end" }}>
           <button class="standard" onClick={dismissUpdate}>{t("close")}</button>
+          <DiagnoseButton />
           <button class="primary" onClick={updateInBrowser}>{t("updateInBrowser")}</button>
         </header>
       </section>
@@ -92,6 +103,7 @@ export function UpdateSection({ children }: { children: ComponentChildren }) {
         {(now.state === "available" || now.state === "failed") && (
           <button class="standard" onClick={updateInBrowser}>{t("updateInBrowser")}</button>
         )}
+        {now.state === "failed" && <DiagnoseButton />}
       </div>
       {message && <p id="update-message" role="status">{message}</p>}
       {now.state === "failed" && <small class="muted">{t("updateProxyHelp")}</small>}

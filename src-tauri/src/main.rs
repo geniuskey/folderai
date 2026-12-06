@@ -1419,6 +1419,12 @@ async fn update_install(app: State<'_, Shared>, handle: AppHandle, job: u64, upd
 }
 
 #[tauri::command]
+async fn update_diagnose(app: State<'_, Shared>, handle: AppHandle) -> Result<String> {
+    let current = handle.package_info().version.to_string();
+    pool(app, move |_| Ok(update::diagnose(&current))).await
+}
+
+#[tauri::command]
 async fn update_page(app: State<'_, Shared>, page: Option<String>) -> Result<()> {
     pool(app, move |_| update::open_page(page.as_deref().unwrap_or(""))).await
 }
@@ -1784,6 +1790,7 @@ fn main() {
             tag_delete,
             update_check,
             update_install,
+            update_diagnose,
             update_page,
         ])
         .build(context)
