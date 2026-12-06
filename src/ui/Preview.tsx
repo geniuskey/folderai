@@ -91,16 +91,52 @@ export function useRow(listing: number | null, index: number | null): Row | null
   return row;
 }
 
-function Body({ row, tab }: { row: Row; tab: number }) {
+type ViewKind = Resolved | "folder" | "archive";
+type Dimensions = { kind: "image" | "video"; pixels: [number, number] };
+type Duration = { kind: "audio" | "video"; seconds: number };
+
+function viewKind(row: Row): ViewKind {
   const s = settings.value?.preview;
-  const kind: Resolved | "folder" | "archive" =
-    row.folder ? "folder" : isArchive(row.ext, s) ? "archive" : previewKind(row.ext, s);
-  const [dimensions, setDimensions] = useState<{ kind: "image" | "video"; pixels: [number, number] } | null>(null);
-  const [duration, setDuration] = useState<{ kind: "audio" | "video"; seconds: number } | null>(null);
+  return row.folder ? "folder" : isArchive(row.ext, s) ? "archive" : previewKind(row.ext, s);
+}
+
+function Body({ row, tab }: { row: Row; tab: number }) {
+  const kind = viewKind(row);
+  const [dimensions, setDimensions] = useState<Dimensions | null>(null);
+  const [duration, setDuration] = useState<Duration | null>(null);
+  return (
+    <>
+      <Viewer row={row} tab={tab} onDimensions={setDimensions} onDuration={setDuration} />
+      {!row.folder && (
+        <Metadata key={kind} row={row} image={kind === "image"}
+          dimensions={dimensions?.kind === kind ? dimensions.pixels : null}
+          duration={duration?.kind === kind ? duration.seconds : null}
+        />
+      )}
+      <footer class="preview-details">
+        {row.folder ? (
+          <>
+            <span>{typeName(row)}</span>
+            {row.modified !== null && <time dateTime={new Date(row.modified).toISOString()}>{dateTime(row.modified)}</time>}
+          </>
+        ) : <KindChoice ext={row.ext} />}
+      </footer>
+    </>
+  );
+}
+
+/**
+ * The item as the preview pane draws it. Quick Look shows it the same way,
+ * only without the editors, so that a glance cannot change a file.
+ */
+export function Viewer({ row, tab, quick = false, onDimensions, onDuration }: {
+  row: Row; tab: number; quick?: boolean; onDimensions?: (d: Dimensions) => void; onDuration?: (d: Duration | null) => void;
+}) {
+  const kind = viewKind(row);
   const version = String(row.modified ?? 0);
   const readDuration = (media: HTMLMediaElement) => {
     const kind = media instanceof HTMLVideoElement ? "video" : "audio";
-    setDuration(Number.isFinite(media.duration) ? { kind, seconds: media.duration } : null);
+    onDuration?.(Number.isFinite(media.duration) ? { kind, seconds: media.duration } : null);
   };
   const content = () => {
     switch (kind) {
@@ -112,18 +148,20 @@ function Body({ row, tab }: { row: Row; tab: number }) {
         return <Big row={row} note={t("previewOff")} />;
       case "text":
       case "auto":
-        return <TextView row={row} tab={tab} force={kind === "text"} />;
-      case "image":
-        return (
-          <ImageEditor tab={tab} row={row}>
-            <Picture
-              row={row} src={previewSource("image", row.path, version)}
-              onSize={(w, h) => setDimensions({ kind: "image", pixels: [w, h] })}
-            />
-          </ImageEditor>
+        return quick
+          ? <TextReader row={row} tab={tab} force={kind === "text"} quick />
+          : <TextView row={row} tab={tab} force={kind === "text"} />;
+      case "image": {
+        const picture = (
+          <Picture
+            row={row} src={previewSource("image", row.path, version)}
+            onSize={(w, h) => onDimensions?.({ kind: "image", pixels: [w, h] })}
+          />
         );
+        return quick ? picture : <ImageEditor tab={tab} row={row}>{picture}</ImageEditor>;
+      }
       case "thumbnail":
-        return <Picture row={row} src={thumbnailSource(row, version)} />;
+        return <Picture row={row} src={thumbnailSource(row, version, quick)} />;
       case "pdf":
         return <iframe class="preview-frame" title={row.name} src={previewSource("pdf", row.path, version)} />;
       case "video":
@@ -135,7 +173,7 @@ function Body({ row, tab }: { row: Row; tab: number }) {
                 onLoadedMetadata={(e) => {
                   const video = e.currentTarget;
                   if (video.videoWidth && video.videoHeight) {
-                    setDimensions({ kind: "video", pixels: [video.videoWidth, video.videoHeight] });
+                    onDimensions?.({ kind: "video", pixels: [video.videoWidth, video.videoHeight] });
                   }
                   readDuration(video);
                 }}
@@ -158,30 +196,12 @@ function Body({ row, tab }: { row: Row; tab: number }) {
         );
     }
   };
-  return (
-    <>
-      <div class={`preview-view ${kind}`}>{content()}</div>
-      {!row.folder && (
-        <Metadata key={kind} row={row} image={kind === "image"}
-          dimensions={dimensions?.kind === kind ? dimensions.pixels : null}
-          duration={duration?.kind === kind ? duration.seconds : null}
-        />
-      )}
-      <footer class="preview-details">
-        {row.folder ? (
-          <>
-            <span>{typeName(row)}</span>
-            {row.modified !== null && <time dateTime={new Date(row.modified).toISOString()}>{dateTime(row.modified)}</time>}
-          </>
-        ) : <KindChoice ext={row.ext} />}
-      </footer>
-    </>
-  );
+  return <div class={`preview-view ${kind}`}>{content()}</div>;
 }
 
-/** At the pixel size of the pane on this screen. */
-const thumbnailSource = (row: Row, version: string) =>
-  previewSource("thumbnail", row.path, version, Math.min(1024, Math.round(layout.peek().aside * devicePixelRatio)));
+/** At the pixel size of the pane on this screen, or as large as it comes for Quick Look. */
+const thumbnailSource = (row: Row, version: string, quick = false) =>
+  previewSource("thumbnail", row.path, version, quick ? 1024 : Math.min(1024, Math.round(layout.peek().aside * devicePixelRatio)));
 
 /** The item's own icon, large, when there is nothing else to show. */
 function Big({ row, note }: { row: Row; note?: string }) {
@@ -341,22 +361,29 @@ function Playable({ row, children }: { row: Row; children: (broken: () => void) 
   return broken ? <Big row={row} note={t("previewUnavailable")} /> : children(() => setBroken(true));
 }
 
-let worker: Worker | null = null;
-let stop: (() => void) | null = null;
+type Lane = "pane" | "quick";
+const lanes: Record<Lane, { worker: Worker | null; stop: (() => void) | null }> = {
+  pane: { worker: null, stop: null },
+  quick: { worker: null, stop: null },
+};
 
-/** Off the main thread, as a large file takes a while. A newer file stops the one before. */
-function highlight(text: string, guess: Guess): Promise<Code> {
-  if (stop) {
-    stop();
-    worker?.terminate();
-    worker = null;
+/**
+ * Off the main thread, as a large file takes a while. A newer file stops the
+ * one before in its lane, and Quick Look has its own so as not to stop the pane's.
+ */
+function highlight(text: string, guess: Guess, lane: Lane): Promise<Code> {
+  const own = lanes[lane];
+  if (own.stop) {
+    own.stop();
+    own.worker?.terminate();
+    own.worker = null;
   }
-  const w = (worker ??= new Worker(new URL("../highlight.worker.ts", import.meta.url), { type: "module" }));
+  const w = (own.worker ??= new Worker(new URL("../highlight.worker.ts", import.meta.url), { type: "module" }));
   return new Promise((resolve, reject) => {
     const done = () => {
-      stop = null;
+      own.stop = null;
     };
-    stop = () => {
+    own.stop = () => {
       done();
       reject(new Error("stopped"));
     };
@@ -367,7 +394,7 @@ function highlight(text: string, guess: Guess): Promise<Code> {
     w.onerror = (e) => {
       done();
       w.terminate();
-      if (worker === w) worker = null;
+      if (own.worker === w) own.worker = null;
       reject(e);
     };
     w.postMessage({ text, guess });
@@ -375,7 +402,7 @@ function highlight(text: string, guess: Guess): Promise<Code> {
 }
 
 /** Plain at first, colored once the worker is done. */
-function useCode(text: string | null, name: string, ext: string): Code | null {
+function useCode(text: string | null, name: string, ext: string, lane: Lane): Code | null {
   const plain = useMemo(() => (text === null ? null : plainCode(text)), [text]);
   const [colored, setColored] = useState<Code | null>(null);
   useEffect(() => {
@@ -384,14 +411,14 @@ function useCode(text: string | null, name: string, ext: string): Code | null {
     const guess = guessLanguage(name, ext, text);
     if (!guess.lang && !guess.auto) return;
     let dropped = false;
-    highlight(text, guess).then(
+    highlight(text, guess, lane).then(
       (code) => !dropped && setColored(code),
       () => {},
     );
     return () => {
       dropped = true;
     };
-  }, [text, name, ext]);
+  }, [text, name, ext, lane]);
   return colored ?? plain;
 }
 
@@ -402,11 +429,11 @@ function TextView({ row, tab, force }: { row: Row; tab: number; force: boolean }
     : <TextReader row={row} tab={tab} force={force} />;
 }
 
-function TextReader({ row, tab, force }: { row: Row; tab: number; force: boolean }) {
+function TextReader({ row, tab, force, quick = false }: { row: Row; tab: number; force: boolean; quick?: boolean }) {
   const [text, setText] = useState<TextPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { wrap } = layout.value;
-  const code = useCode(text && !text.binary ? text.text : null, row.name, row.ext);
+  const code = useCode(text && !text.binary ? text.text : null, row.name, row.ext, quick ? "quick" : "pane");
   useEffect(() => {
     let dropped = false;
     api.previewText(row.path, force).then(
@@ -421,21 +448,23 @@ function TextReader({ row, tab, force }: { row: Row; tab: number; force: boolean
   if (error) return <Big row={row} note={error} />;
   if (!text) return <p class="preview-empty muted">{t("loading")}</p>;
   // It does not look like text, so it may be something Windows can draw.
-  if (text.binary || !code) return <Picture row={row} src={thumbnailSource(row, String(row.modified ?? 0))} />;
+  if (text.binary || !code) return <Picture row={row} src={thumbnailSource(row, String(row.modified ?? 0), quick)} />;
   return (
     <div class="preview-text">
       <div class="preview-bar">
-        {code.language && <span id="preview-language" class="muted">{code.language}</span>}
+        {code.language && <span id={quick ? undefined : "preview-language"} class="preview-language muted">{code.language}</span>}
         {text.truncated && <span class="note">{t("previewTruncated", bytes(TEXT_LIMIT))}</span>}
         <span class="grow" />
+        {!quick && (
+          <button
+            id="preview-edit-text" class="text-edit-button" title={t("textEditorTitle")}
+            onClick={() => startTextEdit(tab, row, bodyKey(row))}
+          >
+            <Glyph name="edit" /> {t("edit")}
+          </button>
+        )}
         <button
-          id="preview-edit-text" class="text-edit-button" title={t("textEditorTitle")}
-          onClick={() => startTextEdit(tab, row, bodyKey(row))}
-        >
-          <Glyph name="edit" /> {t("edit")}
-        </button>
-        <button
-          id="preview-wrap" class="icon" aria-pressed={wrap} aria-label={t("wrapLines")} title={t("wrapLines")}
+          id={quick ? undefined : "preview-wrap"} class="icon" aria-pressed={wrap} aria-label={t("wrapLines")} title={t("wrapLines")}
           onClick={() => setLayout({ wrap: !wrap })}
         >
           <Glyph name="wrap" />

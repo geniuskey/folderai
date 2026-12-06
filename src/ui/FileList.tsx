@@ -21,6 +21,7 @@ import { groupLabel, headersIn, itemsIn, linesOf, placeOf, stepLines, touchedIn 
 import { dropOn, FileIcon, Glyph, rowIcon } from "./Icon";
 import { openAt, openMenu } from "./Menu";
 import { NameEditor } from "./NameEditor";
+import { openQuickLook, quickLookOn } from "./QuickLook";
 import { Splitter } from "./Splitter";
 import { showsThumbnails } from "../thumbs";
 import { RowThumb } from "./Thumb";
@@ -95,7 +96,7 @@ export function FileList({ tab }: { tab: Tab }) {
   const [moving, setMoving] = useState<{ column: Column; by: number; before: Column | null; mark: number } | null>(null);
   const { listing, total } = tab;
   const analysis = analyzing(tab);
-  const { singleClick, typeToSearch, tooltips, colorSpecial } = settings.value!;
+  const { singleClick, typeToSearch, tooltips, colorSpecial, spaceQuickLook } = settings.value!;
   const scan = inFolder(tab) ? (tab.scan?.scan ?? null) : null;
   const { compact, checkboxes } = layout.value;
   const { view } = tab;
@@ -360,6 +361,10 @@ export function FileList({ tab }: { tab: Tab }) {
         ArrowDown: stepLines(lines, cursor, 1), ArrowUp: stepLines(lines, cursor, -1), PageDown: stepLines(lines, cursor, page, true),
         PageUp: stepLines(lines, cursor, -page, true), Home: 0, End: total - 1,
         ...(grid ? { ArrowRight: cursor + 1, ArrowLeft: cursor - 1 } : {}),
+        // Quick Look flips through files with every arrow key.
+        ...(!grid && quickLookOn(tab.id)
+          ? { ArrowRight: stepLines(lines, cursor, 1), ArrowLeft: stepLines(lines, cursor, -1) }
+          : {}),
       };
     if (e.key in steps) {
       e.preventDefault();
@@ -368,7 +373,8 @@ export function FileList({ tab }: { tab: Tab }) {
       select(tab.id, fresh ? tab.cursor : steps[e.key], e.shiftKey ? "range" : e.ctrlKey ? "move" : "one");
     } else if (e.key === " " && (e.ctrlKey || !typed.current.text)) {
       e.preventDefault();
-      select(tab.id, tab.cursor, e.ctrlKey ? "toggle" : "one");
+      if (spaceQuickLook && !e.ctrlKey && !e.shiftKey) openQuickLook(tab.id, e.currentTarget as HTMLElement);
+      else select(tab.id, tab.cursor, e.ctrlKey ? "toggle" : "one");
     } else if (e.key === "Enter") {
       e.preventDefault();
       const row = rowAt(tab.cursor);

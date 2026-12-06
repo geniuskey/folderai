@@ -29,6 +29,7 @@ import { dropDown, dropDownLater, Menu, openAt, openSort, openView } from "./Men
 import type { Item } from "./commands";
 import { Palette, palette, togglePalette } from "./Palette";
 import { PreviewPane } from "./Preview";
+import { QuickLook } from "./QuickLook";
 import { Drives, Sidebar } from "./Places";
 import { focusSearch, interpreting, SearchBox, SearchChips } from "./SearchBox";
 import { SplitView } from "./SplitView";
@@ -102,6 +103,7 @@ export function Shell() {
       {!job.value && <UpdateNotice />}
       {!job.value && <StartNotice />}
       {!job.value && <SpaceNotice />}
+      <QuickLook />
       <Menu />
       <TagPrompt />
       {palette.value && <Palette key={`palette-${tab.id}`} tab={tab} />}

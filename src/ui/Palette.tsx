@@ -18,6 +18,7 @@ import { find, inAll, looksLikePath, recentFirst, remember } from "./find";
 import type { Found } from "./find";
 import { FileIcon, Glyph, placeIcon } from "./Icon";
 import type { GlyphName, Icon } from "./Icon";
+import { openQuickLook } from "./QuickLook";
 import { focusSearch, smartSearch } from "./SearchBox";
 import { promptNewTag, showTag, tagList, toggleTag } from "../tags";
 import { switchPane } from "../split";
@@ -115,6 +116,7 @@ function commands(tab: Tab): Entry[] {
     command("pasteShortcut", "link", "", () => pasteShortcut(id), { disabled: !folder || !clipboard.peek() || busy.peek() }),
     command("createShortcut", "link", "", () => shortcutsHere(id), { disabled: !folder || none || busy.peek() }),
     command("openWith", "openWith", "", () => openWith(id), { disabled: selected.size !== 1 }),
+    command("quickLook", "preview", settings.peek()?.spaceQuickLook ? "Space" : "", () => openQuickLook(id), { disabled: pc || tab.total === 0 }),
     command("runAsAdmin", "shield", "", () => runAsAdmin(id), { disabled: selected.size !== 1 }),
     command("setWallpaper", "picture", "", () => setWallpaper(id), { disabled: selected.size !== 1 }),
     command("revealInTree", "sidebar", "Ctrl+Shift+E", revealInTree, { disabled: pc || !place }),

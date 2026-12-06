@@ -14,6 +14,7 @@ import type { Section } from "../store";
 import { groupItems, newItems, sortItems, viewItems } from "./commands";
 import type { Item } from "./commands";
 import { FileIcon, Glyph, rowIcon } from "./Icon";
+import { openQuickLook } from "./QuickLook";
 import { ARCHIVES, imageLabel, isArchive, previewKind, previewSource } from "../preview";
 import { layout, setLayout } from "../layout";
 import { tagItems } from "../tags";
@@ -242,6 +243,9 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
   if (tab?.query && one) open.push({ label: t("openLocation"), icon: "location", run: () => openLocation(id, row.path).catch(fail) });
   if (file && row.ext === "lnk") open.push({ label: t("openTargetLocation"), icon: "location", run: () => openTargetLocation(id, row.path) });
   if (file) open.push({ label: t("openWith"), icon: "openWith", run: () => openWith(id, row.path) });
+  open.push({
+    label: t("quickLook"), icon: "preview", keys: settings.peek()?.spaceQuickLook ? "Space" : undefined, run: () => openQuickLook(id),
+  });
   if (file && RUNNABLE.has(row.ext)) open.push({ label: t("runAsAdmin"), icon: "shield", run: () => runAsAdmin(id, row.path) });
   if (tab && hasRecentTerm(tab.query)) {
     open.push({ label: t("removeRecent"), icon: "history", run: () => forgetRecent(id).catch(fail), line: true });

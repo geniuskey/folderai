@@ -1,0 +1,145 @@
+import { signal } from "@preact/signals";
+import { useEffect, useRef } from "preact/hooks";
+import { api } from "../api";
+import type { PathKey } from "../api";
+import { dateTime, number, sizeCell } from "../format";
+import { t } from "../i18n";
+import { position, stepSelected, STEPS } from "../quickLook";
+import { focusPane } from "../split";
+import { dialog, onDrives, openPreview, openRow, openWith, select, tabs } from "../store";
+import { FileIcon, Glyph, rowIcon } from "./Icon";
+import { useRow, Viewer } from "./Preview";
+
+/** The tab whose focused item is shown, while it stays in the folder it was opened in. */
+const shown = signal<{ tab: number; path: PathKey } | null>(null);
+/** The list that had the keyboard, which gets it back. */
+let returnTo: HTMLElement | null = null;
+
+/** Like Quick Look on a Mac: the focused item, large, over the window. Several selected items are shown one by one. */
+export function openQuickLook(id: number, from?: HTMLElement) {
+  const tab = tabs.peek().find((x) => x.id === id);
+  if (!tab || tab.total === 0 || onDrives(tab)) return;
+  if (!tab.selected.has(tab.cursor)) select(id, tab.cursor, "one");
+  returnTo = from ?? document.getElementById("list");
+  shown.value = { tab: id, path: tab.path };
+}
+
+export const quickLookOn = (id: number) => shown.value?.tab === id;
+
+export function closeQuickLook(refocus = true) {
+  if (!shown.peek()) return;
+  shown.value = null;
+  if (refocus) (returnTo?.isConnected ? returnTo : document.getElementById("list"))?.focus();
+  returnTo = null;
+}
+
+const halt = (e: Event) => {
+  e.preventDefault();
+  e.stopPropagation();
+};
+
+export function QuickLook() {
+  const open = shown.value;
+  const tab = open ? tabs.value.find((x) => x.id === open.tab) : undefined;
+  const row = useRow(tab ? tab.listing : null, tab ? tab.cursor : null);
+  // The key handler reads it when a key comes.
+  const current = useRef(row);
+  current.current = row;
+  const gone = !!open && (!tab || tab.path !== open.path || tab.total === 0 || !!dialog.value);
+
+  useEffect(() => {
+    // A dialog keeps the keyboard.
+    if (gone) closeQuickLook(!dialog.peek());
+  }, [gone]);
+
+  // Ahead of the list and the window's shortcuts, which would otherwise take these keys.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      const tab = tabs.peek().find((x) => x.id === open.tab);
+      const target = e.target as HTMLElement;
+      const typing = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement || target.isContentEditable;
+      const ours = target === document.body || target.closest(".list, .quick-look") !== null;
+      if (!tab || typing || !ours || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.key === " " || e.key === "Escape") {
+        halt(e);
+        closeQuickLook();
+      } else if (e.key === "Enter") {
+        halt(e);
+        closeQuickLook();
+        // The shown item lags the cursor for a moment after a step.
+        const seen = current.current;
+        const { listing, cursor } = tab;
+        const row = seen?.index === cursor ? Promise.resolve(seen)
+          : listing === null ? Promise.resolve(undefined) : api.listPage(listing, cursor, 1, null).then(([found]) => found);
+        void row.then((found) => found && openRow(tab.id, found), () => {});
+      } else if (e.key in STEPS) {
+        const list = returnTo?.isConnected ? returnTo : null;
+        if (tab.selected.size > 1) {
+          halt(e);
+          select(tab.id, stepSelected(tab.selected, tab.cursor, STEPS[e.key]), "move");
+        } else if (list && !list.contains(target)) {
+          // The list knows how its items are laid out, so it takes the step.
+          halt(e);
+          list.focus();
+          list.dispatchEvent(new KeyboardEvent("keydown", { key: e.key, bubbles: true, cancelable: true }));
+        }
+      }
+    };
+    addEventListener("keydown", onKey, true);
+    return () => removeEventListener("keydown", onKey, true);
+  }, [open]);
+
+  if (!open || !tab || gone) return null;
+  const at = position(tab.selected, tab.cursor, tab.total);
+  const file = row !== null && !row.folder;
+  const run = (action: () => unknown) => () => {
+    closeQuickLook();
+    void action();
+  };
+  return (
+    <div class="quick-look-backdrop" onMouseDown={(e) => e.target === e.currentTarget && closeQuickLook()}>
+      <section class="quick-look" role="dialog" aria-label={t("quickLook")}>
+        <header>
+          {row && <FileIcon icon={rowIcon(row)} />}
+          <div class="quick-look-title grow">
+            <strong class="text">{row?.name ?? t("loading")}</strong>
+            {row && (
+              <small class="muted">
+                {[row.folder ? null : sizeCell(row.size), dateTime(row.modified)].filter(Boolean).join(" · ")}
+              </small>
+            )}
+          </div>
+          {at && <span id="quick-look-position" class="muted">{`${number(at[0])} / ${number(at[1])}`}</span>}
+          {row && (
+            <button id="quick-look-open" class="icon" aria-label={t("open")} title={`${t("open")} (Enter)`}
+              onClick={run(() => openRow(tab.id, row))}>
+              <Glyph name="launch" />
+            </button>
+          )}
+          {file && (
+            <button id="quick-look-open-with" class="icon" aria-label={t("openWith")} title={t("openWith")}
+              onClick={run(() => openWith(tab.id, row.path))}>
+              <Glyph name="openWith" />
+            </button>
+          )}
+          <button
+            id="quick-look-pane" class="icon" aria-label={t("quickLookInPane")} title={t("quickLookInPane")}
+            onClick={run(() => {
+              focusPane(tab.id);
+              select(tab.id, tab.cursor, "one");
+              openPreview();
+            })}
+          >
+            <Glyph name="preview" />
+          </button>
+          <button id="quick-look-close" class="icon" aria-label={t("close")} title={`${t("close")} (Space)`} onClick={() => closeQuickLook()}>
+            <Glyph name="close" />
+          </button>
+        </header>
+        {row ? <Viewer key={`${row.path}|${row.modified}`} row={row} tab={tab.id} quick /> : <p class="preview-empty muted">{t("loading")}</p>}
+      </section>
+    </div>
+  );
+}

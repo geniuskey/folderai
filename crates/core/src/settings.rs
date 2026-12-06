@@ -97,6 +97,9 @@ pub struct Settings {
     pub icons_only: bool,
     pub status_bar: bool,
     pub type_to_search: bool,
+    /// Space shows the focused item in Quick Look rather than selecting it,
+    /// as Explorer does.
+    pub space_quick_look: bool,
     pub confirm_trash: bool,
     pub search_subfolders: bool,
     pub search_contents: bool,
@@ -153,6 +156,7 @@ impl Default for Settings {
             icons_only: false,
             status_bar: true,
             type_to_search: false,
+            space_quick_look: true,
             confirm_trash: false,
             search_subfolders: true,
             search_contents: false,
@@ -235,7 +239,7 @@ mod tests {
             "language": "ko", "showHidden": true, "showSystem": false, "start": "home",
             "singleClick": false, "fullPathTitle": false, "expandToFolder": false,
             "driveLetters": true, "hideEmptyDrives": true, "colorSpecial": false,
-            "tooltips": true, "iconsOnly": false, "statusBar": true, "typeToSearch": false, "confirmTrash": false,
+            "tooltips": true, "iconsOnly": false, "statusBar": true, "typeToSearch": false, "spaceQuickLook": true, "confirmTrash": false,
             "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "sizeRecords": true, "sizeAlerts": true, "ruleAlerts": true, "tray": true, "autostart": false, "autostartAsked": false, "winE": false, "hotkey": "Alt+Space", "autoUpdate": true, "favorites": ["D:/Work"],
             "preview": { "types": {}, "sniffText": true },
         });

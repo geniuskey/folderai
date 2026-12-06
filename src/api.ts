@@ -111,6 +111,8 @@ export type Settings = {
   iconsOnly: boolean;
   statusBar: boolean;
   typeToSearch: boolean;
+  /** Space opens Quick Look instead of selecting the focused item. */
+  spaceQuickLook: boolean;
   confirmTrash: boolean;
   searchSubfolders: boolean;
   searchContents: boolean;

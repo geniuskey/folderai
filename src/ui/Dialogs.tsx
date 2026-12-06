@@ -425,6 +425,7 @@ const PAGES = {
     saved: {
       showHidden: false, showSystem: false, fullPathTitle: false, expandToFolder: false, driveLetters: true,
       hideEmptyDrives: true, colorSpecial: false, tooltips: true, iconsOnly: false, statusBar: true, typeToSearch: false,
+      spaceQuickLook: true,
     },
     view: {
       compact: DEFAULTS.compact, sidebar: DEFAULTS.sidebar, checkboxes: DEFAULTS.checkboxes,
@@ -726,6 +727,8 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
             </SettingsCard>
             <SettingsCard title="whenTyping" icon="text">
               {choice("typeToSearch", "whenTyping", "typeSelects", "typeSearches")}
+              {option("spaceQuickLook")}
+              <small>{t("spaceQuickLookHelp")}</small>
             </SettingsCard>
           </>
         )}
