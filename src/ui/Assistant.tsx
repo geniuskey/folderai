@@ -6,7 +6,7 @@ import type { AgentEvent, AgentReply, Batch, Draft, PathKey, PlanStep, Step } fr
 import { bytes, number } from "../format";
 import { errorText, locale, t } from "../i18n";
 import {
-  askAgent, clearChat, compactChat, decideAgent, openSettings, inFolder, navigate, patch, placeName, setAutoApply, settings,
+  askAgent, clearChat, compactChat, decideAgent, openRules, openSettings, inFolder, navigate, patch, placeName, setAutoApply, settings,
   stopAgent, tickAgent, toggleAssistant,
 } from "../store";
 import type { Message, Tab } from "../store";
@@ -180,6 +180,13 @@ function Exchange({ tab, message: m, on, last }: { tab: Tab; message: Message; o
             </ul>
           )}
           {reply.plan.length > 0 && <Plan plan={reply.plan} />}
+          {reply.rule && (
+            <div class="agent-rule">
+              <strong>{t("agentRule")}</strong>
+              <p><code>{reply.rule.query}</code> → <code>{reply.rule.target}</code></p>
+              <button class="standard" onClick={() => openRules(reply.rule)}>{t("agentRuleOpen")}</button>
+            </div>
+          )}
           {reply.proposed && <p class="muted">{t("agentNothing")}</p>}
           {reply.rejected.length > 0 && (
             <details>

@@ -5,7 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
 import type {
   AgentEvent, AgentReply, Answer, AppError, ArcData, ChartData, Chosen, Clip, Draft, Drive, Favorite, Group, GroupBy, History, Located, MenuCommand, MenuTarget, Mode, NewType, OnConflict, PastePlan, PathKey, Place, PlanStep, Preview, Report, Row,
-  SearchSummary, Settings, SortBy, Status, Summary, TrashPlan, Turn, Update,
+  Rule, SearchSummary, Settings, SortBy, Status, Summary, TrashPlan, Turn, Update,
 } from "./api";
 import { withIds } from "./batchRename";
 import { addGroup, favoritePaths, mapFolders, moveGroup, placeFolders, removeFolders, renameGroup, ungroup } from "./favorites";
@@ -338,6 +338,8 @@ async function followOtherWindows() {
   await listen<Renamed>("renamed", ({ payload: { window, from, to } }) => {
     if (window !== thisWindow()) void followRename(from, to).catch(fail);
   });
+  // The folders follow by themselves, but what can be undone does not.
+  await listen("rules-done", () => void afterOperation());
   await listen<string>("operated", ({ payload }) => {
     if (payload === thisWindow()) return;
     for (const { id, query } of tabs.peek()) if (query) outdated.add(id);
@@ -1233,7 +1235,7 @@ export async function showOther(id: number, { parent, offset }: Pick<ArcData, "p
  * The analysis, the preview or details pane and the assistant take turns: opening
  * one closes the others. The analysis belongs to its tab, so it ends in the active one.
  */
-export type SettingsPage = "general" | "view" | "search" | "preview" | "ai";
+export type SettingsPage = "general" | "view" | "search" | "preview" | "ai" | "rules";
 /** The settings, in the place of the other panes. Each request to show them, `n`, starts afresh. */
 export const settingsPane = signal<{ page?: SettingsPage; n: number } | null>(null);
 let settingsAsked = 0;
@@ -1247,6 +1249,20 @@ export function closeSettings() {
   if (!settingsPane.peek()) return;
   settingsPane.value = null;
   document.getElementById("list")?.focus();
+}
+
+/** A rule for the rules page to open in its editor. */
+export const ruleDraft = signal<Partial<Rule> | null>(null);
+
+/** The rules in the settings, with a new rule, or one to look over, in the editor. */
+export function openRules(draft: Partial<Rule> | null = null) {
+  ruleDraft.value = draft;
+  openSettings("rules");
+}
+
+/** Puts back what one run of a folder rule did. */
+export async function undoRuleRun(run: number) {
+  await finish(activeId.peek(), await api.rulesUndo(run), null);
 }
 
 export const toggleSettings = () => (settingsPane.peek() ? closeSettings() : openSettings());

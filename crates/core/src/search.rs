@@ -431,12 +431,12 @@ pub(crate) fn lower(s: &str) -> String {
 }
 
 #[cfg(windows)]
-fn attributes(meta: &Metadata) -> u32 {
+pub(crate) fn attributes(meta: &Metadata) -> u32 {
     std::os::windows::fs::MetadataExt::file_attributes(meta)
 }
 
 #[cfg(not(windows))]
-fn attributes(_: &Metadata) -> u32 {
+pub(crate) fn attributes(_: &Metadata) -> u32 {
     0
 }
 

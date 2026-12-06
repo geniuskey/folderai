@@ -1,10 +1,11 @@
+import { listen } from "@tauri-apps/api/event";
 import type { ComponentChildren } from "preact";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { DEFAULT_RULE, plan, splitStem, TOKENS } from "../batchRename";
 import type { Casing, Order, Rule, Token } from "../batchRename";
 import type {
-  Failure, IndexStatus, Issue, PathKey, PlanItem, PreviewKind, SemanticStatus, Settings,
+  Failure, IndexStatus, Issue, PathKey, PlanItem, PreviewKind, Rule as FolderRule, RulePlan, RuleRun, SemanticStatus, Settings,
 } from "../api";
 import { bytes, dateTime, number } from "../format";
 import { errorText, t } from "../i18n";
@@ -12,13 +13,14 @@ import type { Key } from "../i18n";
 import { DEFAULTS, layout, setLayout, TOOL_GROUP_NAMES } from "../layout";
 import type { Layout } from "../layout";
 import { DEFAULT_TYPES, defaultsByKind, KINDS, parseExtensions, withType } from "../preview";
+import { isComplete, newRule, ruleName, shortPath } from "../rules";
 import { FileIcon, Glyph } from "./Icon";
 import type { GlyphName } from "./Icon";
 import { Splitter } from "./Splitter";
 import { UpdateSection } from "./Update";
 import {
   active, analyzing, applyViewToAll, asError, clearRecent, closeSettings, confirmBatchRename, confirmPlan, confirmUndo, dialog, discardPlan,
-  fail, inFolder, portable, resetFolderView, saveSettings, settings, storeEdition, tabTitle,
+  fail, inFolder, portable, resetFolderView, ruleDraft, saveSettings, settings, storeEdition, tabTitle, undoRuleRun,
 } from "../store";
 import type { Dialog, SettingsPage } from "../store";
 
@@ -439,10 +441,11 @@ const PAGES = {
   },
   preview: { saved: { preview: { types: {}, sniffText: true } }, view: {} },
   ai: null,
+  rules: { saved: { ruleAlerts: true }, view: {} },
 } satisfies Record<string, { saved: Partial<Settings>; view: Partial<Layout> } | null>;
 type Page = keyof typeof PAGES;
 const PAGE_NAMES: Record<Page, Key> = {
-  general: "pageGeneral", view: "pageView", search: "pageSearch", preview: "pagePreview", ai: "pageAi",
+  general: "pageGeneral", view: "pageView", search: "pageSearch", preview: "pagePreview", ai: "pageAi", rules: "pageRules",
 };
 
 type Flags<T> = { [K in keyof T]-?: T[K] extends boolean ? K : never }[keyof T];
@@ -759,6 +762,15 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
             </SettingsCard>
           </>
         )}
+        {page === "rules" && (
+          <>
+            <RulesPage />
+            <SettingsCard title="groupRuleAlerts" icon="info">
+              {option("ruleAlerts")}
+              <small>{t("ruleAlertsHelp")}</small>
+            </SettingsCard>
+          </>
+        )}
         {page === "preview" && (
           <PreviewPage value={draft.preview} change={(preview) => setDraft((s) => ({ ...s, preview }))} />
         )}
@@ -967,6 +979,219 @@ function IndexState({ skip, change }: { skip: PathKey[]; change: (next: PathKey[
         </li>
       ))}
     </ul>
+  );
+}
+
+const ACTS = ["move", "rename", "tag"] as const;
+const SHOWN_STEPS = 50;
+
+const fileName = (path: PathKey) => path.slice(Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/")) + 1);
+
+/** The folder rules and what they did. Changes to rules are saved at once, apart from the settings. */
+function RulesPage() {
+  const [rules, setRules] = useState<FolderRule[]>([]);
+  const [log, setLog] = useState<RuleRun[]>([]);
+  const [editing, setEditing] = useState<FolderRule | null>(null);
+  const [message, setMessage] = useState("");
+  const load = () => api.rulesList().then(({ rules, log }) => {
+    setRules(rules);
+    setLog(log);
+  }, (e) => setMessage(problemText(e)));
+  const act = (run: () => Promise<unknown>) => void run().then(load, (e) => setMessage(problemText(e)));
+  useEffect(() => {
+    void load();
+    const stop = listen("rules-done", () => void load());
+    return () => void stop.then((unlisten) => unlisten());
+  }, []);
+  const asked = ruleDraft.value;
+  useEffect(() => {
+    if (!asked) return;
+    const tab = active();
+    setEditing(newRule(asked.folder ?? (tab && inFolder(tab) ? tab.path : ""), asked));
+    ruleDraft.value = null;
+  }, [asked]);
+  const runNow = (rule: FolderRule) => act(async () => {
+    const run = await api.rulesRun(rule.id);
+    setMessage(run ? `${run.name}: ${t(`ruleDid_${run.act}`, number(run.items.length))}` : t("ruleRanNothing"));
+  });
+
+  return (
+    <>
+      <SettingsCard title="groupRules" icon="list">
+        <small>{t("rulesHelp")}</small>
+        {editing ? (
+          <RuleEditor
+            rule={editing}
+            done={(saved) => {
+              setEditing(null);
+              if (saved) void load();
+            }}
+          />
+        ) : (
+          <>
+            {rules.length === 0 && <small class="muted">{t("rulesNone")}</small>}
+            <ul id="rules" class="rules">
+              {rules.map((rule) => (
+                <li key={rule.id}>
+                  <label class="check">
+                    <input
+                      type="checkbox" checked={rule.enabled} aria-label={t("ruleEnabled")}
+                      onChange={(e) => {
+                        const enabled = e.currentTarget.checked;
+                        act(() => api.rulesSave({ ...rule, enabled }));
+                      }}
+                    />
+                    <span class="text" title={rule.folder}>
+                      <strong>{rule.name}</strong>
+                      <small class="muted">{fileName(rule.folder) || rule.folder} · {rule.query} → {rule.target}</small>
+                    </span>
+                  </label>
+                  <span class="grow" />
+                  <button class="standard" onClick={() => runNow(rule)}>{t("ruleRunNow")}</button>
+                  <button class="standard" onClick={() => setEditing(rule)}>{t("edit")}</button>
+                  <button
+                    class="icon" aria-label={t("ruleDelete")} title={t("ruleDelete")}
+                    onClick={() => act(() => api.rulesDelete(rule.id))}
+                  >
+                    <Glyph name="trash" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div class="inline">
+              <button id="rule-new" class="standard" onClick={() => (ruleDraft.value = {})}>{t("ruleNew")}</button>
+            </div>
+          </>
+        )}
+        {message && <p role="status">{message}</p>}
+      </SettingsCard>
+      <SettingsCard title="groupRuleLog" icon="history">
+        {log.length === 0 ? <small class="muted">{t("ruleLogEmpty")}</small> : (
+          <ul id="rule-log" class="rule-log">
+            {log.map((run) => (
+              <li key={run.id}>
+                <details>
+                  <summary>
+                    <span class="muted">{dateTime(run.atMs)}</span> <strong>{run.name}</strong>{" "}
+                    {t(`ruleDid_${run.act}`, number(run.items.length))}
+                    {run.failed > 0 && ` · ${t("ruleFailed", number(run.failed))}`}
+                    {run.undone && ` · ${t("ruleUndone")}`}
+                  </summary>
+                  <ul class="targets">
+                    {run.items.slice(0, SHOWN_STEPS).map(([from, to]) => (
+                      <li key={from}>
+                        <span class="path" title={from}>{fileName(from)}</span>
+                        <span class="path" title={to}>{run.tag ?? shortPath(to, from.slice(0, from.length - fileName(from).length))}</span>
+                      </li>
+                    ))}
+                    {run.items.length > SHOWN_STEPS && <li>+{number(run.items.length - SHOWN_STEPS)}</li>}
+                  </ul>
+                </details>
+                {!run.undone && (run.history !== null || run.tag !== null) && (
+                  <button class="standard" onClick={() => act(() => undoRuleRun(run.id))}>{t("undo")}</button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </SettingsCard>
+    </>
+  );
+}
+
+function problemText(e: unknown) {
+  const { code, detail } = asError(e);
+  return `${errorText(code)} ${detail}`.trim();
+}
+
+/** Shows what the rule would do with the files that are there now, before it is saved. */
+function RuleEditor({ rule, done }: { rule: FolderRule; done: (saved: boolean) => void }) {
+  const [draft, setDraft] = useState(rule);
+  const [plan, setPlan] = useState<RulePlan | null>(null);
+  const [problem, setProblem] = useState("");
+  const change = (part: Partial<FolderRule>) => setDraft((r) => ({ ...r, ...part }));
+  const named = { ...draft, name: ruleName(draft) };
+  const complete = isComplete(draft);
+  useEffect(() => {
+    setPlan(null);
+    setProblem("");
+    if (!complete) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      api.rulesPreview(named).then((p) => live && setPlan(p), (e) => live && setProblem(problemText(e)));
+    }, 400);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [JSON.stringify(named)]);
+  const field = (id: string, label: Key, key: "name" | "folder" | "query" | "target", hint?: string) => (
+    <>
+      <label for={id}>{t(label)}</label>
+      <input
+        id={id} value={draft[key]} placeholder={hint} spellcheck={false}
+        onInput={(e) => change({ [key]: e.currentTarget.value })}
+      />
+    </>
+  );
+  return (
+    <div class="rule-editor">
+      {field("rule-name", "ruleName", "name", ruleName({ ...draft, name: "" }))}
+      {field("rule-folder", "ruleFolder", "folder")}
+      {field("rule-query", "ruleQuery", "query", "ext:pdf 영수증")}
+      <small class="muted">{t("ruleQueryHelp")}</small>
+      <label for="rule-act">{t("ruleAct")}</label>
+      <select id="rule-act" value={draft.act} onChange={(e) => change({ act: e.currentTarget.value as FolderRule["act"] })}>
+        {ACTS.map((a) => <option key={a} value={a}>{t(`ruleAct_${a}`)}</option>)}
+      </select>
+      {field("rule-target", `ruleTarget_${draft.act}`, "target", t(`ruleTargetHint_${draft.act}`))}
+      {draft.act === "move" && <small class="muted">{t("ruleTargetHelp")}</small>}
+      {draft.act !== "tag" && <small class="muted">{t("rulePlaceholders")}</small>}
+      <label for="rule-wait">{t("ruleWait")}</label>
+      <input
+        id="rule-wait" type="number" min={0} max={10080} value={draft.waitMinutes}
+        onInput={(e) => change({ waitMinutes: Math.max(0, Math.floor(e.currentTarget.valueAsNumber || 0)) })}
+      />
+      <small class="muted">{t("ruleWaitHelp")}</small>
+      <label class="check">
+        <input type="checkbox" checked={draft.enabled} onChange={(e) => change({ enabled: e.currentTarget.checked })} />
+        {t("ruleEnabled")}
+      </label>
+      <div id="rule-preview" class="rule-preview" role="status">
+        <strong>{t("rulePreview")}</strong>
+        {problem ? <p class="warning">{problem}</p> : !complete ? <small class="muted">{t("rulePreviewEmpty")}</small> : plan && (
+          <>
+            <small class="muted">
+              {plan.steps.length ? t("rulePreviewCount", number(plan.steps.length)) : t("rulePreviewNone")}
+              {plan.waiting > 0 && ` ${t("ruleWaiting", number(plan.waiting))}`}
+            </small>
+            <ul class="targets">
+              {plan.steps.slice(0, SHOWN_STEPS).map((s) => (
+                <li key={s.path}>
+                  <span class="path" title={s.path}>{fileName(s.path)}</span>
+                  <span class="path" title={s.target}>
+                    {draft.act === "tag" ? draft.target : shortPath(s.target, draft.folder)}
+                    {s.renumbered && <span class="badge">{t("agentRenumbered")}</span>}
+                  </span>
+                </li>
+              ))}
+              {plan.steps.length > SHOWN_STEPS && <li>+{number(plan.steps.length - SHOWN_STEPS)}</li>}
+            </ul>
+            <Failures list={plan.failures} />
+          </>
+        )}
+      </div>
+      <div class="inline">
+        <span class="grow" />
+        <button class="standard" onClick={() => done(false)}>{t("cancel")}</button>
+        <button
+          id="rule-save" class="primary" disabled={!complete}
+          onClick={() => void api.rulesSave(named).then(() => done(true), (e) => setProblem(problemText(e)))}
+        >
+          {t("ruleSave")}
+        </button>
+      </div>
+    </div>
   );
 }
 

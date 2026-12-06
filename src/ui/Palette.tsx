@@ -9,7 +9,7 @@ import {
   history, inFolder, invertSelection, mapDrive, navigate, newTab, newTypes, newWindow, onDrives, openAssistant, openHelp, openTerminal, openWith, paste,
   pasteShortcut, placeName, reload, reopenTab, revealInTree, runAsAdmin, search, selectAll, settings, setWallpaper, shortcutsHere, shownDrives,
   showProperties, startRename, startScan, tabs, tabTitle, tabToNewWindow, THIS_PC, toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite,
-  toggleFullscreen, undo, createNew, clearChat, compactChat, openSettings,
+  toggleFullscreen, undo, createNew, clearChat, compactChat, openSettings, openRules,
 } from "../store";
 import type { SettingsPage, Tab } from "../store";
 import { groupItems, newItems, sortItems, viewItems } from "./commands";
@@ -147,8 +147,9 @@ function commands(tab: Tab): Entry[] {
     command("settings", "settings", "", () => openSettings()),
     ...group("settings", "settings", [
       page("pageGeneral", "general"), page("pageView", "view"), page("pageSearch", "search"),
-      page("pagePreview", "preview"), page("pageAi", "ai"),
+      page("pagePreview", "preview"), page("pageAi", "ai"), page("pageRules", "rules"),
     ]),
+    command("ruleForFolder", "list", "", () => openRules({ folder: tab.path }), { disabled: !folder }),
     command("closeTab", "close", "Ctrl+W", () => closeTab(id), { risky: true }),
     command("closeOtherTabs", "close", "", () => closeOtherTabs(id), { risky: true, disabled: last === 0 }),
     command("closeLeftTabs", "close", "", () => closeOtherTabs(id, "left"), { risky: true, disabled: index === 0 }),

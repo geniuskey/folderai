@@ -44,6 +44,8 @@ pub enum Kind {
     Trash,
     Link,
     Organize,
+    /// What a folder rule did by itself.
+    Rule,
     Compress,
     Extract,
     Edit,
@@ -119,6 +121,13 @@ impl History {
     pub fn take(&mut self, id: u64, redo: bool) -> Result<Entry> {
         let entry = self.stack(redo).pop_if(|e| e.id == id);
         entry.ok_or_else(|| Code::Expired.into())
+    }
+
+    /// Takes out an earlier entry, to undo it out of turn. That is safe, as
+    /// each change is checked before it is reversed, and nothing is replaced.
+    pub fn take_earlier(&mut self, id: u64) -> Result<Entry> {
+        let at = self.undo.iter().rposition(|e| e.id == id).ok_or(Code::Expired)?;
+        Ok(self.undo.remove(at))
     }
 
     /// Stores the outcome of `reverse`, with new ids.

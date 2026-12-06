@@ -151,6 +151,14 @@
     <li>Before anything is replaced or recycled, you see the list. Only the items you confirmed are changed, and files that changed in the meantime are left alone. Folders are never replaced or merged.</li>
     <li>When another program changes the open folder, the list updates and keeps your selection and scroll position.</li>
   </ul>
+  <h3 id="rules">Folder rules</h3>
+  <p>A rule keeps a folder in order by itself, such as &ldquo;move receipt PDFs that arrive in Downloads to Receipts\{year}-{month}&rdquo;. Right-click a folder and choose <strong>Create a rule for this folder</strong>, or open <strong>Settings &gt; Rules</strong>. Give it a condition in the search syntax (<code>ext:pdf receipt</code>, <code>*.zip</code>, <code>size:&gt;1gb</code>, <code>tag:work</code>) and what to do: move to a folder, rename or add a tag. Folder and name take the placeholders <code>{year}</code>, <code>{month}</code>, <code>{day}</code>, <code>{date}</code>, <code>{name}</code>, <code>{ext}</code>, <code>{type}</code> and <code>{parent}</code>. Before you save, the preview shows which of the files there now would go where.</p>
+  <ul>
+    <li>Rules run when files show up in the folder, at startup and with <strong>Run now</strong>, also with every window closed while FolderAI is in the notification area. Subfolders are not looked at.</li>
+    <li>Files changed within the wait time (2 minutes by default), unfinished downloads and files that are only in the cloud are left alone. Nothing is replaced or deleted, and a file that a rule has moved is not moved again by any rule.</li>
+    <li><strong>Recent activity</strong> lists what each rule did, and <strong>Undo</strong> puts one run back. A notification tells what a run did; you can turn that off.</li>
+    <li>Ask the assistant something like &ldquo;from now on, move receipt PDFs that come into Downloads to Receipts&rdquo;, and it suggests a rule for you to review and save.</li>
+  </ul>
 
   <h2 id="views">Views, sorting and columns</h2>
   <ul>

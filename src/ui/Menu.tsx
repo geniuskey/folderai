@@ -7,7 +7,7 @@ import {
   askBatchRename, askClearRecent, askTrash, clipboard, forgetRecent, hasRecentTerm, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
   inFolder, isFixed, mapDrive, navigate, newTab, newWindow, openLocation, openPreview, openRow, openTargetLocation, openTerminal, openWith, paste,
   pasteShortcut, placeAt, saveSettings, settings, placeProperties, placeShellMenu, reload, runAsAdmin, setWallpaper, shellMenu, shortcutsHere, showProperties,
-  startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo, newFavoriteGroup, placeFavorites,
+  startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo, newFavoriteGroup, placeFavorites, openRules,
 } from "../store";
 import { groupOf, isGroup } from "../favorites";
 import type { Section } from "../store";
@@ -85,7 +85,10 @@ function folderItems(path: PathKey, id: number): Item[] {
       label: t(starred ? "removeFavorite" : "addFavorite"), icon: starred ? "unpin" : "pin",
       run: () => toggleFavorite(path), line: true,
     },
-    ...(path === THIS_PC ? [] : [{ label: t("moveToGroup"), icon: "folder" as const, sub: () => favoriteGroupItems(path) }]),
+    ...(path === THIS_PC ? [] : [
+      { label: t("moveToGroup"), icon: "folder" as const, sub: () => favoriteGroupItems(path) },
+      { label: t("ruleForFolder"), icon: "list" as const, run: () => openRules({ folder: path }) },
+    ]),
   ];
 }
 
@@ -226,6 +229,7 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
             ...historyItems(),
             { label: t("newMenu"), icon: "add" as const, sub: () => newItems(id), line: true },
             { label: t("openTerminal"), icon: "terminal" as const, run: () => openTerminal(id), line: true },
+            { label: t("ruleForFolder"), icon: "list" as const, run: () => openRules({ folder: tab.path }) },
             ...last,
           ]
           : historyItems()),

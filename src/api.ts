@@ -122,6 +122,8 @@ export type Settings = {
   sizeRecords: boolean;
   /** Tells when a drive's free space goes fast or runs low. */
   sizeAlerts: boolean;
+  /** Tells once for each run of the folder rules what they did. */
+  ruleAlerts: boolean;
   /** Stays in the notification area after the last window closes. */
   tray: boolean;
   /** Starts in the notification area at sign-in. */
@@ -311,7 +313,7 @@ export type PastePlan = {
   recyclesSources: boolean;
 };
 export type TrashPlan = { items: PlanItem[]; rejected: Failure[] };
-export type Change = Action | "rename" | "create" | "trash" | "organize" | "compress" | "extract" | "edit";
+export type Change = Action | "rename" | "create" | "trash" | "organize" | "rule" | "compress" | "extract" | "edit";
 export type History = { undo: Change | null; redo: Change | null };
 export type Preview = { id: number; kind: Change; recycles: PathKey[] };
 /** Something the assistant did during a request, in order. */
@@ -414,6 +416,45 @@ export type AgentReply = {
   next: string[];
   /** Items the answer is about, to show in the list. */
   links: Link[];
+  /** A folder rule it suggests, which is not saved yet. */
+  rule: Rule | null;
+};
+/** What a folder rule does to the files that match its search. */
+export type RuleAct = "move" | "rename" | "tag";
+export type Rule = {
+  /** 0 until it is saved. */
+  id: number;
+  name: string;
+  enabled: boolean;
+  folder: PathKey;
+  /** In the search syntax, such as `ext:pdf receipt`. */
+  query: string;
+  act: RuleAct;
+  /** The folder to move to (full, or below `folder`), the new name without its extension, or the tag. */
+  target: string;
+  /** Files changed more recently are left for later. */
+  waitMinutes: number;
+};
+/** What a rule would do now. */
+export type RulePlan = {
+  steps: { path: PathKey; target: PathKey; renumbered: boolean }[];
+  /** Matching files that are still too new. */
+  waiting: number;
+  failures: Failure[];
+};
+/** One run of a rule, in the activity log. */
+export type RuleRun = {
+  id: number;
+  rule: number;
+  name: string;
+  act: RuleAct;
+  atMs: number;
+  items: [from: PathKey, to: PathKey][];
+  tag: string | null;
+  failed: number;
+  /** Its entry in the undo history, until the app ends. */
+  history: number | null;
+  undone: boolean;
 };
 /** An address that the typed text may be heading for. */
 export type Completion = { text: string; path: PathKey; folder: boolean };
@@ -635,4 +676,14 @@ export const api = {
   /** Into another tag of that name, if there is one. */
   tagRename: (from: string, to: string) => invoke<Tag>("tag_rename", { from, to }),
   tagDelete: (name: string) => invoke<void>("tag_delete", { name }),
+  /** The log is newest first. */
+  rulesList: () => invoke<{ rules: Rule[]; log: RuleRun[] }>("rules_list"),
+  /** Adds a rule, or changes the one with its id. */
+  rulesSave: (rule: Rule) => invoke<Rule>("rules_save", { rule }),
+  rulesDelete: (id: number) => invoke<void>("rules_delete", { id }),
+  /** What the rule would do now, without doing it. */
+  rulesPreview: (rule: Rule) => invoke<RulePlan>("rules_preview", { rule }),
+  rulesRun: (id: number) => invoke<RuleRun | null>("rules_run", { id }),
+  /** Puts back what one run did. */
+  rulesUndo: (id: number) => invoke<Report>("rules_undo", { id }),
 };

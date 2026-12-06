@@ -891,6 +891,21 @@ pre.wrap .hl { width: auto; }
 .preview-types li { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 .preview-types .icon { width: 30px; height: 28px; }
 .preview-types .icon .glyph { font-size: 10px; }
+.rules, .rule-log { display: grid; gap: 2px; }
+.rules li, .rule-log li { display: flex; align-items: center; gap: 8px; min-height: 32px; min-width: 0; }
+.rules .check { min-width: 0; }
+.rules .text { display: grid; min-width: 0; }
+.rules .text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rules .icon { width: 30px; height: 28px; }
+.rules .icon .glyph { font-size: 10px; }
+.rule-log details { flex: 1; min-width: 0; }
+.rule-log .targets { margin: 6px 0 0; }
+.rule-editor { display: grid; gap: 8px; }
+.rule-preview, .agent-rule { display: grid; gap: 6px; border: 1px solid var(--line); border-radius: 4px; padding: 10px 12px; background: var(--raised); }
+.rule-preview .targets { margin: 0; }
+.agent-rule { margin: 8px 0; }
+.agent-rule p { margin: 0; }
+.agent-rule button { justify-self: start; }
 .preview-defaults summary { cursor: pointer; }
 .preview-defaults ul { display: grid; gap: 4px; max-height: 160px; margin-top: 6px; overflow: auto; user-select: text; }
 .preview-list { display: flex; flex-direction: column; flex: 1; min-height: 0; container-type: inline-size; }

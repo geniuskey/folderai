@@ -6,6 +6,7 @@
 mod package;
 mod preview;
 mod preview_lists;
+mod rules;
 mod shell_host;
 mod splash;
 mod thumb;
@@ -42,6 +43,7 @@ use folderai_core::settings::{Favorite, Settings};
 use folderai_core::shell_menu::Target as MenuTarget;
 use folderai_core::shell_new::{self, NewType};
 use folderai_core::recent::RecentStore;
+use folderai_core::rules::{RuleStore, Schedule};
 use folderai_core::tags::{Color, Tag, TagCount, TagStore};
 use folderai_core::transfer::{self, Clip, DropZone, Dropped, Labels, Staging};
 use folderai_core::update::{self, Update};
@@ -146,6 +148,12 @@ struct App {
     history: Mutex<History>,
     tags: Mutex<TagStore>,
     recent: Mutex<RecentStore>,
+    rules: Mutex<RuleStore>,
+    /// Held while a rule runs, so that two runs never meet.
+    rules_running: Mutex<()>,
+    rule_runs: Arc<Schedule>,
+    /// Follows the folders of the enabled rules.
+    rule_watcher: Watcher,
     /// The release that the last check found: the only one that may be installed.
     update: Mutex<Option<Update>>,
     shell: ShellHost,
@@ -1738,6 +1746,16 @@ fn main() {
             index.set_enabled(settings.search_index);
             let trend = Recorder::start(Arc::new(TrendStore::new(data_dir.join("trend"))), &index, settings.size_records);
             let semantic = Semantic::new(data_dir.join("semantic.bin"));
+            let rule_store = RuleStore::load(&settings_file.with_file_name("rules.json"));
+            let handle = app.handle().clone();
+            let rule_runs = Schedule::start(move |folder| rules::run_folder(&handle, folder));
+            let runs = Arc::clone(&rule_runs);
+            let rule_watcher = Watcher::new(move |folders| folders.iter().for_each(|folder| runs.changed(folder)));
+            let folders = rule_store.folders();
+            for folder in &folders {
+                rule_runs.after(folder, Duration::from_secs(5));
+            }
+            rule_watcher.set(folders);
             if semantic::enabled(&settings.ai) {
                 // Reading what is kept can take a moment, which the window must not wait for.
                 let (semantic, job) = (Arc::clone(&semantic), semantic_job(&settings));
@@ -1764,6 +1782,10 @@ fn main() {
                 history: Mutex::default(),
                 tags: Mutex::new(TagStore::load(&settings_file.with_file_name("tags.json"))),
                 recent: Mutex::new(RecentStore::load(&settings_file.with_file_name("recent.json"))),
+                rules: Mutex::new(rule_store),
+                rules_running: Mutex::default(),
+                rule_runs,
+                rule_watcher,
                 update: Mutex::default(),
                 shell: ShellHost::default(),
                 drops: Arc::default(),
@@ -1896,6 +1918,12 @@ fn main() {
             tag_define,
             tag_rename,
             tag_delete,
+            rules::rules_list,
+            rules::rules_save,
+            rules::rules_delete,
+            rules::rules_preview,
+            rules::rules_run,
+            rules::rules_undo,
             update_check,
             update_install,
             update_diagnose,

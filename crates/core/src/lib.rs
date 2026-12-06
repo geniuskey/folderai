@@ -29,6 +29,7 @@ pub mod preview;
 pub mod progress;
 pub mod query;
 pub mod recent;
+pub mod rules;
 pub mod scan;
 pub mod scan_cache;
 pub mod scan_diff;

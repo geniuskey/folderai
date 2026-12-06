@@ -109,6 +109,8 @@ pub struct Settings {
     pub size_records: bool,
     /// Tells when a drive's free space goes fast or runs low.
     pub size_alerts: bool,
+    /// Tells once for each run of the folder rules what they did.
+    pub rule_alerts: bool,
     /// Stays in the notification area after the last window closes, so that
     /// the index keeps following changes.
     pub tray: bool,
@@ -155,6 +157,7 @@ impl Default for Settings {
             index_exclude: ["$Recycle.Bin", "System Volume Information"].map(String::from).to_vec(),
             size_records: true,
             size_alerts: true,
+            rule_alerts: true,
             tray: true,
             autostart: false,
             autostart_asked: false,
@@ -229,7 +232,7 @@ mod tests {
             "singleClick": false, "fullPathTitle": false, "expandToFolder": false,
             "driveLetters": true, "hideEmptyDrives": true, "colorSpecial": false,
             "tooltips": true, "iconsOnly": false, "statusBar": true, "typeToSearch": false, "confirmTrash": false,
-            "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "sizeRecords": true, "sizeAlerts": true, "tray": true, "autostart": false, "autostartAsked": false, "winE": false, "hotkey": "Alt+Space", "autoUpdate": true, "favorites": ["D:/Work"],
+            "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "sizeRecords": true, "sizeAlerts": true, "ruleAlerts": true, "tray": true, "autostart": false, "autostartAsked": false, "winE": false, "hotkey": "Alt+Space", "autoUpdate": true, "favorites": ["D:/Work"],
             "preview": { "types": {}, "sniffText": true },
         });
         expected["ai"] = serde_json::json!({ "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "model": "m", "sendContents": false, "sendImages": false, "visionModel": "", "autoApply": false, "semantic": false, "embeddingModel": "", "semanticFolders": [] });

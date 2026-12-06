@@ -17,6 +17,7 @@ use crate::progress::{Event, Look, Progress};
 pub use crate::progress::PlanStep;
 use crate::scan::{kind_of, modified_ms, Kind};
 use crate::query::Query;
+use crate::rules::{self, Act, Rule};
 use crate::search::lower;
 use crate::semantic::Semantic;
 use crate::settings::AiSettings;
@@ -217,6 +218,8 @@ pub struct Reply {
     /// Requests that could come next.
     pub next: Vec<String>,
     pub links: Vec<Link>,
+    /// A rule that it suggests, for the user to look at before it is saved.
+    pub rule: Option<Rule>,
 }
 
 /// Works as the model asks: looks around, and with a `Gate` makes the
@@ -280,7 +283,7 @@ pub fn ask(req: &Request<'_>, progress: &Progress) -> Result<Reply> {
                     let links = if reply["do"] == "answer" { view.links(&wanted) } else { vec![] };
                     let View { looked, trail, batches, mut turned_down, .. } = view;
                     turned_down.extend(rejected);
-                    Reply { text, looked, trail, batches, draft, proposed, rejected: turned_down, plan, choices, next, links }
+                    Reply { text, looked, trail, batches, draft, proposed, rejected: turned_down, plan, choices, next, links, rule: None }
                 };
                 let action = reply["do"].as_str().unwrap_or("propose");
                 let pattern = reply["pattern"].as_str().unwrap_or("").trim();
@@ -312,6 +315,14 @@ pub fn ask(req: &Request<'_>, progress: &Progress) -> Result<Reply> {
                     ("survey", _) => again = view.survey(&wanted)?,
                     ("trend", _) if looks => again = view.trend(&wanted, pattern),
                     ("about", _) if looks => again = view.about(pattern)?,
+                    ("rule", changes) => match rule_of(req, pattern, changes) {
+                        Ok(rule) => return Ok(Reply { rule: Some(rule), ..done(view, text, plan, None, false, vec![]) }),
+                        Err(e) if may_fix => {
+                            fixes += 1;
+                            again = explain(&[ops::failure(Path::new(pattern), e)]);
+                        }
+                        Err(e) => return Ok(done(view, text, plan, None, false, vec![ops::failure(Path::new(pattern), e)])),
+                    },
                     ("propose", Some(changes)) => {
                         let (draft, rejected) = view.draft(changes)?;
                         if !rejected.is_empty() && may_fix {
@@ -479,6 +490,7 @@ Always reply with exactly one JSON object:
 - "find": search all subfolders by name. "pattern" has words or a wildcard such as *.pdf.
 - "survey": totals for whole folders with everything below them: kinds of files, sizes, years, the largest files, empty folders and copies. "items" has up to {MAX_FOLDERS} folders, or none for the open folder. Use it first for large or deep folders and for questions about what takes up space.{peek}
 - "propose": suggest "changes". Use it whenever the person wants anything renamed, moved, sorted, cleaned up, restructured or written, also if they only ask for a suggestion. The app answers with what was done and how the folder looks now.
+- "rule": when the person wants something done from now on to files that show up in the open folder later, such as "from now on, move receipts that come in here to Receipts". Put a search for those files in "pattern", in the app's search syntax: words in the name, wildcards such as *.pdf, ext:pdf, size:>100mb, tag:name. Put one "move" or "rename" change in "changes", whose "items" stay empty, with placeholders as below. The person looks at the rule and what it would do before it is saved, and it then runs by itself. Use propose instead for files that are there now.
 - "ask": ask one short question in "say" when the request could mean quite different things and a wrong guess would move many files. Put 2 to {MAX_CHOICES} likely answers in "choices", each a complete request in {language} that can be sent as it is, such as "Sort the photos by year". Do not ask what you can find out by looking.
 - "answer": say something and end your turn. Use it for questions and summaries, and when the work is finished. Put the items that the answer is about in "items", so that the person can open them.
 
@@ -522,7 +534,7 @@ fn body(messages: &[Value], sees: Sees) -> Value {
     if sees.images {
         actions.push("view");
     }
-    actions.extend(["propose", "ask", "answer"]);
+    actions.extend(["propose", "rule", "ask", "answer"]);
     let text = json!({ "type": "string" });
     let list = json!({ "type": "array", "items": { "type": "string" } });
     let step = json!({
@@ -647,7 +659,7 @@ fn quoted(name: &str) -> String {
 }
 
 #[derive(Clone)]
-struct Entry {
+pub(crate) struct Entry {
     path: PathBuf,
     stamp: Stamp,
     /// Reading it would make Windows download it.
@@ -655,13 +667,13 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(path: PathBuf, meta: &Metadata) -> Self {
+    pub(crate) fn new(path: PathBuf, meta: &Metadata) -> Self {
         let kind = kind_of(meta.file_type());
         let size = if kind == Kind::File { meta.len() } else { 0 };
         Self { path, stamp: Stamp { kind, size, modified: modified_ms(meta) }, recall: platform::needs_recall(meta) }
     }
 
-    fn find(path: &Path) -> Option<Self> {
+    pub(crate) fn find(path: &Path) -> Option<Self> {
         path.file_name()?;
         Some(Self::new(path.to_path_buf(), &fs::symlink_metadata(paths::io(path)).ok()?))
     }
@@ -2021,7 +2033,7 @@ fn describe_trend(name: &str, points: &[trend::Point], nearest: Option<String>) 
     text
 }
 
-fn date(ms: i64) -> String {
+pub(crate) fn date(ms: i64) -> String {
     match platform::local_date(ms) {
         Some((year, month, day)) => format!("{year:04}-{month:02}-{day:02}"),
         None => ai::date(ms),
@@ -2030,7 +2042,7 @@ fn date(ms: i64) -> String {
 
 /// The day a photo was taken or a video recorded, if it is on the disk and
 /// tells.
-fn taken(entry: &Entry) -> Option<String> {
+pub(crate) fn taken(entry: &Entry) -> Option<String> {
     let picture = entry.ext().is_some_and(|e| vision::is_picture(&e));
     if !picture || entry.recall || entry.stamp.kind != Kind::File {
         return None;
@@ -2039,7 +2051,7 @@ fn taken(entry: &Entry) -> Option<String> {
 }
 
 /// `day` is when the item was made, as `2024-05-01`.
-fn fill(template: &str, entry: &Entry, number: &str, day: &str, korean: bool) -> Result<String> {
+pub(crate) fn fill(template: &str, entry: &Entry, number: &str, day: &str, korean: bool) -> Result<String> {
     let date = day;
     let mut parts = date.split('-');
     let mut part = || parts.next().unwrap_or("").to_owned();
@@ -2078,7 +2090,7 @@ fn fill(template: &str, entry: &Entry, number: &str, day: &str, korean: bool) ->
 }
 
 /// The extension says what a file is, so it never changes, only its case.
-fn new_name(entry: &Entry, name: &str) -> Result<OsString> {
+pub(crate) fn new_name(entry: &Entry, name: &str) -> Result<OsString> {
     let mut name = name.trim().to_owned();
     if let Some(ext) = entry.ext() {
         let ending = format!(".{ext}");
@@ -2271,8 +2283,32 @@ fn run_step(
     moved.map(|()| report.failures.len() == before.1)
 }
 
+/// The rule that the model suggests for the open folder, checked as if the
+/// user had written it.
+fn rule_of(req: &Request<'_>, pattern: &str, changes: Option<&Vec<Value>>) -> Result<Rule> {
+    let change = changes.and_then(|c| c.first()).ok_or_else(|| Error::new(Code::InvalidName, "A rule needs one change."))?;
+    let text = |field: &str| change[field].as_str().unwrap_or("").trim().replace('/', std::path::MAIN_SEPARATOR_STR);
+    let (act, target) = match change["op"].as_str() {
+        Some("move") => (Act::Move, text("folder")),
+        Some("rename") => (Act::Rename, text("name")),
+        _ => return Err(Error::new(Code::InvalidName, "A rule can only move or rename.")),
+    };
+    let rule = Rule {
+        id: 0,
+        name: format!("{pattern} → {target}"),
+        enabled: true,
+        folder: PathKey(req.root.to_path_buf()),
+        query: pattern.to_owned(),
+        act,
+        target,
+        wait_minutes: rules::DEFAULT_WAIT_MINUTES,
+    };
+    rules::check(&rule)?;
+    Ok(rule)
+}
+
 /// Removes the folders made since `before`, as nothing was put in them.
-fn unmake(report: &mut Report, before: usize) {
+pub(crate) fn unmake(report: &mut Report, before: usize) {
     for change in report.chains.drain(before..).rev().flatten() {
         if let Change::MadeDir(dir) = change {
             let _ = fs::remove_dir(paths::io(&dir));
@@ -2282,7 +2318,7 @@ fn unmake(report: &mut Report, before: usize) {
 
 /// Makes a folder and those that it is in, without going through any links
 /// below the root.
-fn make_dir(dir: &Path, root: &Path, report: &mut Report) -> Result<()> {
+pub(crate) fn make_dir(dir: &Path, root: &Path, report: &mut Report) -> Result<()> {
     if dir == root || !paths::is_within(dir, root) {
         let exists = fs::metadata(paths::io(dir))?.is_dir();
         return if exists { Ok(()) } else { Err(Code::NotADirectory.into()) };
@@ -2842,6 +2878,24 @@ mod tests {
         let off = AiSettings::default();
         let error = ask(&request(&off, tmp.path(), &[]), &Progress::default()).unwrap_err();
         assert_eq!(error.code, Code::AiDisabled);
+    }
+
+    #[test]
+    fn rules_for_later_files_are_suggested_and_checked() {
+        let tmp = folder(&["영수증.pdf"]);
+        let change = |op: &str, folder: &str| json!([{"op": op, "items": [], "folder": folder, "name": "", "text": ""}]);
+        let replies = vec![
+            json!({"say":"", "do":"rule", "pattern":"ext:pdf 영수증", "changes": change("trash", "")}).to_string(),
+            json!({"say":"규칙을 제안합니다.", "do":"rule", "pattern":"ext:pdf 영수증", "changes": change("move", "영수증/{year}")}).to_string(),
+        ];
+        let (settings, server) = model(replies);
+        let reply = ask(&request(&settings, tmp.path(), &[]), &Progress::default()).unwrap();
+        let rule = reply.rule.unwrap();
+        assert_eq!((rule.act, rule.query.as_str(), rule.folder.0.as_path()), (Act::Move, "ext:pdf 영수증", tmp.path()));
+        assert_eq!(rule.target.replace('\\', "/"), "영수증/{year}");
+        assert!(reply.draft.is_none() && tmp.path().join("영수증.pdf").exists());
+        let requests = server.join().unwrap();
+        assert!(requests[1]["messages"].to_string().contains("can only move or rename"));
     }
 
     #[test]
