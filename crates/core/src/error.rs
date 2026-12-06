@@ -39,6 +39,8 @@ pub enum Code {
     AiResponse,
     Update,
     StartupBlocked,
+    WebClient,
+    NotSynced,
     Io,
 }
 

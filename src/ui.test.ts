@@ -96,11 +96,27 @@ describe("toolbar button sets", () => {
 describe("columns", () => {
   it("move before another column or to the end", () => {
     expect(moveColumn(COLUMNS, "size", "name", "size"))
-      .toEqual(["size", "name", "location", "modified", "type", "created", "tags"]);
+      .toEqual(["size", "name", "location", "modified", "type", "created", "tags", "status"]);
     expect(moveColumn(COLUMNS, "name", null, "size"))
-      .toEqual(["location", "modified", "type", "size", "name", "created", "tags"]);
+      .toEqual(["location", "modified", "type", "size", "name", "created", "tags", "status"]);
     expect(moveColumn(COLUMNS, "type", "type", "size")).toEqual([...COLUMNS]);
     expect(moveColumn(COLUMNS, "size", null, "size")).toEqual([...COLUMNS]);
+  });
+
+  it("added since the layout was saved go last, hidden if Explorer hides them", async () => {
+    vi.resetModules();
+    vi.stubGlobal("localStorage", {
+      getItem: () => JSON.stringify({ columns: ["size", "name", "location", "modified", "type", "created", "tags"], hiddenColumns: [] }),
+      setItem: vi.fn(),
+    });
+    try {
+      const { layout } = await import("./layout");
+      expect(layout.value.columns).toEqual(["size", "name", "location", "modified", "type", "created", "tags", "status"]);
+      expect(layout.value.hiddenColumns).toEqual(["status"]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 
   it("keep a hidden column where it is", () => {

@@ -16,6 +16,8 @@ mod windows;
 use folderai_core::agent::{self, Draft, Turn};
 use folderai_core::history::Change;
 use folderai_core::archive;
+use folderai_core::cloud;
+use folderai_core::network;
 use folderai_core::edit;
 use folderai_core::ai::{self, Answer};
 use folderai_core::history::{self, Available, History, Preview};
@@ -1054,6 +1056,20 @@ async fn disconnect_drive(app: State<'_, Shared>, window: WebviewWindow) -> Resu
     pool(app, move |_| platform::disconnect_drive(handle(&window))).await
 }
 
+/// Connects a shared folder or WebDAV site, and returns where to open it.
+#[tauri::command]
+async fn add_network_location(app: State<'_, Shared>, window: WebviewWindow, input: String, letter: Option<char>) -> Result<PathKey> {
+    pool(app, move |_| network::connect(handle(&window), &input, letter)).await
+}
+
+/// Keeps items of a sync provider on this device, or frees their space, as
+/// job `job`. Neither goes in the undo history.
+#[tauri::command]
+async fn cloud_pin(app: State<'_, Shared>, job: u64, items: Vec<PathKey>, keep: bool) -> Result<Report> {
+    pool(app, move |app| Ok(app.job(job, |progress| if keep { cloud::keep(&items, progress) } else { cloud::free(&items, progress) })))
+        .await
+}
+
 #[tauri::command]
 async fn compress(app: State<'_, Shared>, items: Vec<PathKey>) -> Result<Report> {
     pool(app, move |app| Ok(app.recorded(history::Kind::Compress, archive::compress(&items)?))).await
@@ -1912,6 +1928,8 @@ fn main() {
             shell_verb,
             map_drive,
             disconnect_drive,
+            add_network_location,
+            cloud_pin,
             rename_each,
             compress,
             extract,

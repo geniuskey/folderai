@@ -78,7 +78,7 @@ describe("thumbnail queue", () => {
 describe("thumbnails", () => {
   const row = (change: Partial<Row>): Row => ({
     index: 0, path: "C:\\a.jpg", name: "a.jpg", ext: "jpg", kind: "file", folder: false, ownIcon: false,
-    typeName: null, size: { state: "known", bytes: 10 }, modified: 5, mark: null, location: null, ...change,
+    typeName: null, size: { state: "known", bytes: 10 }, modified: 5, mark: null, cloud: null, location: null, ...change,
   });
 
   it("are only for icon views, unless icons are wanted", () => {

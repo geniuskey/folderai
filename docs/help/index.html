@@ -110,6 +110,7 @@
     <li>Add a folder with <strong>Add to favorites</strong> on its right-click menu, and drag favorites to reorder them. Favorites can be sorted into named groups; right-click a favorite for <strong>Move to group</strong> or <strong>New group</strong>.</li>
     <li><strong>App favorites</strong> is a page of programs you use often. Choose <strong>Add apps</strong> to pick from installed apps, drag to reorder, and drop one app on another to make a folder.</li>
     <li>Drives show a usage bar. Removable drives can be ejected, and This PC can <strong>Map network drive</strong> or <strong>Disconnect network drive</strong>.</li>
+    <li><strong>Add network location</strong> on This PC connects a WebDAV site (<code>https://host/path</code>) or a shared folder (<code>\\server\share</code>), as a drive letter or as a favorite. Windows asks for any password and keeps it; FolderAI never stores it. WebDAV needs Windows&rsquo; WebClient service, and you are told how to start it if it is not running.</li>
     <li>With the keyboard, <kbd>&rarr;</kbd> and <kbd>&larr;</kbd> expand and collapse folders or move to a subfolder or parent. <kbd>Ctrl+Shift+E</kbd> expands the pane to the current folder. <kbd>Delete</kbd> sends a folder selected in the pane to the Recycle Bin.</li>
   </ul>
   <h3>Address bar</h3>
@@ -151,6 +152,8 @@
     <li>Before anything is replaced or recycled, you see the list. Only the items you confirmed are changed, and files that changed in the meantime are left alone. Folders are never replaced or merged.</li>
     <li>When another program changes the open folder, the list updates and keeps your selection and scroll position.</li>
   </ul>
+  <h3 id="cloud">OneDrive and other cloud folders</h3>
+  <p>In folders synced by OneDrive, Dropbox or another provider on the Windows Cloud Files API, a small mark beside the name, or the <strong>Status</strong> column, shows whether an item is only in the cloud, available on this device or always kept on it. Right-click items, or use the command palette, for <strong>Always keep on this device</strong>, which downloads them with progress you can cancel, or <strong>Free up space</strong>. These don&rsquo;t change the files, so they are not undoable. Size analysis counts files only in the cloud at their full size without downloading them, and shows how much of the total is only in the cloud.</p>
   <h3 id="rules">Folder rules</h3>
   <p>A rule keeps a folder in order by itself, such as &ldquo;move receipt PDFs that arrive in Downloads to Receipts\{year}-{month}&rdquo;. Right-click a folder and choose <strong>Create a rule for this folder</strong>, or open <strong>Settings &gt; Rules</strong>. Give it a condition in the search syntax (<code>ext:pdf receipt</code>, <code>*.zip</code>, <code>size:&gt;1gb</code>, <code>tag:work</code>) and what to do: move to a folder, rename or add a tag. Folder and name take the placeholders <code>{year}</code>, <code>{month}</code>, <code>{day}</code>, <code>{date}</code>, <code>{name}</code>, <code>{ext}</code>, <code>{type}</code> and <code>{parent}</code>. Before you save, the preview shows which of the files there now would go where.</p>
   <ul>

@@ -93,11 +93,15 @@ struct Tree {
     nodes: Vec<Node>,
     issues: Vec<(NodeId, Issue)>,
     dirs: u64,
+    /// Bytes of files only in the cloud, as far as this scan read them
+    /// itself; unknown once restored or refreshed in part.
+    cloud: Option<u64>,
 }
 
 struct Found {
     name: Box<OsStr>,
     kind: Kind,
+    online: bool,
     size: u64,
     modified: i64,
     ident: u64,
@@ -138,6 +142,8 @@ pub struct Summary {
     pub partial: bool,
     pub root_issue: Option<Issue>,
     pub issues: BTreeMap<Issue, u64>,
+    /// Of `size`, what is only in the cloud and not on this device.
+    pub cloud: Option<u64>,
     pub first_ms: Option<u64>,
     pub elapsed_ms: u64,
     #[serde(flatten)]
@@ -249,6 +255,7 @@ impl Scan {
                 issue: None,
                 incomplete: false,
             }],
+            cloud: Some(0),
             ..Tree::default()
         };
         Ok(Arc::new(Self {
@@ -416,6 +423,9 @@ impl Scan {
                 let is_file = f.kind == Kind::File;
                 size = size.saturating_add(f.size);
                 files += u64::from(is_file);
+                if f.online {
+                    tree.cloud = tree.cloud.map(|c| c.saturating_add(f.size));
+                }
                 tree.nodes.push(Node {
                     name: f.name,
                     children: vec![],
@@ -524,6 +534,7 @@ impl Scan {
             partial: root.incomplete || root.pending > 0,
             root_issue: root.issue,
             issues,
+            cloud: tree.cloud,
             first_ms: known(self.first_ms.load(Ordering::SeqCst)),
             elapsed_ms: known(self.total_ms.load(Ordering::SeqCst))
                 .unwrap_or_else(|| self.started.elapsed().as_millis() as u64),
@@ -787,7 +798,7 @@ fn inspect(entry: &std::fs::DirEntry) -> Found {
         Ok(m) => m,
         Err(e) => {
             let kind = entry.file_type().map_or(Kind::File, kind_of);
-            return Found { name, kind, size: 0, modified: NO_TIME, ident: 0, issue: Some(Issue::from_io(&e)) };
+            return Found { name, kind, online: false, size: 0, modified: NO_TIME, ident: 0, issue: Some(Issue::from_io(&e)) };
         }
     };
     let kind = kind_of(meta.file_type());
@@ -796,8 +807,10 @@ fn inspect(entry: &std::fs::DirEntry) -> Found {
         Kind::Dir if platform::needs_recall(&meta) => Some(Issue::Cloud),
         _ => None,
     };
+    // Sizes count what a file holds, wherever it is kept.
     let size = if kind == Kind::File { meta.len() } else { 0 };
-    Found { name, kind, size, modified: modified_ms(&meta), ident: ident(&meta), issue }
+    let online = kind == Kind::File && !platform::is_present(&meta);
+    Found { name, kind, online, size, modified: modified_ms(&meta), ident: ident(&meta), issue }
 }
 
 /// Creation time on Windows, which a rename keeps; the inode elsewhere.

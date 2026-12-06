@@ -227,12 +227,17 @@ export type Row = {
   modified: number | null;
   created: number | null;
   mark: "compressed" | "encrypted" | null;
+  /** Where a sync provider such as OneDrive keeps it. */
+  cloud: Cloud | null;
+  /** A sync provider looks after it, even if its state is not known, as for a folder. */
+  synced?: true;
   /** The folder it is in. Only search results have this. */
   location: string | null;
   /** What a file found by meaning says where it matched best. */
   note?: string;
   tags?: string[];
 };
+export type Cloud = "online" | "local" | "pinned";
 export type TagColor = "red" | "orange" | "yellow" | "green" | "blue" | "purple" | "gray";
 export type Tag = { name: string; color: TagColor };
 export type TagCount = Tag & { count: number };
@@ -264,6 +269,8 @@ export type Summary = {
   partial: boolean;
   rootIssue: Issue | null;
   issues: Partial<Record<Issue, number>>;
+  /** Bytes only in the cloud, when this scan read them all itself. */
+  cloud: number | null;
   firstMs: number | null;
   elapsedMs: number;
   /** When the saved results on screen were made, until they are read again. */
@@ -638,6 +645,10 @@ export const api = {
   itemProperties: (path: PathKey) => invoke<Property[]>("item_properties", { path }),
   mapDrive: () => invoke<void>("map_drive"),
   disconnectDrive: () => invoke<void>("disconnect_drive"),
+  /** A shared folder or WebDAV site, as drive `letter` or without one. Returns where to open it. */
+  addNetworkLocation: (input: string, letter: string | null) => invoke<PathKey>("add_network_location", { input, letter }),
+  /** As job `job` (from `agentStart`). Not undoable: nothing in the files changes. */
+  cloudPin: (job: number, items: PathKey[], keep: boolean) => invoke<Report>("cloud_pin", { job, items, keep }),
   /** Like Explorer: "name (1).jpg", "name (2).png" and so on, in this order. `name` has no extension. */
   /** Each item gets its own name in its own folder. Names may be swapped among them; nothing else is replaced. */
   renameEach: (items: { path: PathKey; name: string }[]) => invoke<Report>("rename_each", { items }),

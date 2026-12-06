@@ -81,6 +81,19 @@ pub enum Mark {
     Encrypted,
 }
 
+/// Where a sync provider such as OneDrive keeps an item, as Explorer's
+/// "Status" column shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Cloud {
+    /// Only in the cloud; opening it downloads it.
+    Online,
+    /// On this device, until space is freed.
+    Local,
+    /// Always kept on this device.
+    Pinned,
+}
+
 /// An item found by a search.
 #[derive(Clone)]
 pub struct Hit {
@@ -105,17 +118,21 @@ struct Entry {
     readable: bool,
     own_icon: bool,
     mark: Option<Mark>,
+    cloud: Option<Cloud>,
+    synced: bool,
     /// As `Hit::order`.
     order: u32,
 }
 
 impl Entry {
-    /// `local` is only asked if it matters.
+    /// `local` is only asked if it matters. `synced` says the item is under a
+    /// sync provider's folder.
     fn new(
         name: OsString,
         (kind, folder): (Kind, bool),
         meta: Option<&Metadata>,
         local: impl FnOnce() -> bool,
+        synced: bool,
     ) -> Self {
         let lossy = name.to_string_lossy();
         let ext = match Path::new(&name).extension() {
@@ -126,6 +143,8 @@ impl Entry {
             parent: 0,
             own_icon: meta.is_some_and(|m| own_icon(kind, &ext, m)) && local(),
             mark: meta.and_then(platform::mark),
+            cloud: meta.filter(|_| kind != Kind::Link).and_then(|m| platform::cloud(m, synced)),
+            synced,
             sort_name: lossy.to_lowercase(),
             ext,
             kind,
@@ -178,6 +197,11 @@ pub struct Row {
     /// Whether the item can look different from others of its type.
     pub own_icon: bool,
     pub mark: Option<Mark>,
+    pub cloud: Option<Cloud>,
+    /// A sync provider looks after it, so it can be kept on this device or
+    /// left in the cloud, even if its state is not known, as for a folder.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub synced: bool,
     /// The folder that contains it. Only search results have this.
     pub location: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -190,6 +214,7 @@ impl Listing {
     pub fn open(dir: &Path, shown: Shown, sort: SortBy, desc: bool, scan: Option<&Scan>) -> Result<Self> {
         let mut entries = Vec::new();
         let local = platform::is_local(dir);
+        let synced = local && platform::is_synced(dir);
         for entry in std::fs::read_dir(paths::io(dir))? {
             let entry = entry?;
             let name = entry.file_name();
@@ -203,7 +228,7 @@ impl Listing {
             }
             let file_type = meta.as_ref().map(|m| m.file_type()).or_else(|| entry.file_type().ok());
             let shape = file_type.map_or((Kind::File, false), |t| shape(t, || entry.path()));
-            entries.push(Entry::new(name, shape, meta.as_ref(), || local));
+            entries.push(Entry::new(name, shape, meta.as_ref(), || local, synced));
         }
         let mut listing = Self { folders: vec![dir.to_path_buf()], search: false, entries, notes: HashMap::new() };
         listing.sort(sort, desc, scan);
@@ -347,6 +372,8 @@ impl Listing {
             type_name: if e.kind == Kind::File { type_name(&e.ext) } else { None },
             own_icon: e.own_icon,
             mark: e.mark,
+            cloud: e.cloud,
+            synced: e.synced || e.cloud.is_some(),
             location: self.search.then(|| self.folders[e.parent as usize].to_string_lossy().into_owned()),
         }
     }
@@ -481,7 +508,7 @@ fn refresh(hits: &[Hit], shown: Shown) -> Vec<Option<Entry>> {
             Some((known, local)) if known == folder => local,
             _ => last.insert((folder, platform::is_local(folder))).1,
         };
-        Some(Entry::new(name.to_os_string(), shape, meta.as_ref(), local))
+        Some(Entry::new(name.to_os_string(), shape, meta.as_ref(), local, false))
     });
     entries.collect()
 }
@@ -710,5 +737,19 @@ mod tests {
         let row = &l.page(0, 1, None)[0];
         assert_eq!(row.created.is_some(), fs::metadata(dir.path().join("a")).unwrap().created().is_ok());
         assert!(serde_json::to_value(row).unwrap().get("created").is_some());
+    }
+
+    /// Outside a sync provider's folder nothing is said about the cloud.
+    #[test]
+    fn plain_folders_have_no_cloud_state() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.txt"), "a").unwrap();
+        fs::create_dir(dir.path().join("b")).unwrap();
+        let l = Listing::open(dir.path(), Shown::ALL, SortBy::Name, false, None).unwrap();
+        for row in l.page(0, 10, None) {
+            assert_eq!((row.cloud, row.synced), (None, false));
+            let json = serde_json::to_value(&row).unwrap();
+            assert!(json["cloud"].is_null() && json.get("synced").is_none());
+        }
     }
 }

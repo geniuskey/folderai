@@ -78,6 +78,8 @@ fn known_sizes_match_in_tree_and_chart() {
     let sum = s.summary();
     assert_eq!((sum.status, sum.size, sum.files, sum.dirs), (Status::Done, 10_030, 34, 5));
     assert!(!sum.partial && sum.issues.is_empty());
+    // All of it is on this device, and that is known.
+    assert_eq!(sum.cloud, Some(0));
     assert_sums(&s);
 
     let rows = s.children(ROOT, 0, 10).unwrap().rows;

@@ -31,7 +31,7 @@ export function stepFrom(view: View, size: number | null, step: number): { view:
   return next ? { view: next, size: null } : null;
 }
 export type ChartView = "sunburst" | "treemap";
-export const COLUMNS = ["name", "location", "modified", "type", "size", "created", "tags"] as const;
+export const COLUMNS = ["name", "location", "modified", "type", "size", "created", "tags", "status"] as const;
 export type Column = (typeof COLUMNS)[number];
 export const GROUPS: readonly GroupBy[] = ["name", "modified", "created", "type", "size"];
 export const TOOL_GROUPS = {
@@ -79,8 +79,8 @@ export type Layout = Widths & {
 
 const KEY = "layout";
 export const DEFAULTS: Layout = {
-  side: 250, files: 540, aside: 380, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, columns: COLUMNS, view: "details", sort: "name", desc: false, group: null,
-  iconSize: null, hiddenColumns: ["created"], chart: "sunburst",
+  side: 250, files: 540, aside: 380, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, status: 150, columns: COLUMNS, view: "details", sort: "name", desc: false, group: null,
+  iconSize: null, hiddenColumns: ["created", "status"], chart: "sunburst",
   compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, explorerPane: false, wrap: false, tagColumn: false, trendColumn: true,
   showRecentShortcut: true, showAppFavoritesShortcut: true, showThisPc: true, showTags: true,
   hiddenToolGroups: [], twoLineToolbar: true,
@@ -92,11 +92,15 @@ function restore(): Layout {
     const saved = { ...DEFAULTS, ...stored };
     const { columns } = saved;
     const known = Array.isArray(columns) && columns.every((c) => (COLUMNS as readonly string[]).includes(c));
-    // Columns added since then go last.
-    saved.columns = known ? [...new Set([...columns, ...COLUMNS])] : COLUMNS;
+    // Columns added since then go last, and start hidden if they are hidden by default.
+    const added = known ? COLUMNS.filter((c) => !columns.includes(c)) : [];
+    saved.columns = known ? [...columns, ...added] : COLUMNS;
     const { hiddenColumns } = saved;
     saved.hiddenColumns = Array.isArray(hiddenColumns)
-      ? hiddenColumns.filter((c) => (COLUMNS as readonly string[]).includes(c) && c !== "name")
+      ? [
+        ...hiddenColumns.filter((c) => (COLUMNS as readonly string[]).includes(c) && c !== "name"),
+        ...added.filter((c) => DEFAULTS.hiddenColumns.includes(c)),
+      ]
       : DEFAULTS.hiddenColumns;
     if (saved.previewPane && saved.detailsPane) saved.detailsPane = false;
     // The preview or details pane and the assistant take turns, as the analysis does with them.

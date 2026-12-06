@@ -6,7 +6,7 @@ import { layout } from "../layout";
 import {
   activeId, analyzing, askBatchRename, askTrash, busy, canReopenTab, closedTabs, cancelScan, clipboard, clearSelection, closeOtherTabs, compress, closeTab, copyPath,
   copyPaths, createFolder, createTextFile, dialog, driveName, drives, duplicateTab, editAddress, fail, favorites, goBack, goForward, goToText, goUp,
-  history, inFolder, invertSelection, mapDrive, navigate, newTab, newTypes, newWindow, onDrives, openAssistant, openHelp, openTerminal, openWith, paste,
+  history, inFolder, invertSelection, mapDrive, askNetworkLocation, pinCloud, navigate, newTab, newTypes, newWindow, onDrives, openAssistant, openHelp, openTerminal, openWith, paste,
   pasteShortcut, placeName, reload, reopenTab, revealInTree, runAsAdmin, search, selectAll, settings, setWallpaper, shortcutsHere, shownDrives,
   showProperties, startRename, startScan, tabs, tabTitle, tabToNewWindow, THIS_PC, toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite,
   toggleFullscreen, undo, createNew, clearChat, compactChat, openSettings, openRules,
@@ -127,6 +127,9 @@ function commands(tab: Tab): Entry[] {
     command("revealInTree", "sidebar", "Ctrl+Shift+E", revealInTree, { disabled: pc || !place }),
     command("mapDrive", "network", "", () => mapDrive()),
     command("disconnectDrive", "disconnect", "", () => mapDrive(true)),
+    command("addNetworkLocation", "add", "", askNetworkLocation),
+    command("keepOnDevice", "keepOnDevice", "", () => pinCloud(id, true), { disabled: none || pc || busy.peek() }),
+    command("freeUpSpace", "cloud", "", () => pinCloud(id, false), { disabled: none || pc || busy.peek() }),
     command("openTerminal", "terminal", "", () => openTerminal(id), { disabled: !folder }),
     command("compress", "archive", "", () => compress(id), { disabled: none || busy.peek() }),
     command("copyPath", "path", "Ctrl+Shift+C", () => copyPaths(id), { disabled: none }),

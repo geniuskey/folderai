@@ -133,6 +133,7 @@ export type Dialog =
   | { type: "report"; report: Report }
   | { type: "issues"; scan: number; total: number }
   | { type: "clearRecent" }
+  | { type: "networkLocation" }
   | { type: "batchRename"; tab: number; items: Source[] };
 
 export const tabs = signal<Tab[]>([]);
@@ -160,7 +161,7 @@ export const toast = signal<string | null>(null);
 export const busy = signal(false);
 export type Job = {
   id: number;
-  kind: Mode | "trash" | "delete" | "undo" | "redo" | "organize" | "extract";
+  kind: Mode | "trash" | "delete" | "undo" | "redo" | "organize" | "extract" | "keepOnDevice" | "freeUpSpace";
   status: Status;
   /** Bytes per second lately. */
   speed: number | null;
@@ -1781,6 +1782,32 @@ export async function mapDrive(disconnect = false) {
   await (disconnect ? api.disconnectDrive() : api.mapDrive()).catch(unlessCancelled);
   await refreshDrives();
 }
+
+export const askNetworkLocation = () => void (dialog.value = { type: "networkLocation" });
+
+/**
+ * Connects a shared folder or WebDAV site and opens it. Without a drive letter
+ * it becomes a favorite, so it can be found again. Failures are for the dialog to show.
+ */
+export async function addNetworkLocation(input: string, letter: string | null) {
+  const path = await api.addNetworkLocation(input, letter);
+  dialog.value = null;
+  if (letter === null && !favoritePaths(settings.peek()?.favorites ?? []).includes(path)) await toggleFavorite(path);
+  await refreshDrives();
+  await navigate(activeId.peek(), path);
+}
+
+/**
+ * Keeps the selected items of a sync provider such as OneDrive on this device,
+ * or frees their space. Nothing in them changes, so there is nothing to undo.
+ */
+export const pinCloud = (id: number, keep: boolean) =>
+  working(async () => {
+    const items = await selectedPaths(id);
+    if (!items.length) return;
+    const job = await api.agentStart();
+    await finish(id, await track(job, keep ? "keepOnDevice" : "freeUpSpace", () => api.cloudPin(job, items, keep)), null);
+  });
 
 /** Opens the navigation pane down to the current folder, as Ctrl+Shift+E does in Explorer. */
 export function revealInTree() {

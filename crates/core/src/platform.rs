@@ -2,7 +2,7 @@
 //! exists so the app can be developed elsewhere.
 
 use crate::icon::{Icon, Pixels};
-use crate::listing::Mark;
+use crate::listing::{Cloud, Mark};
 use crate::progress::Progress;
 use crate::{Code, Error, Result};
 use serde::Serialize;
@@ -98,7 +98,11 @@ mod imp {
     const ATTR_OFFLINE: u32 = 0x1000;
     const ATTR_ENCRYPTED: u32 = 0x4000;
     const ATTR_RECALL_ON_OPEN: u32 = 0x0004_0000;
+    const ATTR_PINNED: u32 = 0x0008_0000;
+    const ATTR_UNPINNED: u32 = 0x0010_0000;
     const ATTR_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+    /// What the Cloud Files API says of a file no sync provider looks after.
+    const NOT_A_CLOUD_FILE: i32 = 376;
 
     fn wide(path: &Path) -> Vec<u16> {
         path.as_os_str().encode_wide().chain([0]).collect()
@@ -155,6 +159,84 @@ mod imp {
 
     fn recalls(attributes: u32) -> bool {
         attributes & (ATTR_RECALL_ON_OPEN | ATTR_RECALL_ON_DATA_ACCESS) != 0
+    }
+
+    /// From the attributes the folder listing already has. A file that is
+    /// neither pinned nor in the cloud is only known to be on this device
+    /// under a sync provider's folder (`synced`); a folder's own attributes
+    /// say nothing of what it holds unless it is pinned or left in the cloud.
+    pub fn cloud(meta: &std::fs::Metadata, synced: bool) -> Option<Cloud> {
+        cloud_of(meta.file_attributes(), meta.is_dir(), synced)
+    }
+
+    fn cloud_of(attributes: u32, dir: bool, synced: bool) -> Option<Cloud> {
+        match attributes {
+            a if a & ATTR_PINNED != 0 => Some(Cloud::Pinned),
+            a if recalls(a) || a & ATTR_OFFLINE != 0 || (dir && a & ATTR_UNPINNED != 0) => Some(Cloud::Online),
+            _ if synced && !dir => Some(Cloud::Local),
+            _ => None,
+        }
+    }
+
+    /// Whether a sync provider such as OneDrive looks after `path`. One call
+    /// for a whole folder, which reads nothing from the cloud.
+    pub fn is_synced(path: &Path) -> bool {
+        use windows::Win32::Storage::CloudFilters::{CfGetSyncRootInfoByPath, CF_SYNC_ROOT_INFO_BASIC};
+        let path = wide(path);
+        let mut info = [0u64; 2];
+        let size = std::mem::size_of_val(&info) as u32;
+        let mut len = 0;
+        unsafe {
+            CfGetSyncRootInfoByPath(PCWSTR(path.as_ptr()), CF_SYNC_ROOT_INFO_BASIC, info.as_mut_ptr().cast(), size, Some(&mut len))
+        }
+        .is_ok()
+    }
+
+    /// Marks an item to be kept on this device, or to have its space freed,
+    /// as `attrib +P -U` and `attrib -P +U` do. The provider follows it.
+    pub(crate) fn set_pinned(path: &Path, pinned: bool) -> std::io::Result<()> {
+        let now = std::fs::symlink_metadata(crate::paths::io(path))?.file_attributes();
+        let (on, off) = if pinned { (ATTR_PINNED, ATTR_UNPINNED) } else { (ATTR_UNPINNED, ATTR_PINNED) };
+        let wanted = (now | on) & !off;
+        if wanted == now {
+            return Ok(());
+        }
+        let path = wide(&crate::paths::io(path));
+        unsafe { SetFileAttributesW(PCWSTR(path.as_ptr()), FILE_FLAGS_AND_ATTRIBUTES(wanted)) }.map_err(|e| os_error(&e))
+    }
+
+    /// Downloads all of a file that is only in the cloud. A file that no
+    /// provider looks after is left as it is.
+    pub(crate) fn hydrate(path: &Path) -> std::io::Result<()> {
+        use windows::Win32::Storage::CloudFilters::{CfHydratePlaceholder, CF_HYDRATE_FLAG_NONE};
+        let file = open_placeholder(path, FILE_READ_ATTRIBUTES | FILE_READ_DATA)?;
+        let handle = HANDLE(file.as_raw_handle());
+        cloud_call(unsafe { CfHydratePlaceholder(handle, 0, -1, CF_HYDRATE_FLAG_NONE, None) })
+    }
+
+    /// Leaves only the file's name and details on this device. A read-only
+    /// file can't be opened for writing; changing its permissions also does.
+    pub(crate) fn dehydrate(path: &Path) -> std::io::Result<()> {
+        use windows::Win32::Storage::CloudFilters::{CfDehydratePlaceholder, CF_DEHYDRATE_FLAG_NONE};
+        let file = open_placeholder(path, FILE_READ_ATTRIBUTES | FILE_WRITE_DATA)
+            .or_else(|_| open_placeholder(path, FILE_READ_ATTRIBUTES | WRITE_DAC))?;
+        let handle = HANDLE(file.as_raw_handle());
+        cloud_call(unsafe { CfDehydratePlaceholder(handle, 0, -1, CF_DEHYDRATE_FLAG_NONE, None) })
+    }
+
+    /// Other programs may keep the file open meanwhile.
+    fn open_placeholder(path: &Path, access: FILE_ACCESS_RIGHTS) -> std::io::Result<File> {
+        OpenOptions::new()
+            .access_mode(access.0)
+            .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).0)
+            .open(crate::paths::io(path))
+    }
+
+    fn cloud_call(result: windows::core::Result<()>) -> std::io::Result<()> {
+        match result.map_err(|e| os_error(&e)) {
+            Err(e) if e.raw_os_error() == Some(NOT_A_CLOUD_FILE) => Ok(()),
+            other => other,
+        }
     }
 
     /// The shell reads desktop.ini only in folders marked this way.
@@ -791,6 +873,52 @@ mod imp {
                 c => Err(Error::new(Code::OpenFailed, format!("{:#x}", c.0))),
             }
         })
+    }
+
+    /// Connects a network folder, as drive `letter` that comes back at sign-in
+    /// or without a drive. Windows asks for a name and password if needed.
+    pub fn connect_network(window: isize, unc: &str, letter: Option<char>) -> Result<()> {
+        use windows::Win32::NetworkManagement::WNet::{
+            WNetAddConnection3W, CONNECT_INTERACTIVE, CONNECT_PROMPT, CONNECT_UPDATE_PROFILE, NETRESOURCEW, NET_CONNECT_FLAGS, RESOURCETYPE_DISK,
+        };
+        let mut remote: Vec<u16> = unc.encode_utf16().chain([0]).collect();
+        let mut local: Option<Vec<u16>> = letter.map(|l| format!("{l}:").encode_utf16().chain([0]).collect());
+        let resource = NETRESOURCEW {
+            dwType: RESOURCETYPE_DISK,
+            lpLocalName: local.as_mut().map_or(PWSTR::null(), |l| PWSTR(l.as_mut_ptr())),
+            lpRemoteName: PWSTR(remote.as_mut_ptr()),
+            ..Default::default()
+        };
+        let keep = if letter.is_some() { CONNECT_UPDATE_PROFILE } else { NET_CONNECT_FLAGS(0) };
+        let owner = windows::Win32::Foundation::HWND(window as _);
+        let code = unsafe { WNetAddConnection3W(Some(owner), &resource, None, None, CONNECT_INTERACTIVE | CONNECT_PROMPT | keep) };
+        match code {
+            ERROR_SUCCESS => Ok(()),
+            ERROR_CANCELLED => Err(Code::Cancelled.into()),
+            c => Err(Error::new(Code::OpenFailed, format!("{unc}: {}", std::io::Error::from_raw_os_error(c.0 as i32)))),
+        }
+    }
+
+    /// Whether the service that reaches WebDAV sites is running.
+    pub fn web_client_running() -> bool {
+        use windows::Win32::System::Services::{
+            CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_MANAGER_CONNECT, SERVICE_QUERY_STATUS, SERVICE_RUNNING,
+            SERVICE_STATUS,
+        };
+        unsafe {
+            let Ok(manager) = OpenSCManagerW(None, None, SC_MANAGER_CONNECT) else { return false };
+            let mut status = SERVICE_STATUS::default();
+            let running = match OpenServiceW(manager, windows::core::w!("WebClient"), SERVICE_QUERY_STATUS) {
+                Ok(service) => {
+                    let ok = QueryServiceStatus(service, &mut status).is_ok();
+                    let _ = CloseServiceHandle(service);
+                    ok && status.dwCurrentState == SERVICE_RUNNING
+                }
+                Err(_) => false,
+            };
+            let _ = CloseServiceHandle(manager);
+            running
+        }
     }
 
     /// Starts a program, or opens a URI. `file` must be absolute: otherwise
@@ -1567,6 +1695,22 @@ mod imp {
         }
 
         #[test]
+        fn cloud_state_comes_from_the_attributes() {
+            const NORMAL: u32 = 0x80;
+            assert_eq!(cloud_of(NORMAL, false, false), None);
+            assert_eq!(cloud_of(NORMAL, false, true), Some(Cloud::Local));
+            assert_eq!(cloud_of(ATTR_RECALL_ON_DATA_ACCESS | ATTR_OFFLINE, false, false), Some(Cloud::Online));
+            assert_eq!(cloud_of(ATTR_UNPINNED | ATTR_RECALL_ON_DATA_ACCESS, false, true), Some(Cloud::Online));
+            assert_eq!(cloud_of(ATTR_PINNED, false, true), Some(Cloud::Pinned));
+            // Being freed, but still here.
+            assert_eq!(cloud_of(ATTR_UNPINNED, false, true), Some(Cloud::Local));
+            // A folder holds a mix unless it is pinned or left in the cloud.
+            assert_eq!(cloud_of(0x10, true, true), None);
+            assert_eq!(cloud_of(0x10 | ATTR_PINNED, true, true), Some(Cloud::Pinned));
+            assert_eq!(cloud_of(0x10 | ATTR_UNPINNED, true, true), Some(Cloud::Online));
+        }
+
+        #[test]
         fn records_are_only_looked_for_in_a_bin() {
             let tmp = tempfile::tempdir().unwrap();
             let drive = tmp.path().ancestors().last().unwrap();
@@ -1779,6 +1923,34 @@ mod imp {
 
     pub(crate) fn is_on_local_drive(path: &Path) -> bool {
         path.is_absolute()
+    }
+
+    pub fn cloud(_meta: &std::fs::Metadata, _synced: bool) -> Option<Cloud> {
+        None
+    }
+
+    pub fn is_synced(_path: &Path) -> bool {
+        false
+    }
+
+    pub(crate) fn set_pinned(_path: &Path, _pinned: bool) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
+    pub(crate) fn hydrate(_path: &Path) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    pub(crate) fn dehydrate(_path: &Path) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    pub fn connect_network(_window: isize, _unc: &str, _letter: Option<char>) -> Result<()> {
+        Err(Code::Unsupported.into())
+    }
+
+    pub fn web_client_running() -> bool {
+        false
     }
 
     pub fn map_drive(_window: isize) -> Result<()> {

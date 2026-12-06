@@ -4,7 +4,7 @@ import { api } from "../api";
 import type { ImageInfo, PathKey, Row } from "../api";
 import { t } from "../i18n";
 import {
-  askBatchRename, askClearRecent, askTrash, clipboard, forgetRecent, hasRecentTerm, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
+  askBatchRename, askClearRecent, askNetworkLocation, pinCloud, askTrash, clipboard, forgetRecent, hasRecentTerm, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
   inFolder, isFixed, mapDrive, navigate, newTab, newWindow, openLocation, openPreview, openRow, openTargetLocation, openTerminal, openWith, paste,
   pasteShortcut, placeAt, saveSettings, settings, placeProperties, placeShellMenu, reload, runAsAdmin, setWallpaper, shellMenu, shortcutsHere, showProperties,
   startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo, newFavoriteGroup, placeFavorites, openRules,
@@ -106,6 +106,7 @@ function computerItems(): Item[] {
   return [
     { label: t("mapDrive"), icon: "network", run: () => mapDrive(), line: true },
     { label: t("disconnectDrive"), icon: "disconnect", run: () => mapDrive(true) },
+    { label: t("addNetworkLocation"), icon: "add", run: askNetworkLocation },
   ];
 }
 
@@ -284,9 +285,21 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
       { label: t("copyPath"), icon: "path", keys: "Ctrl+Shift+C", run: () => copyPaths(id) },
       { label: t("createShortcut"), icon: "link", run: () => shortcutsHere(id), disabled: !folder },
       { label: t("tags"), icon: "tag", run: () => tagItems(id).then((items) => openAt(at.x, at.y, items), fail) },
+      ...(row.synced ? cloudItems(id, row) : []),
       ...last,
     ],
   };
+}
+
+/** As in Explorer for files of OneDrive and other sync providers. A folder may hold both kinds, so it gets both. */
+function cloudItems(id: number, row: Row): Item[] {
+  return [
+    {
+      label: t("keepOnDevice"), icon: "keepOnDevice", run: () => pinCloud(id, true),
+      disabled: !row.folder && row.cloud === "pinned", line: true,
+    },
+    { label: t("freeUpSpace"), icon: "cloud", run: () => pinCloud(id, false), disabled: !row.folder && row.cloud === "online" },
+  ];
 }
 
 export const openSort = (anchor: HTMLElement, id: number) =>

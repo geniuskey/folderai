@@ -1046,6 +1046,13 @@ dialog .body .diag-item p { margin: 4px 0 0; }
 .group-head .rule { flex: 1; align-self: center; margin-top: 6px; border-top: 1px solid var(--line); }
 .group-head:hover { border-radius: 4px; background: var(--hover); }
 .row .created { color: var(--muted); }
+.row .status { color: var(--muted); }
+.cloud { display: inline-flex; flex: none; align-items: center; gap: 6px; min-width: 0; }
+.cloud .glyph { font-size: 12px; }
+.cloud.online .glyph { color: var(--accent); }
+.cloud.local .glyph, .cloud.pinned .glyph { color: var(--good); }
+.cloud .text { overflow: hidden; text-overflow: ellipsis; }
+.name > .cloud { margin-left: 2px; }
 
 /* The select-all box in the name column's header. */
 .head .checkbox.all { top: calc(50% - 7px); left: 6px; opacity: 1; pointer-events: auto; cursor: default; }

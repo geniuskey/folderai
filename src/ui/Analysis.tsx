@@ -91,6 +91,7 @@ function ScanBar({ tab }: { tab: Tab }) {
             {s.live && !s.refreshing && <span class="note" title={t("scanLiveHelp")}>{t("scanLive")}</span>}
           </span>
           <span class="muted">{t("scanStats", number(s.files), number(s.dirs), number(s.elapsedMs / 1000, 1))}</span>
+          {s.cloud ? <span class="muted">{t("cloudOnly", bytes(s.cloud))}</span> : null}
           {missed > 0 && (
             <button class="link" onClick={() => (dialog.value = { type: "issues", scan: s.scan, total: missed })}>
               {t("issuesFound", number(missed))}

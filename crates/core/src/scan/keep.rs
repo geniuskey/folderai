@@ -204,7 +204,7 @@ impl Scan {
             return Err(Error::new(Code::Io, "damaged snapshot"));
         }
         let scan = Self::create(id, snap.root.clone())?;
-        let mut tree = Tree { nodes: Vec::with_capacity(snap.nodes.len()), issues: vec![], dirs: snap.dirs };
+        let mut tree = Tree { nodes: Vec::with_capacity(snap.nodes.len()), issues: vec![], dirs: snap.dirs, cloud: None };
         // Folders whose contents are still being added, with where they end.
         let mut open: Vec<(NodeId, usize)> = Vec::new();
         for (i, s) in snap.nodes.iter().enumerate() {
@@ -339,6 +339,7 @@ impl Scan {
             (n.size, n.files, n.pending)
         };
         let dirs_before = dirs_below(tree, at);
+        tree.cloud = if at == ROOT { fresh.cloud } else { None };
         let issues = std::mem::take(&mut tree.issues);
         tree.issues = issues.into_iter().filter(|(id, _)| !is_below(tree, *id, at)).collect();
 

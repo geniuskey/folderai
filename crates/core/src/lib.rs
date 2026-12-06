@@ -4,6 +4,7 @@
 pub mod agent;
 pub mod archive;
 pub mod cleanup;
+pub mod cloud;
 pub mod complete;
 pub mod details;
 pub mod diagnose;
@@ -22,6 +23,7 @@ pub mod index;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod launch;
 pub mod listing;
+pub mod network;
 pub mod nlsearch;
 pub mod ops;
 pub mod paths;

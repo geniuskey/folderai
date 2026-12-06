@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
-import type { RecentSize, Row } from "../api";
+import type { Cloud, RecentSize, Row } from "../api";
 import { bytes, dateTime, percent, sizeCell, splitName, typeName } from "../format";
 import { dragFiles, follow, scrollNear } from "../drag";
 import { errorText, t } from "../i18n";
@@ -114,8 +114,9 @@ export function FileList({ tab }: { tab: Tab }) {
   const shownColumns = (table ? layout.value.columns.filter((c) => !hiddenColumns.includes(c)) : COLUMNS)
     .filter((c) => (analysis ? c === "name" || c === "size" : c !== "location" || tab.query))
     .filter((c) => c !== "tags" || (table && layout.value.tagColumn))
-    .filter((c) => c !== "created" || table);
+    .filter((c) => (c !== "created" && c !== "status") || table);
   const tagDots = !shownColumns.includes("tags");
+  const cloudMark = !shownColumns.includes("status");
   const margin = grid ? MARGIN.grid : MARGIN.rows;
   const cell = {
     width: shape.width ?? Math.max(1, width - 2 * margin.x),
@@ -526,7 +527,7 @@ export function FileList({ tab }: { tab: Tab }) {
           onMouseDown={(e) => onHeaderDown(e, column)}
           onClick={() => {
             // The click that ends a drag.
-            if (!headerDragged.current && column !== "tags") void setSort(tab.id, column);
+            if (!headerDragged.current && column !== "tags" && column !== "status") void setSort(tab.id, column);
             headerDragged.current = false;
           }}
         >
@@ -560,7 +561,8 @@ export function FileList({ tab }: { tab: Tab }) {
     };
     const tip = row && [
       row.name, `${t("type")}: ${typeName(row)}`, `${t("modified")}: ${dateTime(row.modified)}`,
-      ...(quiet ? [] : [`${t("size")}: ${size}`]), ...(row.note ? [row.note] : []),
+      ...(quiet ? [] : [`${t("size")}: ${size}`]), ...(row.cloud ? [`${t("status")}: ${t(`cloud_${row.cloud}`)}`] : []),
+      ...(row.note ? [row.note] : []),
     ].join("\n");
     const cells: Record<Column, ComponentChildren> = {
       name: (
@@ -574,9 +576,11 @@ export function FileList({ tab }: { tab: Tab }) {
             <span class="text">{row ? splitName(row)[0] : "…"}</span>
           )}
           {table && row?.note && <span class="note">{row.note}</span>}
+          {cloudMark && row?.cloud && <CloudState cloud={row.cloud} />}
           {tagDots && <TagDots names={row?.tags} />}
         </span>
       ),
+      status: <span key="status" class="cell status" role="gridcell">{row?.cloud && <CloudState cloud={row.cloud} named />}</span>,
       tags: <span key="tags" class="cell tags" role="gridcell"><TagNames names={row?.tags} /></span>,
       location: (
         <span key="location" class="cell location" role="gridcell" title={row?.location ?? ""}>{row?.location}</span>
@@ -766,5 +770,18 @@ function Spark({ sizes }: { sizes: (number | null)[] }) {
     <svg class="spark" width={w} height={h + 2} viewBox={`0 -1 ${w} ${h + 2}`} role="img" aria-label={t("monthTrend")}>
       <path d={path} />
     </svg>
+  );
+}
+
+const CLOUD_GLYPHS = { online: "cloud", local: "onDevice", pinned: "keepOnDevice" } as const;
+
+/** As Explorer's "Status" column: in the cloud only, on this device, or always kept on it. */
+function CloudState({ cloud, named = false }: { cloud: Cloud; named?: boolean }) {
+  const label = t(`cloud_${cloud}`);
+  return (
+    <span class={`cloud ${cloud}`} title={label}>
+      <Glyph name={CLOUD_GLYPHS[cloud]} />
+      <span class={named ? "text" : "sr-only"}>{label}</span>
+    </span>
   );
 }

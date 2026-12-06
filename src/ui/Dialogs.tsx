@@ -19,7 +19,7 @@ import type { GlyphName } from "./Icon";
 import { Splitter } from "./Splitter";
 import { UpdateSection } from "./Update";
 import {
-  active, analyzing, applyViewToAll, asError, clearRecent, closeSettings, confirmBatchRename, confirmPlan, confirmUndo, dialog, discardPlan,
+  active, addNetworkLocation, analyzing, applyViewToAll, drives, asError, clearRecent, closeSettings, confirmBatchRename, confirmPlan, confirmUndo, dialog, discardPlan,
   fail, inFolder, portable, resetFolderView, ruleDraft, saveSettings, settings, storeEdition, tabTitle, undoRuleRun,
 } from "../store";
 import type { Dialog, SettingsPage } from "../store";
@@ -43,6 +43,8 @@ export function Dialogs() {
       return <IssuesDialog d={d} />;
     case "clearRecent":
       return <ClearRecentDialog />;
+    case "networkLocation":
+      return <NetworkLocationDialog />;
     case "batchRename":
       return <BatchRenameDialog d={d} />;
   }
@@ -281,6 +283,59 @@ function ClearRecentDialog() {
       </>}
     >
       <p>{t("clearRecentConfirm")}</p>
+    </Modal>
+  );
+}
+
+/** Drive letters not in use, from Z down as Explorer offers them. */
+const freeLetters = () => {
+  const used = new Set(drives.peek().map((d) => d.path[0]?.toUpperCase()));
+  return [..."ZYXWVUTSRQPONMLKJIHGFED"].filter((l) => !used.has(l));
+};
+
+/** A shared folder or WebDAV site. Windows asks for the password and keeps it; the app never sees it. */
+function NetworkLocationDialog() {
+  const [input, setInput] = useState("");
+  const [letter, setLetter] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  const letters = useMemo(freeLetters, []);
+  const connect = async () => {
+    setConnecting(true);
+    setError(null);
+    try {
+      await addNetworkLocation(input, letter || null);
+    } catch (e) {
+      const { code, detail } = asError(e);
+      if (code !== "cancelled") setError(code === "webClient" ? errorText(code) : `${errorText(code)} ${detail}`);
+    } finally {
+      setConnecting(false);
+    }
+  };
+  return (
+    <Modal
+      title={t("addNetworkLocation")}
+      class="network-location"
+      onCancel={close}
+      actions={<>
+        <button class="standard" onClick={close}>{t("cancel")}</button>
+        <button id="confirm" class="primary" disabled={!input.trim() || connecting} onClick={() => void connect()}>{t("connect")}</button>
+      </>}
+    >
+      <form class="batch-rules" onSubmit={(e) => { e.preventDefault(); if (input.trim() && !connecting) void connect(); }}>
+        <label class="batch-pattern"><span>{t("networkAddress")}</span>
+          <input autofocus spellcheck={false} placeholder={String.raw`https://example.com/dav  ·  \\server\share`} value={input}
+            onInput={(e) => setInput(e.currentTarget.value)} />
+        </label>
+        <label><span>{t("driveLetter")}</span>
+          <select value={letter} onChange={(e) => setLetter(e.currentTarget.value)}>
+            <option value="">{t("noDriveLetter")}</option>
+            {letters.map((l) => <option key={l} value={l}>{`${l}:`}</option>)}
+          </select>
+        </label>
+        <p class="muted">{t("networkLocationHelp")}</p>
+      </form>
+      {error && <p class="warning" role="alert">{error}</p>}
     </Modal>
   );
 }

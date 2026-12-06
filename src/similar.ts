@@ -30,6 +30,6 @@ export function photoRow(photo: SimilarPhoto, index: number): Row {
   return {
     index, path: photo.path, name, ext: dot > 0 ? name.slice(dot + 1).toLowerCase() : "", kind: "file", folder: false,
     ownIcon: false, typeName: null, size: { state: "known", bytes: photo.size }, modified: photo.modified, created: null,
-    mark: null, location: null,
+    mark: null, cloud: null, location: null,
   };
 }
