@@ -250,6 +250,36 @@ pub fn alert(before: &Sample, now: &Sample) -> Option<Alert> {
     Some(Alert { root: now.root.clone(), since: before.day.to_string(), lost, free, total, cause })
 }
 
+/// A folder that grew between two records.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Grown {
+    pub path: PathBuf,
+    pub size: u64,
+    pub grew: u64,
+}
+
+/// Folders that grew by `least` or more, largest growth first. As with an
+/// alert's cause, a folder gives way to those inside that grew by `least`
+/// when one of them holds at least half of its growth.
+pub fn grown(before: &Sample, now: &Sample, least: u64) -> Vec<Grown> {
+    let then: HashMap<String, u64> = keys(&before.folders).into_iter().zip(before.folders.iter().map(|f| f.size)).collect();
+    let now_keys = keys(&now.folders);
+    let grew = |i: usize| now.folders[i].size.saturating_sub(then.get(&now_keys[i]).copied().unwrap_or(0));
+    let mut out = Vec::new();
+    let mut stack = vec![0];
+    while let Some(at) = stack.pop() {
+        let big: Vec<usize> = now.children(at).filter(|c| !now.folders[*c].ended && grew(*c) >= least).collect();
+        if at != 0 && !big.iter().any(|c| grew(*c) >= grew(at).div_ceil(2)) {
+            out.push(Grown { path: now.path(at), size: now.folders[at].size, grew: grew(at) });
+        } else {
+            stack.extend(big);
+        }
+    }
+    out.sort_by_key(|g| Reverse(g.grew));
+    out
+}
+
 /// A record without its folders.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SampleHead {
@@ -499,6 +529,14 @@ impl TrendStore {
         let before = self.days(&now.root).into_iter().rev().filter(|d| *d <= now.day.plus(-ALERT_DAYS)).find_map(|d| self.load(&now.root, d))?;
         let found = alert(&before, now)?;
         self.may_alert(&now.root, now.day, ALERT_DAYS).then_some(found)
+    }
+
+    /// The newest record of `root` and the newest one at least a week older.
+    pub fn last_week(&self, root: &Path) -> Option<(Sample, Sample)> {
+        let days = self.days(root);
+        let now = self.load(root, *days.last()?)?;
+        let before = days.iter().rev().filter(|d| **d <= now.day.plus(-ALERT_DAYS)).find_map(|d| self.load(root, *d))?;
+        Some((before, now))
     }
 
     /// The record of `day` from the drive that holds `folder`.
@@ -929,6 +967,47 @@ mod tests {
         let next = at("2026-12-03", 90 * GB, 220 * GB);
         assert_eq!(store.alert_for(&next), None, "once a week");
         assert!(store.alert_for(&at("2026-12-08", 120 * GB, 190 * GB)).is_some());
+    }
+
+    #[test]
+    fn growth_is_told_where_it_happened() {
+        const GB: u64 = 1 << 30;
+        let at = |day_text: &str, videos: u64, games: u64| {
+            let folders = vec![
+                f(0, "", 300 * GB + videos + games),
+                f(0, "Users", 100 * GB + videos),
+                f(1, "me", 100 * GB + videos),
+                f(2, "Videos", videos),
+                f(0, "Games", games),
+                f(4, "A", games / 3),
+                f(4, "B", games / 3),
+                f(4, "C", games / 3),
+                f(0, "Windows", 200 * GB),
+            ];
+            sample(day_text, folders)
+        };
+        let before = at("2026-11-24", 10 * GB, 20 * GB);
+        let now = at("2026-12-01", 25 * GB, 26 * GB);
+        let got = grown(&before, &now, GB);
+        let c = Path::new("C:\\");
+        assert_eq!(
+            got,
+            [
+                Grown { path: c.join("Users").join("me").join("Videos"), size: 25 * GB, grew: 15 * GB },
+                Grown { path: c.join("Games"), size: 26 * GB, grew: 6 * GB },
+            ],
+            "no folder in Games holds half of what it grew"
+        );
+        assert!(grown(&before, &now, 20 * GB).is_empty());
+
+        let tmp = tempfile::tempdir().unwrap();
+        let store = TrendStore::new(tmp.path().join("trend"));
+        store.save(&before).unwrap();
+        store.save(&at("2026-11-28", 20 * GB, 20 * GB)).unwrap();
+        assert!(store.last_week(c).is_none(), "not a week apart yet");
+        store.save(&now).unwrap();
+        let (then, last) = store.last_week(c).unwrap();
+        assert_eq!((then.day, last.day), (day("2026-11-24"), day("2026-12-01")));
     }
 
     #[test]

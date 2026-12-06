@@ -14,6 +14,7 @@ import type { Section } from "../store";
 import { groupItems, newItems, sortItems, viewItems } from "./commands";
 import type { Item } from "./commands";
 import { FileIcon, Glyph, rowIcon } from "./Icon";
+import { openDiagnosis } from "./Diagnosis";
 import { openQuickLook } from "./QuickLook";
 import { ARCHIVES, imageLabel, isArchive, previewKind, previewSource } from "../preview";
 import { layout, setLayout } from "../layout";
@@ -76,6 +77,9 @@ function favoriteGroupItems(path: PathKey): Item[] {
   return items;
 }
 
+/** Local fixed drives, whose space can be diagnosed. */
+const diagnosable = (path: PathKey) => drives.peek().some((d) => d.path === path && d.kind === "fixed");
+
 function folderItems(path: PathKey, id: number): Item[] {
   const starred = favorites.peek().some((f) => f.path === path);
   return [
@@ -90,6 +94,7 @@ function folderItems(path: PathKey, id: number): Item[] {
       { label: t("moveToGroup"), icon: "folder" as const, sub: () => favoriteGroupItems(path) },
       { label: t("ruleForFolder"), icon: "list" as const, run: () => openRules({ folder: path }) },
     ]),
+    ...(diagnosable(path) ? [{ label: t("diagnoseDrive"), icon: "diagnose" as const, run: () => openDiagnosis(path) }] : []),
   ];
 }
 

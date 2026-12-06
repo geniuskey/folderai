@@ -24,6 +24,7 @@ import { FileList } from "./FileList";
 import { DetailsPane, useSelectedSize } from "./Details";
 import { dropOn, FileIcon, Glyph, placeIcon, rowIcon } from "./Icon";
 import type { GlyphName } from "./Icon";
+import { Diagnosis } from "./Diagnosis";
 import { JobPanel } from "./JobPanel";
 import { dropDown, dropDownLater, Menu, openAt, openSort, openView } from "./Menu";
 import type { Item } from "./commands";
@@ -107,6 +108,7 @@ export function Shell() {
       <Menu />
       <TagPrompt />
       {palette.value && <Palette key={`palette-${tab.id}`} tab={tab} />}
+      <Diagnosis />
       <Dialogs />
     </div>
   );

@@ -30,7 +30,7 @@ export function SpaceTools({ tab }: { tab: Tab }) {
 }
 
 /** Always asks first, whatever the settings say, and keeps everything undoable. */
-async function recycle(paths: PathKey[]) {
+export async function recycle(paths: PathKey[]) {
   if (!paths.length) return;
   try {
     const { token, plan } = await api.planTrash(paths);
@@ -41,7 +41,7 @@ async function recycle(paths: PathKey[]) {
 }
 
 /** Paths that are gone after a file operation, checked each time one ends. */
-function useGone(paths: PathKey[]) {
+export function useGone(paths: PathKey[]) {
   const [gone, setGone] = useState<ReadonlySet<PathKey>>(new Set());
   const changed = foldersChanged.value;
   useEffect(() => {

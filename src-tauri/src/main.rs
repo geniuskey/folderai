@@ -24,6 +24,7 @@ use folderai_core::image_info::{self, ImageInfo};
 use folderai_core::launch::{self, Target};
 use folderai_core::complete::{self, Completion};
 use folderai_core::details::{self, ItemInfo};
+use folderai_core::diagnose;
 use folderai_core::listing::{Group, GroupSpec, Listing, Row, SortBy};
 use folderai_core::nlsearch::{self, Day};
 use folderai_core::ops::{self, Mode, NewName, OnConflict, PastePlan, Report, TrashPlan};
@@ -822,6 +823,27 @@ async fn scan_cleanup(
     days: u32,
 ) -> Result<folderai_core::cleanup::Cleanup> {
     pool(app, move |app| folderai_core::cleanup::candidates(&*app.scan(scan)?, node, now_ms(), days)).await
+}
+
+/// Measures what takes a drive's space as job `job`, which can be followed and cancelled.
+#[tauri::command]
+async fn drive_diagnose(app: State<'_, Shared>, job: u64, root: PathKey) -> Result<diagnose::Report> {
+    pool(app, move |app| {
+        let places = diagnose::Places::current();
+        app.job(job, |progress| diagnose::run(&root.0, &places, &app.scan_cache, app.trend.store(), now_ms(), progress))
+    })
+    .await
+}
+
+/// Empties a drive's Recycle Bin for good. The page asks the user first.
+#[tauri::command]
+async fn recycle_bin_empty(app: State<'_, Shared>, root: PathKey) -> Result<()> {
+    pool(app, move |_| platform::empty_recycle_bin(&root.0)).await
+}
+
+#[tauri::command]
+async fn cleanup_tool_open(app: State<'_, Shared>, tool: diagnose::Tool, root: PathKey) -> Result<()> {
+    pool(app, move |_| diagnose::open(tool, &root.0)).await
 }
 
 #[tauri::command]
@@ -1842,6 +1864,9 @@ fn main() {
             scan_diff,
             scan_duplicates,
             scan_cleanup,
+            drive_diagnose,
+            recycle_bin_empty,
+            cleanup_tool_open,
             paths_present,
             paths_are_folders,
             open_recent_settings,

@@ -7,6 +7,7 @@ import { bytes } from "../format";
 import { t } from "../i18n";
 import { activeId, fail, getTab, navigate, portable, saveSettings, settings, toggleAnalysis, updateState } from "../store";
 import { compareDay } from "./Compare";
+import { openDiagnosis } from "./Diagnosis";
 
 const spaceAlerts = signal<SpaceAlert[]>([]);
 
@@ -43,6 +44,10 @@ export function SpaceNotice() {
   const alert = spaceAlerts.value[0];
   if (!alert) return null;
   const seen = () => void api.spaceAlertSeen(alert.root).catch(fail);
+  const diagnose = () => {
+    seen();
+    openDiagnosis(alert.root);
+  };
   const analyze = async () => {
     seen();
     const id = activeId.peek();
@@ -57,6 +62,7 @@ export function SpaceNotice() {
       <small>{t("spaceAlertFree", bytes(alert.free), bytes(alert.total))}</small>
       <header style={{ justifyContent: "flex-end" }}>
         <button class="standard" onClick={seen}>{t("spaceAlertDismiss")}</button>
+        <button id="space-notice-diagnose" class="standard" onClick={diagnose}>{t("diagnoseDrive")}</button>
         <button class="primary" onClick={() => void analyze().catch(fail)}>{t("spaceAlertAnalyze")}</button>
       </header>
     </section>

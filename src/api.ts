@@ -22,6 +22,25 @@ export type CleanupItem = {
   id: number; path: PathKey; kind: Kind; size: number; modified: number | null; reason: CleanupReason; rule: string;
 };
 export type Cleanup = { scan: number; focus: number; days: number; items: CleanupItem[]; total: number; truncated: boolean };
+export type DiagnoseWhat =
+  | "recycleBin" | "userTemp" | "windowsTemp" | "hibernation" | "pagefile" | "swapfile" | "windowsUpdate" | "deliveryOptimization"
+  | "winsxs" | "windowsOld" | "windowsSetup" | "systemDumps" | "npm" | "pnpm" | "yarn" | "pip" | "uv" | "cargo" | "gradle" | "maven"
+  | "nuget" | "goModules" | "conda" | "huggingFace" | "ollama" | "lmStudio" | "docker" | "wsl" | "android" | "unity" | "unreal"
+  | "browser" | "crashDumps" | "errorReports" | "buildFolders" | "installers" | "appCaches";
+export type Safety = "safe" | "regenerated" | "system" | "wanted";
+/** Windows' own way to clear something. */
+export type CleanupTool = "recycleBin" | "diskCleanup" | "storageSense";
+export type DrivePart = { path: PathKey; size: number };
+export type Finding = {
+  what: DiagnoseWhat; label: string | null; size: number; safety: Safety; parts: DrivePart[];
+  /** The parts may go to the Recycle Bin. `admin`: the command needs an administrator's rights. */
+  recycle: boolean; command: string | null; admin: boolean; tool: CleanupTool | null; partial: boolean;
+};
+export type Grown = { path: PathKey; size: number; grew: number };
+export type DriveReport = {
+  root: PathKey; total: number | null; free: number | null; findings: Finding[];
+  largest: DrivePart[]; largestMs: number | null; grown: Grown[]; grownSince: string | null; profile: PathKey | null;
+};
 export type SortBy = "name" | "location" | "modified" | "created" | "type" | "size" | "recent";
 /** Explorer's "Group by". */
 export type GroupBy = "name" | "modified" | "created" | "type" | "size";
@@ -579,6 +598,11 @@ export const api = {
   scanDuplicates: (job: number, scan: number, node: number) =>
     invoke<Duplicates>("scan_duplicates", { job, scan, node }),
   scanCleanup: (scan: number, node: number, days: number) => invoke<Cleanup>("scan_cleanup", { scan, node, days }),
+  /** `job` comes from `agentStart`, and can be followed and cancelled like any other. */
+  driveDiagnose: (job: number, root: PathKey) => invoke<DriveReport>("drive_diagnose", { job, root }),
+  /** Permanent: only after the user agreed. */
+  recycleBinEmpty: (root: PathKey) => invoke<void>("recycle_bin_empty", { root }),
+  cleanupToolOpen: (tool: CleanupTool, root: PathKey) => invoke<void>("cleanup_tool_open", { tool, root }),
   pathsPresent: (paths: PathKey[]) => invoke<boolean[]>("paths_present", { paths }),
   pathsAreFolders: (paths: PathKey[]) => invoke<boolean[]>("paths_are_folders", { paths }),
   createFolder: (parent: PathKey, name: string) => invoke<Report>("create_folder", { parent, name }),

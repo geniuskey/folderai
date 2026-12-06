@@ -878,6 +878,71 @@ mod imp {
         [ERROR_NOT_READY, ERROR_NO_MEDIA_IN_DRIVE].iter().any(|e| code == Some(e.0 as i32))
     }
 
+    /// Bytes and items in the drive's Recycle Bin.
+    pub fn recycle_bin(root: &Path) -> Option<(u64, u64)> {
+        let w = wide(root);
+        let mut info = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
+        unsafe { SHQueryRecycleBinW(PCWSTR(w.as_ptr()), &mut info) }.ok()?;
+        Some((u64::try_from(info.i64Size).ok()?, u64::try_from(info.i64NumItems).ok()?))
+    }
+
+    /// Empties the drive's Recycle Bin for good. Only after the user agreed to it.
+    pub fn empty_recycle_bin(root: &Path) -> Result<()> {
+        let w = wide(root);
+        on_sta(move || {
+            unsafe { SHEmptyRecycleBinW(None, PCWSTR(w.as_ptr()), SHERB_NOCONFIRMATION | SHERB_NOSOUND) }
+                .map_err(|e| Error::new(Code::Io, e.to_string()))
+        })
+    }
+
+    /// Opens the Recycle Bin in Explorer.
+    pub fn open_recycle_bin() -> Result<()> {
+        open_url("shell:RecycleBinFolder")
+    }
+
+    /// Windows' Disk Cleanup for the drive. It asks for an administrator's
+    /// rights itself, and only when the user chooses system files.
+    pub fn open_disk_cleanup(root: &Path) -> Result<()> {
+        let windows = std::env::var_os("SystemRoot").map(PathBuf::from).ok_or_else(|| Error::from(Code::NotFound))?;
+        let letter = root.to_string_lossy().chars().next().filter(char::is_ascii_alphabetic).ok_or_else(|| Error::from(Code::InvalidPath))?;
+        start(&windows.join(r"System32\cleanmgr.exe"), &format!("/d {letter}"), None, SW_SHOWNORMAL)
+    }
+
+    /// WSL distributions, by name, with the folder of their disk.
+    pub fn wsl_distros() -> Vec<(String, PathBuf)> {
+        use windows::Win32::System::Registry::{RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, HKEY, KEY_READ};
+        const LXSS: &str = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
+        let text = |key: &str, value: &str| {
+            let (key, value) = (wide(Path::new(key)), wide(Path::new(value)));
+            let mut buf = [0u16; 1024];
+            let mut len = size_of_val(&buf) as u32;
+            let found = unsafe {
+                RegGetValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(value.as_ptr()), RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len))
+            };
+            let len = buf.iter().position(|c| *c == 0)?;
+            (found == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&buf[..len]))
+        };
+        let mut key = HKEY::default();
+        let lxss = wide(Path::new(LXSS));
+        if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(lxss.as_ptr()), None, KEY_READ, &mut key) } != ERROR_SUCCESS {
+            return vec![];
+        }
+        let mut out = Vec::new();
+        for i in 0.. {
+            let mut name = [0u16; 256];
+            let mut len = name.len() as u32;
+            if unsafe { RegEnumKeyExW(key, i, Some(PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None) } != ERROR_SUCCESS {
+                break;
+            }
+            let sub = format!(r"{LXSS}\{}", String::from_utf16_lossy(&name[..len as usize]));
+            if let (Some(distro), Some(base)) = (text(&sub, "DistributionName"), text(&sub, "BasePath")) {
+                out.push((distro, PathBuf::from(base.trim_start_matches(r"\\?\"))));
+            }
+        }
+        let _ = unsafe { RegCloseKey(key) };
+        out
+    }
+
     /// The size and free space of the volume holding `path`, in bytes. Only
     /// for local paths: a disconnected network drive can hang.
     pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
@@ -1726,6 +1791,26 @@ mod imp {
 
     pub fn disk_space(_path: &Path) -> Option<(u64, u64)> {
         None
+    }
+
+    pub fn recycle_bin(_root: &Path) -> Option<(u64, u64)> {
+        None
+    }
+
+    pub fn empty_recycle_bin(_root: &Path) -> Result<()> {
+        Err(Code::Unsupported.into())
+    }
+
+    pub fn open_recycle_bin() -> Result<()> {
+        Err(Code::Unsupported.into())
+    }
+
+    pub fn open_disk_cleanup(_root: &Path) -> Result<()> {
+        Err(Code::Unsupported.into())
+    }
+
+    pub fn wsl_distros() -> Vec<(String, PathBuf)> {
+        Vec::new()
     }
 
     pub fn drives() -> Vec<Drive> {

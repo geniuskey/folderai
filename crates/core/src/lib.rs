@@ -6,6 +6,7 @@ pub mod archive;
 pub mod cleanup;
 pub mod complete;
 pub mod details;
+pub mod diagnose;
 pub mod dupes;
 pub mod edit;
 pub mod text_edit;

@@ -5,7 +5,7 @@ import type { Key } from "../i18n";
 import { layout } from "../layout";
 import {
   activeId, analyzing, askBatchRename, askTrash, busy, canReopenTab, closedTabs, cancelScan, clipboard, clearSelection, closeOtherTabs, compress, closeTab, copyPath,
-  copyPaths, createFolder, createTextFile, dialog, driveName, duplicateTab, editAddress, fail, favorites, goBack, goForward, goToText, goUp,
+  copyPaths, createFolder, createTextFile, dialog, driveName, drives, duplicateTab, editAddress, fail, favorites, goBack, goForward, goToText, goUp,
   history, inFolder, invertSelection, mapDrive, navigate, newTab, newTypes, newWindow, onDrives, openAssistant, openHelp, openTerminal, openWith, paste,
   pasteShortcut, placeName, reload, reopenTab, revealInTree, runAsAdmin, search, selectAll, settings, setWallpaper, shortcutsHere, shownDrives,
   showProperties, startRename, startScan, tabs, tabTitle, tabToNewWindow, THIS_PC, toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite,
@@ -18,6 +18,8 @@ import { find, inAll, looksLikePath, recentFirst, remember } from "./find";
 import type { Found } from "./find";
 import { FileIcon, Glyph, placeIcon } from "./Icon";
 import type { GlyphName, Icon } from "./Icon";
+import { openDiagnosis } from "./Diagnosis";
+import { driveOf } from "../diagnose";
 import { openQuickLook } from "./QuickLook";
 import { focusSearch, smartSearch } from "./SearchBox";
 import { promptNewTag, showTag, tagList, toggleTag } from "../tags";
@@ -75,6 +77,8 @@ function commands(tab: Tab): Entry[] {
   const starred = favorites.peek().some((f) => f.path === tab.path);
   const star = starred ? "removeFavorite" : "addFavorite";
   const { undo: before, redo: after } = history.peek();
+  // On This PC, or off the fixed drives, the first fixed drive: usually Windows'.
+  const drive = driveOf(tab.path, drives.peek()) ?? drives.peek().find((d) => d.kind === "fixed")?.path ?? null;
 
   const command = (key: Key, icon: GlyphName, keys: string, run: () => unknown, more: Partial<Entry> = {}): Entry =>
     ({ id: key, label: t(key), names: inAll(key), icon, keys, run, ...more });
@@ -132,6 +136,7 @@ function commands(tab: Tab): Entry[] {
     command(star, starred ? "unpin" : "pin", "", () => toggleFavorite(tab.path), {
       id: "favorite", disabled: tab.path === THIS_PC,
     }),
+    command("diagnoseDrive", "diagnose", "", () => drive && openDiagnosis(drive), { disabled: !drive }),
     command("analyze", "pie", "Ctrl+Shift+U", () => toggleAnalysis(id), { checked: analyzing(tab), disabled: !folder }),
     scan?.status === "running"
       ? command("stopScan", "close", "", () => cancelScan(id), { disabled: !analyzing(tab) })
