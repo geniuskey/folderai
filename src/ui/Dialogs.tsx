@@ -3,8 +3,10 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "pr
 import { api } from "../api";
 import { DEFAULT_RULE, plan, splitStem, TOKENS } from "../batchRename";
 import type { Casing, Order, Rule, Token } from "../batchRename";
-import type { Failure, IndexStatus, Issue, PathKey, PlanItem, PreviewKind, Settings } from "../api";
-import { bytes, number } from "../format";
+import type {
+  Failure, IndexStatus, Issue, PathKey, PlanItem, PreviewKind, SemanticStatus, Settings,
+} from "../api";
+import { bytes, dateTime, number } from "../format";
 import { errorText, t } from "../i18n";
 import type { Key } from "../i18n";
 import { DEFAULTS, layout, setLayout, TOOL_GROUP_NAMES } from "../layout";
@@ -525,6 +527,8 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
   const choices = draft.ai.model && !models.includes(draft.ai.model) ? [draft.ai.model, ...models] : models;
   const vision = draft.ai.visionModel;
   const visionChoices = vision && !models.includes(vision) ? [vision, ...models] : models;
+  const embedding = draft.ai.embeddingModel;
+  const embeddingChoices = embedding && !models.includes(embedding) ? [embedding, ...models] : models;
 
   const box = (id: string, label: Key, checked: boolean, change: (on: boolean) => void, disabled = false) => (
     <label class="check">
@@ -575,7 +579,9 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
             onClick={() => {
               // Favorites may have changed while this was open.
               const indexExclude = draft.indexExclude.map((x) => x.trim()).filter(Boolean);
-              void saveSettings({ ...draft, indexExclude, favorites: settings.peek()!.favorites }).then(() => {
+              const semanticFolders = draft.ai.semanticFolders.map((x) => x.trim()).filter(Boolean);
+              const ai = { ...draft.ai, semanticFolders };
+              void saveSettings({ ...draft, indexExclude, ai, favorites: settings.peek()!.favorites }).then(() => {
                 setLayout(view);
                 close();
               }, problem);
@@ -801,11 +807,71 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
                 </div>
               </fieldset>
             </SettingsCard>
+            <SettingsCard title="groupSemantic" icon="search">
+              <fieldset class="dependent" disabled={!draft.ai.enabled}>
+                {box("ai-semantic", "semanticEnable", draft.ai.semantic, (semantic) => ai({ semantic }))}
+                <small>{t("semanticHelp")}</small>
+                <fieldset class="dependent" disabled={!draft.ai.semantic}>
+                  <label for="ai-embedding-model">{t("embeddingModel")}</label>
+                  <select
+                    id="ai-embedding-model" value={embedding}
+                    onChange={(e) => ai({ embeddingModel: e.currentTarget.value })}
+                  >
+                    <option value="">{t("embeddingModelNone")}</option>
+                    {embeddingChoices.map((m) => <option key={m} value={m}>{m}</option>)}
+                  </select>
+                  <small>{t("embeddingModelHelp")}</small>
+                  <SemanticFolders value={draft.ai.semanticFolders} change={(semanticFolders) => ai({ semanticFolders })} />
+                </fieldset>
+              </fieldset>
+            </SettingsCard>
           </>
         )}
       </div>
       <div class="actions">{actions}</div>
     </aside>
+  );
+}
+
+/** The folders searched by meaning, one per line, and how far reading them has come. Blank lines are dropped on save. */
+function SemanticFolders({ value, change }: { value: PathKey[]; change: (next: PathKey[]) => void }) {
+  const [status, setStatus] = useState<SemanticStatus | null>(null);
+  const [cleared, setCleared] = useState(false);
+  const read = () => api.semanticStatus().then(setStatus, () => {});
+  useEffect(() => {
+    void read();
+    const timer = window.setInterval(read, 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const act = (run: () => Promise<void>) => void run().then(read, (e) => setStatus((s) => s && { ...s, error: asError(e) }));
+  const state = !status
+    ? ""
+    : status.running
+      ? t("semanticRunning", number(status.done), number(status.total), status.current)
+      : status.error
+        ? t("semanticFailed", `${errorText(status.error.code)} ${status.error.detail}`)
+        : status.updated === null
+          ? t("semanticNever")
+          : `${t("semanticCount", number(status.files), number(status.chunks))} · ${t("semanticUpdated", dateTime(status.updated))}`;
+  return (
+    <>
+      <label for="semantic-folders">{t("semanticFolders")}</label>
+      <textarea
+        id="semantic-folders" rows={3} spellcheck={false} value={value.join("\n")}
+        placeholder={status?.folders.join("\n")}
+        onInput={(e) => change(e.currentTarget.value.split("\n"))}
+      />
+      <small class="muted">{t("semanticFoldersHelp")}</small>
+      <p id="semantic-state" class="muted" role="status">{cleared && !status?.running ? t("semanticCleared") : state}</p>
+      <div class="inline">
+        {status?.running ? (
+          <button class="standard" onClick={() => act(api.semanticCancel)}>{t("semanticCancel")}</button>
+        ) : (
+          <button class="standard" onClick={() => act(() => (setCleared(false), api.semanticUpdate()))}>{t("semanticUpdate")}</button>
+        )}
+        <button class="standard" onClick={() => act(() => (setCleared(true), api.semanticClear()))}>{t("semanticClear")}</button>
+      </div>
+    </>
   );
 }
 

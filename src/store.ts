@@ -217,6 +217,9 @@ const APP_FAVORITES = "\0apps";
 export const onAppFavorites = ({ path, query }: Stop) => path === THIS_PC && query === APP_FAVORITES;
 /** Whether a search has a `recent:` term, and so has an order of its own. */
 export const hasRecentTerm = (query: string) => /(^|[\s|<!])recent:/i.test(query);
+/** Whether a search looks for files by meaning, which come closest first. */
+export const hasAboutTerm = (query: string) => /(^|[\s|<!])about:/i.test(query);
+export const hasOwnOrder = (query: string) => hasRecentTerm(query) || hasAboutTerm(query);
 export const inFolder = ({ path, query }: Stop) => path !== THIS_PC && !query;
 export const onDrives = ({ path, query }: Stop) => path === THIS_PC && !query;
 export const analyzing = (tab: Tab) => tab.analysis && inFolder(tab);
@@ -626,9 +629,9 @@ async function load(
   if (moved && renaming.peek()?.tab === id) renaming.value = null;
   // Each folder is shown the way it was last, or as folders above it ask.
   const own = moved && !query && !tab.analysis ? (viewFor(path) ?? defaultView()) : null;
-  // Only results can be sorted by their location, and only recent items by when they were opened.
-  const fits = (by: SortBy) => (by !== "location" || !!query) && (by !== "recent" || hasRecentTerm(query));
-  const fresh = moved && isRecent(query);
+  // Only results can be sorted by their location, and only recent items and files found by meaning in their own order.
+  const fits = (by: SortBy) => (by !== "location" || !!query) && (by !== "recent" || hasOwnOrder(query));
+  const fresh = moved && (isRecent(query) || hasAboutTerm(query));
   const sort = own?.sort ?? (fresh ? "recent" : fits(tab.sort) ? tab.sort : "name");
   const desc = own?.desc ?? (fresh ? false : tab.desc);
   const group = own ? (own.group ?? null) : tab.group;

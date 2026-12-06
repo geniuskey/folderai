@@ -32,6 +32,7 @@ pub enum Code {
     OpenFailed,
     ExtensionStopped,
     AiDisabled,
+    SemanticOff,
     AiEndpoint,
     AiConnection,
     AiResponse,

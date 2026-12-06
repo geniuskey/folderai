@@ -29,7 +29,7 @@ use folderai_core::ops::{self, Mode, NewName, OnConflict, PastePlan, Report, Tra
 use folderai_core::platform::{self, Accent, Drive};
 use folderai_core::preview::{self as file_preview, Media};
 use folderai_core::progress::{Progress, Status};
-use folderai_core::query::Set;
+use folderai_core::query::{Query, Set};
 use folderai_core::scan::{Baseline, Chart, IssueRow, Located, NodeId, Page, Presence, Scan, Summary};
 use folderai_core::index::{Exclude, Index, IndexStatus};
 use folderai_core::scan_cache::{SavedScan, ScanCache};
@@ -37,6 +37,7 @@ use folderai_core::trend::{self, Recorder, TrendStore};
 use folderai_core::scan_diff::Comparison;
 use folderai_core::scan_live;
 use folderai_core::search::{Options, Search, SearchSummary};
+use folderai_core::semantic::{self, Semantic, SemanticStatus};
 use folderai_core::settings::{Favorite, Settings};
 use folderai_core::shell_menu::Target as MenuTarget;
 use folderai_core::shell_new::{self, NewType};
@@ -124,6 +125,8 @@ struct App {
     scans: Mutex<HashMap<u64, Arc<Scan>>>,
     scan_cache: Arc<ScanCache>,
     index: Arc<Index>,
+    /// Documents searched by meaning.
+    semantic: Arc<Semantic>,
     trend: Arc<Recorder>,
     /// Drives whose free space went fast, until the user has seen them.
     alerts: Mutex<Vec<trend::Alert>>,
@@ -352,6 +355,14 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
         if !settings.ai.send_images {
             vision::forget();
         }
+        // Read again when what is read, or how, changed.
+        let reads = |s: &Settings| {
+            let ai = &s.ai;
+            (semantic::enabled(ai), ai.endpoint.clone(), ai.embedding_model.clone(), semantic::folders(ai), index_rules(s), s.shown())
+        };
+        if reads(&current) != reads(&settings) {
+            app.semantic.update(semantic_job(&settings));
+        }
         app.index.set_exclude(index_rules(&settings));
         app.index.set_enabled(settings.search_index);
         app.trend.set_enabled(settings.size_records);
@@ -368,6 +379,11 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
 
 fn index_rules(settings: &Settings) -> Exclude {
     Exclude::new(settings.index_skip_drives.iter().map(|d| d.0.clone()).collect(), &settings.index_exclude)
+}
+
+/// Search by meaning leaves out what the index and the list leave out.
+fn semantic_job(settings: &Settings) -> semantic::Job {
+    semantic::Job { settings: settings.ai.clone(), exclude: index_rules(settings), shown: settings.shown() }
 }
 
 #[tauri::command]
@@ -819,15 +835,30 @@ async fn search_start(
     text: String,
 ) -> Result<SearchSummary> {
     pool(app, move |app| {
-        let options = Options::from(&*lock(&app.settings));
+        let settings = lock(&app.settings).clone();
+        let options = Options::from(&settings);
+        // Asked first, as asking the model server can fail.
+        let (mut about, mut notes) = (HashMap::new(), HashMap::new());
+        for set in Query::parse(&text).sets() {
+            let Set::About(subject) = set else { continue };
+            let within: Vec<PathBuf> = roots.iter().map(|r| r.0.clone()).collect();
+            let found = app.semantic.find(&settings.ai, &subject, &within, semantic::MAX_FOUND)?;
+            app.semantic.refresh(semantic_job(&settings), now_ms());
+            let paths = found.into_iter().map(|f| {
+                notes.insert(f.path.0.clone(), f.snippet);
+                f.path.0
+            });
+            about.insert(subject, paths.collect::<Vec<_>>());
+        }
         let items = |set: &Set| match set {
             Set::Tag(name) => lock(&app.tags).tagged(name, now_ms()),
             Set::Recent => {
                 let own = lock(&app.recent).items();
                 folderai_core::recent::items(&own)
             }
+            Set::About(subject) => about.get(subject).cloned().unwrap_or_default(),
         };
-        let search = Search::start_with_sets(app.id(), &roots, &text, options, Some(&app.index), items)?;
+        let search = Search::start_with_sets(app.id(), &roots, &text, options, Some(&app.index), items)?.with_notes(notes);
         let summary = search.summary();
         lock(&app.searches).insert(summary.search, Arc::new(search));
         app.own(summary.search, &window);
@@ -860,10 +891,42 @@ async fn search_interpret(
     pool(app, move |app| {
         let settings = lock(&app.settings).ai.clone();
         let today = nlsearch::Day::parse(&today).unwrap_or_else(|| nlsearch::Day::of_ms(now_ms()));
-        let req = nlsearch::Request { settings: &settings, text: &text, today, force };
+        let semantic = semantic::enabled(&settings);
+        let req = nlsearch::Request { settings: &settings, text: &text, today, force, semantic };
         Ok(app.job(job, |progress| nlsearch::interpret(&req, Some(progress))))
     })
     .await
+}
+
+#[tauri::command]
+async fn semantic_status(app: State<'_, Shared>) -> Result<SemanticStatus> {
+    pool(app, move |app| Ok(app.semantic.status(&lock(&app.settings).ai))).await
+}
+
+/// Reads new and changed documents in the background.
+#[tauri::command]
+async fn semantic_update(app: State<'_, Shared>) -> Result<()> {
+    pool(app, move |app| {
+        let settings = lock(&app.settings).clone();
+        semantic::check(&settings.ai)?;
+        app.semantic.update(semantic_job(&settings));
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn semantic_cancel(app: State<'_, Shared>) -> Result<()> {
+    pool(app, move |app| {
+        app.semantic.cancel();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn semantic_clear(app: State<'_, Shared>) -> Result<()> {
+    pool(app, move |app| app.semantic.clear()).await
 }
 
 #[tauri::command]
@@ -1378,6 +1441,7 @@ async fn agent_ask(
             korean,
             now_ms: now_ms(),
             trend: records.then(|| app.trend.store()),
+            semantic: semantic::enabled(&settings).then_some(&*app.semantic),
             gate: Some(&Asking { app, job }),
         };
         app.job(job, |progress| agent::ask(&request, progress))
@@ -1673,12 +1737,19 @@ fn main() {
             index.set_exclude(index_rules(&settings));
             index.set_enabled(settings.search_index);
             let trend = Recorder::start(Arc::new(TrendStore::new(data_dir.join("trend"))), &index, settings.size_records);
+            let semantic = Semantic::new(data_dir.join("semantic.bin"));
+            if semantic::enabled(&settings.ai) {
+                // Reading what is kept can take a moment, which the window must not wait for.
+                let (semantic, job) = (Arc::clone(&semantic), semantic_job(&settings));
+                std::thread::spawn(move || semantic.refresh(job, now_ms()));
+            }
             app.manage(Arc::new(App {
                 settings: Mutex::new(settings),
                 settings_file: settings_file.clone(),
                 scans: Mutex::default(),
                 scan_cache: Arc::new(ScanCache::new(data_dir.join("scans"))),
                 index,
+                semantic,
                 trend: Arc::clone(&trend),
                 alerts: Mutex::default(),
                 hotkey,
@@ -1759,6 +1830,10 @@ fn main() {
             index_status,
             search_interpret,
             search_release,
+            semantic_status,
+            semantic_update,
+            semantic_cancel,
+            semantic_clear,
             create_folder,
             create_file,
             new_types,

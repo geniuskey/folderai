@@ -121,7 +121,7 @@ impl Exclude {
     }
 
     /// Whether what is inside this folder is left out.
-    fn skips(&self, folder: &Path) -> bool {
+    pub(crate) fn skips(&self, folder: &Path) -> bool {
         folder.file_name().and_then(|n| n.to_str()).is_some_and(|n| self.names.contains(&lower(n)))
             || self.paths.iter().any(|p| paths::is_within(folder, p))
     }

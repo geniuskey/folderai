@@ -37,6 +37,7 @@ fn main() {
         korean: true,
         now_ms,
         trend: None,
+        semantic: None,
         gate: None,
     };
     let started = Instant::now();

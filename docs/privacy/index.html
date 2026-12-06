@@ -53,13 +53,14 @@
     <li>A search index of file and folder names on your fixed local drives. You can turn it off or exclude folders in Settings.</li>
     <li>Folder size records over time, used to show what grew. You can turn them off in Settings.</li>
     <li>If you let the AI look at pictures, short descriptions of the pictures it saw, so they aren&rsquo;t sent again. Turning that option off deletes them.</li>
+    <li>If you turn on search by meaning, vectors of the text of documents in the folders you pick, with a short excerpt of each part, so that unchanged files aren&rsquo;t sent again. Settings &gt; AI can clear them.</li>
   </ul>
   <p>They are kept in <code>%APPDATA%\com.euiyun.folderai</code> and <code>%LOCALAPPDATA%\com.euiyun.folderai</code>, or in the <code>data</code> folder next to the portable edition. Delete those folders to remove them. FolderAI also shows the recent files that Windows itself remembers; it doesn&rsquo;t send that list anywhere.</p>
 
   <h2>The only connections FolderAI makes</h2>
   <ul>
     <li><strong>Update checks.</strong> The installer edition asks GitHub for the latest release and downloads it from GitHub when you agree to install. GitHub sees your IP address, as with any website (<a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub&rsquo;s privacy statement</a>). You can turn off automatic checks in Settings. The portable edition doesn&rsquo;t check for updates, and the Microsoft Store edition leaves updates to the Store.</li>
-    <li><strong>AI, only if you turn it on.</strong> AI is off by default. When you turn it on, FolderAI connects only to the server address you enter. The default is a server on this PC, such as Ollama. FolderAI sends that server your question and what it needs to answer: names, sizes and dates of files and folders, and their paths within the folder you&rsquo;re working in. Two more options are off until you turn them on: one sends the beginning of text files, photo dates and document titles, the other sends small copies of photos, screenshots and video frames. What a server does with the data is up to whoever runs it, so connect only servers you trust.</li>
+    <li><strong>AI, only if you turn it on.</strong> AI is off by default. When you turn it on, FolderAI connects only to the server address you enter. The default is a server on this PC, such as Ollama. FolderAI sends that server your question and what it needs to answer: names, sizes and dates of files and folders, and their paths within the folder you&rsquo;re working in. Three more options are off until you turn them on: one sends the beginning of text files, photo dates and document titles, one sends small copies of photos, screenshots and video frames, and search by meaning sends the text of documents in the folders you pick. What a server does with the data is up to whoever runs it, so connect only servers you trust.</li>
   </ul>
   <p>Opening a link, a network drive or a file in another program works as it does in Windows; those programs and services follow their own policies.</p>
 
@@ -83,13 +84,14 @@
       <li>고정 로컬 드라이브의 파일과 폴더 이름 검색 색인. 설정에서 끄거나 폴더를 뺄 수 있습니다.</li>
       <li>무엇이 커졌는지 보여 주기 위한 폴더 크기 기록. 설정에서 끌 수 있습니다.</li>
       <li>AI에 사진을 보여 주도록 했다면, 같은 사진을 다시 보내지 않으려고 저장하는 짧은 사진 설명. 그 옵션을 끄면 지워집니다.</li>
+      <li>의미 검색을 켰다면, 바뀌지 않은 파일을 다시 보내지 않으려고 저장하는 고른 폴더의 문서 내용 벡터와 부분마다의 짧은 발췌. 설정의 AI 탭에서 지울 수 있습니다.</li>
     </ul>
     <p>이 정보는 <code>%APPDATA%\com.euiyun.folderai</code>, <code>%LOCALAPPDATA%\com.euiyun.folderai</code>, 또는 포터블판의 <code>data</code> 폴더에 있습니다. 이 폴더를 지우면 함께 지워집니다. 탐색 창의 ‘최근 항목’은 Windows가 기억하는 목록을 보여 줄 뿐, 어디에도 보내지 않습니다.</p>
 
     <h2>FolderAI가 연결하는 곳은 두 가지뿐입니다</h2>
     <ul>
       <li><strong>업데이트 확인.</strong> 설치판은 GitHub에 최신 릴리스를 묻고, 설치에 동의하면 GitHub에서 받습니다. 다른 웹사이트와 마찬가지로 GitHub는 IP 주소를 알 수 있습니다(<a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub 개인정보 처리방침</a>). 자동 확인은 설정에서 끌 수 있습니다. 포터블판은 업데이트를 확인하지 않고, Microsoft Store판은 Store가 업데이트합니다.</li>
-      <li><strong>AI, 켰을 때만.</strong> AI는 기본으로 꺼져 있습니다. 켜면 사용자가 입력한 서버 주소에만 연결합니다. 기본값은 Ollama처럼 이 PC에서 실행되는 서버입니다. 그 서버에는 질문과 답에 필요한 정보, 즉 파일과 폴더의 이름, 크기, 날짜, 작업 중인 폴더 안에서의 경로를 보냅니다. 켜기 전까지 꺼져 있는 옵션이 두 가지 더 있습니다. 하나는 텍스트 파일의 앞부분, 사진 촬영 날짜, 문서 제목을 보내고, 다른 하나는 사진, 스크린샷, 동영상 장면의 작은 사본을 보냅니다. 서버가 받은 정보를 어떻게 다루는지는 그 서버를 운영하는 쪽에 달려 있으니, 믿을 수 있는 서버에만 연결하세요.</li>
+      <li><strong>AI, 켰을 때만.</strong> AI는 기본으로 꺼져 있습니다. 켜면 사용자가 입력한 서버 주소에만 연결합니다. 기본값은 Ollama처럼 이 PC에서 실행되는 서버입니다. 그 서버에는 질문과 답에 필요한 정보, 즉 파일과 폴더의 이름, 크기, 날짜, 작업 중인 폴더 안에서의 경로를 보냅니다. 켜기 전까지 꺼져 있는 옵션이 세 가지 더 있습니다. 하나는 텍스트 파일의 앞부분, 사진 촬영 날짜, 문서 제목을 보내고, 하나는 사진, 스크린샷, 동영상 장면의 작은 사본을 보내며, 의미 검색은 고른 폴더에 있는 문서의 내용을 보냅니다. 서버가 받은 정보를 어떻게 다루는지는 그 서버를 운영하는 쪽에 달려 있으니, 믿을 수 있는 서버에만 연결하세요.</li>
     </ul>
     <p>링크, 네트워크 드라이브, 다른 프로그램으로 여는 파일은 Windows에서와 같이 동작하며, 해당 프로그램과 서비스의 정책을 따릅니다.</p>
 

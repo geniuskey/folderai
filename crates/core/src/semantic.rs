@@ -1,0 +1,922 @@
+//! Search by meaning: files found by what they are about, such as "tax
+//! papers" or "계약서 초안", and not only by the words in their names.
+//!
+//! The text of documents in the folders the user picks is cut into
+//! overlapping pieces, and the user's own model server turns each piece into
+//! a vector, its embedding. A search turns its words into a vector the same
+//! way, and files rank by their closest piece. Only when the settings allow
+//! it, only with the endpoint in the settings, and never for files that are
+//! only in the cloud.
+//!
+//! The vectors are kept on this computer with each file's size and time, so
+//! that unchanged files are not read or sent again. A file that was renamed
+//! or moved keeps its vectors when its size and time are still the same.
+
+use crate::index::Exclude;
+use crate::listing::{natural, Shown};
+use crate::progress::{Progress, Status};
+use crate::scan::modified_ms;
+use crate::settings::AiSettings;
+use crate::{ai, lock, ops, paths, platform, text, Code, Error, PathKey, Result};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Characters in a piece, and how many of them the next piece repeats, so
+/// that a sentence cut in two is still whole in one of them.
+const CHUNK: usize = 1000;
+const OVERLAP: usize = 200;
+/// Pieces of one file. Its start tells most of what it is about.
+const MAX_CHUNKS: usize = 12;
+/// Bytes read of a text file, which is more than `MAX_CHUNKS` pieces in any
+/// encoding.
+const MAX_TEXT: u64 = 64 << 10;
+/// Larger documents are left out.
+const MAX_FILE: u64 = 64 << 20;
+/// Bytes of XML read from one document.
+const MAX_XML: u64 = 16 << 20;
+const MAX_FILES: usize = 50_000;
+/// Pieces sent to the server at once.
+const BATCH: usize = 16;
+const SNIPPET: usize = 160;
+const MAX_QUERY: usize = 500;
+/// Files that a search by meaning finds at most.
+pub const MAX_FOUND: usize = 200;
+/// Files that score this far below the best one are not shown.
+const SPREAD: f32 = 0.2;
+const MAX_RESPONSE: u64 = 64 << 20;
+const SAVE_EVERY: Duration = Duration::from_secs(60);
+/// A search updates what is kept if it is older than this.
+const FRESH: i64 = 10 * 60 * 1000;
+const MAGIC: &[u8; 8] = b"FAISEM01";
+
+const TEXTS: &[&str] = &[
+    "txt", "text", "md", "markdown", "rst", "org", "tex", "csv", "tsv", "log", "json", "jsonl", "xml", "yaml", "yml",
+    "toml", "ini", "cfg", "conf", "srt", "vtt", "rs", "ts", "tsx", "js", "jsx", "py", "java", "c", "cpp", "h", "hpp",
+    "cs", "go", "kt", "swift", "rb", "php", "css", "sh", "ps1", "bat", "sql",
+];
+const MARKUP: &[&str] = &["html", "htm", "xhtml"];
+const DOCUMENTS: &[&str] = &[
+    "docx", "docm", "dotx", "pptx", "pptm", "ppsx", "xlsx", "xlsm", "hwpx", "odt", "ods", "odp",
+];
+
+/// Whether files of this kind are read. PDF is not: its text needs a
+/// decoder this app does not have.
+pub fn reads(ext: &str) -> bool {
+    let ext = ext.to_ascii_lowercase();
+    [TEXTS, MARKUP, DOCUMENTS].iter().any(|kinds| kinds.contains(&ext.as_str()))
+}
+
+/// Whether the settings turn search by meaning on.
+pub fn enabled(settings: &AiSettings) -> bool {
+    settings.enabled && settings.semantic && !settings.embedding_model.trim().is_empty()
+}
+
+/// Why search by meaning cannot be used, if it cannot.
+pub fn check(settings: &AiSettings) -> Result<()> {
+    match (settings.enabled, enabled(settings)) {
+        (false, _) => Err(Code::AiDisabled.into()),
+        (true, false) => Err(Code::SemanticOff.into()),
+        (true, true) => Ok(()),
+    }
+}
+
+/// The folders whose files are searched by meaning: those the user picked,
+/// or else Documents and the Desktop.
+pub fn folders(settings: &AiSettings) -> Vec<PathBuf> {
+    if !settings.semantic_folders.is_empty() {
+        return settings.semantic_folders.iter().map(|PathKey(p)| p.clone()).collect();
+    }
+    let known = platform::known_folders();
+    ["documents", "desktop"].iter().filter_map(|name| known.iter().find(|(n, _)| n == name).map(|(_, p)| p.clone())).collect()
+}
+
+/// The text of a file, without markup, as far as it is used. `None` for
+/// kinds that are not read, files only in the cloud, and what is not text.
+fn read(path: &Path) -> Option<String> {
+    let ext = extension(path);
+    if !reads(&ext) {
+        return None;
+    }
+    let meta = fs::symlink_metadata(paths::io(path)).ok()?;
+    if !meta.is_file() || meta.len() > MAX_FILE || !platform::is_present(&meta) {
+        return None;
+    }
+    let text = if DOCUMENTS.contains(&ext.as_str()) {
+        document(path, &ext)?
+    } else {
+        let mut bytes = Vec::new();
+        platform::open_present(path).ok()?.take(MAX_TEXT).read_to_end(&mut bytes).ok()?;
+        let text = text::decode(&bytes, (bytes.len() as u64) < meta.len())?;
+        if MARKUP.contains(&ext.as_str()) { markup(&text) } else { text }
+    };
+    let text = tidy(&text);
+    (text.chars().filter(|c| c.is_alphanumeric()).count() >= 3).then_some(text)
+}
+
+/// The parts of an Office, Hangul or OpenDocument file that hold its text.
+fn holds_text(ext: &str, name: &str) -> bool {
+    let within = |dir: &str| name.starts_with(dir) && name.ends_with(".xml");
+    match ext {
+        "docx" | "docm" | "dotx" => name == "word/document.xml",
+        "pptx" | "pptm" | "ppsx" => within("ppt/slides/slide"),
+        "xlsx" | "xlsm" => name == "xl/sharedStrings.xml",
+        "hwpx" => within("Contents/section"),
+        _ => name == "content.xml",
+    }
+}
+
+fn document(path: &Path, ext: &str) -> Option<String> {
+    let mut zip = zip::ZipArchive::new(platform::open_present(path).ok()?).ok()?;
+    let mut names: Vec<String> = zip.file_names().flatten().filter(|n| holds_text(ext, n)).map(|n| n.into_owned()).collect();
+    // The second slide before the tenth.
+    names.sort_by(|a, b| natural(a, b));
+    let (mut text, mut left) = (String::new(), MAX_XML);
+    for name in names {
+        let Ok(entry) = zip.by_name(&name) else { continue };
+        let mut xml = Vec::new();
+        entry.take(left).read_to_end(&mut xml).ok()?;
+        left -= xml.len() as u64;
+        text.push_str(&markup(&String::from_utf8_lossy(&xml)));
+        text.push('\n');
+        if left == 0 || text.len() > CHUNK * MAX_CHUNKS * 4 {
+            break;
+        }
+    }
+    Some(text)
+}
+
+/// The text between the tags of XML or HTML, with a line break after each
+/// paragraph, row or line, and without scripts and styles.
+fn markup(xml: &str) -> String {
+    let mut out = String::new();
+    let mut rest = xml;
+    while let Some(open) = rest.find('<') {
+        out.push_str(&unescape(&rest[..open]));
+        let Some(close) = rest[open..].find('>') else { return out };
+        let tag = &rest[open + 1..open + close];
+        rest = &rest[open + close + 1..];
+        let end = tag.starts_with('/');
+        let name = tag.trim_start_matches('/').split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("");
+        let local = name.rsplit(':').next().unwrap_or(name).to_ascii_lowercase();
+        match local.as_str() {
+            "script" | "style" if !end && !tag.ends_with('/') => {
+                let closing = format!("</{name}");
+                rest = rest.find(&closing).map_or("", |at| &rest[at..]);
+            }
+            "br" | "cr" => out.push('\n'),
+            "p" | "si" | "tr" | "row" | "div" | "li" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "title" if end => out.push('\n'),
+            "tab" | "c" | "tc" | "td" | "th" | "cell" if end || tag.ends_with('/') => out.push(' '),
+            _ => {}
+        }
+    }
+    out.push_str(&unescape(rest));
+    out
+}
+
+fn unescape(text: &str) -> String {
+    if !text.contains('&') {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let entity = rest[1..].find(';').filter(|n| *n <= 10).map(|n| &rest[1..n + 1]);
+        let char = entity.and_then(|e| match e {
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "amp" => Some('&'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            "nbsp" => Some(' '),
+            _ => {
+                let code = e.strip_prefix("#x").or_else(|| e.strip_prefix("#X"));
+                let n = match code {
+                    Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                    None => e.strip_prefix('#')?.parse().ok(),
+                };
+                n.and_then(char::from_u32)
+            }
+        });
+        match (char, entity) {
+            (Some(c), Some(e)) => {
+                out.push(c);
+                rest = &rest[e.len() + 2..];
+            }
+            _ => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// One space between words, and lines without spaces around them.
+fn tidy(text: &str) -> String {
+    let lines = text.lines().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "));
+    lines.filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+/// Overlapping pieces of about `CHUNK` characters, cut between words where
+/// one ends near the end of a piece.
+fn chunks(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start < chars.len() && out.len() < MAX_CHUNKS {
+        let mut end = (start + CHUNK).min(chars.len());
+        if end < chars.len() {
+            let near = start + CHUNK * 4 / 5;
+            if let Some(space) = chars[near..end].iter().rposition(|c| c.is_whitespace()) {
+                end = near + space;
+            }
+        }
+        let piece: String = chars[start..end].iter().collect();
+        if !piece.trim().is_empty() {
+            out.push(piece.trim().to_owned());
+        }
+        if end == chars.len() {
+            break;
+        }
+        start = end.saturating_sub(OVERLAP).max(start + 1);
+    }
+    out
+}
+
+fn snippet(piece: &str) -> String {
+    let words = piece.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short = text::head(&words, SNIPPET);
+    if short.len() < words.len() { format!("{short}…") } else { words }
+}
+
+/// Vectors of the given texts from the model server, each of length 1.
+fn embed(settings: &AiSettings, inputs: &[String]) -> Result<Vec<Vec<f32>>> {
+    check(settings)?;
+    let body = json!({ "model": settings.embedding_model.trim(), "input": inputs });
+    let (status, reply) = ai::post(&settings.endpoint, "embeddings", &body, Duration::from_secs(300), MAX_RESPONSE)?;
+    if status != 200 {
+        let message = ai::error_message(&reply).unwrap_or_default();
+        return Err(Error::new(Code::AiConnection, format!("HTTP {status} {message}")));
+    }
+    vectors(&reply, inputs.len()).ok_or_else(|| Code::AiResponse.into())
+}
+
+/// The vectors in a reply, in the order of the inputs, all of one length.
+fn vectors(reply: &Value, count: usize) -> Option<Vec<Vec<f32>>> {
+    let mut out: Vec<Option<Vec<f32>>> = vec![None; count];
+    for (i, item) in reply["data"].as_array()?.iter().enumerate() {
+        let at = item["index"].as_u64().map_or(i, |n| n as usize);
+        let vector: Vec<f32> = item["embedding"].as_array()?.iter().map(|v| v.as_f64().map(|f| f as f32)).collect::<Option<_>>()?;
+        *out.get_mut(at)? = Some(unit(vector)?);
+    }
+    let out: Vec<Vec<f32>> = out.into_iter().collect::<Option<_>>()?;
+    let dims = out.first().map_or(0, Vec::len);
+    out.iter().all(|v| v.len() == dims).then_some(out)
+}
+
+/// Scaled to length 1, so that the dot product is the cosine similarity.
+fn unit(mut vector: Vec<f32>) -> Option<Vec<f32>> {
+    let norm = vector.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if vector.is_empty() || !norm.is_finite() || norm == 0.0 {
+        return None;
+    }
+    vector.iter_mut().for_each(|x| *x /= norm);
+    Some(vector)
+}
+
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+/// What is kept of one file. A file without text has no pieces, so that it
+/// is not read again while it does not change.
+#[derive(Clone, Debug, PartialEq)]
+struct Doc {
+    len: u64,
+    modified: i64,
+    snippets: Vec<String>,
+    /// One vector after the other, `dims` numbers each.
+    vectors: Vec<f32>,
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct Store {
+    model: String,
+    dims: usize,
+    updated: Option<i64>,
+    docs: HashMap<PathBuf, Doc>,
+}
+
+/// A file found by meaning.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Found {
+    pub path: PathKey,
+    /// Cosine similarity of its closest piece.
+    pub score: f32,
+    /// The start of that piece.
+    pub snippet: String,
+}
+
+impl Store {
+    fn chunks(&self) -> usize {
+        self.docs.values().map(|d| d.snippets.len()).sum()
+    }
+
+    /// Files below `within`, closest first, with what matched best.
+    fn rank(&self, query: &[f32], within: &[PathBuf], limit: usize) -> Vec<Found> {
+        if self.dims == 0 || query.len() != self.dims {
+            return vec![];
+        }
+        let inside = |p: &Path| within.is_empty() || within.iter().any(|w| paths::is_within(p, w));
+        let mut found: Vec<Found> = self
+            .docs
+            .iter()
+            .filter(|(path, _)| inside(path))
+            .filter_map(|(path, doc)| {
+                let scores = doc.vectors.chunks_exact(self.dims).map(|v| dot(v, query)).enumerate();
+                let (best, score) = scores.max_by(|a, b| a.1.total_cmp(&b.1))?;
+                Some(Found { path: PathKey(path.clone()), score, snippet: doc.snippets[best].clone() })
+            })
+            .collect();
+        found.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.path.0.cmp(&b.path.0)));
+        let floor = found.first().map_or(0.0, |f| f.score - SPREAD);
+        found.retain(|f| f.score >= floor);
+        found.truncate(limit);
+        found
+    }
+
+    fn encode(&self) -> Vec<u8> {
+        let mut out = MAGIC.to_vec();
+        let text = |out: &mut Vec<u8>, s: &str| {
+            out.extend((s.len() as u32).to_le_bytes());
+            out.extend(s.as_bytes());
+        };
+        text(&mut out, &self.model);
+        out.extend((self.dims as u32).to_le_bytes());
+        out.extend(self.updated.unwrap_or(i64::MIN).to_le_bytes());
+        out.extend((self.docs.len() as u32).to_le_bytes());
+        for (path, doc) in &self.docs {
+            text(&mut out, &PathKey(path.clone()).encode());
+            out.extend(doc.len.to_le_bytes());
+            out.extend(doc.modified.to_le_bytes());
+            out.extend((doc.snippets.len() as u32).to_le_bytes());
+            for s in &doc.snippets {
+                text(&mut out, s);
+            }
+            doc.vectors.iter().for_each(|x| out.extend(x.to_le_bytes()));
+        }
+        out
+    }
+
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let mut r = Reader(bytes.strip_prefix(MAGIC)?);
+        let model = r.text()?;
+        let dims = r.u32()? as usize;
+        let updated = Some(r.i64()?).filter(|t| *t != i64::MIN);
+        let mut docs = HashMap::new();
+        for _ in 0..r.u32()? {
+            let PathKey(path) = PathKey::decode(&r.text()?).ok()?;
+            let (len, modified, count) = (r.u64()?, r.i64()?, r.u32()? as usize);
+            let snippets = (0..count).map(|_| r.text()).collect::<Option<Vec<_>>>()?;
+            let vectors = r.take(count.checked_mul(dims)?.checked_mul(4)?)?;
+            let vectors = vectors.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+            docs.insert(path, Doc { len, modified, snippets, vectors });
+        }
+        r.0.is_empty().then_some(Self { model, dims, updated, docs })
+    }
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let (head, rest) = self.0.split_at_checked(n)?;
+        self.0 = rest;
+        Some(head)
+    }
+
+    fn u32(&mut self) -> Option<u32> {
+        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
+    }
+
+    fn u64(&mut self) -> Option<u64> {
+        Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
+    }
+
+    fn i64(&mut self) -> Option<i64> {
+        Some(i64::from_le_bytes(self.take(8)?.try_into().ok()?))
+    }
+
+    fn text(&mut self) -> Option<String> {
+        let n = self.u32()? as usize;
+        String::from_utf8(self.take(n)?.to_vec()).ok()
+    }
+}
+
+/// How far search by meaning has come.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SemanticStatus {
+    /// Files with text, and their pieces.
+    pub files: usize,
+    pub chunks: usize,
+    /// When the folders were last gone through to the end.
+    pub updated: Option<i64>,
+    pub folders: Vec<PathKey>,
+    /// While updating: files done of those to read, and the one being read.
+    pub running: bool,
+    pub done: usize,
+    pub total: usize,
+    pub current: String,
+    /// Why the last update stopped early.
+    pub error: Option<Error>,
+}
+
+/// What an update goes by.
+pub struct Job {
+    pub settings: AiSettings,
+    pub exclude: Exclude,
+    pub shown: Shown,
+}
+
+/// The vectors kept on this computer, and the update that may be running.
+pub struct Semantic {
+    file: PathBuf,
+    /// `None` until read from the file.
+    store: Mutex<Option<Store>>,
+    running: Mutex<Option<Arc<Progress>>>,
+    /// One update at a time; a new one waits for the one it cancelled.
+    turn: Mutex<()>,
+    /// Why the last update stopped early, and when.
+    error: Mutex<Option<(Error, i64)>>,
+    /// Counts `clear`, so that an update running then keeps nothing.
+    cleared: AtomicU64,
+}
+
+impl Semantic {
+    /// Kept in `file`, which is read when first needed.
+    pub fn new(file: PathBuf) -> Arc<Self> {
+        Arc::new(Self {
+            file,
+            store: Mutex::default(),
+            running: Mutex::default(),
+            turn: Mutex::default(),
+            error: Mutex::default(),
+            cleared: AtomicU64::new(0),
+        })
+    }
+
+    fn with_store<T>(&self, f: impl FnOnce(&mut Store) -> T) -> T {
+        let mut store = lock(&self.store);
+        let store = store.get_or_insert_with(|| fs::read(&self.file).ok().and_then(|b| Store::decode(&b)).unwrap_or_default());
+        f(store)
+    }
+
+    pub fn status(&self, settings: &AiSettings) -> SemanticStatus {
+        let (files, chunks, updated) =
+            self.with_store(|s| (s.docs.values().filter(|d| !d.snippets.is_empty()).count(), s.chunks(), s.updated));
+        let progress = lock(&self.running).as_ref().map(|p| p.status());
+        let Status { done, items, current, .. } = progress.clone().unwrap_or_default();
+        SemanticStatus {
+            files,
+            chunks,
+            updated,
+            folders: folders(settings).into_iter().map(PathKey).collect(),
+            running: progress.is_some(),
+            done,
+            total: items,
+            current,
+            error: lock(&self.error).as_ref().map(|(e, _)| e.clone()),
+        }
+    }
+
+    /// Goes through the folders in the background, reading files that are
+    /// new or changed. Cancels an update that is running. Does nothing when
+    /// search by meaning is off.
+    pub fn update(self: &Arc<Self>, job: Job) {
+        if !enabled(&job.settings) {
+            return self.cancel();
+        }
+        let progress = Arc::new(Progress::default());
+        if let Some(old) = lock(&self.running).replace(Arc::clone(&progress)) {
+            old.cancel();
+        }
+        let me = Arc::clone(self);
+        std::thread::spawn(move || {
+            let turn = lock(&me.turn);
+            platform::no_disk_prompts();
+            let result = if progress.is_cancelled() { Ok(()) } else { me.build(&job, &progress) };
+            // What was read before it stopped is kept too.
+            if result.is_err() {
+                let _ = me.save();
+            }
+            drop(turn);
+            let mut running = lock(&me.running);
+            if running.as_ref().is_some_and(|p| Arc::ptr_eq(p, &progress)) {
+                *running = None;
+                let failed = result.err().filter(|e| e.code != Code::Cancelled);
+                *lock(&me.error) = failed.map(|e| (e, crate::scan_live::now_ms()));
+            }
+        });
+    }
+
+    /// Updates in the background if the last update, or the last that
+    /// failed, was a while ago.
+    pub fn refresh(self: &Arc<Self>, job: Job, now_ms: i64) {
+        let old = |t: i64| now_ms - t > FRESH || t > now_ms;
+        let due = self.with_store(|s| s.updated.is_none_or(old)) && lock(&self.error).as_ref().is_none_or(|(_, t)| old(*t));
+        if due && lock(&self.running).is_none() {
+            self.update(job);
+        }
+    }
+
+    /// Stops an update. What it already read is kept.
+    pub fn cancel(&self) {
+        if let Some(progress) = lock(&self.running).as_ref() {
+            progress.cancel();
+        }
+    }
+
+    /// Removes everything kept, in memory and on the disk.
+    pub fn clear(&self) -> Result<()> {
+        self.cancel();
+        let mut store = lock(&self.store);
+        self.cleared.fetch_add(1, Ordering::SeqCst);
+        *store = Some(Store::default());
+        *lock(&self.error) = None;
+        match fs::remove_file(&self.file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
+    fn save(&self) -> Result<()> {
+        let bytes = self.with_store(|s| s.encode());
+        if let Some(dir) = self.file.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let tmp = self.file.with_extension("tmp");
+        fs::write(&tmp, bytes)?;
+        Ok(fs::rename(tmp, &self.file)?)
+    }
+
+    fn build(&self, job: &Job, progress: &Progress) -> Result<()> {
+        let cleared = self.cleared.load(Ordering::SeqCst);
+        let model = job.settings.embedding_model.trim().to_owned();
+        self.with_store(|s| {
+            if s.model != model {
+                *s = Store { model: model.clone(), ..Store::default() };
+            }
+        });
+        let mut files = Vec::new();
+        for root in folders(&job.settings) {
+            walk(&root, job, &mut files, progress)?;
+        }
+        let whole = files.len() < MAX_FILES;
+        let todo: Vec<(PathBuf, u64, i64)> = self.with_store(|s| {
+            let seen: HashSet<&Path> = files.iter().map(|(p, ..)| p.as_path()).collect();
+            let gone: Vec<PathBuf> = s.docs.keys().filter(|p| whole && !seen.contains(p.as_path())).cloned().collect();
+            let mut moved = HashMap::new();
+            for path in gone {
+                let doc = s.docs.remove(&path).expect("a key of the map");
+                moved.insert((doc.len, doc.modified, extension(&path)), doc);
+            }
+            let mut todo = Vec::new();
+            for (path, len, modified) in &files {
+                if s.docs.get(path).is_some_and(|d| d.len == *len && d.modified == *modified) {
+                    continue;
+                }
+                match moved.remove(&(*len, *modified, extension(path))) {
+                    Some(doc) => {
+                        s.docs.insert(path.clone(), doc);
+                    }
+                    None => todo.push((path.clone(), *len, *modified)),
+                }
+            }
+            todo
+        });
+        progress.start(todo.len());
+        let mut pending: Vec<(PathBuf, u64, i64, Vec<String>)> = Vec::new();
+        let mut saved = Instant::now();
+        for (path, len, modified) in todo {
+            progress.check()?;
+            progress.working_on(&path);
+            let pieces = read(&path).map(|text| chunks(&text)).unwrap_or_default();
+            pending.push((path, len, modified, pieces));
+            if pending.iter().map(|p| p.3.len()).sum::<usize>() >= BATCH {
+                self.keep(&job.settings, std::mem::take(&mut pending), cleared, progress)?;
+            }
+            if saved.elapsed() > SAVE_EVERY {
+                self.save()?;
+                saved = Instant::now();
+            }
+        }
+        self.keep(&job.settings, pending, cleared, progress)?;
+        if self.cleared.load(Ordering::SeqCst) == cleared {
+            self.with_store(|s| s.updated = Some(crate::scan_live::now_ms()));
+        }
+        self.save()
+    }
+
+    /// Asks for the vectors of the pieces of some files and keeps them.
+    fn keep(
+        &self,
+        settings: &AiSettings,
+        files: Vec<(PathBuf, u64, i64, Vec<String>)>,
+        cleared: u64,
+        progress: &Progress,
+    ) -> Result<()> {
+        let inputs: Vec<String> = files
+            .iter()
+            .flat_map(|(path, _, _, pieces)| {
+                let name = paths::display_name(path);
+                pieces.iter().map(move |piece| format!("{name}\n{piece}"))
+            })
+            .collect();
+        let vectors = if inputs.is_empty() { vec![] } else { embed(settings, &inputs)? };
+        progress.check()?;
+        let mut store = lock(&self.store);
+        let Some(store) = store.as_mut().filter(|_| self.cleared.load(Ordering::SeqCst) == cleared) else { return Ok(()) };
+        let dims = vectors.first().map_or(store.dims, Vec::len);
+        if store.dims != dims && !store.docs.values().all(|d| d.snippets.is_empty()) {
+            return Err(Error::new(Code::AiResponse, format!("{} numbers instead of {}", dims, store.dims)));
+        }
+        store.dims = dims;
+        let mut vectors = vectors.into_iter();
+        for (path, len, modified, pieces) in files {
+            let vectors = vectors.by_ref().take(pieces.len()).flatten().collect();
+            let snippets = pieces.iter().map(|p| snippet(p)).collect();
+            store.docs.insert(path, Doc { len, modified, snippets, vectors });
+            progress.item_done();
+        }
+        Ok(())
+    }
+
+    /// Files below `within` that are about `text`, closest first. Asks the
+    /// model server for the vector of `text` alone.
+    pub fn find(&self, settings: &AiSettings, text: &str, within: &[PathBuf], limit: usize) -> Result<Vec<Found>> {
+        check(settings)?;
+        let text: String = text.trim().chars().take(MAX_QUERY).collect();
+        let model = settings.embedding_model.trim();
+        let empty = self.with_store(|s| s.model != model || s.chunks() == 0);
+        if text.is_empty() || empty {
+            return Ok(vec![]);
+        }
+        let query = embed(settings, &[text])?.pop().ok_or_else(|| Error::from(Code::AiResponse))?;
+        Ok(self.with_store(|s| s.rank(&query, within, limit)))
+    }
+}
+
+fn extension(path: &Path) -> String {
+    path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+/// The files below `root` that are read, with their sizes and times. Leaves
+/// out what the index leaves out, what the settings hide, and links.
+fn walk(root: &Path, job: &Job, files: &mut Vec<(PathBuf, u64, i64)>, progress: &Progress) -> Result<()> {
+    let mut queue = vec![root.to_path_buf()];
+    while let Some(dir) = queue.pop() {
+        progress.check()?;
+        if job.exclude.skips(&dir) {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(paths::io(&dir)) else { continue };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Ok(meta) = entry.metadata() else { continue };
+            if ops::is_own_temp(&name) || !job.shown.includes(&name, &meta) || meta.file_type().is_symlink() {
+                continue;
+            }
+            let path = dir.join(&name);
+            if meta.is_dir() {
+                queue.push(path);
+            } else if meta.is_file() && meta.len() <= MAX_FILE && reads(&extension(&path)) {
+                files.push((path, meta.len(), modified_ms(&meta)));
+                if files.len() >= MAX_FILES {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::TcpListener;
+
+    #[test]
+    fn markup_keeps_text_and_breaks_between_paragraphs() {
+        let docx = r#"<w:body><w:p><w:r><w:t>계약서</w:t></w:r><w:r><w:t xml:space="preserve"> 초안</w:t></w:r></w:p><w:p><w:r><w:t>A &amp; B &#xD55C;&#44544;</w:t></w:r><w:br/></w:p></w:body>"#;
+        assert_eq!(tidy(&markup(docx)), "계약서 초안\nA & B 한글");
+        let html = "<html><head><title>Notes</title><style>p { x: 1 }</style><script>var a = '<p>';</script></head><body><p>Budget&nbsp;meeting</p><p>Q3 &unknown; plan</p></body></html>";
+        assert_eq!(tidy(&markup(html)), "Notes\nBudget meeting\nQ3 &unknown; plan");
+        assert_eq!(unescape("a &lt;b&gt; & c &#99999999;"), "a <b> & c &#99999999;");
+    }
+
+    #[test]
+    fn text_is_cut_into_overlapping_pieces_between_words() {
+        assert!(chunks("").is_empty());
+        assert_eq!(chunks("짧은 글"), ["짧은 글"]);
+        let words: Vec<String> = (0..600).map(|i| format!("w{i:03}")).collect();
+        let text = words.join(" ");
+        let pieces = chunks(&text);
+        assert!(pieces.len() > 2 && pieces.len() <= MAX_CHUNKS);
+        for pair in pieces.windows(2) {
+            assert!(pair[0].chars().count() <= CHUNK);
+            // Whole words, and the end of one piece starts the next.
+            let last = pair[0].split(' ').next_back().unwrap();
+            assert!(last.len() == 4 && pair[1].contains(last));
+        }
+        let long = "가".repeat(CHUNK * MAX_CHUNKS * 2);
+        assert_eq!(chunks(&long).len(), MAX_CHUNKS);
+        assert_eq!(snippet(&"a ".repeat(200)).chars().count(), SNIPPET + 1);
+    }
+
+    fn zip(path: &Path, parts: &[(&str, &str)]) {
+        let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+        for (name, text) in parts {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn documents_give_their_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let at = |name: &str| dir.join(name);
+        zip(&at("a.docx"), &[("word/document.xml", "<w:p><w:t>세금 신고</w:t></w:p>"), ("docProps/core.xml", "<t>no</t>")]);
+        zip(&at("b.pptx"), &[("ppt/slides/slide10.xml", "<a:p><a:t>ten</a:t></a:p>"), ("ppt/slides/slide2.xml", "<a:p><a:t>two</a:t></a:p>")]);
+        zip(&at("c.xlsx"), &[("xl/sharedStrings.xml", "<sst><si><t>budget</t></si><si><t>total</t></si></sst>")]);
+        zip(&at("d.hwpx"), &[("Contents/section0.xml", "<hp:p><hp:t>한글 문서</hp:t></hp:p>")]);
+        fs::write(at("e.md"), "# 회의록\n\n예산   회의").unwrap();
+        fs::write(at("g.bin.txt"), b"MZ\x90\0\x03\0\0\0").unwrap();
+        fs::write(at("h.pdf"), "%PDF-1.7").unwrap();
+        assert_eq!(read(&at("a.docx")).as_deref(), Some("세금 신고"));
+        assert_eq!(read(&at("b.pptx")).as_deref(), Some("two\nten"));
+        assert_eq!(read(&at("c.xlsx")).as_deref(), Some("budget\ntotal"));
+        assert_eq!(read(&at("d.hwpx")).as_deref(), Some("한글 문서"));
+        assert_eq!(read(&at("e.md")).as_deref(), Some("# 회의록\n예산 회의"));
+        assert_eq!(read(&at("g.bin.txt")), None);
+        assert_eq!(read(&at("h.pdf")), None);
+        assert!(reads("DOCX") && reads("md") && !reads("pdf") && !reads("exe"));
+    }
+
+    #[test]
+    fn replies_are_checked_and_put_in_order() {
+        let reply = json!({ "data": [{ "index": 1, "embedding": [0.0, 2.0] }, { "index": 0, "embedding": [3.0, 4.0] }] });
+        assert_eq!(vectors(&reply, 2), Some(vec![vec![0.6, 0.8], vec![0.0, 1.0]]));
+        assert_eq!(vectors(&reply, 3), None);
+        assert_eq!(vectors(&json!({ "data": [{ "embedding": [1.0] }, { "embedding": [1.0, 0.0] }] }), 2), None);
+        assert_eq!(vectors(&json!({ "data": [{ "embedding": [0.0, 0.0] }] }), 1), None);
+        assert_eq!(vectors(&json!({ "error": "no" }), 1), None);
+    }
+
+    fn doc(vectors: &[f32], snippets: &[&str]) -> Doc {
+        Doc { len: 1, modified: 2, snippets: snippets.iter().map(|s| s.to_string()).collect(), vectors: vectors.to_vec() }
+    }
+
+    #[test]
+    fn files_rank_by_their_closest_piece_and_survive_a_round_trip() {
+        let root = std::env::temp_dir().join("semantic-rank");
+        let mut store = Store { model: "e".into(), dims: 2, updated: Some(5), docs: HashMap::new() };
+        store.docs.insert(root.join("tax.txt"), doc(&[0.0, 1.0, 1.0, 0.0], &["other", "세금 신고"]));
+        store.docs.insert(root.join("sub").join("meeting.md"), doc(&[0.6, 0.8], &["meeting"]));
+        store.docs.insert(root.join("far.txt"), doc(&[-1.0, 0.0], &["far"]));
+        store.docs.insert(root.join("empty.txt"), doc(&[], &[]));
+        store.docs.insert(std::env::temp_dir().join("elsewhere.txt"), doc(&[1.0, 0.0], &["out"]));
+        let found = store.rank(&[1.0, 0.0], std::slice::from_ref(&root), 10);
+        let names: Vec<_> = found.iter().map(|f| (paths::display_name(&f.path.0), f.snippet.as_str())).collect();
+        assert_eq!(names, [("tax.txt".to_owned(), "세금 신고")]);
+        let found = store.rank(&[0.8, 0.6], std::slice::from_ref(&root), 10);
+        assert_eq!(found.len(), 2);
+        assert!(found[0].score > found[1].score && found[0].path.0.ends_with("meeting.md"));
+        assert_eq!(store.rank(&[1.0, 0.0], &[], 1).len(), 1);
+        assert!(store.rank(&[1.0, 0.0, 0.0], &[], 10).is_empty());
+
+        let back = Store::decode(&store.encode()).unwrap();
+        assert_eq!(back, store);
+        assert!(Store::decode(&store.encode()[..30]).is_none());
+        assert!(Store::decode(b"nope").is_none());
+    }
+
+    /// A model server whose vectors count words of a small vocabulary, so
+    /// that texts about the same things are close. Answers until dropped.
+    fn serve() -> (String, Arc<Mutex<Vec<Value>>>) {
+        const WORDS: [&str; 4] = ["tax", "budget", "trip", "contract"];
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://127.0.0.1:{}/v1", listener.local_addr().unwrap().port());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&asked);
+        std::thread::spawn(move || {
+            for socket in listener.incoming() {
+                let mut socket = socket.unwrap();
+                let mut data = Vec::new();
+                let mut buf = [0; 65536];
+                let body = loop {
+                    let n = socket.read(&mut buf).unwrap();
+                    data.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&data).into_owned();
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
+                    let length = head.lines().find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        k.eq_ignore_ascii_case("content-length").then(|| v.trim().parse::<usize>().unwrap())
+                    });
+                    if n == 0 || body.len() >= length.unwrap_or(0) {
+                        break body.to_owned();
+                    }
+                };
+                let request: Value = serde_json::from_str(&body).unwrap();
+                let data: Vec<Value> = request["input"].as_array().unwrap().iter().enumerate().map(|(i, input)| {
+                    let text = input.as_str().unwrap().to_lowercase();
+                    let mut v: Vec<f32> = WORDS.iter().map(|w| text.matches(w).count() as f32).collect();
+                    v.push(0.1);
+                    json!({ "index": i, "embedding": v })
+                }).collect();
+                lock(&seen).push(request);
+                let reply = json!({ "data": data }).to_string();
+                let response = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+                socket.write_all(response.as_bytes()).unwrap();
+            }
+        });
+        (endpoint, asked)
+    }
+
+    fn wait(semantic: &Semantic, settings: &AiSettings) -> SemanticStatus {
+        loop {
+            let status = semantic.status(settings);
+            if !status.running {
+                return status;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn folders_are_read_once_and_searched_by_meaning() {
+        let tmp = tempfile::tempdir().unwrap();
+        let docs = tmp.path().join("docs");
+        fs::create_dir_all(docs.join("node_modules")).unwrap();
+        fs::write(docs.join("2024 return.txt"), "tax tax refund").unwrap();
+        fs::write(docs.join("plan.md"), "budget for next year").unwrap();
+        fs::write(docs.join("photo.jpg"), "tax").unwrap();
+        fs::write(docs.join("node_modules").join("tax.txt"), "tax").unwrap();
+        zip(&docs.join("deal.docx"), &[("word/document.xml", "<w:p><w:t>contract draft</w:t></w:p>")]);
+        let (endpoint, asked) = serve();
+        let settings = AiSettings {
+            enabled: true,
+            endpoint,
+            semantic: true,
+            embedding_model: "embed".into(),
+            semantic_folders: vec![PathKey(docs.clone())],
+            ..AiSettings::default()
+        };
+        let job = || Job { settings: settings.clone(), exclude: Exclude::new(vec![], &["node_modules".into()]), shown: Shown::ALL };
+        let file = tmp.path().join("data").join("semantic.bin");
+        let semantic = Semantic::new(file.clone());
+        semantic.update(job());
+        let status = wait(&semantic, &settings);
+        assert_eq!((status.files, status.chunks, status.error.is_none()), (3, 3, true));
+        assert!(status.updated.is_some() && file.exists());
+        let sent = lock(&asked).clone();
+        assert!(sent.iter().all(|r| r["model"] == "embed"));
+        assert!(sent.iter().flat_map(|r| r["input"].as_array().unwrap()).any(|i| i.as_str().unwrap().starts_with("deal.docx\n")));
+
+        let found = semantic.find(&settings, "contracts", std::slice::from_ref(&docs), 10).unwrap();
+        assert_eq!(found[0].path.0, docs.join("deal.docx"));
+        assert_eq!(found[0].snippet, "contract draft");
+        assert!(semantic.find(&settings, "tax", &[tmp.path().join("other")], 10).unwrap().is_empty());
+
+        // Unchanged files are not sent again, and a renamed one keeps its vectors.
+        fs::rename(docs.join("plan.md"), docs.join("budget plan.md")).unwrap();
+        fs::remove_file(docs.join("2024 return.txt")).unwrap();
+        let before = lock(&asked).len();
+        let reopened = Semantic::new(file);
+        reopened.update(job());
+        let status = wait(&reopened, &settings);
+        assert_eq!((status.files, lock(&asked).len()), (2, before));
+        let found = reopened.find(&settings, "budget", &[], 10).unwrap();
+        assert_eq!(found[0].path.0, docs.join("budget plan.md"));
+
+        let off = AiSettings { embedding_model: " ".into(), ..settings.clone() };
+        assert_eq!(reopened.find(&off, "budget", &[], 10).unwrap_err().code, Code::SemanticOff);
+        reopened.clear().unwrap();
+        assert_eq!(reopened.status(&settings).files, 0);
+        assert!(reopened.find(&settings, "budget", &[], 10).unwrap().is_empty());
+    }
+}

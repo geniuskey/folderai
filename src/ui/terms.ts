@@ -3,7 +3,7 @@ import { t } from "../i18n";
 import type { Key } from "../i18n";
 
 /** The keys that the core reads in a search, besides words for names. */
-const KEYS = ["ext", "type", "size", "modified", "content"] as const;
+const KEYS = ["ext", "type", "size", "modified", "content", "about"] as const;
 
 export type Term = {
   kind: "name" | (typeof KEYS)[number];
@@ -94,6 +94,8 @@ export function termLabel({ kind, value }: Term): string {
       return t("chipModified", bounds(value, (v) => v, "dateFrom", "dateUntil", false));
     case "content":
       return t("chipContent", value);
+    case "about":
+      return t("chipAbout", value);
   }
 }
 

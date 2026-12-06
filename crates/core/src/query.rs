@@ -3,7 +3,8 @@
 //! text as it is. `case:`, `ww:`, `path:`, `regex:` and the like change the
 //! term or group after them, and `key:value` terms such as `ext:`, `size:` or
 //! `dm:` check more than the name. Terms that are not understood are words.
-//! `tag:` and `recent:` terms check the items that `Query::with_sets` gives.
+//! `tag:`, `recent:` and `about:` terms check the items that
+//! `Query::with_sets` gives.
 
 use crate::nlsearch::{self, Day};
 use crate::scan::Kind;
@@ -59,7 +60,7 @@ impl Query {
         self.root.is_none()
     }
 
-    /// The sets that `tag:` and `recent:` terms ask for.
+    /// The sets that `tag:`, `recent:` and `about:` terms ask for.
     pub fn sets(&self) -> Vec<Set> {
         fn collect(node: &Node, sets: &mut Vec<Set>) {
             match node {
@@ -76,7 +77,7 @@ impl Query {
         sets
     }
 
-    /// Gives `tag:` and `recent:` terms the items in each set. Until then,
+    /// Gives `tag:`, `recent:` and `about:` terms the items in each set. Until then,
     /// they match nothing.
     pub fn with_sets(mut self, items: &HashMap<Set, Vec<PathBuf>>) -> Self {
         fn fill(node: &mut Node, items: &HashMap<Set, Vec<PathBuf>>) {
@@ -205,6 +206,8 @@ pub enum Set {
     Tag(String),
     /// What was opened lately, as Windows keeps it.
     Recent,
+    /// Files whose text is about this, by meaning, closest first.
+    About(String),
 }
 
 struct Text {
@@ -623,6 +626,10 @@ impl Parser {
                 name => Leaf::In(Set::Tag(name.to_owned()), HashSet::new()),
             },
             "recent" if v.is_empty() => Leaf::In(Set::Recent, HashSet::new()),
+            "about" => match v.replace('"', "").trim() {
+                "" => return None,
+                text => Leaf::In(Set::About(text.to_owned()), HashSet::new()),
+            },
             _ => return None,
         };
         Some(Node::Leaf(leaf))

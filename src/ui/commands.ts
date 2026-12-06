@@ -4,7 +4,7 @@ import type { Key } from "../i18n";
 import { GROUPS, layout, setLayout, stepFrom, VIEWS } from "../layout";
 import type { View } from "../layout";
 import {
-  active, analyzing, appliesBelow, hasRecentTerm, applyViewToAll, clearSelection, createFolder, createNew, fail, openSettings, favorites, getTab, history,
+  active, analyzing, appliesBelow, hasAboutTerm, hasOwnOrder, applyViewToAll, clearSelection, createFolder, createNew, fail, openSettings, favorites, getTab, history,
   inFolder, invertSelection, mapDrive, newTypes, onAppFavorites, onDrives, placeAt, placeProperties, resetFolderView, saveSettings, selectAll, setGroup, setTabView, settings,
   showProperties, sortBy, THIS_PC, toggleFavorite, toggleViewBelow, undo,
 } from "../store";
@@ -39,10 +39,11 @@ export function sortItems(id: number): Item[] {
   if (!tab) return [];
   const { sort, desc } = tab;
   const by = (key: SortBy): Item => ({
-    label: t(key), text: key, checked: sort === key, run: () => sortBy(id, key, desc),
+    label: t(key === "recent" && hasAboutTerm(tab.query) ? "relevance" : key), text: key, checked: sort === key,
+    run: () => sortBy(id, key, desc),
   });
   return [
-    ...(hasRecentTerm(tab.query) ? [by("recent")] : []), by("name"), ...(tab.query ? [by("location")] : []), by("modified"), by("type"), by("size"), by("created"),
+    ...(hasOwnOrder(tab.query) ? [by("recent")] : []), by("name"), ...(tab.query ? [by("location")] : []), by("modified"), by("type"), by("size"), by("created"),
     { label: t("ascending"), text: "ascending", checked: !desc, run: () => sortBy(id, sort, false), line: true },
     { label: t("descending"), text: "descending", checked: desc, run: () => sortBy(id, sort, true) },
   ];

@@ -377,6 +377,7 @@ dialog.app-picker { height: min(560px, 86vh); }
 .row .cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; }
 .row .name { display: flex; align-items: center; gap: 6px; }
 .row .location, .row .modified, .row .type, .row .size { color: var(--muted); }
+.row .name .note { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .row .size { position: relative; text-align: right; font-variant-numeric: tabular-nums; }
 .row.compressed .name { color: var(--compressed); }
 .row.encrypted .name { color: var(--good); }

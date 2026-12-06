@@ -554,7 +554,7 @@ export function FileList({ tab }: { tab: Tab }) {
     };
     const tip = row && [
       row.name, `${t("type")}: ${typeName(row)}`, `${t("modified")}: ${dateTime(row.modified)}`,
-      ...(quiet ? [] : [`${t("size")}: ${size}`]),
+      ...(quiet ? [] : [`${t("size")}: ${size}`]), ...(row.note ? [row.note] : []),
     ].join("\n");
     const cells: Record<Column, ComponentChildren> = {
       name: (
@@ -567,6 +567,7 @@ export function FileList({ tab }: { tab: Tab }) {
           ) : (
             <span class="text">{row ? splitName(row)[0] : "…"}</span>
           )}
+          {table && row?.note && <span class="note">{row.note}</span>}
           {tagDots && <TagDots names={row?.tags} />}
         </span>
       ),

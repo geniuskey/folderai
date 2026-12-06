@@ -30,6 +30,13 @@ pub struct AiSettings {
     /// Makes the assistant's changes without asking first, except when
     /// they remove something.
     pub auto_apply: bool,
+    /// Finds documents by what they are about, with vectors of their text
+    /// from `embedding_model`. Off while that is empty.
+    pub semantic: bool,
+    pub embedding_model: String,
+    /// Folders whose documents are searched by meaning. Empty means
+    /// Documents and the Desktop.
+    pub semantic_folders: Vec<PathKey>,
 }
 
 impl Default for AiSettings {
@@ -42,6 +49,9 @@ impl Default for AiSettings {
             send_images: false,
             vision_model: String::new(),
             auto_apply: false,
+            semantic: false,
+            embedding_model: String::new(),
+            semantic_folders: Vec::new(),
         }
     }
 }
@@ -213,18 +223,17 @@ mod tests {
         fs::write(&file, old).unwrap();
         let s = serde_json::to_value(Settings::load(&file)).unwrap();
         assert!(file.exists());
-        assert_eq!(
-            s,
-            serde_json::json!({
-                "language": "ko", "showHidden": true, "showSystem": false, "start": "home",
-                "singleClick": false, "fullPathTitle": false, "expandToFolder": false,
-                "driveLetters": true, "hideEmptyDrives": true, "colorSpecial": false,
-                "tooltips": true, "iconsOnly": false, "statusBar": true, "typeToSearch": false, "confirmTrash": false,
-                "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "sizeRecords": true, "sizeAlerts": true, "tray": true, "autostart": false, "autostartAsked": false, "winE": false, "hotkey": "Alt+Space", "autoUpdate": true, "favorites": ["D:/Work"],
-                "ai": { "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "model": "m", "sendContents": false, "sendImages": false, "visionModel": "", "autoApply": false },
-                "preview": { "types": {}, "sniffText": true },
-            })
-        );
+        // In parts, as one macro call this long goes past its limit.
+        let mut expected = serde_json::json!({
+            "language": "ko", "showHidden": true, "showSystem": false, "start": "home",
+            "singleClick": false, "fullPathTitle": false, "expandToFolder": false,
+            "driveLetters": true, "hideEmptyDrives": true, "colorSpecial": false,
+            "tooltips": true, "iconsOnly": false, "statusBar": true, "typeToSearch": false, "confirmTrash": false,
+            "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "sizeRecords": true, "sizeAlerts": true, "tray": true, "autostart": false, "autostartAsked": false, "winE": false, "hotkey": "Alt+Space", "autoUpdate": true, "favorites": ["D:/Work"],
+            "preview": { "types": {}, "sniffText": true },
+        });
+        expected["ai"] = serde_json::json!({ "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "model": "m", "sendContents": false, "sendImages": false, "visionModel": "", "autoApply": false, "semantic": false, "embeddingModel": "", "semanticFolders": [] });
+        assert_eq!(s, expected);
         fs::write(&file, r#"{"start":"computer","tooltips":false}"#).unwrap();
         let s = Settings::load(&file);
         assert_eq!((s.start, s.tooltips, s.status_bar), (Start::Computer, false, true));

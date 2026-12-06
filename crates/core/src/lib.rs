@@ -34,6 +34,7 @@ pub mod scan_cache;
 pub mod scan_diff;
 pub mod scan_live;
 pub mod search;
+pub mod semantic;
 pub mod settings;
 pub mod shell_menu;
 pub mod shell_new;

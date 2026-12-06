@@ -49,6 +49,7 @@ pub struct SearchSummary {
 pub struct Search {
     id: u64,
     job: Arc<Job>,
+    notes: HashMap<PathBuf, String>,
 }
 
 struct Job {
@@ -150,7 +151,7 @@ impl Search {
         }
         let state = Mutex::new(State { queue, ..State::default() });
         let job = Job { query, options, stopped: AtomicBool::new(false), state, wake: Condvar::new() };
-        Self { id, job: Arc::new(job) }
+        Self { id, job: Arc::new(job), notes: HashMap::new() }
     }
 
     /// Finished from the start: those of `items` below the roots that match,
@@ -180,7 +181,14 @@ impl Search {
         hits.truncate(MAX_HITS);
         state.hits = hits;
         drop(state);
-        Self { id, job: Arc::new(job) }
+        Self { id, job: Arc::new(job), notes: HashMap::new() }
+    }
+
+    /// Lists a line of text with the items at these paths, such as what a
+    /// file found by meaning is about.
+    pub fn with_notes(mut self, notes: HashMap<PathBuf, String>) -> Self {
+        self.notes = notes;
+        self
     }
 
     /// Keeps what has been found so far.
@@ -213,7 +221,7 @@ impl Search {
     /// Lists the current hits. Reads the disk, so the hits are copied first.
     pub fn listing(&self, sort: SortBy, desc: bool) -> Listing {
         let hits = lock(&self.job.state).hits.clone();
-        Listing::of_hits(hits, self.job.options.shown, sort, desc)
+        Listing::of_hits(hits, self.job.options.shown, sort, desc, self.notes.clone())
     }
 }
 
@@ -513,6 +521,9 @@ mod tests {
         assert_eq!(Query::parse("!tag:a").required_set(), None);
         assert!(Query::parse("tag:").sets().is_empty());
         assert!(Query::parse("recent:x").sets().is_empty());
+        let about = Set::About("계약서 초안".into());
+        assert_eq!(Query::parse("about:\"계약서 초안\" ext:pdf").required_set(), Some(&about));
+        assert!(Query::parse("about:").sets().is_empty());
     }
 
     #[test]
@@ -525,7 +536,7 @@ mod tests {
         }
         let recent = |set: &Set| match set {
             Set::Recent => ["b.pdf", "폴더", "gone.txt", "폴더/c.txt", "a.txt"].map(|n| root.join(n)).to_vec(),
-            Set::Tag(_) => vec![root.join("a.txt")],
+            _ => vec![root.join("a.txt")],
         };
         let names = |text: &str, by: SortBy, desc: bool| -> Vec<String> {
             let s = Search::start_with_sets(1, &[key(root)], text, ALL, None, recent).unwrap();
@@ -538,6 +549,25 @@ mod tests {
         assert_eq!(names("recent:", SortBy::Name, false), ["폴더", "a.txt", "b.pdf", "c.txt"]);
         // Found otherwise, they have no order of their own.
         assert_eq!(names("tag:x|*.pdf", SortBy::Recent, false), ["a.txt", "b.pdf"]);
+    }
+
+    #[test]
+    fn files_found_by_meaning_keep_their_order_and_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for name in ["a.txt", "b.pdf", "c.pdf"] {
+            fs::write(root.join(name), "x").unwrap();
+        }
+        let about = |set: &Set| match set {
+            Set::About(text) if text == "계약 초안" => ["c.pdf", "a.txt", "b.pdf"].map(|n| root.join(n)).to_vec(),
+            _ => vec![],
+        };
+        let notes = HashMap::from([(root.join("c.pdf"), "계약 조건".to_owned())]);
+        let s = Search::start_with_sets(1, &[key(root)], "about:\"계약 초안\" ext:pdf", ALL, None, about).unwrap().with_notes(notes);
+        finish(&s);
+        let rows = s.listing(SortBy::Recent, false).page(0, 50, None);
+        let found: Vec<_> = rows.iter().map(|r| (r.name.as_str(), r.note.as_deref())).collect();
+        assert_eq!(found, [("c.pdf", Some("계약 조건")), ("b.pdf", None)]);
     }
 
     #[test]

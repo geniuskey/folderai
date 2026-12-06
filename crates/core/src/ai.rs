@@ -173,9 +173,19 @@ fn read_stream(
     Ok((status, json!({ "choices": [{ "message": { "content": content, "reasoning_content": reasoning } }] })))
 }
 
-fn error_message(reply: &Value) -> Option<String> {
+pub(crate) fn error_message(reply: &Value) -> Option<String> {
     let message = reply["error"]["message"].as_str().or(reply["error"].as_str())?;
     Some(message.chars().take(300).collect())
+}
+
+/// Sends `body` to `path` below the endpoint, and reads a JSON reply of at
+/// most `limit` bytes.
+pub(crate) fn post(endpoint: &str, path: &str, body: &Value, timeout: Duration, limit: u64) -> Result<(u16, Value)> {
+    let url = endpoint_base(endpoint)?.join(path).map_err(connection)?;
+    let mut response = agent(timeout).post(url.as_str()).send_json(body).map_err(connection)?;
+    let status = response.status().as_u16();
+    let text = response.body_mut().with_config().limit(limit).read_to_string().map_err(connection)?;
+    Ok((status, serde_json::from_str(&text).unwrap_or(Value::Null)))
 }
 
 /// Sends a chat request and returns the text of the reply. With `progress`,

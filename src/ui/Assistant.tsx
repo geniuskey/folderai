@@ -249,7 +249,7 @@ function Looks({ looks }: { looks: Look[] }) {
       {looks.map(({ action, target, found }, i) => {
         const name = target || t("openFolder");
         const count = found === null || action === "peek" || action === "read" ? ""
-          : action === "survey" ? t("files", number(found))
+          : action === "survey" || action === "about" ? t("files", number(found))
           : action === "view" ? t("viewedPictures", number(found))
           : action === "trend" ? t("trendRecords", number(found))
           : number(found);

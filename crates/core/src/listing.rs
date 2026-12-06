@@ -145,6 +145,8 @@ pub struct Listing {
     folders: Vec<PathBuf>,
     search: bool,
     entries: Vec<Entry>,
+    /// A line about some items, such as what a file found by meaning says.
+    notes: HashMap<PathBuf, String>,
 }
 
 /// Size column. A folder without a result is never shown as zero.
@@ -178,6 +180,8 @@ pub struct Row {
     pub mark: Option<Mark>,
     /// The folder that contains it. Only search results have this.
     pub location: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 type Totals = HashMap<Box<OsStr>, (u64, Coverage)>;
@@ -201,13 +205,13 @@ impl Listing {
             let shape = file_type.map_or((Kind::File, false), |t| shape(t, || entry.path()));
             entries.push(Entry::new(name, shape, meta.as_ref(), || local));
         }
-        let mut listing = Self { folders: vec![dir.to_path_buf()], search: false, entries };
+        let mut listing = Self { folders: vec![dir.to_path_buf()], search: false, entries, notes: HashMap::new() };
         listing.sort(sort, desc, scan);
         Ok(listing)
     }
 
     /// Lists those hits that still exist, as they are now.
-    pub(crate) fn of_hits(mut hits: Vec<Hit>, shown: Shown, sort: SortBy, desc: bool) -> Self {
+    pub(crate) fn of_hits(mut hits: Vec<Hit>, shown: Shown, sort: SortBy, desc: bool, notes: HashMap<PathBuf, String>) -> Self {
         // An item can be renamed to what another, deleted one was called.
         hits.sort_unstable_by(|a, b| a.path.as_os_str().cmp(b.path.as_os_str()));
         hits.dedup_by(|a, b| a.path.as_os_str() == b.path.as_os_str());
@@ -217,7 +221,7 @@ impl Listing {
             let parts: Vec<_> = parts.map(|part| s.spawn(move || refresh(part, shown))).collect();
             parts.into_iter().flat_map(|part| part.join().expect("no hit can make this panic")).collect()
         });
-        let mut listing = Self { folders: vec![], search: true, entries: vec![] };
+        let mut listing = Self { folders: vec![], search: true, entries: vec![], notes };
         let mut indices = HashMap::new();
         for (hit, entry) in hits.iter().zip(entries) {
             let (Some(entry), Some(folder)) = (entry, hit.path.parent()) else { continue };
@@ -328,9 +332,11 @@ impl Listing {
                 Coverage::Skipped => SizeCell::Skipped,
             },
         };
+        let path = self.path(e);
         Row {
             index,
-            path: PathKey(self.path(e)),
+            note: self.notes.get(&path).cloned(),
+            path: PathKey(path),
             name: e.name.to_string_lossy().into_owned(),
             ext: e.ext.clone(),
             kind: e.kind,

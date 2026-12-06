@@ -54,6 +54,11 @@ export type AiSettings = {
   visionModel: string;
   /** The assistant's changes are made without asking, except what goes to the Recycle Bin. */
   autoApply: boolean;
+  /** Documents are found by what they are about, with vectors from `embeddingModel`. Off while that is empty. */
+  semantic: boolean;
+  embeddingModel: string;
+  /** Empty means Documents and the Desktop. */
+  semanticFolders: PathKey[];
 };
 export type PreviewKind = "text" | "image" | "pdf" | "video" | "audio" | "thumbnail" | "none";
 export type PreviewSettings = {
@@ -135,6 +140,12 @@ export type Settings = {
 };
 export type IndexDrive = { root: string; state: "loading" | "building" | "ready" | "failed" | "off"; entries: number };
 export type IndexStatus = { enabled: boolean; drives: IndexDrive[] };
+export type SemanticStatus = {
+  files: number; chunks: number; updated: number | null; folders: PathKey[];
+  /** While updating: files done of those to read, and the one being read. */
+  running: boolean; done: number; total: number; current: string;
+  error: AppError | null;
+};
 export type Known = "profile" | "desktop" | "documents" | "downloads" | "pictures" | "music" | "videos";
 export type Crumb = { name: string; path: PathKey; known: Known | null };
 export type Boot = {
@@ -180,6 +191,8 @@ export type Row = {
   mark: "compressed" | "encrypted" | null;
   /** The folder it is in. Only search results have this. */
   location: string | null;
+  /** What a file found by meaning says where it matched best. */
+  note?: string;
   tags?: string[];
 };
 export type TagColor = "red" | "orange" | "yellow" | "green" | "blue" | "purple" | "gray";
@@ -306,7 +319,7 @@ export type AgentEvent =
   | { type: "say"; text: string }
   /** A tool it used. An empty target is the open folder. `found` counts what it listed, found, read or surveyed. */
   | {
-    type: "look"; action: "list" | "find" | "peek" | "survey" | "view" | "trend" | "read" | "grep"; target: string;
+    type: "look"; action: "list" | "find" | "peek" | "survey" | "view" | "trend" | "read" | "grep" | "about"; target: string;
     found: number | null;
   }
   /** Changes that were decided on. `batch` is their place in `AgentReply.batches`. `moved` has only folders that went elsewhere. */
@@ -486,6 +499,11 @@ export const api = {
   searchRelease: (search: number) => invoke<void>("search_release", { search }),
   indexStatus: () => invoke<IndexStatus>("index_status"),
   trendClear: () => invoke<void>("trend_clear"),
+  semanticStatus: () => invoke<SemanticStatus>("semantic_status"),
+  /** Reads new and changed documents in the background. */
+  semanticUpdate: () => invoke<void>("semantic_update"),
+  semanticCancel: () => invoke<void>("semantic_cancel"),
+  semanticClear: () => invoke<void>("semantic_clear"),
   spaceAlerts: () => invoke<SpaceAlert[]>("space_alerts"),
   spaceAlertSeen: (root: PathKey) => invoke<void>("space_alert_seen", { root }),
   trendRecent: (folder: PathKey) => invoke<RecentSize[]>("trend_recent", { folder }),
