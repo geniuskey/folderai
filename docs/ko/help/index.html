@@ -32,6 +32,7 @@
   .guide .toc { border: 1px solid var(--line); border-radius: 8px; padding: 18px 22px; }
   .guide .toc ol { columns: 2 16ch; column-gap: 32px; display: block; }
   .guide .toc li { margin-bottom: 6px; break-inside: avoid; }
+  .guide pre { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; line-height: 1.6; }
   .guide kbd { font-family: var(--mono); font-size: 0.86em; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 0.35em; white-space: nowrap; }
   .guide td:first-child { width: 48%; }
   .guide .shot { margin-block: 8px 14px; display: grid; gap: 10px; width: min(1080px, calc(100vw - 40px)); margin-inline: calc(50% - min(540px, 50vw - 20px)); }
@@ -263,6 +264,26 @@
   </ul>
   <p>모델은 직접 파일을 옮기거나 지우거나 명령을 실행할 수 없고, 현재 폴더 밖의 항목은 바꾸지 못합니다. 적용하기 전에 변경 목록을 확인하세요.</p>
 
+  <h3 id="mcp">외부 에이전트(MCP)</h3>
+  <p>Claude Code, Claude Desktop 같은 에이전트가 FolderAI로 파일을 찾고 용량을 잴 수 있습니다. <strong>설정 &gt; AI &gt; 외부 에이전트(MCP)</strong>를 켠 뒤 <strong>Claude Code 명령 복사</strong>나 <strong>Claude Desktop 설정 복사</strong>를 누르면, 아래 내용이 <code>folderai.exe</code>의 실제 경로로 복사됩니다. Claude Code는 터미널에서 실행하세요.</p>
+  <pre><code>claude mcp add folderai -- "&lt;경로&gt;\folderai.exe" --mcp</code></pre>
+  <p>Claude Desktop은 <strong>설정 &gt; 개발자 &gt; 설정 편집</strong>에서 <code>claude_desktop_config.json</code>에 다음을 넣으세요.</p>
+  <pre><code>{
+  "mcpServers": {
+    "folderai": {
+      "command": "C:\\Users\\you\\AppData\\Local\\FolderAI\\folderai.exe",
+      "args": ["--mcp"]
+    }
+  }
+}</code></pre>
+  <ul>
+    <li>설치판은 보통 <code>%LOCALAPPDATA%\FolderAI\folderai.exe</code>, 포터블판은 압축을 푼 폴더에 있고, Microsoft Store판은 <code>%LOCALAPPDATA%\Microsoft\WindowsApps\folderai.exe</code>로 실행합니다.</li>
+    <li>에이전트는 색인으로 검색하고(<code>search</code>, 의미 검색을 켰다면 <code>search_by_meaning</code>), 폴더 목록, 폴더 용량, 파일 정보, 태그, 최근 항목, 용량 변화, 드라이브 진단을 봅니다. 답은 짧게 보내고, 긴 목록은 페이지로 나눕니다.</li>
+    <li>FolderAI가 실행 중이 아니면 알림 영역에서 시작합니다. MCP가 꺼져 있으면 켜라고 안내합니다.</li>
+    <li>현재 Windows 계정으로 이 PC에서만 연결할 수 있습니다. 색인에서 뺀 드라이브와 폴더, FolderAI의 데이터는 보여 주지 않습니다.</li>
+    <li><strong>파일 변경 허용</strong>을 켜면 옮기기, 이름 바꾸기, 새 폴더, 태그, 휴지통으로 이동을 할 수 있습니다. 아무것도 덮어쓰거나 영구 삭제하지 않고, 한 일을 알려 주며 <kbd>Ctrl+Z</kbd>로 되돌립니다. <strong>파일 내용 읽기 허용</strong>을 켜면 텍스트 파일의 앞부분을 읽을 수 있습니다.</li>
+    <li>최근 호출 50개의 시각, 도구, 인자를 <strong>최근 에이전트 활동</strong>에서 볼 수 있습니다.</li>
+  </ul>
   <h2 id="preview">미리 보기와 편집</h2>
   <figure class="shot">
     <img src="../../help/img/preview-ko.webp" width="1920" height="1200" loading="lazy" decoding="async" alt="파일 목록 옆 미리 보기 창에 Markdown 파일이 줄 번호와 구문 색과 함께 나오고, 편집 단추가 있습니다.">

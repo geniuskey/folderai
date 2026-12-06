@@ -17,6 +17,8 @@ import { errorText, locale, t } from "./i18n";
 import { forgetAllViews, forgetView, ownView, rememberView, viewFor } from "./folderViews";
 import type { FolderView } from "./folderViews";
 import { iconSizeIn, layout, setLayout } from "./layout";
+import { mcpChangeText } from "./mcp";
+import type { McpChange } from "./mcp";
 import type { Layout, View } from "./layout";
 import { splashStep } from "./splash";
 import { describeStep } from "./ui/proposal";
@@ -364,6 +366,10 @@ async function followOtherWindows() {
   });
   // The folders follow by themselves, but what can be undone does not.
   await listen("rules-done", () => void afterOperation());
+  await listen<McpChange>("mcp-changed", ({ payload }) => {
+    notify(mcpChangeText(payload));
+    void afterOperation();
+  });
   await listen<string>("operated", ({ payload }) => {
     if (payload === thisWindow()) return;
     for (const { id, query } of tabs.peek()) if (query) outdated.add(id);

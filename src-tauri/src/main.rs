@@ -3,6 +3,7 @@
 //! Command boundary between the UI and the core. Every command runs on the
 //! blocking pool, so slow disks or a slow model never stall the window.
 
+mod mcp;
 mod package;
 mod preview;
 mod preview_lists;
@@ -171,6 +172,9 @@ struct App {
     watcher: Watcher,
     /// Cleared by `watcher` as folders in a working tree change.
     git: Arc<Repos>,
+    /// Agents outside the app, through `folderai.exe --mcp`.
+    mcp: mcp::State,
+    handle: AppHandle,
     next: AtomicU64,
 }
 
@@ -391,6 +395,9 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
         app.index.set_exclude(index_rules(&settings));
         app.index.set_enabled(settings.search_index);
         app.trend.set_enabled(settings.size_records);
+        if current.mcp.enabled != settings.mcp.enabled {
+            mcp::sync(app, settings.mcp.enabled);
+        }
         if current.tray != settings.tray || current.language != settings.language {
             let _ = tray::sync(window.app_handle(), &settings);
         }
@@ -903,37 +910,43 @@ async fn search_start(
     text: String,
 ) -> Result<SearchSummary> {
     pool(app, move |app| {
-        let settings = lock(&app.settings).clone();
-        let options = Options::from(&settings);
-        // Asked first, as asking the model server can fail.
-        let (mut about, mut notes) = (HashMap::new(), HashMap::new());
-        for set in Query::parse(&text).sets() {
-            let Set::About(subject) = set else { continue };
-            let within: Vec<PathBuf> = roots.iter().map(|r| r.0.clone()).collect();
-            let found = app.semantic.find(&settings.ai, &subject, &within, semantic::MAX_FOUND)?;
-            app.semantic.refresh(semantic_job(&settings), now_ms());
-            let paths = found.into_iter().map(|f| {
-                notes.insert(f.path.0.clone(), f.snippet);
-                f.path.0
-            });
-            about.insert(subject, paths.collect::<Vec<_>>());
-        }
-        let items = |set: &Set| match set {
-            Set::Tag(name) => lock(&app.tags).tagged(name, now_ms()),
-            Set::Recent => {
-                let own = lock(&app.recent).items();
-                folderai_core::recent::items(&own)
-            }
-            Set::About(subject) => about.get(subject).cloned().unwrap_or_default(),
-            Set::Changed => roots.iter().flat_map(|root| app.git.changed(&root.0)).collect(),
-        };
-        let search = Search::start_with_sets(app.id(), &roots, &text, options, Some(&app.index), items)?.with_notes(notes);
+        let search = start_search(app, &roots, &text)?;
         let summary = search.summary();
         lock(&app.searches).insert(summary.search, Arc::new(search));
         app.own(summary.search, &window);
         Ok(summary)
     })
     .await
+}
+
+/// Starts a search as the search box does, with the items of its tags,
+/// recent items, documents found by meaning and what Git says changed.
+fn start_search(app: &App, roots: &[PathKey], text: &str) -> Result<Search> {
+    let settings = lock(&app.settings).clone();
+    let options = Options::from(&settings);
+    // Asked first, as asking the model server can fail.
+    let (mut about, mut notes) = (HashMap::new(), HashMap::new());
+    for set in Query::parse(text).sets() {
+        let Set::About(subject) = set else { continue };
+        let within: Vec<PathBuf> = roots.iter().map(|r| r.0.clone()).collect();
+        let found = app.semantic.find(&settings.ai, &subject, &within, semantic::MAX_FOUND)?;
+        app.semantic.refresh(semantic_job(&settings), now_ms());
+        let paths = found.into_iter().map(|f| {
+            notes.insert(f.path.0.clone(), f.snippet);
+            f.path.0
+        });
+        about.insert(subject, paths.collect::<Vec<_>>());
+    }
+    let items = |set: &Set| match set {
+        Set::Tag(name) => lock(&app.tags).tagged(name, now_ms()),
+        Set::Recent => {
+            let own = lock(&app.recent).items();
+            folderai_core::recent::items(&own)
+        }
+        Set::About(subject) => about.get(subject).cloned().unwrap_or_default(),
+        Set::Changed => roots.iter().flat_map(|root| app.git.changed(&root.0)).collect(),
+    };
+    Ok(Search::start_with_sets(app.id(), roots, text, options, Some(&app.index), items)?.with_notes(notes))
 }
 
 #[tauri::command]
@@ -1678,8 +1691,21 @@ async fn update_page(app: State<'_, Shared>, page: Option<String>) -> Result<()>
     pool(app, move |_| update::open_page(page.as_deref().unwrap_or(""))).await
 }
 
+/// As in tauri.conf.json.
+const APP_ID: &str = "com.euiyun.folderai";
 const PORTABLE_ID: &str = "com.euiyun.folderai.portable";
 const DEV_ID: &str = "com.euiyun.folderai.dev";
+
+/// Each edition has its own, and so its own single-instance lock and pipe for agents.
+fn identifier() -> &'static str {
+    if tauri::is_dev() {
+        DEV_ID
+    } else if runs_portable() {
+        PORTABLE_ID
+    } else {
+        APP_ID
+    }
+}
 
 fn is_portable(app: &AppHandle) -> bool {
     app.config().identifier == PORTABLE_ID
@@ -1816,14 +1842,14 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some(shell_host::FLAG) {
         return shell_host::serve();
     }
+    if std::env::args().nth(1).as_deref() == Some(mcp::FLAG) {
+        return mcp::relay();
+    }
     let mut context = tauri::generate_context!();
     // Separate identifiers give each edition its own single-instance lock.
+    context.config_mut().identifier = identifier().into();
     if tauri::is_dev() {
-        let config = context.config_mut();
-        config.identifier = DEV_ID.into();
-        config.app.windows[0].title = "FolderAI Dev".into();
-    } else if runs_portable() {
-        context.config_mut().identifier = PORTABLE_ID.into();
+        context.config_mut().app.windows[0].title = "FolderAI Dev".into();
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
@@ -1884,6 +1910,7 @@ fn main() {
                     settings.autostart = on;
                 }
             }
+            let mcp_on = settings.mcp.enabled;
             let hotkey = AtomicBool::new(tray::set_hotkey(app.handle(), &settings.hotkey));
             let at_login = std::env::args().any(|a| a == tray::BACKGROUND) || package::started_at_login();
             let hidden = settings.tray && at_login;
@@ -1944,8 +1971,11 @@ fn main() {
                 drops: Arc::default(),
                 watcher,
                 git,
+                mcp: mcp::State::new(vec![config_dir.clone(), data_dir.clone()]),
+                handle: app.handle().clone(),
                 next: AtomicU64::new(1),
             }));
+            mcp::sync(&app.state::<Shared>(), mcp_on);
             let handle = app.handle().clone();
             trend.on_alert(Some(Box::new(move |alert| tell_alert(&handle, alert))));
             if !hidden {
@@ -2094,6 +2124,8 @@ fn main() {
             update_install,
             update_diagnose,
             update_page,
+            mcp::mcp_activity,
+            mcp::mcp_exe,
         ])
         .build(context)
         .expect("failed to start FolderAI")

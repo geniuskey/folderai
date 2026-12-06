@@ -25,6 +25,7 @@ pub mod index;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod launch;
 pub mod listing;
+pub mod mcp;
 pub mod network;
 pub mod nlsearch;
 pub mod ops;

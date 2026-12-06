@@ -94,6 +94,10 @@ export type AiSettings = {
   /** Empty means Documents and the Desktop. */
   semanticFolders: PathKey[];
 };
+/** What agents outside the app may do through `folderai.exe --mcp`. All off by default. */
+export type McpSettings = { enabled: boolean; allowChanges: boolean; sendContents: boolean };
+/** One call of an agent, newest first. rgs is shortened. */
+export type McpActivity = { at: number; tool: string; args: string; ok: boolean; error: string | null };
 export type PreviewKind = "text" | "image" | "pdf" | "video" | "audio" | "thumbnail" | "none";
 export type PreviewSettings = {
   /** Extensions, lowercase and without the dot, shown differently than by default. */
@@ -176,6 +180,7 @@ export type Settings = {
   autoUpdate: boolean;
   favorites: Favorite[] | null;
   ai: AiSettings;
+  mcp: McpSettings;
   preview: PreviewSettings;
 };
 export type IndexDrive = { root: string; state: "loading" | "building" | "ready" | "failed" | "off"; entries: number };
@@ -798,4 +803,8 @@ export const api = {
   rulesRun: (id: number) => invoke<RuleRun | null>("rules_run", { id }),
   /** Puts back what one run did. */
   rulesUndo: (id: number) => invoke<Report>("rules_undo", { id }),
+  /** The last calls of external agents, newest first. */
+  mcpActivity: () => invoke<McpActivity[]>("mcp_activity"),
+  /** The program that agents start with `--mcp`. */
+  mcpExe: () => invoke<PathKey>("mcp_exe"),
 };

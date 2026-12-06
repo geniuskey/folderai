@@ -24,7 +24,13 @@ windows = { version = "0.62", features = [
   "ApplicationModel_Activation",
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
   "Win32_Storage_Packaging_Appx",
+  "Win32_System_IO",
   "Win32_System_LibraryLoader",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
   "Win32_UI_WindowsAndMessaging",
 ] }

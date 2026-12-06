@@ -32,6 +32,7 @@
   .guide .toc { border: 1px solid var(--line); border-radius: 8px; padding: 18px 22px; }
   .guide .toc ol { columns: 2 16ch; column-gap: 32px; display: block; }
   .guide .toc li { margin-bottom: 6px; break-inside: avoid; }
+  .guide pre { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; line-height: 1.6; }
   .guide kbd { font-family: var(--mono); font-size: 0.86em; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 0.35em; white-space: nowrap; }
   .guide td:first-child { width: 48%; }
   .guide .shot { margin-block: 8px 14px; display: grid; gap: 10px; width: min(1080px, calc(100vw - 40px)); margin-inline: calc(50% - min(540px, 50vw - 20px)); }
@@ -259,6 +260,26 @@
   </ul>
   <p>The model can&rsquo;t move, delete or run anything itself, and it can&rsquo;t change anything outside the open folder. Check the list of changes before you apply them.</p>
 
+  <h3 id="mcp">External agents (MCP)</h3>
+  <p>Agents such as Claude Code and Claude Desktop can search and measure your files through FolderAI. Turn on <strong>Settings &gt; AI &gt; External agents (MCP)</strong>, then press <strong>Copy for Claude Code</strong> or <strong>Copy for Claude Desktop</strong>, which copy the commands below with the real path of <code>folderai.exe</code>. For Claude Code, run in a terminal:</p>
+  <pre><code>claude mcp add folderai -- "&lt;path&gt;\folderai.exe" --mcp</code></pre>
+  <p>For Claude Desktop, open <strong>Settings &gt; Developer &gt; Edit Config</strong> and add this to <code>claude_desktop_config.json</code>:</p>
+  <pre><code>{
+  "mcpServers": {
+    "folderai": {
+      "command": "C:\\Users\\you\\AppData\\Local\\FolderAI\\folderai.exe",
+      "args": ["--mcp"]
+    }
+  }
+}</code></pre>
+  <ul>
+    <li>The installer edition is usually at <code>%LOCALAPPDATA%\FolderAI\folderai.exe</code>; the portable edition is where you unzipped it; the Microsoft Store edition is started as <code>%LOCALAPPDATA%\Microsoft\WindowsApps\folderai.exe</code>.</li>
+    <li>Agents can search with the index (<code>search</code>, and <code>search_by_meaning</code> if that is on), list folders, measure folder sizes, see file details, tags, recent items, what grew and a drive diagnosis. Answers are short; long lists go on page by page.</li>
+    <li>If FolderAI isn&rsquo;t running, it starts in the notification area. If MCP is off, agents are told to turn it on.</li>
+    <li>Only your Windows account can connect, and only from this PC. Drives and folders left out of the index, and FolderAI&rsquo;s own data, are refused.</li>
+    <li><strong>Allow changes to files</strong> lets agents move, rename, make folders, tag and send items to the Recycle Bin. Nothing is replaced or deleted for good; a message tells you what happened, and <kbd>Ctrl+Z</kbd> undoes it. <strong>Allow reading file contents</strong> lets them read the start of text files.</li>
+    <li>The last 50 calls, with the time, tool and arguments, are listed under <strong>Recent agent activity</strong>.</li>
+  </ul>
   <h2 id="preview">Preview and editing</h2>
   <figure class="shot">
     <img src="../help/img/preview-en.webp" width="1920" height="1200" loading="lazy" decoding="async" alt="The preview pane beside the file list, showing a Markdown file with syntax colors, line numbers and an Edit button.">

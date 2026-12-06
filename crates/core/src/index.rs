@@ -126,6 +126,12 @@ impl Exclude {
             || self.paths.iter().any(|p| paths::is_within(folder, p))
     }
 
+    /// Whether the index leaves `path` out, or what is inside it: it is on a
+    /// drive left out, or is or lies in a folder whose contents are left out.
+    pub fn leaves_out(&self, path: &Path) -> bool {
+        self.roots.iter().any(|r| paths::is_within(path, r)) || path.ancestors().any(|a| self.skips(a))
+    }
+
     /// Whether `path` lies inside a folder below `root` whose contents are
     /// left out. The folder itself is still indexed.
     fn hides(&self, path: &Path, root: &Path) -> bool {
@@ -363,6 +369,11 @@ fn search(
             .collect();
         parts.into_iter().flat_map(|p| p.join().expect("visiting an entry does not panic")).collect()
     })
+}
+
+/// Roots of the local hard drives that the index reads, before any are left out.
+pub fn fixed_drives() -> Vec<PathBuf> {
+    sys::fixed_drives()
 }
 
 /// The drive, or indexed folder, that holds `path`.

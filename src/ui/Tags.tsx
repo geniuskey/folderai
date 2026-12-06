@@ -1,9 +1,12 @@
+import { listen } from "@tauri-apps/api/event";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { number } from "../format";
 import { t } from "../i18n";
+import { isTagChange } from "../mcp";
+import type { McpChange } from "../mcp";
 import type { Tab } from "../store";
 import { fail } from "../store";
-import { loadTags, newTag, renameTag, showTag, TAG_HEX, tagColor, tagList, tagMenuItems, tagOf, tagPrompt } from "../tags";
+import { loadTags, newTag, renameTag, showTag, TAG_HEX, tagColor, tagList, tagMenuItems, refreshTags, tagOf, tagPrompt } from "../tags";
 import { Glyph } from "./Icon";
 import { openAt } from "./Menu";
 
@@ -35,6 +38,10 @@ export function TagNames({ names }: { names?: string[] }) {
 export function TagsSection({ tab }: { tab: Tab }) {
   useEffect(() => {
     loadTags().catch(() => {});
+    const stop = listen<McpChange>("mcp-changed", ({ payload }) => {
+      if (isTagChange(payload.tool)) void refreshTags().catch(() => {});
+    });
+    return () => void stop.then((unlisten) => unlisten());
   }, []);
   const shown = tagOf(tab.query);
   const tags = tagList.value;

@@ -42,7 +42,7 @@
 
 <main class="wrap policy">
   <h1>Privacy policy</h1>
-  <p class="updated">Last updated: December 6, 2026. Applies to FolderAI 0.4.0 and later, in every edition: installer, portable ZIP and Microsoft Store.</p>
+  <p class="updated">Last updated: December 7, 2026. Applies to FolderAI 0.4.0 and later, in every edition: installer, portable ZIP and Microsoft Store.</p>
 
   <p>FolderAI is a file explorer that runs on your PC. It has no accounts, no ads and no analytics. The developer doesn&rsquo;t receive your files, file names or usage data.</p>
 
@@ -57,10 +57,11 @@
   </ul>
   <p>They are kept in <code>%APPDATA%\com.euiyun.folderai</code> and <code>%LOCALAPPDATA%\com.euiyun.folderai</code>, or in the <code>data</code> folder next to the portable edition. Delete those folders to remove them. FolderAI also shows the recent files that Windows itself remembers; it doesn&rsquo;t send that list anywhere.</p>
 
-  <h2>The only connections FolderAI makes</h2>
+  <h2>What FolderAI connects to</h2>
   <ul>
     <li><strong>Update checks.</strong> The installer edition asks GitHub for the latest release and downloads it from GitHub when you agree to install. GitHub sees your IP address, as with any website (<a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub&rsquo;s privacy statement</a>). You can turn off automatic checks in Settings. The portable edition doesn&rsquo;t check for updates, and the Microsoft Store edition leaves updates to the Store.</li>
     <li><strong>AI, only if you turn it on.</strong> AI is off by default. When you turn it on, FolderAI connects only to the server address you enter. The default is a server on this PC, such as Ollama. FolderAI sends that server your question and what it needs to answer: names, sizes and dates of files and folders, and their paths within the folder you&rsquo;re working in. Three more options are off until you turn them on: one sends the beginning of text files, photo dates and document titles, one sends small copies of photos, screenshots and video frames, and search by meaning sends the text of documents in the folders you pick. What a server does with the data is up to whoever runs it, so connect only servers you trust.</li>
+    <li><strong>External agents (MCP), only if you turn them on.</strong> Off by default. When you turn on <strong>Settings &gt; AI &gt; External agents (MCP)</strong>, an MCP client you set up yourself, such as Claude Code or Claude Desktop, can start <code>folderai.exe --mcp</code> and ask the running FolderAI over a local pipe that only your Windows account can open; other computers can&rsquo;t connect. The client gets names, full paths, sizes and dates of files and folders on your fixed local drives, folder sizes, tags, recent items, size records and drive diagnoses. Drives and folders you left out of the index and FolderAI&rsquo;s own settings and data are never shown. The beginning of text files and the parts that matched a search by meaning are sent only if you also turn on <strong>Allow reading file contents</strong>, and files are moved, renamed, tagged or sent to the Recycle Bin only if you turn on <strong>Allow changes to files</strong>; such changes go into the undo history. The client passes what it gets to its own AI service under that service&rsquo;s policy. The last 50 calls are shown in Settings and kept only in memory.</li>
   </ul>
   <p>Opening a link, a network drive or a file in another program works as it does in Windows; those programs and services follow their own policies.</p>
 
@@ -74,7 +75,7 @@
 
   <section id="ko" lang="ko" style="display: grid; gap: 18px">
     <h1>개인정보 처리방침</h1>
-    <p class="updated">최종 수정: 2026년 12월 6일. FolderAI 0.4.0 이후의 모든 판(설치판, 포터블 ZIP, Microsoft Store판)에 적용됩니다.</p>
+    <p class="updated">최종 수정: 2026년 12월 7일. FolderAI 0.4.0 이후의 모든 판(설치판, 포터블 ZIP, Microsoft Store판)에 적용됩니다.</p>
 
     <p>FolderAI는 내 PC에서 실행되는 파일 탐색기입니다. 계정, 광고, 사용 통계가 없습니다. 개발자는 사용자의 파일, 파일 이름, 사용 기록을 받지 않습니다.</p>
 
@@ -88,10 +89,11 @@
     </ul>
     <p>이 정보는 <code>%APPDATA%\com.euiyun.folderai</code>, <code>%LOCALAPPDATA%\com.euiyun.folderai</code>, 또는 포터블판의 <code>data</code> 폴더에 있습니다. 이 폴더를 지우면 함께 지워집니다. 탐색 창의 ‘최근 항목’은 Windows가 기억하는 목록을 보여 줄 뿐, 어디에도 보내지 않습니다.</p>
 
-    <h2>FolderAI가 연결하는 곳은 두 가지뿐입니다</h2>
+    <h2>FolderAI가 연결하는 곳</h2>
     <ul>
       <li><strong>업데이트 확인.</strong> 설치판은 GitHub에 최신 릴리스를 묻고, 설치에 동의하면 GitHub에서 받습니다. 다른 웹사이트와 마찬가지로 GitHub는 IP 주소를 알 수 있습니다(<a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub 개인정보 처리방침</a>). 자동 확인은 설정에서 끌 수 있습니다. 포터블판은 업데이트를 확인하지 않고, Microsoft Store판은 Store가 업데이트합니다.</li>
       <li><strong>AI, 켰을 때만.</strong> AI는 기본으로 꺼져 있습니다. 켜면 사용자가 입력한 서버 주소에만 연결합니다. 기본값은 Ollama처럼 이 PC에서 실행되는 서버입니다. 그 서버에는 질문과 답에 필요한 정보, 즉 파일과 폴더의 이름, 크기, 날짜, 작업 중인 폴더 안에서의 경로를 보냅니다. 켜기 전까지 꺼져 있는 옵션이 세 가지 더 있습니다. 하나는 텍스트 파일의 앞부분, 사진 촬영 날짜, 문서 제목을 보내고, 하나는 사진, 스크린샷, 동영상 장면의 작은 사본을 보내며, 의미 검색은 고른 폴더에 있는 문서의 내용을 보냅니다. 서버가 받은 정보를 어떻게 다루는지는 그 서버를 운영하는 쪽에 달려 있으니, 믿을 수 있는 서버에만 연결하세요.</li>
+      <li><strong>외부 에이전트(MCP), 켰을 때만.</strong> 기본으로 꺼져 있습니다. <strong>설정 &gt; AI &gt; 외부 에이전트(MCP)</strong>를 켜면, 사용자가 직접 설정한 Claude Code나 Claude Desktop 같은 MCP 클라이언트가 <code>folderai.exe --mcp</code>를 실행해, 현재 Windows 계정만 열 수 있는 로컬 파이프로 실행 중인 FolderAI에 묻습니다. 다른 컴퓨터에서는 연결할 수 없습니다. 클라이언트는 고정 로컬 드라이브에 있는 파일과 폴더의 이름, 전체 경로, 크기, 날짜와 폴더 용량, 태그, 최근 항목, 용량 기록, 드라이브 진단을 받습니다. 색인에서 뺀 드라이브와 폴더, FolderAI의 설정과 데이터는 보여 주지 않습니다. 텍스트 파일의 앞부분과 의미 검색에서 맞는 부분은 <strong>파일 내용 읽기 허용</strong>도 켰을 때만 보내고, 옮기기, 이름 바꾸기, 태그, 휴지통으로 이동은 <strong>파일 변경 허용</strong>을 켰을 때만 하며 실행 취소 기록에 남습니다. 클라이언트는 받은 정보를 자신의 AI 서비스로 보내며, 그 서비스의 정책을 따릅니다. 최근 호출 50개는 설정에 보여 주고 메모리에만 둡니다.</li>
     </ul>
     <p>링크, 네트워크 드라이브, 다른 프로그램으로 여는 파일은 Windows에서와 같이 동작하며, 해당 프로그램과 서비스의 정책을 따릅니다.</p>
 

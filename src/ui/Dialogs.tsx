@@ -5,13 +5,14 @@ import { api } from "../api";
 import { DEFAULT_RULE, plan, splitStem, TOKENS } from "../batchRename";
 import type { Casing, Order, Rule, Token } from "../batchRename";
 import type {
-  Failure, IndexStatus, Issue, PathKey, PlanItem, PreviewKind, Rule as FolderRule, RulePlan, RuleRun, SemanticStatus, Settings,
+  Failure, IndexStatus, Issue, McpActivity, PathKey, PlanItem, PreviewKind, Rule as FolderRule, RulePlan, RuleRun, SemanticStatus, Settings,
 } from "../api";
 import { bytes, dateTime, number } from "../format";
 import { errorText, t } from "../i18n";
 import type { Key } from "../i18n";
 import { DEFAULTS, layout, setLayout, TOOL_GROUP_NAMES } from "../layout";
 import type { Layout } from "../layout";
+import { claudeCodeCommand, claudeDesktopConfig } from "../mcp";
 import { DEFAULT_TYPES, defaultsByKind, KINDS, parseExtensions, withType } from "../preview";
 import { isComplete, newRule, ruleName, shortPath } from "../rules";
 import { SyncDialog } from "./FolderCompare";
@@ -556,6 +557,7 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
     if (pageBody.current) pageBody.current.scrollTop = 0;
   }, [page]);
   const ai = (change: Partial<Settings["ai"]>) => setDraft((s) => ({ ...s, ai: { ...s.ai, ...change } }));
+  const mcp = (change: Partial<Settings["mcp"]>) => setDraft((s) => ({ ...s, mcp: { ...s.mcp, ...change } }));
   const problem = (e: unknown) => {
     const { code, detail } = asError(e);
     setPage("ai");
@@ -905,6 +907,17 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
                 </fieldset>
               </fieldset>
             </SettingsCard>
+            <SettingsCard title="groupMcp" icon="network">
+              {box("mcp-enabled", "mcpEnable", draft.mcp.enabled, (enabled) => mcp({ enabled }))}
+              <small>{t("mcpEnableHelp")}</small>
+              <fieldset class="dependent" disabled={!draft.mcp.enabled}>
+                {box("mcp-allow-changes", "mcpAllowChanges", draft.mcp.allowChanges, (allowChanges) => mcp({ allowChanges }))}
+                <small>{t("mcpAllowChangesHelp")}</small>
+                {box("mcp-send-contents", "mcpSendContents", draft.mcp.sendContents, (sendContents) => mcp({ sendContents }))}
+                <small>{t("mcpSendContentsHelp")}</small>
+                <McpSetup />
+              </fieldset>
+            </SettingsCard>
           </>
         )}
       </div>
@@ -951,6 +964,41 @@ function SemanticFolders({ value, change }: { value: PathKey[]; change: (next: P
         )}
         <button class="standard" onClick={() => act(() => (setCleared(true), api.semanticClear()))}>{t("semanticClear")}</button>
       </div>
+    </>
+  );
+}
+
+/** Copies how to add FolderAI to Claude, and shows what agents did lately. */
+function McpSetup() {
+  const [exe, setExe] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [activity, setActivity] = useState<McpActivity[]>([]);
+  useEffect(() => {
+    void api.mcpExe().then(setExe, () => {});
+    const read = () => api.mcpActivity().then(setActivity, () => {});
+    void read();
+    const stop = listen("mcp-activity", () => void read());
+    return () => void stop.then((unlisten) => unlisten());
+  }, []);
+  const copy = (text: string) => void navigator.clipboard.writeText(text).then(() => setCopied(true), fail);
+  return (
+    <>
+      <div class="inline">
+        <button id="mcp-copy-code" class="standard" disabled={!exe} onClick={() => copy(claudeCodeCommand(exe))}>{t("mcpCopyClaudeCode")}</button>
+        <button id="mcp-copy-desktop" class="standard" disabled={!exe} onClick={() => copy(claudeDesktopConfig(exe))}>{t("mcpCopyClaudeDesktop")}</button>
+        {copied && <small class="muted" role="status">{t("mcpCopied")}</small>}
+      </div>
+      <small class="muted">{t("mcpCopyHelp")}</small>
+      <strong>{t("mcpActivity")}</strong>
+      {activity.length ? (
+        <ul id="mcp-activity" class="index-state muted">
+          {activity.map((a) => (
+            <li key={`${a.at}-${a.tool}-${a.args}`} title={a.error ?? undefined}>
+              {dateTime(a.at)} · <code>{a.tool}</code> {a.args}{!a.ok && ` · ${t("mcpFailed", a.error ?? "")}`}
+            </li>
+          ))}
+        </ul>
+      ) : <small class="muted">{t("mcpNoActivity")}</small>}
     </>
   );
 }

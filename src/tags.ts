@@ -32,7 +32,8 @@ export async function loadTags() {
   tagList.value = await api.tagsList();
 }
 
-async function changed() {
+/** Reads the tags again after they changed, here or by an agent outside the app. */
+export async function refreshTags() {
   tagsChanged.value++;
   await loadTags();
   const tab = active();
@@ -44,7 +45,7 @@ export const showTag = (id: number, name: string) => showSearch(id, THIS_PC, tag
 
 export async function setTag(paths: PathKey[], name: string, on: boolean) {
   if (!paths.length) return;
-  await api.tagsAssign(paths, name, on).then(changed, fail);
+  await api.tagsAssign(paths, name, on).then(refreshTags, fail);
 }
 
 /** Adds the tag if any of the items lacks it, or else takes it away. */
@@ -56,11 +57,11 @@ export async function toggleTag(id: number, name: string) {
 
 export async function newTag(name: string, paths: PathKey[]) {
   const tag = await api.tagDefine(name, null).catch(fail);
-  if (tag) await (paths.length ? setTag(paths, tag.name, true) : changed());
+  if (tag) await (paths.length ? setTag(paths, tag.name, true) : refreshTags());
 }
 
 export async function recolorTag(name: string, color: TagColor) {
-  await api.tagDefine(name, color).then(changed, fail);
+  await api.tagDefine(name, color).then(refreshTags, fail);
 }
 
 export async function renameTag(from: string, to: string) {
@@ -69,11 +70,11 @@ export async function renameTag(from: string, to: string) {
   const tab = active();
   // A list of the tag's items follows it to its new name.
   if (tab && tagOf(tab.query)?.toLowerCase() === from.toLowerCase()) await showTag(tab.id, tag.name);
-  await changed();
+  await refreshTags();
 }
 
 export async function deleteTag(name: string) {
-  await api.tagDelete(name).then(changed, fail);
+  await api.tagDelete(name).then(refreshTags, fail);
 }
 
 /** Checkable tags for the selection, and one to make a new tag. */

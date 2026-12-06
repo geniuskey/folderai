@@ -60,6 +60,18 @@ impl Default for AiSettings {
     }
 }
 
+/// What agents outside the app, such as Claude Code, may do through
+/// `folderai.exe --mcp`. All off until the user turns them on.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct McpSettings {
+    pub enabled: bool,
+    /// Lets them move, rename, tag and recycle, and make folders.
+    pub allow_changes: bool,
+    /// Lets them read the start of text files, and what matched a search by meaning.
+    pub send_contents: bool,
+}
+
 /// What the app opens with.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -138,6 +150,7 @@ pub struct Settings {
     /// every favorite stays removed.
     pub favorites: Option<Vec<Favorite>>,
     pub ai: AiSettings,
+    pub mcp: McpSettings,
     pub preview: PreviewSettings,
 }
 
@@ -177,6 +190,7 @@ impl Default for Settings {
             auto_update: true,
             favorites: None,
             ai: AiSettings::default(),
+            mcp: McpSettings::default(),
             preview: PreviewSettings::default(),
         }
     }
@@ -245,6 +259,7 @@ mod tests {
             "tooltips": true, "iconsOnly": false, "statusBar": true, "gitStatus": true, "typeToSearch": false, "spaceQuickLook": true, "confirmTrash": false,
             "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "sizeRecords": true, "sizeAlerts": true, "ruleAlerts": true, "tray": true, "autostart": false, "autostartAsked": false, "winE": false, "hotkey": "Alt+Space", "autoUpdate": true, "favorites": ["D:/Work"],
             "preview": { "types": {}, "sniffText": true },
+            "mcp": { "enabled": false, "allowChanges": false, "sendContents": false },
         });
         expected["ai"] = serde_json::json!({ "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "headers": "", "model": "m", "sendContents": false, "sendImages": false, "visionModel": "", "autoApply": false, "semantic": false, "embeddingModel": "", "semanticFolders": [] });
         assert_eq!(s, expected);
