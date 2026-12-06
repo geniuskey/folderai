@@ -39,18 +39,22 @@ pub fn set_hotkey(app: &AppHandle, keys: &str) -> bool {
     keys.is_empty() || Shortcut::from_str(keys).is_ok_and(|s| shortcuts.register(s).is_ok())
 }
 
+/// Whether what the app says outside its windows is in Korean.
+pub fn korean(settings: &Settings) -> bool {
+    match settings.language {
+        Language::Ko => true,
+        Language::En => false,
+        Language::System => platform::is_korean_system() != Some(false),
+    }
+}
+
 /// Shows the icon, in the language of the settings, or takes it away.
 pub fn sync(app: &AppHandle, settings: &Settings) -> Result<()> {
     app.remove_tray_by_id(ID);
     if !settings.tray {
         return Ok(());
     }
-    let korean = match settings.language {
-        Language::Ko => true,
-        Language::En => false,
-        Language::System => platform::is_korean_system() != Some(false),
-    };
-    let (open, window, quit) = if korean { ("열기", "새 창", "끝내기") } else { ("Open", "New window", "Quit") };
+    let (open, window, quit) = if korean(settings) { ("열기", "새 창", "끝내기") } else { ("Open", "New window", "Quit") };
     let menu = Menu::with_items(
         app,
         &[

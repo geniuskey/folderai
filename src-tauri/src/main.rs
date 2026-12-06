@@ -75,6 +75,8 @@ struct App {
     scan_cache: Arc<ScanCache>,
     index: Arc<Index>,
     trend: Arc<Recorder>,
+    /// Drives whose free space went fast, until the user has seen them.
+    alerts: Mutex<Vec<trend::Alert>>,
     /// Whether the key in the settings that brings the app up is registered.
     hotkey: AtomicBool,
     searches: Mutex<HashMap<u64, Arc<Search>>>,
@@ -598,6 +600,59 @@ async fn trend_recent(app: State<'_, Shared>, folder: PathKey) -> Result<Vec<tre
     pool(app, move |app| {
         let since = Day::local_of_ms(now_ms()).months_back(1);
         Ok(trend::recent(&app.trend.store().series(&folder.0, since)))
+    })
+    .await
+}
+
+/// Keeps the alert until it is seen, shows it in every window and, when
+/// the settings allow, as a Windows notification.
+fn tell_alert(handle: &tauri::AppHandle, alert: trend::Alert) {
+    use tauri_plugin_notification::NotificationExt;
+    let app = handle.state::<Shared>();
+    let (on, korean) = {
+        let settings = lock(&app.settings);
+        (settings.size_alerts, tray::korean(&settings))
+    };
+    if !on {
+        return;
+    }
+    let drive = alert.root.display().to_string();
+    let lost = ai::format_bytes(alert.lost);
+    let cause = alert.cause.as_ref().map(|c| c.display().to_string());
+    let body = match (korean, &cause) {
+        (true, Some(c)) => format!("{drive} 여유 공간이 이번 주 {lost} 줄었습니다. 대부분 {c}"),
+        (true, None) => format!("{drive} 여유 공간이 이번 주 {lost} 줄었습니다."),
+        (false, Some(c)) => format!("{drive} lost {lost} of free space this week, mostly in {c}"),
+        (false, None) => format!("{drive} lost {lost} of free space this week."),
+    };
+    let title = if korean { "여유 공간이 빠르게 줄고 있습니다" } else { "Free space is going fast" };
+    let _ = handle.notification().builder().title(title).body(body).show();
+    let all = {
+        let mut alerts = lock(&app.alerts);
+        alerts.retain(|a| a.root != alert.root);
+        alerts.push(alert);
+        alerts.clone()
+    };
+    let _ = handle.emit("space-alerts", all);
+}
+
+/// Alerts about free space that have not been seen yet.
+#[tauri::command]
+async fn space_alerts(app: State<'_, Shared>) -> Result<Vec<trend::Alert>> {
+    pool(app, |app| Ok(lock(&app.alerts).clone())).await
+}
+
+/// Forgets the alert about a drive, in every window.
+#[tauri::command]
+async fn space_alert_seen(window: WebviewWindow, app: State<'_, Shared>, root: PathKey) -> Result<()> {
+    pool(app, move |app| {
+        let all = {
+            let mut alerts = lock(&app.alerts);
+            alerts.retain(|a| a.root != root.0);
+            alerts.clone()
+        };
+        let _ = window.app_handle().emit("space-alerts", all);
+        Ok(())
     })
     .await
 }
@@ -1516,6 +1571,7 @@ fn main() {
         context.config_mut().identifier = PORTABLE_ID.into();
     }
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if !args.iter().any(|a| a == tray::BACKGROUND) {
                 windows::on_launch(app);
@@ -1587,7 +1643,8 @@ fn main() {
                 scans: Mutex::default(),
                 scan_cache: Arc::new(ScanCache::new(data_dir.join("scans"))),
                 index,
-                trend,
+                trend: Arc::clone(&trend),
+                alerts: Mutex::default(),
                 hotkey,
                 searches: Mutex::default(),
                 listings: Mutex::default(),
@@ -1604,6 +1661,8 @@ fn main() {
                 watcher,
                 next: AtomicU64::new(1),
             }));
+            let handle = app.handle().clone();
+            trend.on_alert(Some(Box::new(move |alert| tell_alert(&handle, alert))));
             if !hidden {
                 windows::open_main(app.handle())?;
             }
@@ -1646,6 +1705,8 @@ fn main() {
             scan_compare,
             trend_clear,
             trend_recent,
+            space_alerts,
+            space_alert_seen,
             hotkey_ok,
             scan_diff,
             scan_duplicates,

@@ -84,6 +84,8 @@ pub struct Settings {
     /// Records once a day how big the biggest folders on each indexed drive
     /// are, to tell later what grew.
     pub size_records: bool,
+    /// Tells when a drive's free space goes fast or runs low.
+    pub size_alerts: bool,
     /// Stays in the notification area after the last window closes, so that
     /// the index keeps following changes.
     pub tray: bool,
@@ -129,6 +131,7 @@ impl Default for Settings {
             index_skip_drives: Vec::new(),
             index_exclude: ["$Recycle.Bin", "System Volume Information"].map(String::from).to_vec(),
             size_records: true,
+            size_alerts: true,
             tray: true,
             autostart: false,
             autostart_asked: false,
@@ -202,7 +205,7 @@ mod tests {
                 "singleClick": false, "fullPathTitle": false, "expandToFolder": false,
                 "driveLetters": true, "hideEmptyDrives": true, "colorSpecial": false,
                 "tooltips": true, "iconsOnly": false, "statusBar": true, "typeToSearch": false, "confirmTrash": false,
-                "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "sizeRecords": true, "tray": true, "autostart": false, "autostartAsked": false, "winE": false, "hotkey": "Alt+Space", "autoUpdate": true, "favorites": [],
+                "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "sizeRecords": true, "sizeAlerts": true, "tray": true, "autostart": false, "autostartAsked": false, "winE": false, "hotkey": "Alt+Space", "autoUpdate": true, "favorites": [],
                 "ai": { "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "model": "m", "sendContents": false, "sendImages": false, "visionModel": "" },
                 "preview": { "types": {}, "sniffText": true },
             })

@@ -425,7 +425,7 @@ const PAGES = {
   search: {
     saved: {
       searchSubfolders: true, searchContents: false, searchIndex: true, indexSkipDrives: [],
-      indexExclude: ["$Recycle.Bin", "System Volume Information"], sizeRecords: true,
+      indexExclude: ["$Recycle.Bin", "System Volume Information"], sizeRecords: true, sizeAlerts: true,
     },
     view: {},
   },
@@ -736,6 +736,8 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
               <fieldset class="dependent" disabled={!draft.searchIndex}>
                 {option("sizeRecords")}
                 <small>{t("sizeRecordsHelp")}</small>
+                {option("sizeAlerts", "sizeAlerts", !draft.sizeRecords)}
+                <small>{t("sizeAlertsHelp")}</small>
                 <ClearRecords />
               </fieldset>
             </SettingsCard>

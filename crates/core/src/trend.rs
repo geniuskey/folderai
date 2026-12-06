@@ -35,6 +35,9 @@ const DAILY: i64 = 35;
 const WEEKLY: i64 = 26;
 const MONTHLY: i64 = 24;
 const CHECK_EVERY: Duration = Duration::from_secs(60);
+/// Free space lost in a week that is told about, at least.
+const ALERT_LOST: u64 = 10 << 30;
+const ALERT_DAYS: i64 = 7;
 
 const MAGIC: &[u8; 4] = b"FATR";
 const VERSION: u8 = 1;
@@ -207,6 +210,44 @@ pub fn recent(points: &[Point]) -> Vec<Recent> {
         Recent { name: c.name.clone(), sizes, week }
     })
     .collect()
+}
+
+/// Free space that went fast or ran low within a week.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Alert {
+    pub root: PathBuf,
+    /// The record it is measured from, to compare with.
+    pub since: String,
+    pub lost: u64,
+    pub free: u64,
+    pub total: u64,
+    /// The folder where most of the growth is, if one explains it.
+    pub cause: Option<PathBuf>,
+}
+
+/// Tells whether free space shrank by the larger of 10 GB and 5% of the
+/// drive since `before`, or fell under 10%. The cause is followed down as
+/// long as one folder holds at least half of what its parent grew.
+pub fn alert(before: &Sample, now: &Sample) -> Option<Alert> {
+    let (Some(total), Some(was), Some(free)) = (now.total, before.free, now.free) else { return None };
+    let lost = was.saturating_sub(free);
+    let fell_low = free < total / 10 && was >= total / 10;
+    if lost == 0 || lost < ALERT_LOST.max(total / 20) && !fell_low {
+        return None;
+    }
+    let then: HashMap<String, u64> = keys(&before.folders).into_iter().zip(before.folders.iter().map(|f| f.size)).collect();
+    let now_keys = keys(&now.folders);
+    let grew = |i: usize| now.folders[i].size.saturating_sub(then.get(&now_keys[i]).copied().unwrap_or(0));
+    let mut at = 0;
+    while let Some(c) = now.children(at).filter(|c| !now.folders[*c].ended).max_by_key(|c| grew(*c)) {
+        if grew(c) == 0 || grew(c) < grew(at).div_ceil(2) {
+            break;
+        }
+        at = c;
+    }
+    let cause = (at != 0).then(|| now.path(at));
+    Some(Alert { root: now.root.clone(), since: before.day.to_string(), lost, free, total, cause })
 }
 
 /// A record without its folders.
@@ -441,6 +482,25 @@ impl TrendStore {
         folder.ancestors().find(|a| s.find(a).is_some()).map(Path::to_path_buf)
     }
 
+    /// Whether an alert for `root` was given on one of the last `days` days,
+    /// and if not, notes that one is given on `day`.
+    fn may_alert(&self, root: &Path, day: Day, days: i64) -> bool {
+        let file = self.folder(root).join("alerted");
+        let last = fs::read_to_string(&file).ok().and_then(|t| Day::parse(t.trim()));
+        if last.is_some_and(|l| l > day.plus(-days) && l <= day) {
+            return false;
+        }
+        fs::write(&file, day.to_string()).is_ok()
+    }
+
+    /// The newest record at least a week older than `now`, and the alert
+    /// it gives, at most once a week for each drive.
+    pub fn alert_for(&self, now: &Sample) -> Option<Alert> {
+        let before = self.days(&now.root).into_iter().rev().filter(|d| *d <= now.day.plus(-ALERT_DAYS)).find_map(|d| self.load(&now.root, d))?;
+        let found = alert(&before, now)?;
+        self.may_alert(&now.root, now.day, ALERT_DAYS).then_some(found)
+    }
+
     /// The record of `day` from the drive that holds `folder`.
     pub fn load_covering(&self, folder: &Path, day: Day) -> Option<Sample> {
         self.load(&self.owner(folder)?, day)
@@ -478,9 +538,13 @@ pub fn record(index: &Index, store: &TrendStore, root: &Path, now_ms: i64) -> Re
 }
 
 /// Records each ready drive once a day, while the app runs.
+type OnAlert = Box<dyn Fn(Alert) + Send + Sync>;
+
 pub struct Recorder {
     store: Arc<TrendStore>,
     on: AtomicBool,
+    /// Told when a new record shows free space going fast.
+    on_alert: Mutex<Option<OnAlert>>,
     /// The last day recorded, or found recorded, for each root.
     done: Mutex<HashMap<PathBuf, Day>>,
 }
@@ -488,7 +552,7 @@ pub struct Recorder {
 impl Recorder {
     /// Checks every minute until the index goes.
     pub fn start(store: Arc<TrendStore>, index: &Arc<Index>, on: bool) -> Arc<Self> {
-        let me = Arc::new(Self { store, on: AtomicBool::new(on), done: Mutex::default() });
+        let me = Arc::new(Self { store, on: AtomicBool::new(on), on_alert: Mutex::default(), done: Mutex::default() });
         let (weak_me, weak_index): (Weak<Self>, Weak<Index>) = (Arc::downgrade(&me), Arc::downgrade(index));
         let _ = std::thread::Builder::new().name("trend".into()).spawn(move || loop {
             let (Some(me), Some(index)) = (weak_me.upgrade(), weak_index.upgrade()) else { return };
@@ -505,6 +569,11 @@ impl Recorder {
         self.on.store(on, Ordering::Relaxed);
     }
 
+    /// Alerts are given to `tell`, or to no one with `None`.
+    pub fn on_alert(&self, tell: Option<OnAlert>) {
+        *lock(&self.on_alert) = tell;
+    }
+
     pub fn store(&self) -> &TrendStore {
         &self.store
     }
@@ -518,7 +587,18 @@ impl Recorder {
             if lock(&self.done).get(&root) == Some(&today) {
                 continue;
             }
-            let done = self.store.has(&root, today) || matches!(record(index, &self.store, &root, now_ms), Ok(Some(_)));
+            let done = self.store.has(&root, today)
+                || match record(index, &self.store, &root, now_ms) {
+                    Ok(Some(sample)) => {
+                        if let Some(tell) = lock(&self.on_alert).as_ref() {
+                            if let Some(alert) = self.store.alert_for(&sample) {
+                                tell(alert);
+                            }
+                        }
+                        true
+                    }
+                    _ => false,
+                };
             if done {
                 lock(&self.done).insert(root.clone(), today);
                 out.push(root);
@@ -818,6 +898,37 @@ mod tests {
         let deep = users.join("me").join("Videos").join("2024");
         assert_eq!(store.nearest(&deep), Some(users.join("me").join("Videos")));
         assert!(store.series(&deep, day("2026-11-01")).is_empty());
+    }
+
+    #[test]
+    fn free_space_going_fast_is_told_once_a_week_with_its_cause() {
+        const GB: u64 = 1 << 30;
+        let at = |day_text: &str, videos: u64, free: u64| {
+            let folders = vec![f(0, "", 300 * GB + videos), f(0, "Users", 100 * GB + videos), f(1, "me", 100 * GB + videos), f(2, "Videos", videos), f(0, "Windows", 200 * GB)];
+            Sample { total: Some(1000 * GB), free: Some(free), ..sample(day_text, folders) }
+        };
+        let before = at("2026-11-24", 10 * GB, 300 * GB);
+        assert_eq!(alert(&before, &at("2026-12-01", 15 * GB, 295 * GB)), None, "under 10 GB and 5%");
+        let got = alert(&before, &at("2026-12-01", 70 * GB, 240 * GB)).unwrap();
+        assert_eq!((got.lost, got.since.as_str()), (60 * GB, "2026-11-24"));
+        assert_eq!(got.cause, Some(Path::new("C:\\").join("Users").join("me").join("Videos")));
+        // Falling under a tenth tells even when little was lost.
+        let low = alert(&at("2026-11-24", 10 * GB, 105 * GB), &at("2026-12-01", 12 * GB, 99 * GB)).unwrap();
+        assert_eq!(low.cause, Some(Path::new("C:\\").join("Users").join("me").join("Videos")));
+        assert_eq!(alert(&at("2026-11-24", 10 * GB, 99 * GB), &at("2026-12-01", 12 * GB, 97 * GB)), None, "already low");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let store = TrendStore::new(tmp.path().join("trend"));
+        store.save(&before).unwrap();
+        let soon = at("2026-11-28", 70 * GB, 240 * GB);
+        store.save(&soon).unwrap();
+        assert_eq!(store.alert_for(&soon), None, "not a week yet");
+        let now = at("2026-12-01", 70 * GB, 240 * GB);
+        store.save(&now).unwrap();
+        assert!(store.alert_for(&now).is_some());
+        let next = at("2026-12-03", 90 * GB, 220 * GB);
+        assert_eq!(store.alert_for(&next), None, "once a week");
+        assert!(store.alert_for(&at("2026-12-08", 120 * GB, 190 * GB)).is_some());
     }
 
     #[test]

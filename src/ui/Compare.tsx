@@ -1,3 +1,4 @@
+import { signal } from "@preact/signals";
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
 import type { Comparison, DiffRow, SavedScan } from "../api";
@@ -7,6 +8,8 @@ import { enterNode, selectNode } from "../store";
 import type { Tab } from "../store";
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+/** The day of a record that the next comparison opens with, as an alert asks. */
+export const compareDay = signal<string | null>(null);
 const keyOf = (s: SavedScan) => (s.day ? `day:${s.day}` : `scan:${s.savedMs}`);
 
 /**
@@ -29,7 +32,7 @@ export function Compare({ tab }: { tab: Tab }) {
   const focus = tab.focus!.id;
   const version = tab.scan!.version;
   const cached = tab.scan!.cached;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(compareDay.peek() !== null);
   const [saved, setSaved] = useState<SavedScan[] | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
   const [ready, setReady] = useState<string | null>(null);
@@ -41,8 +44,10 @@ export function Compare({ tab }: { tab: Tab }) {
     api.scanSaved(scan).then((list) => {
       if (dropped) return;
       setSaved(list);
+      const asked = list.find((s) => s.day !== null && s.day === compareDay.peek());
+      compareDay.value = null;
       // The newest copy holds these very results, before or after they are read again.
-      setChosen((c) => (c !== null && list.some((s) => keyOf(s) === c) ? c : defaultChoice(list, Date.now())));
+      setChosen((c) => asked ? keyOf(asked) : c !== null && list.some((s) => keyOf(s) === c) ? c : defaultChoice(list, Date.now()));
     }, () => {});
     return () => {
       dropped = true;
