@@ -2,7 +2,7 @@
 // Nothing about this PC may appear in them: the sample folder is shown as
 // D:\Work, and drives and favorites are made up. It puts the app's settings
 // back, but is best used with a build that has its own identifier. The GIFs
-// need ffmpeg on the PATH. Names, such as analysis or ask-gif, take only those.
+// and the site's WebP screenshots need ffmpeg on the PATH. Names, such as analysis or ask-gif, take only those.
 // Usage: node e2e/shots.mjs <folderai.exe> [name,...]
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -216,7 +216,11 @@ async function shot(file, value = "light") {
   const { data } = await cdp.send("Page.captureScreenshot", { format: "png" });
   const png = Buffer.from(data, "base64");
   assert.equal(png.readUInt32BE(16), 1280 * scale, "width");
-  fs.writeFileSync(file, png);
+  if (file.endsWith(".webp")) {
+    execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "png_pipe", "-i", "-", "-c:v", "libwebp", "-lossless", "1", "-compression_level", "6", file], { input: png });
+  } else {
+    fs.writeFileSync(file, png);
+  }
   console.log(path.relative(process.cwd(), file));
 }
 
@@ -437,7 +441,7 @@ try {
     if (!wanted(name)) continue;
     await start("en");
     await open();
-    for (const scheme of ["light", "dark"]) await shot(path.join(site, `${name}-${scheme}.png`), scheme);
+    for (const scheme of ["light", "dark"]) await shot(path.join(site, `${name}-${scheme}.webp`), scheme);
   }
 
   await setScale(1.5);
@@ -445,7 +449,9 @@ try {
     if (!wanted(name)) continue;
     await start("ko");
     await open();
-    await shot(path.join(images, `${name}-ko.png`));
+    const png = path.join(images, `${name}-ko.png`);
+    await shot(png);
+    execFileSync("ffmpeg", ["-v", "error", "-y", "-i", png, "-c:v", "libwebp", "-lossless", "1", "-compression_level", "6", path.join(site, `${name}-ko.webp`)]);
   }
   if (wanted("views")) {
     await start("ko");

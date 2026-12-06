@@ -18,6 +18,11 @@
     color-scheme: dark;
   }
 }
+:lang(ko) {
+  --display: Anybody, "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+  --body: "Hanken Grotesk", "Malgun Gothic", "Apple SD Gothic Neo", "Segoe UI", system-ui, sans-serif;
+  word-break: keep-all;
+}
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
 body { margin: 0; background: var(--paper); color: var(--ink); font: 1.0625rem/1.6 var(--body); overflow-wrap: break-word; }

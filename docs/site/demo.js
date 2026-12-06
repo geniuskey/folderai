@@ -8,6 +8,10 @@ const RINGS = 3;
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 const size = (gb) => `${gb.toLocaleString("en", { maximumFractionDigits: 1 })} GB`;
 const pct = (n) => n.toLocaleString("en", { style: "percent", maximumFractionDigits: 1 });
+const ko = document.documentElement.lang === "ko";
+const words = ko
+  ? { up: "누르면 위로", slice: "조각을 누르세요", share: (p) => `이 보기의 ${p}`, modified: "수정", one: "확인할 파일 하나", ofRoot: (p) => `D:\\Work의 ${p}`, total: "파일 크기 합계", target: "목표" }
+  : { up: "Click to go up", slice: "Click a slice", share: (p) => `${p} of this view`, modified: "Modified", one: "One file to check", ofRoot: (p) => `${p} of D:\\Work`, total: "Total file size", target: "Target" };
 
 // Every slice has a fixed place on the full circle. Zooming only changes
 // which part of that circle is shown.
@@ -80,7 +84,7 @@ function draw() {
 function label(n) {
   $("hub-name").textContent = n.name.length > 17 ? `${n.name.slice(0, 16)}…` : n.name;
   $("hub-size").textContent = size(n.size);
-  $("hub-note").textContent = n === focus ? (focus.parent ? "Click to go up" : "Click a slice") : `${pct(n.size / focus.size)} of this view`;
+  $("hub-note").textContent = n === focus ? (focus.parent ? words.up : words.slice) : words.share(pct(n.size / focus.size));
 }
 
 function trail(n) {
@@ -164,19 +168,25 @@ $("hub").addEventListener("click", () => focus.parent && zoom(focus.parent));
 // just as the app computes them instead of the model.
 const answers = {
   big: () => ({
-    text: ["Start with ", root.children[0], " and ", root.children[1], ". They are the largest subfolders here."],
+    text: ko
+      ? ["가장 큰 하위 폴더인 ", root.children[0], ", ", root.children[1], "부터 보세요."]
+      : ["Start with ", root.children[0], " and ", root.children[1], ". They are the largest subfolders here."],
     picks: root.children.slice(0, 5).map((n) => [n, ""]),
   }),
   old: () => {
     const old = nodes.filter((n) => !n.folder && n.date < "2023-12-01").sort((a, b) => b.size - a.size).slice(0, 4);
     return {
-      text: ["These large files have not changed in over three years. Review ", old[0], " first."],
-      picks: old.map((n) => [n, `Modified ${n.date}`]),
+      text: ko
+        ? ["이 큰 파일들은 3년 넘게 바뀌지 않았습니다. ", old[0], " 파일부터 검토하세요."]
+        : ["These large files have not changed in over three years. Review ", old[0], " first."],
+      picks: old.map((n) => [n, `${words.modified} ${n.date}`]),
     };
   },
   ten: () => ({
-    text: ["", find("dataset.zip"), " is a single download above your target, so it is quick to review."],
-    picks: [[find("dataset.zip"), "One file to check"]],
+    text: ko
+      ? ["", find("dataset.zip"), " 파일 하나가 목표보다 커서 빠르게 확인할 수 있습니다."]
+      : ["", find("dataset.zip"), " is a single download above your target, so it is quick to review."],
+    picks: [[find("dataset.zip"), words.one]],
     target: 10,
   }),
 };
@@ -199,14 +209,14 @@ function answer(key) {
     const gb = document.createElement("strong");
     gb.textContent = size(n.size);
     const note = document.createElement("small");
-    note.textContent = why || `${pct(n.size / root.size)} of D:\\Work`;
+    note.textContent = why || words.ofRoot(pct(n.size / root.size));
     b.append(name, gb, note);
     item.append(b);
     list.append(item);
   }
   const total = document.createElement("p");
   total.className = "sum";
-  total.textContent = `Total file size: ${size(picks.reduce((s, [n]) => s + n.size, 0))}${target ? `. Target: ${size(target)}` : ""}`;
+  total.textContent = `${words.total}: ${size(picks.reduce((s, [n]) => s + n.size, 0))}${target ? `. ${words.target}: ${size(target)}` : ""}`;
   $("reply").replaceChildren(prose, list, total);
 }
 for (const b of document.querySelectorAll("[data-ask]")) b.addEventListener("click", () => answer(b.dataset.ask));

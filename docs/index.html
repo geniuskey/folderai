@@ -3,12 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>FolderAI: see what's big, ask where to start</title>
-<meta name="description" content="An open-source file explorer for Windows 11. See folder sizes as a live sunburst, and ask a local AI model where to start cleaning up.">
+<title>FolderAI: Folder Size Analyzer and File Explorer for Windows 11</title>
+<meta name="description" content="Free, open-source file explorer and disk space analyzer for Windows 11. See folder sizes as a sunburst or treemap, and ask a local AI model where to start cleaning up.">
+<meta name="theme-color" content="#e4f3ee" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b2523" media="(prefers-color-scheme: dark)">
 <link rel="canonical" href="https://pages.euiyun.com/folderai/">
+<link rel="alternate" hreflang="en" href="https://pages.euiyun.com/folderai/">
+<link rel="alternate" hreflang="ko" href="https://pages.euiyun.com/folderai/ko/">
+<link rel="alternate" hreflang="x-default" href="https://pages.euiyun.com/folderai/">
 <link rel="icon" href="site/icon.svg" type="image/svg+xml">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="FolderAI">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="ko_KR">
 <meta property="og:title" content="See what's big. Ask where to start.">
 <meta property="og:description" content="An open-source file explorer for Windows 11, with a folder size sunburst and answers from a local AI model.">
 <meta property="og:url" content="https://pages.euiyun.com/folderai/">
@@ -17,6 +24,24 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="FolderAI headline beside a colorful sunburst chart of folder sizes">
 <meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "FolderAI",
+  "description": "An open-source file explorer and disk space analyzer for Windows 11, with folder size sunburst and treemap charts and answers from a local AI model.",
+  "url": "https://pages.euiyun.com/folderai/",
+  "image": "https://pages.euiyun.com/folderai/site/og.png",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "Windows 11",
+  "downloadUrl": "https://github.com/geniuskey/folderai/releases/latest",
+  "license": "https://github.com/geniuskey/folderai/blob/main/LICENSE",
+  "isAccessibleForFree": true,
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "inLanguage": ["en", "ko"],
+  "codeRepository": "https://github.com/geniuskey/folderai"
+}
+</script>
 <link rel="preload" href="site/anybody.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="site/style.css">
 <script type="module" src="site/demo.js"></script>
@@ -30,6 +55,7 @@
       <nav aria-label="Page">
         <a class="opt" href="#ai">How the AI works</a>
         <a href="#start">Get started</a>
+        <a href="ko/" hreflang="ko" lang="ko">한국어</a>
         <a href="https://github.com/geniuskey/folderai">GitHub</a>
       </nav>
     </div>
@@ -37,7 +63,7 @@
     <div class="stage">
       <div class="pitch">
         <h1>See what&rsquo;s <span class="big">big.</span> Ask where to start.</h1>
-        <p class="lead">FolderAI is a file explorer for Windows 11 that shows where your disk space went. Click through the rings, or ask a local AI model where to look first.</p>
+        <p class="lead">FolderAI is a file explorer and disk space analyzer for Windows 11 that shows where your disk space went. Click through the rings, or ask a local AI model where to look first.</p>
         <div class="actions">
           <a class="cta" href="https://github.com/geniuskey/folderai/releases/latest/download/FolderAI_x64-setup.exe">Download installer (recommended)</a>
           <a href="https://github.com/geniuskey/folderai/releases/latest/download/FolderAI_x64-portable.zip">Download portable ZIP</a>
@@ -89,8 +115,8 @@
     </div>
     <figure class="shot">
       <picture>
-        <source srcset="site/analysis-dark.png" media="(prefers-color-scheme: dark)">
-        <img src="site/analysis-light.png" width="2560" height="1600" loading="lazy" alt="FolderAI with a file list that shows each folder&rsquo;s share, a sunburst chart beside it, and an AI answer below. The file picked from the answer is outlined in the chart, and the folder that holds it is outlined in the list.">
+        <source srcset="site/analysis-dark.webp" media="(prefers-color-scheme: dark)">
+        <img src="site/analysis-light.webp" width="2560" height="1600" loading="lazy" alt="FolderAI with a file list that shows each folder&rsquo;s share, a sunburst chart beside it, and an AI answer below. The file picked from the answer is outlined in the chart, and the folder that holds it is outlined in the list.">
       </picture>
       <figcaption>FolderAI&rsquo;s real interface, with made-up files, folders and drives. The AI answer is scripted.</figcaption>
     </figure>
@@ -99,8 +125,8 @@
   <section class="wrap">
     <figure class="shot">
       <picture>
-        <source srcset="site/treemap-dark.png" media="(prefers-color-scheme: dark)">
-        <img src="site/treemap-light.png" width="2560" height="1600" loading="lazy" alt="The same folder as a treemap. Colored blocks stand for folders, with smaller blocks for the files inside. The Photos folder is selected in both the list and the treemap.">
+        <source srcset="site/treemap-dark.webp" media="(prefers-color-scheme: dark)">
+        <img src="site/treemap-light.webp" width="2560" height="1600" loading="lazy" alt="The same folder as a treemap. Colored blocks stand for folders, with smaller blocks for the files inside. The Photos folder is selected in both the list and the treemap.">
       </picture>
       <figcaption>The same scan as a treemap. Blocks show names where they fit.</figcaption>
     </figure>
@@ -119,8 +145,8 @@
     </div>
     <figure class="shot">
       <picture>
-        <source srcset="site/search-dark.png" media="(prefers-color-scheme: dark)">
-        <img src="site/search-light.png" width="2560" height="1600" loading="lazy" alt="Three tabs, the last one showing search results for *.mp4. Each result shows its folder path, date, type and size.">
+        <source srcset="site/search-dark.webp" media="(prefers-color-scheme: dark)">
+        <img src="site/search-light.webp" width="2560" height="1600" loading="lazy" alt="Three tabs, the last one showing search results for *.mp4. Each result shows its folder path, date, type and size.">
       </picture>
       <figcaption>FolderAI&rsquo;s real interface, with made-up files, folders and drives.</figcaption>
     </figure>
@@ -222,7 +248,7 @@
   <section class="wrap start" id="start">
     <div class="intro">
       <h2>Try it on your PC</h2>
-      <p class="lead">FolderAI 0.3 is an early version, so expect rough edges. The Windows 11 x64 installer supports in-app updates. For portable use, extract the ZIP to a writable folder and run folderai.exe. To update, quit FolderAI and extract the new ZIP into the same folder.</p>
+      <p class="lead">FolderAI is still early, so expect rough edges. The Windows 11 x64 installer supports in-app updates. For portable use, extract the ZIP to a writable folder and run folderai.exe. To update, quit FolderAI and extract the new ZIP into the same folder.</p>
       <div class="actions">
         <a class="cta" href="https://github.com/geniuskey/folderai/releases/latest/download/FolderAI_x64-setup.exe">Download installer (recommended)</a>
         <a href="https://github.com/geniuskey/folderai/releases/latest/download/FolderAI_x64-portable.zip">Download portable ZIP</a>
