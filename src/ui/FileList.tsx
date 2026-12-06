@@ -1,8 +1,8 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
-import type { Row } from "../api";
-import { dateTime, percent, sizeCell, splitName, typeName } from "../format";
+import type { RecentSize, Row } from "../api";
+import { bytes, dateTime, percent, sizeCell, splitName, typeName } from "../format";
 import { dragFiles, follow, scrollNear } from "../drag";
 import { errorText, t } from "../i18n";
 import { COLUMNS, layout, moveColumn, setLayout, SMALL_ICON_SIZE } from "../layout";
@@ -196,6 +196,27 @@ export function FileList({ tab }: { tab: Tab }) {
     return new Map(shown?.arcs.filter((a) => a.depth === 1 && a.id !== null).map((a) => [a.name, byId.get(a.id!)]));
   }, [shown]);
   const whole = analysis && tab.focus?.scan === scan ? tab.focus.size : null;
+
+  // Daily size records of the folders in it, if there are any.
+  const trendWanted = analysis && layout.value.trendColumn;
+  const [recent, setRecent] = useState<Map<string, RecentSize> | null>(null);
+  useEffect(() => {
+    setRecent(null);
+    if (!trendWanted) return;
+    let dropped = false;
+    api.trendRecent(tab.path)
+      .then((found) => {
+        // One day's record has nothing to compare with yet.
+        const told = found.some((r) => r.sizes.filter((s) => s !== null).length > 1);
+        if (!dropped && told) setRecent(new Map(found.map((r) => [r.name.toLowerCase(), r])));
+      })
+      .catch(() => {
+        // Without records there is no column.
+      });
+    return () => {
+      dropped = true;
+    };
+  }, [trendWanted, tab.path]);
 
   const rowAt = (i: number) => pages.get(Math.floor(i / PAGE))?.[i % PAGE];
 
@@ -446,7 +467,12 @@ export function FileList({ tab }: { tab: Tab }) {
   function onHeaderMenu(e: MouseEvent, column: Column | null) {
     e.preventDefault();
     e.stopPropagation();
-    if (analysis || !table) return;
+    if (analysis) {
+      const { trendColumn } = layout.peek();
+      openAt(e.clientX, e.clientY, [{ label: t("trendColumn"), checked: trendColumn, run: () => setLayout({ trendColumn: !trendColumn }) }]);
+      return;
+    }
+    if (!table) return;
     const { hiddenColumns: hidden, tagColumn } = layout.peek();
     const toggle = (c: Column): Item => {
       if (c === "tags") {
@@ -567,6 +593,17 @@ export function FileList({ tab }: { tab: Tab }) {
         )}
       </span>
     );
+    const change = row?.folder ? recent?.get(row.name.toLowerCase()) : undefined;
+    const week = change?.week ?? null;
+    const trendCell = recent && (
+      <span
+        key="trend" class={`cell trend${week === null ? "" : week > 0 ? " up" : week < 0 ? " down" : ""}`} role="gridcell"
+        title={week === null ? undefined : t("weekChange", signedBytes(week))}
+      >
+        {change && <Spark sizes={change.sizes} />}
+        {week !== null && <span class="delta">{signedBytes(week)}</span>}
+      </span>
+    );
     rows.push(
       <div
         key={i}
@@ -607,14 +644,14 @@ export function FileList({ tab }: { tab: Tab }) {
         }}
       >
         {checkboxes && <span class="checkbox" aria-hidden="true">{selected && <Glyph name="check" />}</span>}
-        {analysis ? [cells.name, shareCell, cells.size] : shownColumns.map((c) => cells[c])}
+        {analysis ? [cells.name, shareCell, cells.size, trendCell] : shownColumns.map((c) => cells[c])}
       </div>,
     );
   }
 
   return (
     <section
-      class={`list ${shape.look}${down ? " columns" : ""}${grid ? " grid" : ""}${checkboxes ? " checkable" : ""}${
+      class={`list ${shape.look}${recent ? " trended" : ""}${down ? " columns" : ""}${grid ? " grid" : ""}${checkboxes ? " checkable" : ""}${
         singleClick ? " single" : ""
       }`}
       style={{
@@ -628,6 +665,7 @@ export function FileList({ tab }: { tab: Tab }) {
             {header("name")}
             <div class="cell share" role="columnheader"><span>{t("shareColumn")}</span></div>
             {header("size")}
+            {recent && <div class="cell trend" role="columnheader"><span>{t("trendColumn")}</span></div>}
           </>
         ) : (
           shownColumns.map(header)
@@ -700,5 +738,25 @@ export function FileList({ tab }: { tab: Tab }) {
       </div>
       {analysis && panes.value && <Splitter size="files" />}
     </section>
+  );
+}
+
+function signedBytes(n: number): string {
+  return `${n > 0 ? "+" : n < 0 ? "−" : "±"}${bytes(Math.abs(n))}`;
+}
+
+/** A month of daily sizes as a line, with gaps where a size was not recorded. */
+function Spark({ sizes }: { sizes: (number | null)[] }) {
+  const known = sizes.filter((s): s is number => s !== null);
+  if (known.length < 2) return <span class="spark" />;
+  const [low, high] = [Math.min(...known), Math.max(...known)];
+  const [w, h] = [36, 12];
+  const x = (i: number) => (sizes.length === 1 ? w / 2 : (i * w) / (sizes.length - 1));
+  const y = (s: number) => (high === low ? h / 2 : h - ((s - low) / (high - low)) * h);
+  const path = sizes.map((s, i) => (s === null ? "" : `${i === 0 || sizes[i - 1] === null ? "M" : "L"}${x(i).toFixed(1)} ${y(s).toFixed(1)}`)).join("");
+  return (
+    <svg class="spark" width={w} height={h + 2} viewBox={`0 -1 ${w} ${h + 2}`} role="img" aria-label={t("monthTrend")}>
+      <path d={path} />
+    </svg>
   );
 }

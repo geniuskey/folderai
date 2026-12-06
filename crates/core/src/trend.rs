@@ -181,6 +181,34 @@ pub fn deltas(points: &[Point]) -> Vec<Delta> {
     out
 }
 
+/// What a folder in the one asked about held over the last records, for a
+/// column in the list.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Recent {
+    pub name: String,
+    /// One for each point; `None` where it was not recorded.
+    pub sizes: Vec<Option<u64>>,
+    /// Since the newest record a week or more before the last one.
+    pub week: Option<i64>,
+}
+
+/// The folders that the last point still follows, with their sizes in
+/// every point and how they changed in a week.
+pub fn recent(points: &[Point]) -> Vec<Recent> {
+    let Some(last) = points.last() else { return vec![] };
+    let week_ago = points.iter().rposition(|p| p.day <= last.day.plus(-7));
+    let size_in = |p: &Point, key: &str| p.children.iter().find(|c| lower(&c.name) == key).map(|c| c.size);
+    let live = last.children.iter().filter(|c| !c.ended);
+    live.map(|c| {
+        let key = lower(&c.name);
+        let sizes: Vec<Option<u64>> = points.iter().map(|p| size_in(p, &key)).collect();
+        let then = week_ago.and_then(|i| sizes[i]);
+        let week = then.map(|t| i64::try_from(c.size).unwrap_or(i64::MAX) - i64::try_from(t).unwrap_or(i64::MAX));
+        Recent { name: c.name.clone(), sizes, week }
+    })
+    .collect()
+}
+
 /// A record without its folders.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SampleHead {
@@ -774,6 +802,15 @@ mod tests {
         let got = deltas(&all);
         assert_eq!(got[0], Delta { name: "me".into(), then: Some(600), now: Some(900), gone: false });
         assert_eq!(got[1], Delta { name: "Old".into(), then: Some(40), now: Some(0), gone: true });
+
+        let rows = recent(&all);
+        assert_eq!(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["me"], "what went is left out");
+        assert_eq!(rows[0].sizes, [Some(600), Some(700), Some(900)]);
+        assert_eq!(rows[0].week, None, "no record a week before");
+        let mut weekly = all.clone();
+        weekly[0].day = day("2026-11-20");
+        assert_eq!(recent(&weekly)[0].week, Some(300));
+        assert_eq!(recent(&weekly[1..])[0].week, None);
 
         // Temp was last recorded the second day, and so stays as it was then.
         assert!(deltas(&store.series(&root, day("2026-11-01"))).iter().all(|d| d.name != "Temp"));

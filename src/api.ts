@@ -215,6 +215,8 @@ export type Summary = {
   version: number;
 };
 /** An earlier analysis, or with `day` a daily size record that holds the folder. */
+/** A folder's sizes in the last month of daily records, oldest first, and its change in a week. */
+export type RecentSize = { name: string; sizes: (number | null)[]; week: number | null };
 export type SavedScan = { savedMs: number; size: number; files: number; dirs: number; day: string | null };
 export type DiffRow = {
   id: number | null;
@@ -447,6 +449,7 @@ export const api = {
   searchRelease: (search: number) => invoke<void>("search_release", { search }),
   indexStatus: () => invoke<IndexStatus>("index_status"),
   trendClear: () => invoke<void>("trend_clear"),
+  trendRecent: (folder: PathKey) => invoke<RecentSize[]>("trend_recent", { folder }),
   hotkeyOk: () => invoke<boolean>("hotkey_ok"),
   /** `today` is the local date as YYYY-MM-DD. With `force`, the model is asked even if the rules see nothing. */
   /** Waiting for the model is job `job` (from `agentStart`), which can be cancelled. */

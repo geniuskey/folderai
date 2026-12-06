@@ -62,6 +62,8 @@ export type Layout = Widths & {
   showTags: boolean;
   /** Shows the tags column in the details view. */
   tagColumn: boolean;
+  /** Shows how folders changed lately beside an analysis, where there are daily records. */
+  trendColumn: boolean;
   assistant: boolean;
   /** The preview pane, and whether its text wraps. The details pane takes its place. */
   previewPane: boolean;
@@ -79,7 +81,7 @@ const KEY = "layout";
 export const DEFAULTS: Layout = {
   side: 250, files: 540, aside: 380, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, columns: COLUMNS, view: "details", sort: "name", desc: false, group: null,
   iconSize: null, hiddenColumns: ["created"], chart: "sunburst",
-  compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, explorerPane: false, wrap: false, tagColumn: false,
+  compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, explorerPane: false, wrap: false, tagColumn: false, trendColumn: true,
   showRecentShortcut: true, showAppFavoritesShortcut: true, showThisPc: true, showTags: true,
   hiddenToolGroups: [], twoLineToolbar: true,
 };

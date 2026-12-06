@@ -393,8 +393,16 @@ dialog.app-picker { height: min(560px, 86vh); }
 .row .share { display: flex; align-items: center; gap: 8px; }
 .row .share .bar { flex: 1; }
 .row .share .pct { width: 44px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.split .list.trended .head, .split .list.trended .row { grid-template-columns: minmax(80px, 1fr) 150px 128px 116px; }
+.head .trend { align-items: center; padding: 4px 8px 0; color: var(--header); }
+.row .trend { display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.row .trend.up .delta { color: var(--danger); }
+.row .trend.down .delta { color: var(--good); }
+.spark { flex: none; width: 36px; }
+.spark path { fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linejoin: round; stroke-linecap: round; }
 @container (max-width: 430px) {
-  .split .list .head, .split .list .row { grid-template-columns: minmax(70px, 1fr) 74px 84px; }
+  .split .list .head, .split .list .row, .split .list.trended .head, .split .list.trended .row { grid-template-columns: minmax(70px, 1fr) 74px 84px; }
+  .split .list .trend { display: none; }
   /* Only the color fits. */
   .row .share { gap: 2px; }
   .row .share .bar { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--slot, none); }

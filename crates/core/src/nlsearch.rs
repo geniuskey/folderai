@@ -90,7 +90,7 @@ impl Day {
         (self.0 + 3).rem_euclid(7)
     }
 
-    pub(crate) fn months_back(self, n: i64) -> Self {
+    pub fn months_back(self, n: i64) -> Self {
         let (y, m, d) = self.ymd();
         let months = y * 12 + m - 1 - n;
         let (y, m) = (months.div_euclid(12), months.rem_euclid(12) + 1);

@@ -32,7 +32,7 @@ use folderai_core::query::Set;
 use folderai_core::scan::{Baseline, Chart, IssueRow, Located, NodeId, Page, Presence, Scan, Summary};
 use folderai_core::index::{Exclude, Index, IndexStatus};
 use folderai_core::scan_cache::{SavedScan, ScanCache};
-use folderai_core::trend::{Recorder, TrendStore};
+use folderai_core::trend::{self, Recorder, TrendStore};
 use folderai_core::scan_diff::Comparison;
 use folderai_core::scan_live;
 use folderai_core::search::{Options, Search, SearchSummary};
@@ -590,6 +590,16 @@ async fn scan_compare(app: State<'_, Shared>, scan: u64, saved: Option<i64>, day
 #[tauri::command]
 async fn hotkey_ok(app: State<'_, Shared>) -> Result<bool> {
     pool(app, |app| Ok(app.hotkey.load(Ordering::SeqCst))).await
+}
+
+/// How the folders in `folder` changed over the last month of daily records.
+#[tauri::command]
+async fn trend_recent(app: State<'_, Shared>, folder: PathKey) -> Result<Vec<trend::Recent>> {
+    pool(app, move |app| {
+        let since = Day::local_of_ms(now_ms()).months_back(1);
+        Ok(trend::recent(&app.trend.store().series(&folder.0, since)))
+    })
+    .await
 }
 
 /// Forgets every daily size record.
@@ -1635,6 +1645,7 @@ fn main() {
             scan_saved,
             scan_compare,
             trend_clear,
+            trend_recent,
             hotkey_ok,
             scan_diff,
             scan_duplicates,
