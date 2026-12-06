@@ -2,9 +2,9 @@
 
 **폴더 크기를 한눈에 보고, 파일은 말로 찾는 윈도우 탐색기.**
 
-FolderAI는 Windows 11 x64용 오픈소스 파일 탐색기입니다. 탭과 즐겨찾기로 폴더를 탐색하다가, 같은 창에서 항목별 용량 비율과 선버스트 차트를 볼 수 있습니다. 원하면 이 컴퓨터에서 실행 중인 AI 모델에 현재 폴더에 대해 질문하거나, 파일 이름 변경과 폴더 정리를 맡길 수도 있습니다. 탐색과 용량 분석은 인터넷 연결 없이 동작하고, AI는 기본으로 꺼져 있습니다.
+FolderAI는 Windows 11 x64용 오픈소스 파일 탐색기이며, Windows 10 버전 1809 이상에서도 실행됩니다. 탭과 즐겨찾기로 폴더를 탐색하다가, 같은 창에서 항목별 용량 비율과 선버스트 차트를 볼 수 있습니다. 원하면 이 컴퓨터에서 실행 중인 AI 모델에 현재 폴더에 대해 질문하거나, 파일 이름 변경과 폴더 정리를 맡길 수도 있습니다. 탐색과 용량 분석은 인터넷 연결 없이 동작하고, AI는 기본으로 꺼져 있습니다.
 
-[Windows 11용 다운로드 (x64)](https://github.com/geniuskey/folderai/releases/latest) · 설치 후 폴더를 열고 **분석**을 눌러 어떤 항목이 공간을 많이 차지하는지 확인하세요.
+[Windows 11·10용 다운로드 (x64)](https://github.com/geniuskey/folderai/releases/latest) · 설치 후 폴더를 열고 **분석**을 눌러 어떤 항목이 공간을 많이 차지하는지 확인하세요.
 
 > 현재 버전은 0.4.1입니다. AI는 **분석한 폴더에 대한 질문**에 답하고, **파일 정리 방법을 제안**하며, **자연어 검색어를 검색 조건으로 바꿉니다**. AI 없이도 탐색, 용량 분석, 검색이 모두 동작합니다.
 
@@ -79,7 +79,9 @@ GIF도 실제 앱을 녹화한 것이며, 파일과 AI 답변은 예시입니다
 
 ## 설치와 실행
 
-Windows 11 x64와 WebView2 Runtime이 필요합니다. WebView2는 Windows 11에 기본으로 들어 있습니다. WebView2가 없으면 설치 프로그램이 내려받으므로 이때만 인터넷 연결이 필요합니다.
+Windows 11 또는 Windows 10 버전 1809 이상(x64)과 WebView2 Runtime이 필요합니다. WebView2는 Windows 11과 대부분의 Windows 10에 들어 있습니다. WebView2가 없으면 설치 프로그램이 내려받으므로 이때만 인터넷 연결이 필요합니다.
+
+Windows 10에서는 화면 모양만 조금 다릅니다. 창 모서리가 둥글지 않고, 아이콘은 Segoe Fluent Icons 대신 Segoe MDL2 Assets 글꼴로, 글자는 Segoe UI Variable 대신 Segoe UI로 그립니다. ‘추가 옵션 표시’는 두 버전 모두 Windows의 전체 메뉴를 엽니다.
 
 - [설치형 다운로드 (기본)](https://github.com/geniuskey/folderai/releases/latest/download/FolderAI_x64-setup.exe) — 현재 사용자용으로 설치되며 앱에서 업데이트할 수 있습니다.
 - [포터블 ZIP 다운로드](https://github.com/geniuskey/folderai/releases/latest/download/FolderAI_x64-portable.zip) — 쓰기 가능한 폴더에 압축을 풀고 `folderai.exe`를 실행하세요. 설정과 색인은 실행 파일 옆 `data` 폴더에 저장됩니다(같이 들어 있는 `portable.txt`를 지우지 마세요). 업데이트할 때는 트레이에서 앱을 종료한 뒤 같은 폴더에 새 ZIP을 덮어 푸세요.
