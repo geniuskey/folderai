@@ -524,6 +524,8 @@ mod tests {
         let about = Set::About("계약서 초안".into());
         assert_eq!(Query::parse("about:\"계약서 초안\" ext:pdf").required_set(), Some(&about));
         assert!(Query::parse("about:").sets().is_empty());
+        assert_eq!(Query::parse("git:changed *.rs").required_set(), Some(&Set::Changed));
+        assert!(Query::parse("git:x").sets().is_empty());
     }
 
     #[test]

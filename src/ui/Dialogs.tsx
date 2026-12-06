@@ -480,7 +480,7 @@ const PAGES = {
     saved: {
       showHidden: false, showSystem: false, fullPathTitle: false, expandToFolder: false, driveLetters: true,
       hideEmptyDrives: true, colorSpecial: false, tooltips: true, iconsOnly: false, statusBar: true, typeToSearch: false,
-      spaceQuickLook: true,
+      spaceQuickLook: true, gitStatus: true,
     },
     view: {
       compact: DEFAULTS.compact, sidebar: DEFAULTS.sidebar, checkboxes: DEFAULTS.checkboxes,
@@ -752,6 +752,7 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
               {option("colorSpecial")}
               {option("tooltips")}
               {option("iconsOnly")}
+              {option("gitStatus")}
             </SettingsCard>
             <SettingsCard title="groupWindow" icon="newWindow">
               {viewOption("sidebar", "navigation")}

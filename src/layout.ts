@@ -31,7 +31,7 @@ export function stepFrom(view: View, size: number | null, step: number): { view:
   return next ? { view: next, size: null } : null;
 }
 export type ChartView = "sunburst" | "treemap";
-export const COLUMNS = ["name", "location", "modified", "type", "size", "created", "tags", "status"] as const;
+export const COLUMNS = ["name", "location", "modified", "type", "size", "created", "tags", "status", "git"] as const;
 export type Column = (typeof COLUMNS)[number];
 export const GROUPS: readonly GroupBy[] = ["name", "modified", "created", "type", "size"];
 export const TOOL_GROUPS = {
@@ -79,8 +79,8 @@ export type Layout = Widths & {
 
 const KEY = "layout";
 export const DEFAULTS: Layout = {
-  side: 250, files: 540, aside: 380, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, status: 150, columns: COLUMNS, view: "details", sort: "name", desc: false, group: null,
-  iconSize: null, hiddenColumns: ["created", "status"], chart: "sunburst",
+  side: 250, files: 540, aside: 380, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, status: 150, git: 80, columns: COLUMNS, view: "details", sort: "name", desc: false, group: null,
+  iconSize: null, hiddenColumns: ["created", "status", "git"], chart: "sunburst",
   compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, explorerPane: false, wrap: false, tagColumn: false, trendColumn: true,
   showRecentShortcut: true, showAppFavoritesShortcut: true, showThisPc: true, showTags: true,
   hiddenToolGroups: [], twoLineToolbar: true,

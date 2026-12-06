@@ -17,6 +17,7 @@ use folderai_core::agent::{self, Draft, Turn};
 use folderai_core::history::Change;
 use folderai_core::archive;
 use folderai_core::cloud;
+use folderai_core::git::{self, Repos};
 use folderai_core::network;
 use folderai_core::edit;
 use folderai_core::ai::{self, Answer};
@@ -162,6 +163,8 @@ struct App {
     shell: ShellHost,
     drops: Arc<DropZone>,
     watcher: Watcher,
+    /// Cleared by `watcher` as folders in a working tree change.
+    git: Arc<Repos>,
     next: AtomicU64,
 }
 
@@ -905,6 +908,7 @@ async fn search_start(
                 folderai_core::recent::items(&own)
             }
             Set::About(subject) => about.get(subject).cloned().unwrap_or_default(),
+            Set::Changed => roots.iter().flat_map(|root| app.git.changed(&root.0)).collect(),
         };
         let search = Search::start_with_sets(app.id(), &roots, &text, options, Some(&app.index), items)?.with_notes(notes);
         let summary = search.summary();
@@ -1130,6 +1134,13 @@ async fn save_image(app: State<'_, Shared>, request: tauri::ipc::Request<'_>) ->
 async fn open_help(app: State<'_, Shared>, korean: bool) -> Result<()> {
     let url = if korean { "https://pages.euiyun.com/folderai/ko/help/" } else { "https://pages.euiyun.com/folderai/help/" };
     pool(app, move |_| launch::run(url, Path::new("")).map(drop)).await
+}
+
+/// Git's view of a folder, when it is in a working tree and that is wanted.
+/// Asked apart from the list, which must never wait for it.
+#[tauri::command]
+async fn git_status(app: State<'_, Shared>, dir: PathKey) -> Result<Option<git::View>> {
+    pool(app, move |app| Ok(if lock(&app.settings).git_status { app.git.view(&dir.0) } else { None })).await
 }
 
 #[tauri::command]
@@ -1772,7 +1783,10 @@ fn main() {
             std::thread::spawn(|| transfer::sweep(&std::env::temp_dir()));
             std::thread::spawn(|| archive::entries::sweep(&std::env::temp_dir()));
             let page = app.handle().clone();
+            let git = Arc::new(Repos::default());
+            let read = Arc::clone(&git);
             let watcher = Watcher::new(move |folders| {
+                read.forget(&folders);
                 let folders: Vec<_> = folders.into_iter().map(PathKey).collect();
                 let _ = page.emit("changed", folders);
             });
@@ -1845,6 +1859,7 @@ fn main() {
                 shell: ShellHost::default(),
                 drops: Arc::default(),
                 watcher,
+                git,
                 next: AtomicU64::new(1),
             }));
             let handle = app.handle().clone();
@@ -1936,6 +1951,7 @@ fn main() {
             image_bytes,
             save_image,
             open_terminal,
+            git_status,
             open_help,
             rename,
             rebase,

@@ -96,9 +96,9 @@ describe("toolbar button sets", () => {
 describe("columns", () => {
   it("move before another column or to the end", () => {
     expect(moveColumn(COLUMNS, "size", "name", "size"))
-      .toEqual(["size", "name", "location", "modified", "type", "created", "tags", "status"]);
+      .toEqual(["size", "name", "location", "modified", "type", "created", "tags", "status", "git"]);
     expect(moveColumn(COLUMNS, "name", null, "size"))
-      .toEqual(["location", "modified", "type", "size", "name", "created", "tags", "status"]);
+      .toEqual(["location", "modified", "type", "size", "name", "created", "tags", "status", "git"]);
     expect(moveColumn(COLUMNS, "type", "type", "size")).toEqual([...COLUMNS]);
     expect(moveColumn(COLUMNS, "size", null, "size")).toEqual([...COLUMNS]);
   });
@@ -111,8 +111,8 @@ describe("columns", () => {
     });
     try {
       const { layout } = await import("./layout");
-      expect(layout.value.columns).toEqual(["size", "name", "location", "modified", "type", "created", "tags", "status"]);
-      expect(layout.value.hiddenColumns).toEqual(["status"]);
+      expect(layout.value.columns).toEqual(["size", "name", "location", "modified", "type", "created", "tags", "status", "git"]);
+      expect(layout.value.hiddenColumns).toEqual(["status", "git"]);
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();

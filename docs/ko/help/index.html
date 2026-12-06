@@ -154,6 +154,8 @@
   </ul>
   <h3 id="cloud">OneDrive 같은 클라우드 폴더</h3>
   <p>OneDrive, Dropbox처럼 Windows 클라우드 파일 API를 쓰는 동기화 폴더에서는 이름 옆의 작은 표시나 <strong>상태</strong> 열이 항목이 클라우드에만 있는지, 이 장치에서 사용 가능한지, 이 장치에 항상 유지되는지 보여 줍니다. 항목을 우클릭하거나 명령 팔레트에서 <strong>이 장치에 항상 유지</strong>를 고르면 진행률과 함께 내려받고(취소 가능), <strong>공간 확보</strong>를 고르면 클라우드에만 남깁니다. 파일 내용은 바뀌지 않으므로 실행 취소 대상이 아닙니다. 용량 분석은 클라우드에만 있는 파일도 내려받지 않고 원래 크기로 세며, 그중 클라우드에만 있는 양을 따로 보여 줍니다.</p>
+  <h3 id="git">Git 상태</h3>
+  <p>Git 작업 폴더에서는 VS Code처럼 이름 옆의 색 글자가 Git 상태를 보여 줍니다. <strong>M</strong>은 수정됨, <strong>A</strong>는 추가됨, <strong>U</strong>는 추적 안 됨, <strong>R</strong>은 이름 바뀜, <strong>C</strong>는 충돌, <strong>!</strong>는 무시됨이며 무시된 항목은 흐리게 나옵니다. 안에 변경이 있는 폴더에는 점이 붙습니다. 열 머리글을 우클릭하면 <strong>Git</strong> 열로 볼 수도 있습니다. 상태 표시줄에는 분기 이름과 변경 여부(<code>*</code>), 앞선(&uarr;)·뒤처진(&darr;) 커밋 수가 나오고, 누르면 분기 이름 복사, 저장소에서 터미널이나 VS Code 열기, <strong>변경된 파일만 보기</strong>(<code>git:changed</code> 검색)를 고릅니다. 설치된 <code>git</code>을 뒤에서 실행하며 아무것도 쓰지 않게 하므로, Git이 없으면 나오지 않습니다. 변경이 너무 많은 저장소에서는 분기만 보여 줍니다. <strong>설정 &gt; 보기 &gt; Git 상태 표시</strong>에서 끌 수 있습니다.</p>
   <h3 id="rules">폴더 규칙</h3>
   <p>규칙을 만들어 두면 ‘다운로드에 들어오는 영수증 PDF는 영수증\{year}-{month}로 옮기기’처럼 폴더를 알아서 정리합니다. 폴더를 우클릭해 <strong>이 폴더에 규칙 만들기</strong>를 고르거나 <strong>설정 &gt; 규칙</strong>에서 만듭니다. 조건은 검색 문법(<code>ext:pdf 영수증</code>, <code>*.zip</code>, <code>size:&gt;1gb</code>, <code>tag:업무</code>)으로 쓰고, 할 일은 폴더로 옮기기, 이름 바꾸기, 태그 붙이기 중에서 고릅니다. 폴더와 이름에는 <code>{year}</code>, <code>{month}</code>, <code>{day}</code>, <code>{date}</code>, <code>{name}</code>, <code>{ext}</code>, <code>{type}</code>, <code>{parent}</code>를 쓸 수 있습니다. 저장하기 전에 지금 있는 파일 중 무엇이 어디로 가는지 미리 보여 줍니다.</p>
   <ul>

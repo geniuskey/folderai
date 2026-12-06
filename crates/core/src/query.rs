@@ -3,7 +3,7 @@
 //! text as it is. `case:`, `ww:`, `path:`, `regex:` and the like change the
 //! term or group after them, and `key:value` terms such as `ext:`, `size:` or
 //! `dm:` check more than the name. Terms that are not understood are words.
-//! `tag:`, `recent:` and `about:` terms check the items that
+//! `tag:`, `recent:`, `about:` and `git:changed` terms check the items that
 //! `Query::with_sets` gives.
 
 use crate::nlsearch::{self, Day};
@@ -208,6 +208,8 @@ pub enum Set {
     Recent,
     /// Files whose text is about this, by meaning, closest first.
     About(String),
+    /// What Git reports as changed in the working tree.
+    Changed,
 }
 
 struct Text {
@@ -626,6 +628,7 @@ impl Parser {
                 name => Leaf::In(Set::Tag(name.to_owned()), HashSet::new()),
             },
             "recent" if v.is_empty() => Leaf::In(Set::Recent, HashSet::new()),
+            "git" if v == "changed" => Leaf::In(Set::Changed, HashSet::new()),
             "about" => match v.replace('"', "").trim() {
                 "" => return None,
                 text => Leaf::In(Set::About(text.to_owned()), HashSet::new()),

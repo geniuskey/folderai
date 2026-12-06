@@ -9,7 +9,7 @@ import {
   history, inFolder, invertSelection, mapDrive, askNetworkLocation, pinCloud, navigate, newTab, newTypes, newWindow, onDrives, openAssistant, openHelp, openTerminal, openWith, paste,
   pasteShortcut, placeName, reload, reopenTab, revealInTree, runAsAdmin, search, selectAll, settings, setWallpaper, shortcutsHere, shownDrives,
   showProperties, startRename, startScan, tabs, tabTitle, tabToNewWindow, THIS_PC, toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite,
-  toggleFullscreen, undo, createNew, clearChat, compactChat, openSettings, openRules,
+  toggleFullscreen, undo, createNew, showChanged, clearChat, compactChat, openSettings, openRules,
 } from "../store";
 import type { SettingsPage, Tab } from "../store";
 import { groupItems, newItems, sortItems, viewItems } from "./commands";
@@ -131,6 +131,7 @@ function commands(tab: Tab): Entry[] {
     command("keepOnDevice", "keepOnDevice", "", () => pinCloud(id, true), { disabled: none || pc || busy.peek() }),
     command("freeUpSpace", "cloud", "", () => pinCloud(id, false), { disabled: none || pc || busy.peek() }),
     command("openTerminal", "terminal", "", () => openTerminal(id), { disabled: !folder }),
+    command("showChanged", "search", "", () => showChanged(id), { disabled: !tab.git || tab.git.partial }),
     command("compress", "archive", "", () => compress(id), { disabled: none || busy.peek() }),
     command("copyPath", "path", "Ctrl+Shift+C", () => copyPaths(id), { disabled: none }),
     command("fullscreen", "fullscreen", "F11", toggleFullscreen),

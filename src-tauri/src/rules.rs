@@ -47,7 +47,7 @@ fn items(app: &App, rule: &Rule) -> HashMap<Set, Vec<PathBuf>> {
     let found = |set: &Set| match set {
         Set::Tag(name) => lock(&app.tags).tagged(name, now_ms()),
         Set::Recent => folderai_core::recent::items(&lock(&app.recent).items()),
-        Set::About(_) => Vec::new(),
+        Set::About(_) | Set::Changed => Vec::new(),
     };
     rules::sets(rule).into_iter().map(|set| (set.clone(), found(&set))).collect()
 }

@@ -4,7 +4,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
 import type {
-  AgentEvent, AgentReply, Answer, AppError, ArcData, ChartData, Chosen, Clip, Draft, Drive, Favorite, Group, GroupBy, History, Located, MenuCommand, MenuTarget, Mode, NewType, OnConflict, PastePlan, PathKey, Place, PlanStep, Preview, Report, Row,
+  AgentEvent, AgentReply, Answer, AppError, ArcData, ChartData, Chosen, Clip, Draft, Drive, Favorite, GitView, Group, GroupBy, History, Located, MenuCommand, MenuTarget, Mode, NewType, OnConflict, PastePlan, PathKey, Place, PlanStep, Preview, Report, Row,
   Rule, SearchSummary, Settings, SortBy, Status, Summary, TrashPlan, Turn, Update,
 } from "./api";
 import { withIds } from "./batchRename";
@@ -12,6 +12,7 @@ import { addGroup, favoritePaths, mapFolders, moveGroup, placeFolders, removeFol
 import type { Spot } from "./favorites";
 import type { Source } from "./batchRename";
 import { splitName } from "./format";
+import { CHANGED_QUERY } from "./git";
 import { errorText, locale, t } from "./i18n";
 import { forgetAllViews, forgetView, ownView, rememberView, viewFor } from "./folderViews";
 import type { FolderView } from "./folderViews";
@@ -86,6 +87,8 @@ export type Tab = Stop & {
   attached: Place[];
   /** The assistant may only work on the selected items, if there are any. */
   onlySelected: boolean;
+  /** What Git says about the folder, once asked, if it is in a working tree. */
+  git: GitView | null;
 };
 
 /** The assistant's running job, and what it has done and said so far. */
@@ -325,6 +328,7 @@ async function useSettings(next: Settings) {
   settings.value = next;
   applyLanguage(next);
   favorites.value = await api.places(favoritePaths(next.favorites ?? []));
+  if (before && before.gitStatus !== next.gitStatus) for (const x of tabs.peek()) void refreshGit(x.id);
   if (before?.showHidden === next.showHidden && before.showSystem === next.showSystem) return;
   foldersChanged.value++;
   await Promise.all(tabs.peek().map((x) => reload(x.id, undefined, true)));
@@ -414,7 +418,7 @@ async function addTab({ selected, ...kept }: Handoff, index = tabs.peek().length
     sort, desc, view, iconSize: iconSizeIn(view, size), group, groups: [], selected: new Set(), anchor: 0, cursor: 0, still: false, contains: null,
     analysis: false,
     order: null, scan: null, scanStarting: null, focus: null, node: null, question: "", asking: false, answer: null, aiError: null,
-    chat: [], summary: null, compacting: false, prompt: "", agent: null, queued: [], attached: [], onlySelected: true,
+    chat: [], summary: null, compacting: false, prompt: "", agent: null, queued: [], attached: [], onlySelected: true, git: null,
     ...kept,
   };
   batch(() => {
@@ -640,7 +644,7 @@ async function load(
   const group = own ? (own.group ?? null) : tab.group;
   patch(id, {
     path, query, sort, desc, group, ...(own ? shownAs(own) : {}), loading: true,
-    ...(moved ? { listing: null, total: 0, groups: [], error: null, selected: new Set<number>(), cursor: 0, anchor: 0, contains: null, focus: null, place: null, search: null, scanStarting: null } : {}),
+    ...(moved ? { listing: null, total: 0, groups: [], error: null, selected: new Set<number>(), cursor: 0, anchor: 0, contains: null, focus: null, place: null, search: null, scanStarting: null, git: null } : {}),
     ...(moved && !keepNode ? { node: null } : {}),
   });
   if (onAppFavorites({ path, query })) return patch(id, { place: thisPc, loading: false });
@@ -698,12 +702,29 @@ async function load(
     selected: new Set(found), cursor, anchor: cursor,
   });
   if (old !== null) void api.listClose(old);
+  void refreshGit(id);
   // Drives are not worth remembering among recent items.
   if (moved && opened && !query && getTab(id)?.place?.parent) void api.recentAdd(path).catch(() => {});
   // A restored or new selection wins over the previously analyzed item.
   const node = getTab(id)?.node;
   if (found.length) await syncNodeFromList(id);
   else if (node) await markInList(id, node);
+}
+
+/** Asks Git about the open folder once it is listed, so that the list never waits for it. */
+async function refreshGit(id: number) {
+  const tab = getTab(id);
+  if (!tab) return;
+  const current = begin(id, "git");
+  const { path } = tab;
+  const git = inFolder(tab) && settings.peek()?.gitStatus !== false ? await api.gitStatus(path).catch(() => null) : null;
+  if (current() && getTab(id)?.path === path) patch(id, { git });
+}
+
+/** Lists only what Git reports as changed in the open folder and below it. */
+export function showChanged(id: number) {
+  const tab = getTab(id);
+  if (tab) return showSearch(id, tab.path, CHANGED_QUERY);
 }
 
 /** Leaves the current place where Back finds it. */
@@ -798,11 +819,15 @@ const handsOn = () => held.peek() || renaming.peek() !== null;
 
 async function watchFolders() {
   await listen<PathKey[]>("changed", ({ payload }) => {
-    for (const x of tabs.peek()) if (inFolder(x) && payload.includes(x.path)) outdated.add(x.id);
+    for (const x of tabs.peek()) {
+      if (inFolder(x) && payload.includes(x.path)) outdated.add(x.id);
+      else if (x.git && payload.includes(x.git.gitDir)) void refreshGit(x.id);
+    }
   });
   let watched = "";
   effect(() => {
-    const folders = [...new Set(tabs.value.filter(inFolder).map((x) => x.path))];
+    const shown = tabs.value.filter(inFolder);
+    const folders = [...new Set([...shown.map((x) => x.path), ...shown.flatMap((x) => (x.git ? [x.git.gitDir] : []))])];
     const key = JSON.stringify(folders);
     if (key === watched) return;
     watched = key;
@@ -1538,6 +1563,11 @@ export async function openHelp() {
 /** In the open folder, unless another one is given. */
 export async function openTerminal(id: number, dir = openFolder(id)) {
   if (dir !== undefined) await api.openTerminal(dir).catch(fail);
+}
+
+/** As `code .` typed in the address bar there. */
+export async function openInCode(dir: PathKey) {
+  await api.resolve("code .", dir).catch(fail);
 }
 
 /** Edits the name of the selected item in the list. Several selected are renamed together, by a rule. */

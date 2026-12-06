@@ -1053,6 +1053,16 @@ dialog .body .diag-item p { margin: 4px 0 0; }
 .cloud.local .glyph, .cloud.pinned .glyph { color: var(--good); }
 .cloud .text { overflow: hidden; text-overflow: ellipsis; }
 .name > .cloud { margin-left: 2px; }
+.git-mark { display: inline-flex; flex: none; align-items: center; gap: 6px; min-width: 0; color: var(--muted); }
+.git-mark .letter { min-width: 10px; font-size: 11px; font-weight: 600; text-align: center; }
+.git-mark.modified { color: var(--warn-ink); }
+.git-mark.added, .git-mark.untracked, .git-mark.renamed { color: var(--good); }
+.git-mark.deleted, .git-mark.conflict { color: var(--danger); }
+.git-mark .text { overflow: hidden; text-overflow: ellipsis; }
+.name > .git-mark { margin-left: 2px; }
+.row.ignored .name { opacity: 0.6; }
+.status .git-branch { display: inline-flex; align-items: center; gap: 4px; height: 20px; margin-right: 8px; border-radius: 2px; padding: 0 6px; font-size: 12px; }
+.status .git-branch .mark { color: var(--muted); }
 
 /* The select-all box in the name column's header. */
 .head .checkbox.all { top: calc(50% - 7px); left: 6px; opacity: 1; pointer-events: auto; cursor: default; }

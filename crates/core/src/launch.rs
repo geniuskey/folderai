@@ -166,6 +166,17 @@ pub fn run(_text: &str, _dir: &Path) -> Result<bool> {
     Ok(false)
 }
 
+/// Where a program such as `git` is on PATH, so that it is never one that
+/// happens to be in the folder it runs in.
+pub fn installed(name: &str) -> Option<PathBuf> {
+    let sources = Sources {
+        path: &std::env::var_os("PATH").unwrap_or_default(),
+        pathext: &std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into()),
+        app_paths: &|_| Vec::new(),
+    };
+    sources.in_path(name)
+}
+
 /// Like Explorer's "Open in Terminal": Windows Terminal if it is installed,
 /// otherwise PowerShell, otherwise the command prompt.
 pub fn open_terminal(dir: &Path) -> Result<()> {

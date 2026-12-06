@@ -142,6 +142,8 @@ export type Settings = {
   /** Explorer's "Always show icons, never thumbnails". */
   iconsOnly: boolean;
   statusBar: boolean;
+  /** Shows what Git says about the items of a working tree, and its branch. */
+  gitStatus: boolean;
   typeToSearch: boolean;
   /** Space opens Quick Look instead of selecting the focused item. */
   spaceQuickLook: boolean;
@@ -238,6 +240,29 @@ export type Row = {
   tags?: string[];
 };
 export type Cloud = "online" | "local" | "pinned";
+/** From least to most worth seeing, as Git reports an item. */
+export type GitState = "ignored" | "untracked" | "added" | "renamed" | "deleted" | "modified" | "conflict";
+/** What Git says about a folder in a working tree. */
+export type GitView = {
+  root: PathKey;
+  /** Watched too, since staging and committing change only what is in it. */
+  gitDir: PathKey;
+  /** The branch, or the commit when none is checked out. */
+  head: string;
+  detached: boolean;
+  aheadBehind: [number, number] | null;
+  dirty: boolean;
+  /** Too much changed to show each item: only the branch is known. */
+  partial: boolean;
+  /** By lowercase name. */
+  items: Record<string, GitState>;
+  /** Folders with something reported further down, and the most notable of that. */
+  inside: Record<string, GitState>;
+  /** The folder is untracked or ignored as a whole. */
+  all: GitState | null;
+  /** VS Code's `code` command is installed. */
+  code: boolean;
+};
 export type TagColor = "red" | "orange" | "yellow" | "green" | "blue" | "purple" | "gray";
 export type Tag = { name: string; color: TagColor };
 export type TagCount = Tag & { count: number };
@@ -653,6 +678,8 @@ export const api = {
   /** Each item gets its own name in its own folder. Names may be swapped among them; nothing else is replaced. */
   renameEach: (items: { path: PathKey; name: string }[]) => invoke<Report>("rename_each", { items }),
   openTerminal: (dir: PathKey) => invoke<void>("open_terminal", { dir }),
+  /** Null outside a working tree, without Git, or when that is turned off. */
+  gitStatus: (dir: PathKey) => invoke<GitView | null>("git_status", { dir }),
   openHelp: (korean: boolean) => invoke<void>("open_help", { korean }),
   compress: (items: PathKey[]) => invoke<Report>("compress", { items }),
   /** As job `job` (from `agentStart`), which can be followed and cancelled. */

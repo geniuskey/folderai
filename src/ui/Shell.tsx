@@ -2,13 +2,14 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { JSX } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
-import type { Completion, Crumb, PathKey } from "../api";
+import type { Completion, Crumb, GitView, PathKey } from "../api";
 import { bytes, number } from "../format";
+import { branchText } from "../git";
 import { errorText, t } from "../i18n";
 import { DEFAULTS, layout, setLayout, TOOL_GROUP_NAMES, TOOL_GROUPS, VIEWS } from "../layout";
 import type { Tool, View } from "../layout";
 import {
-  active, activeId, address, panes, analyzing, askTrash, asError, busy, clipboard, closeTab, copyPaths, createFolder, cycleTab, dialog,
+  active, activeId, address, fail, openInCode, openTerminal, panes, showChanged, analyzing, askTrash, asError, busy, clipboard, closeTab, copyPaths, createFolder, cycleTab, dialog,
   driveName, editAddress, favorites, getTab, goBack, goForward, goToText, goUp, inFolder, job, navigate, newTab, newWindow, onAppFavorites, onDrives, paste,
   placeName, reload, reopenTab, revealInTree, selectAll, settings, shellMenu, shownDrives, showProperties, startRename, subfolders, tabs,
   tabTitle, THIS_PC, toast, toClipboard, toggleAnalysis, toggleAssistant, toggleFullscreen, travel, undo, openHelp,
@@ -71,7 +72,7 @@ export function Shell() {
   const launcher = onAppFavorites(tab);
   const analysis = analyzing(tab);
   const {
-    side, files, aside, assistant, previewPane, detailsPane, name, location, modified, type, size, created, status: statusColumn, sidebar, compact,
+    side, files, aside, assistant, previewPane, detailsPane, name, location, modified, type, size, created, status: statusColumn, git, sidebar, compact,
   } = layout.value;
   const status = !launcher && settings.value?.statusBar !== false;
   return (
@@ -80,7 +81,7 @@ export function Shell() {
       style={{
         "--side": `${side}px`, "--files": `${files}px`, "--aside": `${aside}px`,
         "--name": `${name}px`, "--location": `${location}px`, "--modified": `${modified}px`,
-        "--type": `${type}px`, "--size": `${size}px`, "--created": `${created}px`, "--status": `${statusColumn}px`,
+        "--type": `${type}px`, "--size": `${size}px`, "--created": `${created}px`, "--status": `${statusColumn}px`, "--git": `${git}px`,
       }}
     >
       <TabBar />
@@ -131,6 +132,7 @@ function StatusBar({ tab }: { tab: Tab }) {
         </span>
       )}
       <span class="grow" />
+      {tab.git && <GitBranch tab={tab} git={tab.git} />}
       {!pc && !analyzing(tab) && (
         <>
           <ViewButton tab={tab} view="details" />
@@ -138,6 +140,26 @@ function StatusBar({ tab }: { tab: Tab }) {
         </>
       )}
     </footer>
+  );
+}
+
+/** The branch of the working tree that the folder is in, and what can be done there. */
+function GitBranch({ tab, git }: { tab: Tab; git: GitView }) {
+  const [ahead, behind] = git.aheadBehind ?? [0, 0];
+  const title = [
+    t("gitBranch", git.head), ...(ahead || behind ? [t("gitAheadBehind", ahead, behind)] : []), ...(git.partial ? [t("gitPartial")] : []),
+  ].join("\n");
+  const items = (): Item[] => [
+    { label: t("copyBranch"), icon: "copy", run: () => navigator.clipboard.writeText(git.head).catch(fail) },
+    { label: t("openTerminal"), icon: "terminal", run: () => openTerminal(tab.id, git.root), line: true },
+    ...(git.code ? [{ label: t("openInCode"), icon: "launch" as const, run: () => openInCode(git.root) }] : []),
+    ...(git.partial ? [] : [{ label: t("showChanged"), icon: "search" as const, run: () => showChanged(tab.id), line: true }]),
+  ];
+  return (
+    <button class="git-branch" title={title} onClick={(e) => dropDown(e.currentTarget, items())}>
+      <span class="mark" aria-hidden="true">⎇</span>
+      {branchText(git)}
+    </button>
   );
 }
 

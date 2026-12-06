@@ -1,9 +1,10 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
-import type { Cloud, RecentSize, Row } from "../api";
+import type { Cloud, GitState, RecentSize, Row } from "../api";
 import { bytes, dateTime, percent, sizeCell, splitName, typeName } from "../format";
 import { dragFiles, follow, scrollNear } from "../drag";
+import { GIT_LETTERS, gitMark } from "../git";
 import { errorText, t } from "../i18n";
 import { COLUMNS, layout, moveColumn, setLayout, SMALL_ICON_SIZE } from "../layout";
 import type { Column, View } from "../layout";
@@ -114,9 +115,11 @@ export function FileList({ tab }: { tab: Tab }) {
   const shownColumns = (table ? layout.value.columns.filter((c) => !hiddenColumns.includes(c)) : COLUMNS)
     .filter((c) => (analysis ? c === "name" || c === "size" : c !== "location" || tab.query))
     .filter((c) => c !== "tags" || (table && layout.value.tagColumn))
-    .filter((c) => (c !== "created" && c !== "status") || table);
+    .filter((c) => (c !== "created" && c !== "status") || table)
+    .filter((c) => c !== "git" || (table && tab.git));
   const tagDots = !shownColumns.includes("tags");
   const cloudMark = !shownColumns.includes("status");
+  const gitInName = !shownColumns.includes("git");
   const margin = grid ? MARGIN.grid : MARGIN.rows;
   const cell = {
     width: shape.width ?? Math.max(1, width - 2 * margin.x),
@@ -491,7 +494,7 @@ export function FileList({ tab }: { tab: Tab }) {
         run: () => setLayout({ hiddenColumns: shown ? [...hidden, c] : hidden.filter((x) => x !== c) }),
       };
     };
-    const choices = COLUMNS.filter((c) => c !== "location" || tab.query).map(toggle);
+    const choices = COLUMNS.filter((c) => (c !== "location" || tab.query) && (c !== "git" || tab.git)).map(toggle);
     openAt(e.clientX, e.clientY, [
       ...(column ? [{ label: t("fitColumn"), icon: "fit" as const, run: () => fit([column]) }] : []),
       { label: t("fitColumns"), icon: "fit", run: () => fit(shownColumns) },
@@ -527,7 +530,7 @@ export function FileList({ tab }: { tab: Tab }) {
           onMouseDown={(e) => onHeaderDown(e, column)}
           onClick={() => {
             // The click that ends a drag.
-            if (!headerDragged.current && column !== "tags" && column !== "status") void setSort(tab.id, column);
+            if (!headerDragged.current && column !== "tags" && column !== "status" && column !== "git") void setSort(tab.id, column);
             headerDragged.current = false;
           }}
         >
@@ -559,10 +562,11 @@ export function FileList({ tab }: { tab: Tab }) {
       top: px(spot.top), height: px(cell.height),
       ...(grid ? { left: px(spot.left), width: px(cell.width) } : {}),
     };
+    const git = row && tab.git ? gitMark(tab.git, row.name, row.folder) : null;
     const tip = row && [
       row.name, `${t("type")}: ${typeName(row)}`, `${t("modified")}: ${dateTime(row.modified)}`,
       ...(quiet ? [] : [`${t("size")}: ${size}`]), ...(row.cloud ? [`${t("status")}: ${t(`cloud_${row.cloud}`)}`] : []),
-      ...(row.note ? [row.note] : []),
+      ...(git ? [`${t("git")}: ${gitLabel(git)}`] : []), ...(row.note ? [row.note] : []),
     ].join("\n");
     const cells: Record<Column, ComponentChildren> = {
       name: (
@@ -577,10 +581,12 @@ export function FileList({ tab }: { tab: Tab }) {
           )}
           {table && row?.note && <span class="note">{row.note}</span>}
           {cloudMark && row?.cloud && <CloudState cloud={row.cloud} />}
+          {gitInName && git && <GitMark {...git} />}
           {tagDots && <TagDots names={row?.tags} />}
         </span>
       ),
       status: <span key="status" class="cell status" role="gridcell">{row?.cloud && <CloudState cloud={row.cloud} named />}</span>,
+      git: <span key="git" class="cell git" role="gridcell">{git && <GitMark {...git} named />}</span>,
       tags: <span key="tags" class="cell tags" role="gridcell"><TagNames names={row?.tags} /></span>,
       location: (
         <span key="location" class="cell location" role="gridcell" title={row?.location ?? ""}>{row?.location}</span>
@@ -629,7 +635,7 @@ export function FileList({ tab }: { tab: Tab }) {
         data-bytes={known ?? undefined}
         class={`row${selected ? " selected" : ""}${i === tab.cursor ? " cursor" : ""}${
           i === tab.contains ? " contains" : ""
-        }${row && cut.includes(row.path) ? " cut" : ""}${colorSpecial && row?.mark ? ` ${row.mark}` : ""}`}
+        }${row && cut.includes(row.path) ? " cut" : ""}${git?.state === "ignored" ? " ignored" : ""}${colorSpecial && row?.mark ? ` ${row.mark}` : ""}`}
         style={place}
         {...(row?.folder ? dropOn(row.path, row.name) : {})}
         onDblClick={(e) => {
@@ -781,6 +787,19 @@ function CloudState({ cloud, named = false }: { cloud: Cloud; named?: boolean })
   return (
     <span class={`cloud ${cloud}`} title={label}>
       <Glyph name={CLOUD_GLYPHS[cloud]} />
+      <span class={named ? "text" : "sr-only"}>{label}</span>
+    </span>
+  );
+}
+
+const gitLabel = ({ state, inside }: { state: GitState; inside: boolean }) => (inside ? t("gitInside") : t(`git_${state}`));
+
+/** As VS Code marks items: a letter, or a dot for a folder with changes further down, in the color of the state. */
+function GitMark({ state, inside, named = false }: { state: GitState; inside: boolean; named?: boolean }) {
+  const label = gitLabel({ state, inside });
+  return (
+    <span class={`git-mark ${state}`} title={label}>
+      <span class="letter" aria-hidden="true">{inside ? "•" : GIT_LETTERS[state]}</span>
       <span class={named ? "text" : "sr-only"}>{label}</span>
     </span>
   );
