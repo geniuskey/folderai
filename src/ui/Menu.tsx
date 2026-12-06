@@ -7,8 +7,9 @@ import {
   askBatchRename, askClearRecent, askTrash, clipboard, forgetRecent, hasRecentTerm, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
   inFolder, isFixed, mapDrive, navigate, newTab, newWindow, openLocation, openPreview, openRow, openTargetLocation, openTerminal, openWith, paste,
   pasteShortcut, placeAt, saveSettings, settings, placeProperties, placeShellMenu, reload, runAsAdmin, setWallpaper, shellMenu, shortcutsHere, showProperties,
-  startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo,
+  startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo, newFavoriteGroup, placeFavorites,
 } from "../store";
+import { groupOf, isGroup } from "../favorites";
 import type { Section } from "../store";
 import { groupItems, newItems, sortItems, viewItems } from "./commands";
 import type { Item } from "./commands";
@@ -62,6 +63,18 @@ function historyItems(): Item[] {
   return items;
 }
 
+/** Puts a folder into a favorites group, adding it to the favorites if it is not one. */
+function favoriteGroupItems(path: PathKey): Item[] {
+  const list = settings.peek()?.favorites ?? [];
+  const now = groupOf(list, path);
+  const items: Item[] = list.flatMap((f, i) => (isGroup(f)
+    ? [{ label: f.name, icon: "folder" as const, checked: i === now, run: () => placeFavorites([path], { group: i, index: f.folders.length }) }]
+    : []));
+  if (now >= 0) items.push({ label: t("leaveGroup"), icon: "up", run: () => placeFavorites([path], { group: null, index: now + 1 }), line: true });
+  items.push({ label: t("newGroup"), icon: "add", run: () => newFavoriteGroup([path]), line: items.length > 0 });
+  return items;
+}
+
 function folderItems(path: PathKey, id: number): Item[] {
   const starred = favorites.peek().some((f) => f.path === path);
   return [
@@ -72,6 +85,7 @@ function folderItems(path: PathKey, id: number): Item[] {
       label: t(starred ? "removeFavorite" : "addFavorite"), icon: starred ? "unpin" : "pin",
       run: () => toggleFavorite(path), line: true,
     },
+    ...(path === THIS_PC ? [] : [{ label: t("moveToGroup"), icon: "folder" as const, sub: () => favoriteGroupItems(path) }]),
   ];
 }
 

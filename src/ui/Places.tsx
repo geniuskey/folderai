@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { Drive, PathKey, Row } from "../api";
-import { dragFiles, follow } from "../drag";
+import type { Drive, FavoriteGroup, PathKey, Place, Row } from "../api";
+import { dragFiles, favoriteSpot, follow, showFavoriteDrop } from "../drag";
+import { isGroup } from "../favorites";
+import type { Spot } from "../favorites";
 import { bytes } from "../format";
 import { t } from "../i18n";
 import { layout } from "../layout";
 import {
-  activeId, askClearRecent, askTrash, driveName, endRenamePlace, favorites, foldersChanged, goBack, moveFavorite, navigate, newTab, placeName, renamingPlace,
-  fail, isFixed, isRecent, onAppFavorites, showAppFavorites, showRecent, newWindow, notify, placeAt, placeProperties, reveal, settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
+  activeId, askClearRecent, askTrash, driveName, endRenameGroup, endRenamePlace, favorites, foldersChanged, goBack, moveFavoriteGroup, navigate, newFavoriteGroup,
+  newTab, placeFavorites, placeName, renamingGroup, renamingPlace, ungroupFavorites, fail, isFixed, isRecent, onAppFavorites, showAppFavorites, showRecent, newWindow, notify, placeAt, placeProperties, reveal, settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
 } from "../store";
 import type { Section, Tab } from "../store";
 import { dropOn, FileIcon, Glyph, placeIcon, rowIcon } from "./Icon";
@@ -63,7 +65,10 @@ export function Sidebar({ tab }: { tab: Tab }) {
         onContextMenu={(e) => {
           if (e.defaultPrevented || e.target instanceof HTMLInputElement) return;
           e.preventDefault();
-          openAt(e.clientX, e.clientY, sidebarVisibilityItems(), undefined, e.currentTarget);
+          openAt(e.clientX, e.clientY, [
+            { label: t("newFavoriteGroup"), icon: "add", run: () => newFavoriteGroup([]) },
+            ...sidebarVisibilityItems().map((item, i) => (i ? item : { ...item, line: true })),
+          ], undefined, e.currentTarget);
         }}
         onKeyDown={(e) => {
           if (e.altKey || e.ctrlKey || e.target instanceof HTMLInputElement) return;
@@ -102,16 +107,18 @@ export function Sidebar({ tab }: { tab: Tab }) {
             </div>
           </li>}
         </ul>
-        <ul id="favorites" aria-label={t("favorites")}>
+        <ul id="favorites" aria-label={t("favorites")} data-count={settings.value?.favorites?.length ?? 0}>
           {savedItems.value.map(item => item.kind === "search" && (
             <li key={item.key}><div class="entry">
               <SavedSearch item={item} tab={tab} />
               <button class="pin" title={t("removeFavorite")} aria-label={t("removeFavorite") + " " + item.name} onClick={() => removeItem(item.key)}><Glyph name="pinnedFill" /><Glyph name="pinned" /></button>
             </div></li>
           ))}
-          {favorites.value.map((f, i) => (
-            <Branch key={f.path} tab={tab} path={f.path} name={placeName(f)} icon={placeIcon(f)} level={0} section="favorites" favorite={i} title={f.display} />
-          ))}
+          {(settings.value?.favorites ?? []).map((f, i) => {
+            if (isGroup(f)) return <GroupBranch key={`group-${i}`} tab={tab} group={f} at={i} />;
+            const place = placeOf(f);
+            return place && <Favorite key={f} tab={tab} place={place} spot={{ group: null, index: i }} />;
+          })}
         </ul>
         {showThisPc && <>
           <hr />
@@ -126,14 +133,24 @@ export function Sidebar({ tab }: { tab: Tab }) {
   );
 }
 
-/** Dragging a favorite moves it among the others. */
-function dragFavorite(e: MouseEvent, path: PathKey, dragged: () => void) {
+const placeOf = (path: PathKey) => favorites.value.find((f) => f.path === path);
+
+function Favorite({ tab, place, spot }: { tab: Tab; place: Place; spot: Spot }) {
+  return (
+    <Branch tab={tab} path={place.path} name={placeName(place)} icon={placeIcon(place)} level={spot.group === null ? 0 : 1}
+      section="favorites" favorite={spot} title={place.display} />
+  );
+}
+
+/** Dragging a favorite moves it among the others, or into a group. */
+function dragFavorite(e: MouseEvent, what: { path: PathKey } | { group: number }, dragged: () => void) {
   const list = document.getElementById("favorites")!;
   const entry = (e.currentTarget as HTMLElement).closest(".entry")!;
-  let before: PathKey | null | undefined;
+  const group = "group" in what;
+  let to: Spot | undefined;
   const hide = () => {
-    before = undefined;
-    list.removeAttribute("data-insert");
+    to = undefined;
+    showFavoriteDrop(null);
   };
   follow(e, {
     drag() {
@@ -142,22 +159,87 @@ function dragFavorite(e: MouseEvent, path: PathKey, dragged: () => void) {
       return true;
     },
     move({ clientX: x, clientY: y }) {
-      const items = [...list.querySelectorAll("[data-favorite]")].map((el) => el.parentElement!.getBoundingClientRect());
       const box = list.getBoundingClientRect();
-      if (!items.length || x < box.left || x > box.right || y < box.top - 16 || y > box.bottom + 16) return hide();
-      const index = items.filter((b) => (b.top + b.bottom) / 2 < y).length;
-      before = favorites.peek()[index]?.path ?? null;
-      const line = index > 0 ? items[index - 1].bottom : items[0].top;
-      list.style.setProperty("--insert", `${line - box.top}px`);
-      list.setAttribute("data-insert", "");
+      if (x < box.left || x > box.right || y < box.top - 16 || y > box.bottom + 16) return hide();
+      const drop = favoriteSpot(y, { between: true, group });
+      if (!drop) return hide();
+      to = drop.spot;
+      showFavoriteDrop(drop);
     },
     end() {
       entry.removeAttribute("data-moving");
-      const to = before;
+      const spot = to;
       hide();
-      if (to !== undefined) void moveFavorite(path, to);
+      if (spot === undefined) return;
+      if ("group" in what) void moveFavoriteGroup(what.group, spot.index);
+      else void placeFavorites([what.path], spot);
     },
   });
+}
+
+/** A named group of favorites. */
+function GroupBranch({ tab, group, at }: { tab: Tab; group: FavoriteGroup; at: number }) {
+  const [open, setOpen] = useState(true);
+  const skipClick = useRef(false);
+  const expandable = group.folders.length > 0;
+  const shown = open && expandable;
+  const menu = (e: MouseEvent) => {
+    if (e.target instanceof HTMLInputElement) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openAt(e.clientX, e.clientY, [
+      ...(expandable ? [{ label: t(shown ? "collapse" : "expand"), icon: shown ? "up" as const : "down" as const, run: () => setOpen(!shown) }] : []),
+      { label: t("rename"), icon: "rename", run: () => (renamingGroup.value = at) },
+      { label: t("ungroupFavorites"), icon: "folder", run: () => ungroupFavorites(at) },
+      { label: t("newFavoriteGroup"), icon: "add", run: () => newFavoriteGroup([]), line: true },
+    ], undefined, e.currentTarget as HTMLElement);
+  };
+  return (
+    <li>
+      <div class="entry group" data-favorite="" data-index={at} data-folders={group.folders.length} onContextMenu={menu}>
+        <button class="expand" tabIndex={-1} disabled={!expandable} aria-label={`${t(shown ? "collapse" : "expand")}: ${group.name}`}
+          onClick={() => setOpen(!shown)}>
+          {expandable && <Glyph name={shown ? "down" : "right"} />}
+        </button>
+        {renamingGroup.value === at ? (
+          <span class="place">
+            <span class="glyph-icon"><Glyph name="folder" /></span>
+            <NameEditor key={group.name} text={group.name} whole done={endRenameGroup} />
+          </span>
+        ) : (
+          <button class="place" title={group.name} aria-expanded={expandable ? shown : undefined}
+            onMouseDown={(e) => {
+              skipClick.current = false;
+              if (e.button === 0) dragFavorite(e, { group: at }, () => (skipClick.current = true));
+            }}
+            onClick={() => !skipClick.current && setOpen(!shown)}
+            onKeyDown={(e) => {
+              if (e.altKey || e.ctrlKey) return;
+              if (e.key === "F2") renamingGroup.value = at;
+              else if (e.key === "ArrowRight" && expandable) {
+                if (!shown) setOpen(true);
+                else e.currentTarget.closest("li")!.querySelector<HTMLElement>(":scope > ul > li > .entry button.place")?.focus();
+              } else if (e.key === "ArrowLeft" && shown) setOpen(false);
+              else return;
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+          >
+            <span class="glyph-icon"><Glyph name="folder" /></span>
+            <span class="text">{group.name}</span>
+          </button>
+        )}
+      </div>
+      {shown && (
+        <ul class="group-items">
+          {group.folders.map((path, j) => {
+            const place = placeOf(path);
+            return place && <Favorite key={path} tab={tab} place={place} spot={{ group: at, index: j }} />;
+          })}
+        </ul>
+      )}
+    </li>
+  );
 }
 
 async function trashPlace(id: number, path: PathKey, permanent: boolean) {
@@ -172,7 +254,7 @@ type BranchProps = {
   section?: Section;
   title?: string;
   /** Its place among the favorites, when it is one rather than a folder inside one. */
-  favorite?: number;
+  favorite?: Spot;
 };
 
 function Branch({ tab, path, name, icon, level, drive, section = "tree", favorite, title = name }: BranchProps) {
@@ -189,7 +271,7 @@ function Branch({ tab, path, name, icon, level, drive, section = "tree", favorit
   const tree = section === "tree";
   const follows = tree && (settings.value?.expandToFolder ?? false);
   // Drives stay put, and so do favorites.
-  const movable = level >= (tree ? 2 : 1);
+  const movable = favorite === undefined && level >= (tree ? 2 : 1);
   const above = !here && (pc || (tab.place?.crumbs.some((c) => c.path === path) ?? false));
   const asked = reveal.value;
 
@@ -230,7 +312,8 @@ function Branch({ tab, path, name, icon, level, drive, section = "tree", favorit
     <li>
       <div
         ref={entry}
-        class={here ? "entry on" : "entry"} data-favorite={favorite}
+        class={here ? "entry on" : "entry"}
+        data-favorite={favorite && ""} data-group={favorite?.group ?? undefined} data-index={favorite?.index}
         style={{ paddingLeft: `${level * 14}px` }}
         onContextMenu={(e) => {
           const branch = expandable ? { open, toggle: () => setOpen(!open) } : undefined;
@@ -254,7 +337,7 @@ ${t("freeOf", bytes(drive!.free!), bytes(drive!.total!))}`}
             onMouseDown={(e) => {
               skipClick.current = false;
               if (favorite !== undefined) {
-                if (e.button === 0) dragFavorite(e, path, () => (skipClick.current = true));
+                if (e.button === 0) dragFavorite(e, { path }, () => (skipClick.current = true));
                 return;
               }
               if (!movable || (e.button !== 0 && e.button !== 2)) return;

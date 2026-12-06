@@ -2,6 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 
 /** Opaque native path. Never split or join it here; ask the core instead. */
 export type PathKey = string;
+export type FavoriteGroup = { name: string; folders: PathKey[] };
+/** A folder in the favorites, or a named group of them. */
+export type Favorite = PathKey | FavoriteGroup;
 export type InstalledApp = { id: string; name: string };
 export type Kind = "dir" | "file" | "link";
 export type Issue = "denied" | "vanished" | "link" | "cloud" | "other";
@@ -124,7 +127,7 @@ export type Settings = {
   hotkey: string;
   /** Looks for a new release at startup. */
   autoUpdate: boolean;
-  favorites: PathKey[] | null;
+  favorites: Favorite[] | null;
   ai: AiSettings;
   preview: PreviewSettings;
 };

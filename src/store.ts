@@ -4,10 +4,12 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
 import type {
-  AgentReply, Answer, AppError, ArcData, ChartData, Chosen, Clip, Drive, Group, GroupBy, History, Located, Look, MenuCommand, MenuTarget, Mode, NewType, OnConflict, PastePlan, PathKey, Place, Preview, Report, Row,
+  AgentReply, Answer, AppError, ArcData, ChartData, Chosen, Clip, Drive, Favorite, Group, GroupBy, History, Located, Look, MenuCommand, MenuTarget, Mode, NewType, OnConflict, PastePlan, PathKey, Place, Preview, Report, Row,
   SearchSummary, Settings, SortBy, Status, Summary, TrashPlan, Turn, Update,
 } from "./api";
 import { withIds } from "./batchRename";
+import { addGroup, favoritePaths, mapFolders, moveGroup, placeFolders, removeFolders, renameGroup, ungroup } from "./favorites";
+import type { Spot } from "./favorites";
 import type { Source } from "./batchRename";
 import { splitName } from "./format";
 import { errorText, locale, t } from "./i18n";
@@ -274,7 +276,7 @@ export async function start() {
     drives.value = boot.drives;
   });
   splashStep("places");
-  favorites.value = await api.places(boot.settings.favorites ?? []);
+  favorites.value = await api.places(favoritePaths(boot.settings.favorites ?? []));
   void api.newTypes().then((found) => (newTypes.value = found), () => {});
   await followOtherWindows();
   splashStep("tabs");
@@ -302,7 +304,7 @@ async function useSettings(next: Settings) {
   if (JSON.stringify(before) === JSON.stringify(next)) return;
   settings.value = next;
   applyLanguage(next);
-  favorites.value = await api.places(next.favorites ?? []);
+  favorites.value = await api.places(favoritePaths(next.favorites ?? []));
   if (before?.showHidden === next.showHidden && before.showSystem === next.showSystem) return;
   foldersChanged.value++;
   await Promise.all(tabs.peek().map((x) => reload(x.id, undefined, true)));
@@ -324,38 +326,55 @@ async function followOtherWindows() {
   });
 }
 
-export async function toggleFavorite(path: PathKey) {
-  const s = settings.peek();
-  if (!s || path === THIS_PC) return;
-  const list = s.favorites ?? [];
-  const next = list.includes(path) ? list.filter((p) => p !== path) : [...list, path];
-  await saveSettings({ ...s, favorites: next }).catch(fail);
-}
+/** A favorite group whose name is being edited, by its place among the favorites. */
+export const renamingGroup = signal<number | null>(null);
 
-/** Moves a favorite before another one, or to the end. */
-export async function moveFavorite(path: PathKey, before: PathKey | null) {
-  const s = settings.peek();
-  if (!s || path === before) return;
-  const list = s.favorites ?? [];
-  const rest = list.filter((p) => p !== path);
-  const at = before === null ? rest.length : rest.indexOf(before);
-  if (at < 0) return;
-  const next = [...rest.slice(0, at), path, ...rest.slice(at)];
-  if (next.some((p, i) => p !== list[i])) await saveSettings({ ...s, favorites: next }).catch(fail);
-}
-
-/** Puts folders among the favorites before the `at`th one, moving those already there. */
-export async function placeFavorites(paths: PathKey[], at: number) {
+async function changeFavorites(change: (list: Favorite[]) => Favorite[]) {
   const s = settings.peek();
   if (!s) return;
   const list = s.favorites ?? [];
-  const folders = await api.pathsAreFolders(paths);
-  const adding = [...new Set(paths.filter((p, i) => folders[i] && p !== THIS_PC))];
-  if (!adding.length) return void notify(t("favoriteFoldersOnly"));
-  const before = list.slice(0, at).filter((p) => !adding.includes(p));
-  const after = list.slice(at).filter((p) => !adding.includes(p));
-  await saveSettings({ ...s, favorites: [...before, ...adding, ...after] }).catch(fail);
+  const next = change(list);
+  if (JSON.stringify(next) !== JSON.stringify(list)) await saveSettings({ ...s, favorites: next }).catch(fail);
 }
+
+export async function toggleFavorite(path: PathKey) {
+  if (path === THIS_PC) return;
+  await changeFavorites((list) =>
+    favoritePaths(list).includes(path) ? removeFolders(list, [path]) : [...list, path],
+  );
+}
+
+/** Moves favorites, or puts folders among them, taking them from where they were. */
+export async function placeFavorites(paths: PathKey[], spot: Spot) {
+  const known = new Set(favoritePaths(settings.peek()?.favorites ?? []));
+  const fresh = paths.filter((p) => !known.has(p));
+  const folders = fresh.length ? await api.pathsAreFolders(fresh) : [];
+  const adding = paths.filter((p) => p !== THIS_PC && (known.has(p) || folders[fresh.indexOf(p)]));
+  if (!adding.length) return void notify(t("favoriteFoldersOnly"));
+  await changeFavorites((list) => placeFolders(list, adding, spot));
+}
+
+export const moveFavoriteGroup = (from: number, to: number) => changeFavorites((list) => moveGroup(list, from, to));
+
+/** Makes a group of these favorites, and starts naming it. */
+export async function newFavoriteGroup(paths: PathKey[]) {
+  let at = -1;
+  await changeFavorites((list) => {
+    const made = addGroup(list, t("newGroup"), paths);
+    at = made.at;
+    return made.list;
+  });
+  if (at >= 0) renamingGroup.value = at;
+}
+
+export async function endRenameGroup(name: string | null) {
+  const at = renamingGroup.peek();
+  renamingGroup.value = null;
+  const trimmed = name?.trim();
+  if (at !== null && trimmed) await changeFavorites((list) => renameGroup(list, at, trimmed));
+}
+
+export const ungroupFavorites = (at: number) => changeFavorites((list) => ungroup(list, at));
 
 // ---- Tabs and navigation
 
@@ -1357,8 +1376,10 @@ async function followMove(path: PathKey, to: PathKey) {
   try {
     const s = settings.peek();
     const saved = s?.favorites ?? [];
-    const now = await api.rebase(saved, path, to);
-    if (s && now.some((p, i) => p !== saved[i])) await saveSettings({ ...s, favorites: now });
+    const before = favoritePaths(saved);
+    const now = await api.rebase(before, path, to);
+    const moved = new Map(before.map((p, i) => [p, now[i]]));
+    if (s && now.some((p, i) => p !== before[i])) await saveSettings({ ...s, favorites: mapFolders(saved, (p) => moved.get(p) ?? p) });
     await emit("renamed", { window: thisWindow(), from: path, to });
     await followRename(path, to);
   } catch (e) {

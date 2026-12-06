@@ -36,7 +36,7 @@ use folderai_core::trend::{self, Recorder, TrendStore};
 use folderai_core::scan_diff::Comparison;
 use folderai_core::scan_live;
 use folderai_core::search::{Options, Search, SearchSummary};
-use folderai_core::settings::Settings;
+use folderai_core::settings::{Favorite, Settings};
 use folderai_core::shell_menu::Target as MenuTarget;
 use folderai_core::shell_new::{self, NewType};
 use folderai_core::recent::RecentStore;
@@ -263,7 +263,7 @@ async fn boot(app: State<'_, Shared>, window: WebviewWindow) -> Result<Boot> {
         let mut settings = lock(&app.settings).clone();
         if settings.favorites.is_none() {
             let folders = platform::known_folders().into_iter().map(|(_, path)| path);
-            settings.favorites = Some(folders.filter(|p| paths::io(p).is_dir()).map(PathKey).collect());
+            settings.favorites = Some(folders.filter(|p| paths::io(p).is_dir()).map(|p| Favorite::Folder(PathKey(p))).collect());
             // Not fatal: the folders are offered again next time.
             let _ = settings.save(&app.settings_file);
             *lock(&app.settings) = settings.clone();

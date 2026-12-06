@@ -168,7 +168,7 @@ const invoke = (command, args = {}) =>
   page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [command, args]);
 const { settings: before, drives } = await invoke("boot");
 const layout = await page.evaluate(() => localStorage.getItem("layout"));
-const own = (await invoke("places", { paths: before.favorites ?? [] })).filter((p) => p.known);
+const own = (await invoke("places", { paths: (before.favorites ?? []).flatMap((f) => (typeof f === "string" ? [f] : f.folders)) })).filter((p) => p.known);
 const icons = Object.fromEntries(own.filter((p) => KNOWN[p.known]).map((p) => [`${HOME}\\${KNOWN[p.known]}`, p.path]));
 /** Must not be in any picture. */
 const secrets = [os.userInfo().username, ...drives.map((d) => d.label), path.basename(temp)]

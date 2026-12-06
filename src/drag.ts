@@ -1,6 +1,7 @@
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { api } from "./api";
 import type { Action, PathKey } from "./api";
+import type { Spot } from "./favorites";
 import { t } from "./i18n";
 import { activeId, attach, busy, createShortcuts, dialog, fail, held, placeFavorites, transfer } from "./store";
 import { openAt } from "./ui/Menu";
@@ -75,7 +76,7 @@ export function scrollNear(box: Element, x: number, y: number) {
  * A folder, the chat, which only takes note of the files, or a place among
  * the favorites, which only takes note of the folders.
  */
-type Dest = { folder: PathKey } | { favorite: number } | "attach" | null;
+type Dest = { folder: PathKey } | { favorite: Spot } | "attach" | null;
 
 let over: { session: number; x: number; y: number; answer?: string } | null = null;
 let answers = 0;
@@ -87,35 +88,57 @@ let timer = 0;
 /** The share of a favorite's height, at its top and bottom, that puts folders next to it rather than in it. */
 const GAP_SHARE = 0.25;
 
+type FavoriteDrop = { list: HTMLElement; spot: Spot; line: number | null; into: HTMLElement | null };
+
+const spotOf = (row: HTMLElement): Spot =>
+  ({ group: row.dataset.group === undefined ? null : Number(row.dataset.group), index: Number(row.dataset.index) });
+
 /**
- * Where among the favorites a folder would go: between two of them, or
- * anywhere around them, but not onto the middle of one. `y` is in CSS pixels.
+ * Where among the favorites something would go at `y`, in CSS pixels: between
+ * two of them, or into a group when on the middle of its name. On the middle of
+ * a folder it goes nowhere, unless `between` puts it next to the folder. A
+ * `group` only goes between the entries at the top.
  */
+export function favoriteSpot(y: number, { between, group }: { between: boolean; group: boolean }): FavoriteDrop | null {
+  const list = document.getElementById("favorites");
+  if (!list) return null;
+  const rows = [...list.querySelectorAll<HTMLElement>("[data-favorite]")];
+  const boxes = rows.map((e) => e.getBoundingClientRect());
+  const on = boxes.findIndex((b) => y >= b.top && y <= b.bottom);
+  if (on >= 0) {
+    const edge = Math.max(4, boxes[on].height * GAP_SHARE);
+    if (y > boxes[on].top + edge && y < boxes[on].bottom - edge) {
+      const row = rows[on];
+      if (row.dataset.folders !== undefined && !group) {
+        return { list, spot: { group: Number(row.dataset.index), index: Number(row.dataset.folders) }, line: null, into: row };
+      }
+      if (!between) return null;
+    }
+  }
+  const index = boxes.filter((b) => (b.top + b.bottom) / 2 < y).length;
+  const next = rows[index];
+  let spot: Spot = next ? spotOf(next) : { group: null, index: Number(list.dataset.count) };
+  if (group && spot.group !== null) spot = { group: null, index: spot.group + 1 };
+  const line = index > 0 ? boxes[index - 1].bottom : (boxes[0]?.top ?? list.getBoundingClientRect().bottom);
+  return { list, spot, line: line - list.getBoundingClientRect().top, into: null };
+}
+
 function favoriteGap(at: Element | null, y: number) {
   const list = document.getElementById("favorites");
   const nav = list?.closest("nav");
   // Folders inside a favorite take what is dropped on them.
-  if (!list || !at || !nav?.contains(at) || at.closest("#favorites li ul")) return null;
+  if (!list || !at || !nav?.contains(at) || at.closest("#favorites li ul:not(.group-items)")) return null;
   const top = document.getElementById("recent")?.getBoundingClientRect().bottom ?? -Infinity;
   const bottom = document.getElementById("drives")?.getBoundingClientRect().top ?? Infinity;
   if (y < top || y > bottom) return null;
-  const boxes = [...list.querySelectorAll("[data-favorite]")].map((e) => e.getBoundingClientRect());
-  let index = boxes.filter((b) => (b.top + b.bottom) / 2 < y).length;
-  const over = boxes.find((b) => y >= b.top && y <= b.bottom);
-  if (over) {
-    const edge = Math.max(4, over.height * GAP_SHARE);
-    if (y > over.top + edge && y < over.bottom - edge) return null;
-  }
-  const listTop = list.getBoundingClientRect().top;
-  const line = index > 0 ? boxes[index - 1].bottom : (boxes[0]?.top ?? list.getBoundingClientRect().bottom);
-  return { list, index, line: line - listTop };
+  return favoriteSpot(y, { between: false, group: false });
 }
 
 /** What is under the pointer. Positions come in physical pixels. */
 function find(x: number, y: number) {
   const at = busy.peek() || dialog.peek() ? null : document.elementFromPoint(x / devicePixelRatio, y / devicePixelRatio);
   const gap = favoriteGap(at, y / devicePixelRatio);
-  if (gap) return { at, target: null, gap, dest: { favorite: gap.index } as Dest };
+  if (gap) return { at, target: gap.into, gap: gap.into ? null : gap, dest: { favorite: gap.spot } as Dest };
   const target = at?.closest<HTMLElement>("[data-drop], [data-attach]") ?? null;
   const folder = target?.dataset.drop;
   const dest: Dest = folder !== undefined ? { folder } : target && "attach";
@@ -123,7 +146,7 @@ function find(x: number, y: number) {
 }
 
 /** Draws a line where folders would go among the favorites. */
-function showGap(gap: ReturnType<typeof favoriteGap>) {
+function showGap(gap: FavoriteDrop | null) {
   if (gapShown && gapShown !== gap?.list) gapShown.removeAttribute("data-insert");
   gapShown = gap?.list ?? null;
   if (!gap) return;
@@ -136,6 +159,12 @@ function mark(target: Element | null) {
   marked?.removeAttribute("data-over");
   target?.setAttribute("data-over", "");
   marked = target;
+}
+
+/** Shows where a favorite being dragged would go. */
+export function showFavoriteDrop(drop: FavoriteDrop | null) {
+  mark(drop?.into ?? null);
+  showGap(drop?.into ? null : drop);
 }
 
 function update() {

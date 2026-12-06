@@ -52,6 +52,15 @@ pub enum Start {
     Restore,
 }
 
+/// A folder in the favorites, or a named group of them. Earlier versions kept
+/// only folders, which still read as they were.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Favorite {
+    Folder(PathKey),
+    Group { name: String, folders: Vec<PathKey> },
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -102,7 +111,7 @@ pub struct Settings {
     pub auto_update: bool,
     /// `None` until first run has seeded the known folders, so that removing
     /// every favorite stays removed.
-    pub favorites: Option<Vec<PathKey>>,
+    pub favorites: Option<Vec<Favorite>>,
     pub ai: AiSettings,
     pub preview: PreviewSettings,
 }
@@ -183,7 +192,9 @@ mod tests {
         let mut s = Settings::load(&file);
         assert!(!s.ai.enabled);
         assert_eq!(s.language, Language::System);
-        s.favorites = Some(vec![PathKey(dir.path().join("즐겨찾기 ⭐"))]);
+        let folder = PathKey(dir.path().join("즐겨찾기 ⭐"));
+        let group = Favorite::Group { name: "작업".into(), folders: vec![folder.clone()] };
+        s.favorites = Some(vec![Favorite::Folder(folder), group]);
         s.save(&file).unwrap();
         s.save(&file).unwrap();
         assert_eq!(Settings::load(&file).favorites, s.favorites);
@@ -193,7 +204,7 @@ mod tests {
     fn settings_of_earlier_versions_get_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("settings.json");
-        let old = r#"{"language":"ko","showHidden":true,"favorites":[],
+        let old = r#"{"language":"ko","showHidden":true,"favorites":["D:/Work"],
             "ai":{"enabled":false,"endpoint":"http://127.0.0.1:1/v1","model":"m"}}"#;
         fs::write(&file, old).unwrap();
         let s = serde_json::to_value(Settings::load(&file)).unwrap();
@@ -205,7 +216,7 @@ mod tests {
                 "singleClick": false, "fullPathTitle": false, "expandToFolder": false,
                 "driveLetters": true, "hideEmptyDrives": true, "colorSpecial": false,
                 "tooltips": true, "iconsOnly": false, "statusBar": true, "typeToSearch": false, "confirmTrash": false,
-                "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "sizeRecords": true, "sizeAlerts": true, "tray": true, "autostart": false, "autostartAsked": false, "winE": false, "hotkey": "Alt+Space", "autoUpdate": true, "favorites": [],
+                "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "sizeRecords": true, "sizeAlerts": true, "tray": true, "autostart": false, "autostartAsked": false, "winE": false, "hotkey": "Alt+Space", "autoUpdate": true, "favorites": ["D:/Work"],
                 "ai": { "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "model": "m", "sendContents": false, "sendImages": false, "visionModel": "" },
                 "preview": { "types": {}, "sniffText": true },
             })
