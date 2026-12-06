@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Help · FolderAI</title>
+<meta name="description" content="How to use FolderAI: tabs, navigation, file operations, views, search, size analysis, the AI assistant, preview, split view, tags, settings and every keyboard shortcut.">
+<link rel="canonical" href="https://pages.euiyun.com/folderai/help/">
+<link rel="alternate" hreflang="en" href="https://pages.euiyun.com/folderai/help/">
+<link rel="alternate" hreflang="ko" href="https://pages.euiyun.com/folderai/ko/help/">
+<link rel="alternate" hreflang="x-default" href="https://pages.euiyun.com/folderai/help/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="FolderAI">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="ko_KR">
+<meta property="og:title" content="FolderAI help">
+<meta property="og:description" content="A guide to every part of FolderAI, with a full list of keyboard shortcuts.">
+<meta property="og:url" content="https://pages.euiyun.com/folderai/help/">
+<meta property="og:image" content="https://pages.euiyun.com/folderai/site/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../site/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site/style.css">
+<style>
+  .guide { max-width: 78ch; padding-block: 40px 72px; display: grid; gap: 18px; }
+  .guide h1 { font-size: clamp(2.2rem, 5vw, 3.4rem); font-stretch: 88%; line-height: 1.05; }
+  .guide h2 { font-size: clamp(1.4rem, 3vw, 1.9rem); margin-top: 28px; scroll-margin-top: 16px; }
+  .guide h3 { font-size: 1.1rem; margin-top: 6px; }
+  .guide ul, .guide ol { padding-left: 1.3em; display: grid; gap: 8px; }
+  .guide .intro-note { color: var(--soft); }
+  .guide .toc { border: 1px solid var(--line); border-radius: 8px; padding: 18px 22px; }
+  .guide .toc ol { columns: 2 16ch; column-gap: 32px; display: block; }
+  .guide .toc li { margin-bottom: 6px; break-inside: avoid; }
+  .guide kbd { font-family: var(--mono); font-size: 0.86em; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 0.35em; white-space: nowrap; }
+  .guide td:first-child { width: 48%; }
+  .guide .shot { margin-block: 8px; }
+  .guide .top-link { font-size: 0.92rem; }
+</style>
+</head>
+<body>
+<header class="hero" style="padding-bottom: 0">
+  <div class="wrap">
+    <div class="top">
+      <a class="brand" href="../"><img src="../site/icon.svg" width="36" height="36" alt="">FolderAI</a>
+      <nav aria-label="Page">
+        <a href="../ko/help/" hreflang="ko" lang="ko">한국어</a>
+        <a href="https://github.com/geniuskey/folderai">GitHub</a>
+      </nav>
+    </div>
+  </div>
+</header>
+
+<main class="wrap guide">
+  <h1 id="top">FolderAI help</h1>
+  <p class="intro-note">For FolderAI 0.4.0 and later. Press <kbd>F1</kbd> in the app to open this page. Labels are given as they appear in the app in English; switch the language in Settings.</p>
+
+  <nav class="toc" aria-label="Contents">
+    <ol>
+      <li><a href="#start">Getting started</a></li>
+      <li><a href="#tabs">Tabs and windows</a></li>
+      <li><a href="#navigation">Navigation pane and address bar</a></li>
+      <li><a href="#files">Working with files</a></li>
+      <li><a href="#views">Views, sorting and columns</a></li>
+      <li><a href="#search">Search</a></li>
+      <li><a href="#palette">Command palette</a></li>
+      <li><a href="#analysis">Size analysis</a></li>
+      <li><a href="#assistant">AI and the assistant</a></li>
+      <li><a href="#preview">Preview and editing</a></li>
+      <li><a href="#split">Split view</a></li>
+      <li><a href="#tags">Tags and Recent</a></li>
+      <li><a href="#settings">Settings and Windows integration</a></li>
+      <li><a href="#shortcuts">Keyboard shortcuts</a></li>
+      <li><a href="#faq">Troubleshooting</a></li>
+    </ol>
+  </nav>
+
+  <h2 id="start">Getting started</h2>
+  <p>FolderAI is a file explorer for Windows 11 x64 that also shows where your disk space went. It looks and works like Windows File Explorer, so the usual clicks and shortcuts work. Browsing, size analysis and search work without an internet connection. AI is off until you turn it on.</p>
+  <ul>
+    <li>Open a folder, then press <strong>Analyze size</strong> in the toolbar (<kbd>Ctrl+Shift+U</kbd>) to see what takes up space.</li>
+    <li>Press <kbd>Ctrl+F</kbd> to search the current folder, or every drive from This PC.</li>
+    <li>Press <kbd>Ctrl+Shift+P</kbd> or <kbd>Ctrl+K</kbd> to find any command by name.</li>
+    <li>Not sure about a button? Point at it to see its name and shortcut.</li>
+  </ul>
+
+  <h2 id="tabs">Tabs and windows</h2>
+  <ul>
+    <li><kbd>Ctrl+T</kbd> opens a new tab, <kbd>Ctrl+W</kbd> closes it, and <kbd>Ctrl+Shift+T</kbd> reopens the last closed tab. <kbd>Ctrl+N</kbd> opens a new window.</li>
+    <li>Click a folder with the middle mouse button to open it in a new tab.</li>
+    <li>Drag a tab to reorder it, drop it outside the window to give it a window of its own, or drop it on another window&rsquo;s tabs to merge it. Its history and size analysis go with it.</li>
+    <li>Right-click a tab for <strong>Duplicate tab</strong>, <strong>Refresh</strong>, favorites, <strong>Copy path of this folder</strong>, <strong>Tidy this folder with the assistant</strong>, <strong>Properties</strong>, <strong>Move tab to new window</strong> and <strong>Close other tabs</strong>, <strong>Close tabs to the left</strong> or <strong>to the right</strong>. The empty part of the tab bar has its own menu too.</li>
+    <li>Each tab keeps its own history, selection and analysis.</li>
+  </ul>
+
+  <h2 id="navigation">Navigation pane and address bar</h2>
+  <h3>Navigation pane</h3>
+  <ul>
+    <li>From the top: <strong>Recent</strong>, <strong>App favorites</strong>, <strong>Favorites</strong>, <strong>This PC</strong> with your drives, and <strong>Tags</strong>. Right-click an empty part of the pane to show or hide these, or to make a <strong>New favorites group</strong>.</li>
+    <li>Add a folder with <strong>Add to favorites</strong> on its right-click menu, and drag favorites to reorder them. Favorites can be sorted into named groups; right-click a favorite for <strong>Move to group</strong> or <strong>New group</strong>.</li>
+    <li><strong>App favorites</strong> is a page of programs you use often. Choose <strong>Add apps</strong> to pick from installed apps, drag to reorder, and drop one app on another to make a folder.</li>
+    <li>Drives show a usage bar. Removable drives can be ejected, and This PC can <strong>Map network drive</strong> or <strong>Disconnect network drive</strong>.</li>
+    <li>With the keyboard, <kbd>&rarr;</kbd> and <kbd>&larr;</kbd> expand and collapse folders or move to a subfolder or parent. <kbd>Ctrl+Shift+E</kbd> expands the pane to the current folder. <kbd>Delete</kbd> sends a folder selected in the pane to the Recycle Bin.</li>
+  </ul>
+  <h3>Address bar</h3>
+  <ul>
+    <li>Click a part of the path to go there, or the <strong>&gt;</strong> next to it to pick one of its subfolders.</li>
+    <li>Press <kbd>Ctrl+L</kbd>, <kbd>Alt+D</kbd> or <kbd>F4</kbd> to type an address. FolderAI suggests folder and file names; <kbd>Tab</kbd> completes the path and <kbd>&darr;</kbd> shows what it holds. Addresses you type are remembered.</li>
+    <li>Type a command such as <code>cmd</code>, <code>wt</code> or <code>code .</code> to run it in the current folder. A program in the open folder runs only if you type <code>.\</code> before its name, so a fake <code>cmd.exe</code> in Downloads can&rsquo;t run in its place.</li>
+    <li>Right-click <strong>Back</strong> or <strong>Forward</strong> to see recent locations. The mouse&rsquo;s back and forward buttons work too.</li>
+  </ul>
+
+  <h2 id="files">Working with files</h2>
+  <h3>Basic operations</h3>
+  <ul>
+    <li><strong>New folder</strong> (<kbd>Ctrl+Shift+N</kbd>) and <strong>Rename</strong> (<kbd>F2</kbd>) edit the name right in the list. The <strong>New</strong> menu also lists shortcuts, a text document and the document types your programs registered.</li>
+    <li><strong>Copy</strong>, <strong>Cut</strong> and <strong>Paste</strong> work with Windows File Explorer in both directions. Long operations show progress, speed and time left, and can be cancelled; you can keep browsing meanwhile.</li>
+    <li><kbd>Delete</kbd> moves items to the Recycle Bin. If an item can&rsquo;t go there, it stays where it is and you see an error. <kbd>Shift+Delete</kbd> deletes permanently and always asks first.</li>
+    <li>The file menu also has <strong>Open with</strong>, <strong>Run as administrator</strong>, <strong>Set as desktop background</strong>, <strong>Create shortcut</strong>, <strong>Open target location</strong> for shortcuts, <strong>Copy as path</strong> (<kbd>Ctrl+Shift+C</kbd>), <strong>Compress to ZIP file</strong> and <strong>Extract all</strong> for ZIP, 7z and RAR.</li>
+    <li><strong>Show more options</strong> (<kbd>Shift+F10</kbd>) opens the Windows menu with entries from your other programs. <strong>Properties</strong> (<kbd>Alt+Enter</kbd>) opens the Windows properties window.</li>
+  </ul>
+  <h3>Batch rename</h3>
+  <p>Select several items and press <kbd>F2</kbd>, or choose <strong>Batch rename&hellip;</strong>. Set a <strong>New name pattern</strong> with the original name, a number, dates or a unique ID, add text before or after, find and replace, and change case. The preview shows every new name before you apply it, and one <kbd>Ctrl+Z</kbd> undoes the whole rename.</p>
+  <h3>Drag and drop</h3>
+  <ul>
+    <li>Drag files onto folders, tabs, the navigation pane, the address bar or drives, and to or from File Explorer and other apps. Files that aren&rsquo;t on disk, such as mail attachments, can be dragged in and copied.</li>
+    <li>Within one drive a drop moves; to another drive it copies. Hold <kbd>Ctrl</kbd> to copy, <kbd>Shift</kbd> to move, or <kbd>Alt</kbd> or <kbd>Ctrl+Shift</kbd> to create shortcuts. Drag with the right button to choose from a menu. <kbd>Esc</kbd> cancels.</li>
+    <li>Hover over a tab or a collapsed folder in the navigation pane to open it while dragging. Drag from an empty part of the list to select a block of items.</li>
+  </ul>
+  <h3>Undo and safety</h3>
+  <ul>
+    <li><kbd>Ctrl+Z</kbd> and <kbd>Ctrl+Y</kbd> undo and redo copies, moves, renames, new folders, shortcuts and moves to the Recycle Bin. Recycled items go back to where they were. The last 50 operations are kept until you close the app.</li>
+    <li>Before anything is replaced or recycled, you see the list. Only the items you confirmed are changed, and files that changed in the meantime are left alone. Folders are never replaced or merged.</li>
+    <li>When another program changes the open folder, the list updates and keeps your selection and scroll position.</li>
+  </ul>
+
+  <h2 id="views">Views, sorting and columns</h2>
+  <ul>
+    <li>The <strong>View</strong> menu has the same eight views as File Explorer. Press <kbd>Ctrl+Shift+1</kbd> to <kbd>Ctrl+Shift+8</kbd> for Extra large icons, Large icons, Medium icons, Small icons, List, Details, Tiles and Content, or hold <kbd>Ctrl</kbd> and turn the mouse wheel.</li>
+    <li>The View menu also turns on <strong>Compact view</strong>, the <strong>Navigation pane</strong>, <strong>Item check boxes</strong>, <strong>File name extensions</strong> and <strong>Show hidden items</strong>.</li>
+    <li>Each folder remembers its last view and sort. Use <strong>Apply this view to subfolders</strong> or <strong>Apply this view to all folders</strong> to share one, or <strong>Reset this folder&rsquo;s view</strong>.</li>
+    <li>Right-click an empty part of the list for <strong>View</strong>, <strong>Sort by</strong>, <strong>Group by</strong> and <strong>New</strong>. Grouping by name, date, type or size adds headers such as &ldquo;Today&rdquo; or &ldquo;Last week&rdquo;; click a header to select its group.</li>
+    <li>Right-click a column header to show columns such as <strong>Date created</strong>, or choose <strong>Size column to fit</strong>. Double-clicking a column divider also fits it. Drag headers to reorder columns.</li>
+    <li><strong>Details pane</strong> (<kbd>Alt+Shift+P</kbd>) shows dates, attributes, a shortcut&rsquo;s target and Windows details such as picture dimensions or authors.</li>
+    <li>Icons and Tiles show thumbnails of photos, videos and documents. Turn on <strong>Always show icons, never thumbnails</strong> in Settings to stop them.</li>
+    <li>The toolbar fits on one line. Right-click it, or use Settings, to show or hide button sets such as <strong>File editing</strong>, which is hidden by default, or to <strong>Show the address bar and toolbar on two lines</strong>.</li>
+  </ul>
+
+  <h2 id="search">Search</h2>
+  <figure class="shot">
+    <img src="../site/search-light.webp" width="2560" height="1600" loading="lazy" alt="Three tabs, the last one showing search results for *.mp4. Each result shows its folder path, date, type and size.">
+    <figcaption>Search results for <code>*.mp4</code>. Files and folders are examples.</figcaption>
+  </figure>
+  <ul>
+    <li>Press <kbd>Ctrl+F</kbd>, <kbd>Ctrl+E</kbd> or <kbd>F3</kbd> and type. In a folder, FolderAI searches it and its subfolders. From This PC, it searches every drive.</li>
+    <li>File and folder names on fixed local drives are indexed, so results appear as you type. The index follows changes and is saved for the next start. You can turn it off or leave folders out in Settings &gt; Search.</li>
+    <li>Items must contain every word you type. Use quotes for a phrase and <code>*</code> or <code>?</code> as wildcards, such as <code>*.txt</code>.</li>
+    <li>Filters: <code>ext:pdf</code>, <code>type:folder</code>, <code>size:&gt;=1gb</code>, <code>modified:2024-03</code>, <code>content:"budget"</code>, <code>tag:work</code> and <code>recent:</code>. Searching file contents can also be turned on in Settings.</li>
+    <li>Everything syntax also works: <code>a|b</code> for either, <code>!a</code> to leave out, <code>&lt;a|b&gt; c</code> to group, and <code>regex:</code>, <code>case:</code>, <code>ww:</code>, <code>path:</code>, <code>file:</code>, <code>folder:</code>, <code>parent:</code>, <code>depth:</code>, <code>len:</code>, <code>startwith:</code>, <code>endwith:</code>, <code>attrib:h</code>, <code>dm:today</code>, <code>dc:lastweek</code>, <code>size:huge</code>. A word with <code>\</code> is looked for in the full path.</li>
+    <li>Press the star in the search box to <strong>Save search to favorites</strong>; it then appears under Favorites.</li>
+  </ul>
+  <h3>Search in plain words</h3>
+  <p>Type something like &ldquo;videos over 1 GB from last month&rdquo; and press <kbd>Ctrl+Enter</kbd>, or the light bulb button. FolderAI turns it into filters and shows them as chips; remove a chip to drop that filter. Common phrases about dates, sizes, file types and contents work without AI. With AI on, the model understands more. While the model reads the request, <kbd>Esc</kbd> stops it and keeps the plain search.</p>
+
+  <h2 id="palette">Command palette</h2>
+  <p>Press <kbd>Ctrl+Shift+P</kbd>, <kbd>Ctrl+K</kbd> or <kbd>Ctrl+P</kbd> to open the <strong>Command palette</strong>. It finds commands, open and recently closed tabs, favorites, drives and tags. Names work in English and Korean, and Korean initial consonants work too (<code>ㅅㅍㄷ</code> finds New folder). Recently used commands come first.</p>
+  <p>If nothing matches, the palette offers to search for what you typed, find it in plain words, go to it as a path or run it as a command, or, with AI on, ask the assistant. Use <kbd>&uarr;</kbd>, <kbd>&darr;</kbd> and <kbd>Enter</kbd> to choose, and <kbd>Esc</kbd> to close.</p>
+
+  <h2 id="analysis">Size analysis</h2>
+  <figure class="shot">
+    <img src="../site/analysis-light.webp" width="2560" height="1600" loading="lazy" alt="A file list that shows each folder&rsquo;s share, a sunburst chart beside it, and an AI answer below.">
+    <figcaption>Size analysis with a sunburst chart and an answer about the folder. Files, folders and the answer are examples.</figcaption>
+  </figure>
+  <ul>
+    <li>Press <strong>Analyze size</strong> (<kbd>Ctrl+Shift+U</kbd>). The list sorts by size and shows each item&rsquo;s <strong>Share</strong> in the same colors as the chart. Turn analysis off to get your usual sort and view back.</li>
+    <li>Choose a <strong>Sunburst chart</strong> or a <strong>Treemap chart</strong>. Click a folder in the chart to open it, a file to select it, and the center to go up. Click &ldquo;other items&rdquo; to see the small items in the list. Selecting in the list or the chart selects in both.</li>
+    <li>Results are saved. The next analysis of the same folder shows them at once as <strong>Saved results</strong> and checks them again in the background. On local fixed drives, results stay <strong>Live</strong>: only the folders that change are read again.</li>
+    <li>The total is the sum of logical file sizes, which can differ from the space you would free. If something was skipped, the total is marked <strong>Partial</strong>; see why under <strong>Items not counted</strong>. Folder sizes show <strong>Not calculated</strong>, <strong>Calculating</strong>, <strong>No access</strong> or 0 bytes.</li>
+    <li><strong>Compare with an earlier analysis</strong> to see what grew, shrank, appeared or disappeared. With folder size history on, the <strong>Recent change</strong> column shows the last 7 days and a month&rsquo;s trend, and FolderAI tells you when a drive&rsquo;s free space drops fast.</li>
+    <li><strong>Duplicates</strong> finds files with the same contents, ordered by the space you could free, and always keeps one file in each group. <strong>Cleanup</strong> lists old installers in Downloads, rebuildable folders such as <code>node_modules</code>, and old temporary files and caches. Items you pick go to the Recycle Bin, so you can undo.</li>
+  </ul>
+
+  <h2 id="assistant">AI and the assistant</h2>
+  <h3>Turning AI on</h3>
+  <ol>
+    <li>Install a model in <a href="https://ollama.com/">Ollama</a> or <a href="https://lmstudio.ai/">LM Studio</a> and start its server.</li>
+    <li>In Settings &gt; AI, turn on <strong>Use AI</strong>.</li>
+    <li>Enter the <strong>Endpoint address</strong>. Ollama&rsquo;s default is <code>http://127.0.0.1:11434/v1</code> and LM Studio&rsquo;s is <code>http://127.0.0.1:1234/v1</code>. Any OpenAI-compatible http or https address works, also on another computer.</li>
+    <li>Pick a <strong>Model</strong> from the list and save.</li>
+  </ol>
+  <p>Only names, sizes, dates and relative paths are sent by default. Two options under <strong>Data sharing</strong> are off until you turn them on: <strong>Send parts of file contents to the AI</strong> and <strong>Show photos and pictures to the AI</strong>. See the <a href="../privacy/">privacy policy</a> for what is sent.</p>
+  <h3>Ask about this folder</h3>
+  <p>After an analysis, type a question under <strong>Ask about this folder</strong>, such as &ldquo;Where are the large old files?&rdquo;. FolderAI picks candidates from the scan and checks the answer; click an item in the answer to find it in the list and chart.</p>
+  <h3>Assistant</h3>
+  <ul>
+    <li>Press <kbd>Ctrl+I</kbd> to open the <strong>Assistant</strong> and describe what to do, such as &ldquo;Sort the files by type&rdquo; or &ldquo;Move photos to folders by year and month&rdquo;. It looks through the folder first, then suggests changes folder by folder.</li>
+    <li>Nothing changes until you press <strong>Apply</strong>. Pick only the changes you want; <kbd>Ctrl+Z</kbd> right after undoes them all at once.</li>
+    <li>Select items, or drop them on the chat, to change only those. Big jobs are split into a <strong>Plan</strong> of steps, and the assistant asks when a request could mean several things.</li>
+    <li>Type <code>/compact</code> to sum up a long chat, or <code>/clear</code> (or <strong>New chat</strong>) to start over. Save a request you use often with <strong>Save organizing request</strong>. Each tab has its own chat.</li>
+    <li>With <strong>Show photos and pictures to the AI</strong> on and a model that understands images, the assistant can sort photos, screenshots and scans by what they show, for example &ldquo;Put receipt photos in their own folder&rdquo;. If your chat model can&rsquo;t see images, choose a <strong>Model for pictures</strong>.</li>
+  </ul>
+  <p>The model can&rsquo;t move, delete or run anything itself, and it can&rsquo;t change anything outside the open folder. Check the list of changes before you apply them.</p>
+
+  <h2 id="preview">Preview and editing</h2>
+  <ul>
+    <li>Press <kbd>Alt+P</kbd> to show the <strong>Preview</strong> of the selected file: text, images, PDFs, video and audio. Office and Hangul documents show the Windows thumbnail when the app that opens them is installed.</li>
+    <li>Choose how each extension is shown at the bottom of the preview or in Settings &gt; Preview, for example to show <code>.ini</code> or <code>.cfg</code> files as text. Text is shown with syntax highlighting, and Korean files saved as CP949 are read correctly.</li>
+    <li>Press <strong>Edit</strong> to edit a text file. Hold <kbd>Alt</kbd> and drag to select a column across lines, or hold <kbd>Ctrl</kbd> and click to add cursors.</li>
+    <li>Select a folder to see what is inside, or a ZIP, 7z or RAR file to see its contents as a tree. Drag items out or copy them with <kbd>Ctrl+C</kbd> to extract only those.</li>
+    <li>For images, <strong>Edit</strong> adds a pen, highlighter, rectangle, arrow and text, plus crop and rotate. Save over the original (it goes to the Recycle Bin and can be undone) or <strong>Save as copy</strong>. The preview can also <strong>Copy the image to the clipboard</strong>.</li>
+  </ul>
+
+  <h2 id="split">Split view</h2>
+  <p>Press <kbd>Ctrl+\</kbd> or the <strong>Split view</strong> button to open another folder in the side pane, where the preview and assistant normally appear. Each pane has its own folder, history, selection and analysis. Press <kbd>F6</kbd> to switch panes, and drag items between them to move or copy.</p>
+
+  <h2 id="tags">Tags and Recent</h2>
+  <h3>Tags</h3>
+  <ul>
+    <li>Right-click items and choose <strong>New tag&hellip;</strong> or an existing tag, or use <strong>Toggle tag on selection</strong> in the command palette. Tags have colors and show as a dot or in the <strong>Tags column</strong>.</li>
+    <li>Click a tag under <strong>Tags</strong> in the navigation pane, or search <code>tag:name</code>. Combine them: <code>tag:work tag:urgent</code>, <code>tag:work !tag:done</code>, <code>tag:work ext:pdf</code>.</li>
+    <li>Right-click a tag to rename it; giving it the name of another tag merges the two. Tags follow items that are renamed or moved within the same drive.</li>
+  </ul>
+  <h3>Recent</h3>
+  <p><strong>Recent</strong> at the top of the navigation pane lists files and folders recently opened in Windows and in FolderAI, newest first, up to 500 that still exist on local drives. Search inside it with <code>recent:</code>, as in <code>recent: *.pdf</code>.</p>
+
+  <h2 id="settings">Settings and Windows integration</h2>
+  <p>Open <strong>Settings</strong> with the gear button in the toolbar. It has five pages: <strong>General</strong>, <strong>View</strong>, <strong>Search</strong>, <strong>Preview</strong> and <strong>AI</strong>.</p>
+  <ul>
+    <li><strong>General</strong>: <strong>Open at startup</strong> (your user folder or <strong>Tabs of the last used window</strong>), <strong>Language</strong>, single or double click to open, <strong>Ask before moving items to the Recycle Bin</strong>, and Windows integration.</li>
+    <li><strong>Notification area</strong>: by default FolderAI keeps running when every window is closed, so the index follows changes. Click the icon to open a window, and quit from its menu. You can also start it when you sign in to Windows.</li>
+    <li><strong>Key to open FolderAI and search from anywhere</strong>: <kbd>Alt+Space</kbd> by default. It brings the last window to the front with the cursor in the search box. Change or turn it off here.</li>
+    <li><strong>Open FolderAI with Win+E and the taskbar&rsquo;s File Explorer</strong>: off by default. Turning it off or removing FolderAI brings back File Explorer.</li>
+    <li><strong>View</strong>: folder options such as protected operating system files, hidden items, <strong>Hide empty drives</strong>, the status bar and toolbar button sets.</li>
+    <li><strong>Search</strong>: the index, folders left out of it, file content search and <strong>Folder size history</strong>.</li>
+    <li><strong>Updates</strong>: the installer edition checks GitHub at startup and installs with <strong>Install and restart</strong>. The portable edition doesn&rsquo;t check; the Microsoft Store edition is updated by the Store.</li>
+  </ul>
+
+  <h2 id="shortcuts">Keyboard shortcuts</h2>
+  <p>File shortcuts work when the file list has focus. Text boxes and dialogs keep their own keys.</p>
+  <div class="scroll">
+    <table>
+      <thead><tr><th scope="col">Action</th><th scope="col">Keys</th></tr></thead>
+      <tbody>
+        <tr><th scope="row" colspan="2">General</th></tr>
+        <tr><td>Open this help</td><td><kbd>F1</kbd></td></tr>
+        <tr><td>Command palette</td><td><kbd>Ctrl+Shift+P</kbd>, <kbd>Ctrl+K</kbd>, <kbd>Ctrl+P</kbd></td></tr>
+        <tr><td>Show or hide the assistant</td><td><kbd>Ctrl+I</kbd></td></tr>
+        <tr><td>Analyze size on or off</td><td><kbd>Ctrl+Shift+U</kbd></td></tr>
+        <tr><td>Full screen</td><td><kbd>F11</kbd></td></tr>
+        <tr><td>Bring FolderAI forward and search, from anywhere</td><td><kbd>Alt+Space</kbd> (changeable)</td></tr>
+        <tr><th scope="row" colspan="2">Tabs and windows</th></tr>
+        <tr><td>New window / new tab</td><td><kbd>Ctrl+N</kbd> / <kbd>Ctrl+T</kbd></td></tr>
+        <tr><td>Close tab / reopen closed tab</td><td><kbd>Ctrl+W</kbd> / <kbd>Ctrl+Shift+T</kbd></td></tr>
+        <tr><td>Next tab / previous tab</td><td><kbd>Ctrl+Tab</kbd> / <kbd>Ctrl+Shift+Tab</kbd></td></tr>
+        <tr><td>Go to tab 1 to 8 / last tab</td><td><kbd>Ctrl+1</kbd>&ndash;<kbd>Ctrl+8</kbd> / <kbd>Ctrl+9</kbd></td></tr>
+        <tr><th scope="row" colspan="2">Navigation</th></tr>
+        <tr><td>Back / forward / up</td><td><kbd>Alt+&larr;</kbd> / <kbd>Alt+&rarr;</kbd> / <kbd>Alt+&uarr;</kbd></td></tr>
+        <tr><td>Back, in the file list</td><td><kbd>Backspace</kbd></td></tr>
+        <tr><td>Type an address or command</td><td><kbd>Ctrl+L</kbd>, <kbd>Alt+D</kbd>, <kbd>F4</kbd></td></tr>
+        <tr><td>Refresh</td><td><kbd>F5</kbd>, <kbd>Ctrl+R</kbd></td></tr>
+        <tr><td>Show the current folder in the navigation pane</td><td><kbd>Ctrl+Shift+E</kbd></td></tr>
+        <tr><td>Expand or collapse in the navigation pane</td><td><kbd>&rarr;</kbd> / <kbd>&larr;</kbd></td></tr>
+        <tr><th scope="row" colspan="2">Search</th></tr>
+        <tr><td>Search</td><td><kbd>Ctrl+F</kbd>, <kbd>Ctrl+E</kbd>, <kbd>F3</kbd></td></tr>
+        <tr><td>Search in plain words</td><td><kbd>Ctrl+Enter</kbd> in the search box</td></tr>
+        <tr><td>Stop reading the request</td><td><kbd>Esc</kbd> in the search box</td></tr>
+        <tr><th scope="row" colspan="2">Panes and views</th></tr>
+        <tr><td>Show or hide the preview / details pane</td><td><kbd>Alt+P</kbd> / <kbd>Alt+Shift+P</kbd></td></tr>
+        <tr><td>Split view on or off / switch pane</td><td><kbd>Ctrl+\</kbd> / <kbd>F6</kbd></td></tr>
+        <tr><td>Change view</td><td><kbd>Ctrl+Shift+1</kbd>&ndash;<kbd>Ctrl+Shift+8</kbd>, <kbd>Ctrl</kbd>+mouse wheel</td></tr>
+        <tr><th scope="row" colspan="2">Files</th></tr>
+        <tr><td>Open</td><td><kbd>Enter</kbd></td></tr>
+        <tr><td>Rename (batch rename for several items)</td><td><kbd>F2</kbd></td></tr>
+        <tr><td>New folder</td><td><kbd>Ctrl+Shift+N</kbd></td></tr>
+        <tr><td>Copy / cut / paste</td><td><kbd>Ctrl+C</kbd> / <kbd>Ctrl+X</kbd> / <kbd>Ctrl+V</kbd></td></tr>
+        <tr><td>Select all</td><td><kbd>Ctrl+A</kbd></td></tr>
+        <tr><td>Copy as path</td><td><kbd>Ctrl+Shift+C</kbd></td></tr>
+        <tr><td>Move to Recycle Bin</td><td><kbd>Delete</kbd>, <kbd>Ctrl+D</kbd></td></tr>
+        <tr><td>Delete permanently (always asks, can&rsquo;t be undone)</td><td><kbd>Shift+Delete</kbd></td></tr>
+        <tr><td>Undo / redo</td><td><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd>, <kbd>Ctrl+Shift+Z</kbd></td></tr>
+        <tr><td>Properties</td><td><kbd>Alt+Enter</kbd></td></tr>
+        <tr><td>Show more options (Windows menu)</td><td><kbd>Shift+F10</kbd></td></tr>
+        <tr><th scope="row" colspan="2">Dragging</th></tr>
+        <tr><td>Copy / move / create shortcut</td><td>Hold <kbd>Ctrl</kbd> / <kbd>Shift</kbd> / <kbd>Alt</kbd> or <kbd>Ctrl+Shift</kbd> while dropping</td></tr>
+        <tr><td>Cancel a drag</td><td><kbd>Esc</kbd></td></tr>
+        <tr><th scope="row" colspan="2">Text editor and assistant</th></tr>
+        <tr><td>Select a column / add a cursor</td><td><kbd>Alt</kbd>+drag / <kbd>Ctrl</kbd>+click</td></tr>
+        <tr><td>Sum up the chat / start a new chat</td><td>Type <code>/compact</code> / <code>/clear</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 id="faq">Troubleshooting</h2>
+  <h3>The assistant says AI is off</h3>
+  <p>AI is off by default. Turn on <strong>Use AI</strong> in Settings &gt; AI and connect a model server, as described in <a href="#assistant">AI and the assistant</a>. Browsing, analysis and search work without it.</p>
+  <h3>&ldquo;Could not connect to the model&rdquo;</h3>
+  <p>Check that Ollama or LM Studio is running, that the endpoint address ends in <code>/v1</code>, and that a model is loaded. Press <strong>Refresh</strong> next to the model list to try again. Plain-word search falls back to basic rules when the model can&rsquo;t be reached.</p>
+  <h3>Windows warns before the installer runs</h3>
+  <p>The installer isn&rsquo;t code-signed yet, so SmartScreen may show a warning.</p>
+  <h3>Updating</h3>
+  <ul>
+    <li>Installer edition: use <strong>Check for updates</strong> in Settings. If a company proxy blocks the download, choose <strong>Download in browser</strong>, or <strong>Copy connection report</strong> for your IT department.</li>
+    <li>Portable edition: quit FolderAI from the notification area, then extract the new ZIP into the same folder. Keep <code>portable.txt</code>; settings are in the <code>data</code> folder next to <code>folderai.exe</code>.</li>
+    <li>Microsoft Store edition: updates come from the Store.</li>
+  </ul>
+  <h3>Recent is empty</h3>
+  <p>To see items opened in other programs, turn on &ldquo;Show recent items in jump lists and File Explorer&rdquo; in Windows Settings &gt; Personalization &gt; Start, then open a local file and refresh Recent.</p>
+  <h3>A moved file is missing from search results</h3>
+  <p>Renames in FolderAI update the results, but moved items may drop out. Press <kbd>F5</kbd> to search again.</p>
+  <h3>The global key doesn&rsquo;t work</h3>
+  <p>Another program may already use it. Choose another key in Settings &gt; General.</p>
+  <h3>Where is my data kept?</h3>
+  <p>Everything stays on your PC. See the <a href="../privacy/">privacy policy</a> for the folders and the only two connections FolderAI makes.</p>
+  <p>Still stuck? Ask in <a href="https://github.com/geniuskey/folderai/issues">GitHub Issues</a>. <a class="top-link" href="#top">Back to top</a></p>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>FolderAI is open source under the <a href="https://github.com/geniuskey/folderai/blob/main/LICENSE">MIT License</a>. <a href="../privacy/">Privacy policy</a></span>
+  </div>
+</footer>
+</body>
+</html>

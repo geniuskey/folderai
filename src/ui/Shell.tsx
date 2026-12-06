@@ -11,7 +11,7 @@ import {
   active, activeId, address, panes, analyzing, askTrash, asError, busy, clipboard, closeTab, copyPaths, createFolder, cycleTab, dialog,
   driveName, editAddress, favorites, getTab, goBack, goForward, goToText, goUp, inFolder, job, navigate, newTab, newWindow, onAppFavorites, onDrives, paste,
   placeName, reload, reopenTab, revealInTree, selectAll, settings, shellMenu, shownDrives, showProperties, startRename, subfolders, tabs,
-  tabTitle, THIS_PC, toast, toClipboard, toggleAnalysis, toggleAssistant, toggleFullscreen, travel, undo,
+  tabTitle, THIS_PC, toast, toClipboard, toggleAnalysis, toggleAssistant, toggleFullscreen, travel, undo, openHelp,
   settingsPane, toggleSettings,
 } from "../store";
 import type { Stop, Tab } from "../store";
@@ -714,6 +714,7 @@ function shortcuts(e: KeyboardEvent) {
     "A-d": () => editAddress(id),
     F4: () => editAddress(id),
     F5: () => reload(id, undefined, true),
+    F1: openHelp,
     F11: toggleFullscreen,
     "C-r": () => reload(id, undefined, true),
     "A-ArrowLeft": () => goBack(id),
@@ -763,7 +764,7 @@ function shortcuts(e: KeyboardEvent) {
   const target = e.target as HTMLElement;
   const filesFocused = !onAppFavorites(tab) && !typing && (target === document.body || target.closest?.(".list") !== null);
   const run = anywhere[combo] ?? (filesFocused ? onFiles[combo] : undefined);
-  if (!run || (dialog.peek() && combo !== "F5" && combo !== "C-r")) return;
+  if (!run || (dialog.peek() && combo !== "F1" && combo !== "F5" && combo !== "C-r")) return;
   e.preventDefault();
-  if (!dialog.peek()) void run();
+  if (!dialog.peek() || combo === "F1") void run();
 }

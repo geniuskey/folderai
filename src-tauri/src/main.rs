@@ -959,6 +959,13 @@ async fn save_image(app: State<'_, Shared>, request: tauri::ipc::Request<'_>) ->
     .await
 }
 
+/// Only these two addresses: the page never passes a URL of its own.
+#[tauri::command]
+async fn open_help(app: State<'_, Shared>, korean: bool) -> Result<()> {
+    let url = if korean { "https://pages.euiyun.com/folderai/ko/help/" } else { "https://pages.euiyun.com/folderai/help/" };
+    pool(app, move |_| launch::run(url, Path::new("")).map(drop)).await
+}
+
 #[tauri::command]
 async fn open_terminal(app: State<'_, Shared>, dir: PathKey) -> Result<()> {
     pool(app, move |_| launch::open_terminal(&dir.0)).await
@@ -1730,6 +1737,7 @@ fn main() {
             image_bytes,
             save_image,
             open_terminal,
+            open_help,
             rename,
             rebase,
             create_shortcuts,

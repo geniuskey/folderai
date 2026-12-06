@@ -509,6 +509,7 @@ export const api = {
   /** Each item gets its own name in its own folder. Names may be swapped among them; nothing else is replaced. */
   renameEach: (items: { path: PathKey; name: string }[]) => invoke<Report>("rename_each", { items }),
   openTerminal: (dir: PathKey) => invoke<void>("open_terminal", { dir }),
+  openHelp: (korean: boolean) => invoke<void>("open_help", { korean }),
   compress: (items: PathKey[]) => invoke<Report>("compress", { items }),
   /** As job `job` (from `agentStart`), which can be followed and cancelled. */
   extract: (path: PathKey, job: number) => invoke<Report>("extract", { path, job }),

@@ -15,6 +15,20 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://pages.euiyun.com/folderai/"/>
   </url>
   <url>
+    <loc>https://pages.euiyun.com/folderai/help/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://pages.euiyun.com/folderai/help/"/>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://pages.euiyun.com/folderai/ko/help/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://pages.euiyun.com/folderai/help/"/>
+  </url>
+  <url>
+    <loc>https://pages.euiyun.com/folderai/ko/help/</loc>
+    <lastmod>2026-12-06</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://pages.euiyun.com/folderai/help/"/>
+    <xhtml:link rel="alternate" hreflang="ko" href="https://pages.euiyun.com/folderai/ko/help/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://pages.euiyun.com/folderai/help/"/>
+  </url>
+  <url>
     <loc>https://pages.euiyun.com/folderai/privacy/</loc>
     <lastmod>2026-12-06</lastmod>
   </url>

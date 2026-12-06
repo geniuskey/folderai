@@ -1497,6 +1497,11 @@ export const extract = (id: number, path: PathKey) =>
     await finish(id, await track(job, "extract", () => api.extract(path, job)), openFolder(id) ?? null);
   });
 
+/** Like Explorer's F1, the guide is on the web, in the app's language. */
+export async function openHelp() {
+  await api.openHelp(locale.peek() === "ko").catch(fail);
+}
+
 /** In the open folder, unless another one is given. */
 export async function openTerminal(id: number, dir = openFolder(id)) {
   if (dir !== undefined) await api.openTerminal(dir).catch(fail);

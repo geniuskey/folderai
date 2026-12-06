@@ -6,7 +6,7 @@ import { layout } from "../layout";
 import {
   activeId, analyzing, askBatchRename, askTrash, busy, canReopenTab, closedTabs, cancelScan, clipboard, clearSelection, closeOtherTabs, compress, closeTab, copyPath,
   copyPaths, createFolder, createTextFile, dialog, driveName, duplicateTab, editAddress, fail, favorites, goBack, goForward, goToText, goUp,
-  history, inFolder, invertSelection, mapDrive, navigate, newTab, newTypes, newWindow, onDrives, openAssistant, openTerminal, openWith, paste,
+  history, inFolder, invertSelection, mapDrive, navigate, newTab, newTypes, newWindow, onDrives, openAssistant, openHelp, openTerminal, openWith, paste,
   pasteShortcut, placeName, reload, reopenTab, revealInTree, runAsAdmin, search, selectAll, settings, setWallpaper, shortcutsHere, shownDrives,
   showProperties, startRename, startScan, tabs, tabTitle, tabToNewWindow, THIS_PC, toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite,
   toggleFullscreen, undo, createNew, clearChat, compactChat, openSettings,
@@ -124,6 +124,7 @@ function commands(tab: Tab): Entry[] {
     command("compress", "archive", "", () => compress(id), { disabled: none || busy.peek() }),
     command("copyPath", "path", "Ctrl+Shift+C", () => copyPaths(id), { disabled: none }),
     command("fullscreen", "fullscreen", "F11", toggleFullscreen),
+    command("help", "help", "F1", openHelp),
     command("copyFolderPath", "path", "", () => place && copyPath(place), { disabled: !place || tab.path === THIS_PC }),
     command("properties", "wrench", "Alt+Enter", () => showProperties(id), { disabled: !folder && none }),
     command(star, starred ? "unpin" : "pin", "", () => toggleFavorite(tab.path), {

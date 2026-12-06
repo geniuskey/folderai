@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>도움말 · FolderAI</title>
+<meta name="description" content="FolderAI 사용법: 탭, 탐색, 파일 작업, 보기, 검색, 용량 분석, AI 도우미, 미리 보기, 분할 보기, 태그, 설정과 전체 단축키.">
+<link rel="canonical" href="https://pages.euiyun.com/folderai/ko/help/">
+<link rel="alternate" hreflang="en" href="https://pages.euiyun.com/folderai/help/">
+<link rel="alternate" hreflang="ko" href="https://pages.euiyun.com/folderai/ko/help/">
+<link rel="alternate" hreflang="x-default" href="https://pages.euiyun.com/folderai/help/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="FolderAI">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:title" content="FolderAI 도움말">
+<meta property="og:description" content="FolderAI의 모든 기능과 전체 단축키를 정리한 안내서.">
+<meta property="og:url" content="https://pages.euiyun.com/folderai/ko/help/">
+<meta property="og:image" content="https://pages.euiyun.com/folderai/site/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../site/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../site/style.css">
+<style>
+  .guide { max-width: 78ch; padding-block: 40px 72px; display: grid; gap: 18px; }
+  .guide h1 { font-size: clamp(2.2rem, 5vw, 3.4rem); font-stretch: 88%; line-height: 1.05; }
+  .guide h2 { font-size: clamp(1.4rem, 3vw, 1.9rem); margin-top: 28px; scroll-margin-top: 16px; }
+  .guide h3 { font-size: 1.1rem; margin-top: 6px; }
+  .guide ul, .guide ol { padding-left: 1.3em; display: grid; gap: 8px; }
+  .guide .intro-note { color: var(--soft); }
+  .guide .toc { border: 1px solid var(--line); border-radius: 8px; padding: 18px 22px; }
+  .guide .toc ol { columns: 2 16ch; column-gap: 32px; display: block; }
+  .guide .toc li { margin-bottom: 6px; break-inside: avoid; }
+  .guide kbd { font-family: var(--mono); font-size: 0.86em; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 0.35em; white-space: nowrap; }
+  .guide td:first-child { width: 48%; }
+  .guide .shot { margin-block: 8px; }
+  .guide .top-link { font-size: 0.92rem; }
+</style>
+</head>
+<body>
+<header class="hero" style="padding-bottom: 0">
+  <div class="wrap">
+    <div class="top">
+      <a class="brand" href="../"><img src="../../site/icon.svg" width="36" height="36" alt="">FolderAI</a>
+      <nav aria-label="페이지">
+        <a href="../../help/" hreflang="en" lang="en">English</a>
+        <a href="https://github.com/geniuskey/folderai">GitHub</a>
+      </nav>
+    </div>
+  </div>
+</header>
+
+<main class="wrap guide">
+  <h1 id="top">FolderAI 도움말</h1>
+  <p class="intro-note">FolderAI 0.4.0 이후 버전 기준입니다. 앱에서 <kbd>F1</kbd>을 누르면 이 페이지가 열립니다. 메뉴와 단추 이름은 앱의 한국어 화면에 나오는 그대로 적었습니다.</p>
+
+  <nav class="toc" aria-label="목차">
+    <ol>
+      <li><a href="#start">시작하기</a></li>
+      <li><a href="#tabs">탭과 창</a></li>
+      <li><a href="#navigation">탐색 창과 주소 표시줄</a></li>
+      <li><a href="#files">파일 작업</a></li>
+      <li><a href="#views">보기, 정렬, 열</a></li>
+      <li><a href="#search">검색</a></li>
+      <li><a href="#palette">명령 팔레트</a></li>
+      <li><a href="#analysis">용량 분석</a></li>
+      <li><a href="#assistant">AI와 AI 도우미</a></li>
+      <li><a href="#preview">미리 보기와 편집</a></li>
+      <li><a href="#split">분할 보기</a></li>
+      <li><a href="#tags">태그와 최근 항목</a></li>
+      <li><a href="#settings">설정과 Windows 연동</a></li>
+      <li><a href="#shortcuts">단축키</a></li>
+      <li><a href="#faq">문제 해결</a></li>
+    </ol>
+  </nav>
+
+  <h2 id="start">시작하기</h2>
+  <p>FolderAI는 Windows 11 x64용 파일 탐색기로, 디스크 공간이 어디에 쓰였는지도 보여 줍니다. Windows 탐색기와 비슷하게 생겼고 같은 방식으로 동작하므로 익숙한 클릭과 단축키를 그대로 쓸 수 있습니다. 탐색, 용량 분석, 검색은 인터넷 연결 없이 동작하며, AI는 켜기 전까지 꺼져 있습니다.</p>
+  <ul>
+    <li>폴더를 열고 도구 모음의 <strong>용량 분석</strong>(<kbd>Ctrl+Shift+U</kbd>)을 누르면 어떤 항목이 공간을 많이 차지하는지 볼 수 있습니다.</li>
+    <li><kbd>Ctrl+F</kbd>를 누르면 현재 폴더를, 내 PC에서는 모든 드라이브를 검색합니다.</li>
+    <li><kbd>Ctrl+Shift+P</kbd>나 <kbd>Ctrl+K</kbd>를 누르면 이름으로 모든 명령을 찾을 수 있습니다.</li>
+    <li>단추가 무엇인지 모르겠다면 마우스를 올려 보세요. 이름과 단축키가 나옵니다.</li>
+  </ul>
+
+  <h2 id="tabs">탭과 창</h2>
+  <ul>
+    <li><kbd>Ctrl+T</kbd>로 새 탭을 열고, <kbd>Ctrl+W</kbd>로 닫으며, <kbd>Ctrl+Shift+T</kbd>로 닫은 탭을 다시 엽니다. <kbd>Ctrl+N</kbd>은 새 창을 엽니다.</li>
+    <li>폴더를 마우스 가운데 버튼으로 누르면 새 탭에서 열립니다.</li>
+    <li>탭을 끌어 순서를 바꾸거나, 창 밖에 놓아 새 창으로 떼어 내거나, 다른 창의 탭 표시줄에 놓아 합칠 수 있습니다. 탐색 기록과 용량 분석 결과도 탭을 따라갑니다.</li>
+    <li>탭을 우클릭하면 <strong>탭 복제</strong>, <strong>새로 고침</strong>, 즐겨찾기, <strong>현재 폴더 경로 복사</strong>, <strong>AI 도우미로 이 폴더 정리</strong>, <strong>속성</strong>, <strong>새 창으로 탭 이동</strong>, <strong>다른 탭 닫기</strong>, <strong>왼쪽 탭 닫기</strong>, <strong>오른쪽 탭 닫기</strong>를 쓸 수 있습니다. 탭 표시줄의 빈 곳에도 우클릭 메뉴가 있습니다.</li>
+    <li>탐색 기록, 선택, 분석 결과는 탭마다 따로 유지됩니다.</li>
+  </ul>
+
+  <h2 id="navigation">탐색 창과 주소 표시줄</h2>
+  <h3>탐색 창</h3>
+  <ul>
+    <li>위에서부터 <strong>최근 항목</strong>, <strong>앱 즐겨찾기</strong>, <strong>즐겨찾기</strong>, 드라이브가 있는 <strong>내 PC</strong>, <strong>태그</strong>가 나옵니다. 탐색 창의 빈 곳을 우클릭하면 이 항목을 보이거나 숨기고, <strong>새 즐겨찾기 그룹</strong>을 만들 수 있습니다.</li>
+    <li>폴더의 우클릭 메뉴에서 <strong>즐겨찾기에 추가</strong>를 고르면 즐겨찾기에 들어가고, 끌어서 순서를 바꿉니다. 즐겨찾기는 이름을 붙인 그룹으로 나눌 수 있으며, 즐겨찾기를 우클릭해 <strong>그룹으로 이동</strong>이나 <strong>새 그룹</strong>을 고릅니다.</li>
+    <li><strong>앱 즐겨찾기</strong>는 자주 쓰는 프로그램을 모아 두는 페이지입니다. <strong>앱 추가</strong>로 설치된 앱을 고르고, 끌어서 순서를 바꾸며, 앱을 다른 앱 한가운데에 놓으면 폴더가 만들어집니다.</li>
+    <li>드라이브에는 사용량 막대가 나옵니다. 이동식 드라이브는 꺼낼 수 있고, 내 PC에서는 <strong>네트워크 드라이브 연결</strong>과 <strong>네트워크 드라이브 연결 끊기</strong>를 씁니다.</li>
+    <li>키보드로는 <kbd>&rarr;</kbd>와 <kbd>&larr;</kbd>로 폴더를 펼치고 접거나 하위·상위 폴더로 옮겨 갑니다. <kbd>Ctrl+Shift+E</kbd>를 누르면 현재 폴더까지 펼칩니다. 탐색 창에서 고른 폴더는 <kbd>Delete</kbd>로 휴지통에 보낼 수 있습니다.</li>
+  </ul>
+  <h3>주소 표시줄</h3>
+  <ul>
+    <li>경로의 각 부분을 누르면 그 위치로 가고, 옆의 <strong>&gt;</strong>를 누르면 그 위치의 하위 폴더를 고를 수 있습니다.</li>
+    <li><kbd>Ctrl+L</kbd>, <kbd>Alt+D</kbd>, <kbd>F4</kbd>로 주소를 입력합니다. 폴더와 파일 이름을 제안하며, <kbd>Tab</kbd>으로 경로를 완성하고 <kbd>&darr;</kbd>로 하위 항목을 봅니다. 입력해서 연 주소는 기억해 둡니다.</li>
+    <li><code>cmd</code>, <code>wt</code>, <code>code .</code> 같은 명령을 입력하면 현재 폴더에서 실행됩니다. 현재 폴더에 있는 프로그램은 이름 앞에 <code>.\</code>를 붙였을 때만 실행되므로, 다운로드 폴더의 가짜 <code>cmd.exe</code>가 대신 실행되지 않습니다.</li>
+    <li><strong>뒤로</strong>나 <strong>앞으로</strong> 단추를 우클릭하면 최근 위치가 나옵니다. 마우스의 뒤로·앞으로 버튼도 쓸 수 있습니다.</li>
+  </ul>
+
+  <h2 id="files">파일 작업</h2>
+  <h3>기본 작업</h3>
+  <ul>
+    <li><strong>새 폴더</strong>(<kbd>Ctrl+Shift+N</kbd>)와 <strong>이름 바꾸기</strong>(<kbd>F2</kbd>)는 목록에서 바로 이름을 편집합니다. <strong>새로 만들기</strong> 메뉴에는 바로 가기, 새 텍스트 문서, 설치한 프로그램이 등록한 문서 형식도 나옵니다.</li>
+    <li><strong>복사</strong>, <strong>잘라내기</strong>, <strong>붙여넣기</strong>는 Windows 탐색기와 서로 주고받을 수 있습니다. 오래 걸리는 작업은 진행률, 속도, 남은 시간을 보여 주고 중간에 취소할 수 있으며, 그동안 다른 폴더를 볼 수 있습니다.</li>
+    <li><kbd>Delete</kbd>는 항목을 휴지통으로 보냅니다. 휴지통으로 보낼 수 없는 항목은 그대로 두고 오류를 표시합니다. <kbd>Shift+Delete</kbd>는 영구 삭제하며 항상 먼저 확인합니다.</li>
+    <li>파일 메뉴에는 <strong>연결 프로그램</strong>, <strong>관리자 권한으로 실행</strong>, <strong>바탕 화면 배경으로 설정</strong>, <strong>바로 가기 만들기</strong>, 바로 가기의 <strong>대상 위치 열기</strong>, <strong>경로로 복사</strong>(<kbd>Ctrl+Shift+C</kbd>), <strong>ZIP 파일로 압축</strong>, ZIP·7z·RAR의 <strong>모두 압축 풀기</strong>도 있습니다.</li>
+    <li><strong>추가 옵션 표시</strong>(<kbd>Shift+F10</kbd>)를 누르면 다른 프로그램의 항목까지 있는 Windows 메뉴가 열립니다. <strong>속성</strong>(<kbd>Alt+Enter</kbd>)은 Windows의 속성 창을 엽니다.</li>
+  </ul>
+  <h3>이름 한꺼번에 바꾸기</h3>
+  <p>여러 항목을 고르고 <kbd>F2</kbd>를 누르거나 <strong>여러 이름 한꺼번에 바꾸기&hellip;</strong>를 고릅니다. <strong>새 이름 규칙</strong>에 원래 이름, 번호, 날짜, 고유 ID를 넣고, 앞이나 뒤에 붙일 내용, 찾아 바꾸기, 대/소문자를 정합니다. 적용하기 전에 새 이름을 모두 미리 보여 주며, <kbd>Ctrl+Z</kbd> 한 번으로 전체를 되돌립니다.</p>
+  <h3>끌어서 놓기</h3>
+  <ul>
+    <li>파일을 폴더, 탭, 탐색 창, 주소 표시줄, 드라이브로 끌어 놓을 수 있고, Windows 탐색기나 다른 앱과도 양방향으로 끌 수 있습니다. 메일 첨부 파일처럼 디스크에 없는 파일도 끌어와 복사합니다.</li>
+    <li>같은 드라이브 안에서는 이동하고 다른 드라이브로는 복사합니다. 놓을 때 <kbd>Ctrl</kbd>은 복사, <kbd>Shift</kbd>는 이동, <kbd>Alt</kbd>나 <kbd>Ctrl+Shift</kbd>는 바로 가기 만들기입니다. 오른쪽 버튼으로 끌면 놓은 뒤 메뉴에서 고릅니다. <kbd>Esc</kbd>를 누르면 취소합니다.</li>
+    <li>끄는 동안 탭이나 탐색 창의 접힌 폴더 위에 잠시 머무르면 열립니다. 목록의 빈 곳에서 끌면 영역 안의 항목을 선택합니다.</li>
+  </ul>
+  <h3>실행 취소와 안전</h3>
+  <ul>
+    <li><kbd>Ctrl+Z</kbd>와 <kbd>Ctrl+Y</kbd>로 복사, 이동, 이름 바꾸기, 새 폴더, 바로 가기 만들기, 휴지통 이동을 되돌리거나 다시 실행합니다. 휴지통으로 보낸 항목은 원래 자리로 복원합니다. 최근 50개까지 기억하며 앱을 닫으면 지워집니다.</li>
+    <li>덮어쓰거나 휴지통으로 보내기 전에 대상 목록을 보여 줍니다. 확인한 항목만 처리하고, 그 사이 바뀐 파일은 건드리지 않습니다. 폴더는 덮어쓰거나 합치지 않습니다.</li>
+    <li>다른 프로그램이 열린 폴더를 바꾸면 선택과 스크롤 위치를 유지한 채 목록을 갱신합니다.</li>
+  </ul>
+
+  <h2 id="views">보기, 정렬, 열</h2>
+  <ul>
+    <li><strong>보기</strong> 메뉴에는 Windows 탐색기와 같은 8가지 보기가 있습니다. <kbd>Ctrl+Shift+1</kbd>부터 <kbd>Ctrl+Shift+8</kbd>까지 차례로 아주 큰 아이콘, 큰 아이콘, 보통 아이콘, 작은 아이콘, 목록, 자세히, 타일, 내용이며, <kbd>Ctrl</kbd>을 누른 채 마우스 휠을 돌려도 바뀝니다.</li>
+    <li>보기 메뉴에서 <strong>간단히 보기</strong>, <strong>탐색 창</strong>, <strong>항목 확인란</strong>, <strong>파일 확장명</strong>, <strong>숨김 항목 표시</strong>도 켜고 끕니다.</li>
+    <li>폴더마다 마지막으로 고른 보기와 정렬을 기억합니다. <strong>하위 폴더에도 이 보기 적용</strong>이나 <strong>모든 폴더에 이 보기 적용</strong>으로 같은 보기를 쓰거나, <strong>이 폴더의 보기 초기화</strong>로 되돌립니다.</li>
+    <li>목록의 빈 곳을 우클릭하면 <strong>보기</strong>, <strong>정렬 기준</strong>, <strong>분류 방법</strong>, <strong>새로 만들기</strong>가 나옵니다. 이름, 날짜, 유형, 크기로 묶으면 &lsquo;오늘&rsquo;, &lsquo;지난주&rsquo; 같은 그룹 머리글이 생기고, 머리글을 누르면 그 그룹을 선택합니다.</li>
+    <li>열 머리글을 우클릭하면 <strong>만든 날짜</strong> 같은 열을 보이거나 숨기고, <strong>이 열 크기 자동 맞춤</strong>을 고를 수 있습니다. 열 구분선을 두 번 클릭해도 맞춥니다. 머리글을 끌면 열 순서가 바뀝니다.</li>
+    <li><strong>세부 정보 창</strong>(<kbd>Alt+Shift+P</kbd>)은 날짜, 특성, 바로 가기 대상, 사진 크기나 작성자 같은 Windows의 세부 정보를 보여 줍니다.</li>
+    <li>아이콘과 타일 보기에서는 사진, 동영상, 문서의 썸네일을 보여 줍니다. 설정에서 <strong>항상 아이콘만 표시하고 미리 보기 사진은 표시 안 함</strong>을 켜면 끕니다.</li>
+    <li>도구 모음은 한 줄로 나옵니다. 도구 모음을 우클릭하거나 설정에서 <strong>파일 편집</strong>(기본으로 숨김) 같은 버튼 세트를 보이거나 숨기고, <strong>주소 표시줄과 도구 모음을 두 줄로 표시</strong>할 수 있습니다.</li>
+  </ul>
+
+  <h2 id="search">검색</h2>
+  <figure class="shot">
+    <img src="../../site/search-ko.webp" width="1920" height="1200" loading="lazy" alt="탭 세 개 중 마지막 탭에 *.mp4 검색 결과가 나온 화면. 결과마다 폴더 경로, 날짜, 형식, 크기가 표시됩니다.">
+    <figcaption><code>*.mp4</code> 검색 결과. 파일과 폴더는 예시입니다.</figcaption>
+  </figure>
+  <ul>
+    <li><kbd>Ctrl+F</kbd>, <kbd>Ctrl+E</kbd>, <kbd>F3</kbd>을 누르고 입력합니다. 폴더에서는 그 폴더와 하위 폴더를, 내 PC에서는 모든 드라이브를 검색합니다.</li>
+    <li>고정 로컬 드라이브의 파일과 폴더 이름을 색인해 두므로 입력하는 대로 결과가 나옵니다. 색인은 변경을 따라가고 다음 실행을 위해 저장됩니다. 설정의 검색 탭에서 끄거나 뺄 폴더를 지정할 수 있습니다.</li>
+    <li>띄어 쓴 단어가 이름에 모두 들어 있는 항목을 찾습니다. 따옴표로 묶어 구절을 찾거나, <code>*.txt</code>처럼 <code>*</code>와 <code>?</code>를 쓸 수 있습니다.</li>
+    <li>조건: <code>ext:pdf</code>, <code>type:folder</code>, <code>size:&gt;=1gb</code>, <code>modified:2024-03</code>, <code>content:"예산"</code>, <code>tag:중요</code>, <code>recent:</code>. 파일 내용 검색은 설정에서 켤 수 있습니다.</li>
+    <li>Everything 검색 문법도 씁니다. <code>a|b</code>는 둘 중 하나, <code>!a</code>는 제외, <code>&lt;a|b&gt; c</code>는 묶음이며, <code>regex:</code>, <code>case:</code>, <code>ww:</code>, <code>path:</code>, <code>file:</code>, <code>folder:</code>, <code>parent:</code>, <code>depth:</code>, <code>len:</code>, <code>startwith:</code>, <code>endwith:</code>, <code>attrib:h</code>, <code>dm:today</code>, <code>dc:lastweek</code>, <code>size:huge</code> 등이 있습니다. <code>\</code>가 들어간 단어는 전체 경로에서 찾습니다.</li>
+    <li>검색 창의 별 단추로 <strong>검색 즐겨찾기에 저장</strong>하면 즐겨찾기에 나옵니다.</li>
+  </ul>
+  <h3>자연어로 검색</h3>
+  <p>&ldquo;지난달에 받은 1GB 넘는 동영상&rdquo;처럼 입력하고 <kbd>Ctrl+Enter</kbd>나 전구 단추를 누릅니다. 입력한 내용을 조건으로 바꿔 칩으로 보여 주며, 칩을 지우면 그 조건이 빠집니다. 날짜, 크기, 파일 종류, 내용 같은 흔한 표현은 AI 없이 해석하고, AI를 켜면 더 다양한 표현을 이해합니다. 모델이 해석하는 동안 <kbd>Esc</kbd>를 누르면 기다리지 않고 원래 검색을 그대로 둡니다.</p>
+
+  <h2 id="palette">명령 팔레트</h2>
+  <p><kbd>Ctrl+Shift+P</kbd>, <kbd>Ctrl+K</kbd>, <kbd>Ctrl+P</kbd>로 <strong>명령 팔레트</strong>를 엽니다. 명령, 열린 탭과 최근에 닫은 탭, 즐겨찾기, 드라이브, 태그를 찾습니다. 한국어와 영어 이름, 초성(<code>ㅅㅍㄷ</code> &rarr; 새 폴더)으로 찾을 수 있고, 최근에 쓴 명령이 먼저 나옵니다.</p>
+  <p>입력한 내용으로 여기에서 검색하기, 자연어로 찾기, 경로로 이동하거나 명령으로 실행하기, AI를 켠 경우 AI 도우미에게 요청하기도 고를 수 있습니다. <kbd>&uarr;</kbd>, <kbd>&darr;</kbd>, <kbd>Enter</kbd>로 고르고 <kbd>Esc</kbd>로 닫습니다.</p>
+
+  <h2 id="analysis">용량 분석</h2>
+  <figure class="shot">
+    <img src="../../site/analysis-ko.webp" width="1920" height="1200" loading="lazy" alt="용량 비율이 나오는 파일 목록, 선버스트 차트, AI 답변. 답변에서 고른 파일이 차트에 표시되어 있습니다.">
+    <figcaption>선버스트 차트와 현재 폴더에 대한 답변이 나온 용량 분석 화면. 파일, 폴더, 답변은 예시입니다.</figcaption>
+  </figure>
+  <ul>
+    <li><strong>용량 분석</strong>(<kbd>Ctrl+Shift+U</kbd>)을 누르면 목록을 큰 항목부터 정렬하고, 각 항목의 <strong>비율</strong>을 차트와 같은 색으로 보여 줍니다. 분석을 끄면 원래 정렬과 보기로 돌아갑니다.</li>
+    <li><strong>선버스트 차트</strong>와 <strong>트리맵 차트</strong> 중에서 고릅니다. 차트에서 폴더 조각을 누르면 그 폴더로 들어가고, 파일 조각은 선택하며, 가운데를 누르면 상위 폴더로 갑니다. &lsquo;기타&rsquo;를 누르면 작은 항목을 목록에서 볼 수 있습니다. 목록과 차트에서 같은 항목을 함께 선택합니다.</li>
+    <li>분석 결과는 저장됩니다. 같은 폴더를 다시 분석하면 <strong>저장된 결과</strong>를 바로 보여 주고 뒤에서 다시 확인합니다. 로컬 고정 드라이브에서는 <strong>자동 갱신</strong>으로 바뀐 폴더만 다시 읽습니다.</li>
+    <li>합계는 파일의 논리적 크기를 더한 값이라 실제로 확보되는 공간과 다를 수 있습니다. 건너뛴 항목이 있으면 <strong>부분 집계</strong>로 표시하며, 원인은 <strong>집계하지 못한 항목</strong>에서 봅니다. 폴더 크기는 <strong>미계산</strong>, <strong>계산 중</strong>, <strong>접근 불가</strong>, 0바이트를 구분합니다.</li>
+    <li><strong>이전 분석과 비교</strong>로 무엇이 커지고 줄었는지, 생기고 없어졌는지 봅니다. 폴더 용량 기록이 켜져 있으면 <strong>최근 변화</strong> 열에 지난 7일의 변화와 한 달 추이가 나오고, 여유 공간이 빠르게 줄면 알려 줍니다.</li>
+    <li><strong>중복 파일</strong>은 내용이 같은 파일을 확보할 수 있는 용량 순으로 보여 주며, 그룹마다 한 개는 꼭 남깁니다. <strong>정리 후보</strong>는 다운로드 폴더의 오래된 설치 파일, <code>node_modules</code> 같은 다시 만들 수 있는 폴더, 오래된 임시 파일과 캐시를 보여 줍니다. 고른 항목은 휴지통으로 보내므로 되돌릴 수 있습니다.</li>
+  </ul>
+
+  <h2 id="assistant">AI와 AI 도우미</h2>
+  <h3>AI 켜기</h3>
+  <ol>
+    <li><a href="https://ollama.com/">Ollama</a>나 <a href="https://lmstudio.ai/">LM Studio</a>에 모델을 설치하고 서버를 켭니다.</li>
+    <li>설정의 AI 탭에서 <strong>AI 사용</strong>을 켭니다.</li>
+    <li><strong>엔드포인트 주소</strong>를 입력합니다. 기본 주소는 Ollama가 <code>http://127.0.0.1:11434/v1</code>, LM Studio가 <code>http://127.0.0.1:1234/v1</code>입니다. OpenAI 호환 http나 https 주소면 다른 컴퓨터의 서버도 쓸 수 있습니다.</li>
+    <li>목록에서 <strong>모델</strong>을 고르고 저장합니다.</li>
+  </ol>
+  <p>기본으로는 이름, 크기, 날짜, 상대 경로만 보냅니다. <strong>데이터 공유</strong>의 두 옵션, <strong>파일 내용 일부를 AI에 보내기</strong>와 <strong>사진과 이미지를 AI에 보여 주기</strong>는 켜기 전까지 꺼져 있습니다. 보내는 정보는 <a href="../../privacy/#ko">개인정보 처리방침</a>을 참고하세요.</p>
+  <h3>현재 폴더에 질문하기</h3>
+  <p>분석한 뒤 <strong>현재 폴더에 질문하기</strong>에 &ldquo;오래된 대용량 파일은 어디 있어?&rdquo;처럼 질문을 입력합니다. 앱이 스캔 결과에서 후보를 고르고 답변을 검사하며, 답변의 항목을 누르면 목록과 차트에 표시됩니다.</p>
+  <h3>AI 도우미</h3>
+  <ul>
+    <li><kbd>Ctrl+I</kbd>로 <strong>AI 도우미</strong>를 열고 &ldquo;파일을 종류별로 정리해줘&rdquo;, &ldquo;사진을 연도와 월별 폴더로 옮겨줘&rdquo;처럼 할 일을 입력합니다. 도우미는 먼저 폴더를 살펴본 뒤 폴더별로 변경을 제안합니다.</li>
+    <li><strong>적용</strong>을 누르기 전에는 아무것도 바뀌지 않습니다. 필요한 변경만 골라 적용하며, 바로 <kbd>Ctrl+Z</kbd>를 누르면 한 번에 되돌립니다.</li>
+    <li>항목을 선택하거나 채팅으로 끌어 놓으면 그 항목만 변경합니다. 큰 작업은 단계별 <strong>계획</strong>으로 나누고, 요청이 여러 뜻으로 읽히면 선택지를 보여 주며 묻습니다.</li>
+    <li>대화가 길어지면 <code>/compact</code>로 요약하고, <code>/clear</code>나 <strong>새 대화</strong>로 새로 시작합니다. 자주 쓰는 요청은 <strong>정리 요청 저장</strong>으로 저장합니다. 대화는 탭마다 따로 유지됩니다.</li>
+    <li><strong>사진과 이미지를 AI에 보여 주기</strong>를 켜고 이미지를 이해하는 모델을 쓰면, 사진, 스크린샷, 스캔한 문서를 내용에 따라 정리할 수 있습니다. 예: &ldquo;영수증 사진만 따로 모아줘&rdquo;. 대화 모델이 이미지를 이해하지 못하면 <strong>이미지를 볼 모델</strong>을 따로 고릅니다.</li>
+  </ul>
+  <p>모델은 직접 파일을 옮기거나 지우거나 명령을 실행할 수 없고, 현재 폴더 밖의 항목은 바꾸지 못합니다. 적용하기 전에 변경 목록을 확인하세요.</p>
+
+  <h2 id="preview">미리 보기와 편집</h2>
+  <ul>
+    <li><kbd>Alt+P</kbd>로 <strong>미리 보기</strong>를 열면 선택한 파일의 텍스트, 이미지, PDF, 동영상, 오디오를 바로 봅니다. Office나 한글 문서는 그 형식을 여는 앱이 설치되어 있으면 Windows 썸네일을 보여 줍니다.</li>
+    <li>확장명마다 보기 방식을 미리 보기 창 아래나 설정의 미리 보기 탭에서 바꿀 수 있습니다. 예를 들어 <code>.ini</code>, <code>.cfg</code> 파일을 텍스트로 볼 수 있습니다. 텍스트는 구문 강조로 보여 주고, CP949로 저장한 한글 파일도 읽습니다.</li>
+    <li><strong>편집</strong>을 누르면 텍스트 파일을 고칠 수 있습니다. <kbd>Alt</kbd>를 누른 채 끌면 여러 줄을 세로로 고르고, <kbd>Ctrl</kbd>을 누른 채 누르면 커서를 더합니다.</li>
+    <li>폴더를 선택하면 하위 항목을, ZIP, 7z, RAR 파일을 선택하면 압축된 항목을 트리로 보여 줍니다. 항목을 끌어 놓거나 <kbd>Ctrl+C</kbd>로 복사하면 고른 것만 풉니다.</li>
+    <li>이미지는 <strong>편집</strong>에서 펜, 형광펜, 사각형, 화살표, 텍스트를 그리고 자르거나 회전합니다. 원본을 바꾸거나(원본은 휴지통으로 가며 실행 취소할 수 있습니다) <strong>사본으로 저장</strong>합니다. <strong>이미지를 클립보드에 복사</strong>할 수도 있습니다.</li>
+  </ul>
+
+  <h2 id="split">분할 보기</h2>
+  <p><kbd>Ctrl+\</kbd>나 <strong>분할 보기</strong> 단추를 누르면 미리 보기와 도우미가 나오는 옆 창에 다른 폴더를 엽니다. 패널마다 폴더, 기록, 선택, 분석이 따로 유지됩니다. <kbd>F6</kbd>으로 패널을 바꾸고, 패널 사이로 끌어서 옮기거나 복사합니다.</p>
+
+  <h2 id="tags">태그와 최근 항목</h2>
+  <h3>태그</h3>
+  <ul>
+    <li>항목을 우클릭해 <strong>새 태그&hellip;</strong>나 이미 있는 태그를 고르거나, 명령 팔레트에서 <strong>선택 항목에 태그 지정/해제</strong>를 씁니다. 태그에는 색이 있고, 목록에 색 점이나 <strong>태그 열</strong>로 표시됩니다.</li>
+    <li>탐색 창의 <strong>태그</strong>에서 태그를 누르거나 <code>tag:이름</code>으로 검색합니다. <code>tag:업무 tag:급함</code>, <code>tag:업무 !tag:완료</code>, <code>tag:업무 ext:pdf</code>처럼 조건을 함께 쓸 수 있습니다.</li>
+    <li>태그를 우클릭하면 이름을 바꿉니다. 이미 있는 태그의 이름을 주면 두 태그를 합칩니다. 같은 드라이브 안에서 이름을 바꾸거나 옮겨도 태그가 따라갑니다.</li>
+  </ul>
+  <h3>최근 항목</h3>
+  <p>탐색 창 맨 위의 <strong>최근 항목</strong>은 Windows와 FolderAI에서 최근에 연 파일과 폴더를 마지막에 연 것부터 보여 줍니다. 로컬 드라이브에 지금도 있는 항목만 500개까지 나옵니다. <code>recent: *.pdf</code>처럼 <code>recent:</code>로 그 안에서 검색할 수 있습니다.</p>
+
+  <h2 id="settings">설정과 Windows 연동</h2>
+  <p>도구 모음의 톱니바퀴 단추로 <strong>설정</strong>을 엽니다. <strong>일반</strong>, <strong>보기</strong>, <strong>검색</strong>, <strong>미리 보기</strong>, <strong>AI</strong> 다섯 탭이 있습니다.</p>
+  <ul>
+    <li><strong>일반</strong>: <strong>시작할 때 열 위치</strong>(사용자 폴더 또는 <strong>마지막에 쓰던 창의 탭</strong>), <strong>언어</strong>, 항목을 클릭할 때 열리는 방식, <strong>휴지통으로 이동하기 전에 확인</strong>, Windows 연동, 업데이트.</li>
+    <li><strong>알림 영역</strong>: 기본으로 창을 모두 닫아도 알림 영역에서 계속 실행되어 색인이 변경을 따라갑니다. 아이콘을 누르면 창을 다시 열고, 아이콘 메뉴에서 끝냅니다. Windows에 로그인하면 알림 영역에서 시작하도록 할 수도 있습니다.</li>
+    <li><strong>어디서나 FolderAI를 열고 검색하는 단축키</strong>: 기본값은 <kbd>Alt+Space</kbd>입니다. 누르면 마지막 창이 앞으로 나오고 검색 창에 커서가 갑니다. 여기서 바꾸거나 끕니다.</li>
+    <li><strong>Win+E와 작업 표시줄의 파일 탐색기로 FolderAI 열기</strong>: 기본으로 꺼져 있습니다. 끄거나 FolderAI를 제거하면 다시 Windows 탐색기가 열립니다.</li>
+    <li><strong>보기</strong>: 보호된 운영 체제 파일, 숨김 항목, <strong>빈 드라이브 숨기기</strong>, 상태 표시줄, 도구 모음 버튼 세트 같은 폴더 옵션.</li>
+    <li><strong>검색</strong>: 검색 색인, 색인에서 뺄 폴더, 파일 내용 검색, <strong>폴더 용량 기록</strong>.</li>
+    <li><strong>업데이트</strong>: 설치판은 시작할 때 GitHub에서 새 버전을 확인하고 <strong>설치 후 다시 시작</strong>으로 설치합니다. 포터블판은 확인하지 않고, Microsoft Store판은 Store가 업데이트합니다.</li>
+  </ul>
+
+  <h2 id="shortcuts">단축키</h2>
+  <p>파일 단축키는 파일 목록에 포커스가 있을 때 동작합니다. 입력 칸과 대화 상자에서는 그 칸의 키가 먼저입니다.</p>
+  <div class="scroll">
+    <table>
+      <thead><tr><th scope="col">동작</th><th scope="col">키</th></tr></thead>
+      <tbody>
+        <tr><th scope="row" colspan="2">일반</th></tr>
+        <tr><td>이 도움말 열기</td><td><kbd>F1</kbd></td></tr>
+        <tr><td>명령 팔레트</td><td><kbd>Ctrl+Shift+P</kbd>, <kbd>Ctrl+K</kbd>, <kbd>Ctrl+P</kbd></td></tr>
+        <tr><td>AI 도우미 열기 또는 닫기</td><td><kbd>Ctrl+I</kbd></td></tr>
+        <tr><td>용량 분석 켜기·끄기</td><td><kbd>Ctrl+Shift+U</kbd></td></tr>
+        <tr><td>전체 화면</td><td><kbd>F11</kbd></td></tr>
+        <tr><td>어디서나 FolderAI를 앞으로 가져와 검색</td><td><kbd>Alt+Space</kbd> (변경 가능)</td></tr>
+        <tr><th scope="row" colspan="2">탭과 창</th></tr>
+        <tr><td>새 창 / 새 탭</td><td><kbd>Ctrl+N</kbd> / <kbd>Ctrl+T</kbd></td></tr>
+        <tr><td>탭 닫기 / 닫은 탭 다시 열기</td><td><kbd>Ctrl+W</kbd> / <kbd>Ctrl+Shift+T</kbd></td></tr>
+        <tr><td>다음 탭 / 이전 탭</td><td><kbd>Ctrl+Tab</kbd> / <kbd>Ctrl+Shift+Tab</kbd></td></tr>
+        <tr><td>1~8번째 탭 / 마지막 탭</td><td><kbd>Ctrl+1</kbd>&ndash;<kbd>Ctrl+8</kbd> / <kbd>Ctrl+9</kbd></td></tr>
+        <tr><th scope="row" colspan="2">탐색</th></tr>
+        <tr><td>뒤로 / 앞으로 / 상위 폴더</td><td><kbd>Alt+&larr;</kbd> / <kbd>Alt+&rarr;</kbd> / <kbd>Alt+&uarr;</kbd></td></tr>
+        <tr><td>뒤로 (파일 목록에서)</td><td><kbd>Backspace</kbd></td></tr>
+        <tr><td>주소나 명령 입력</td><td><kbd>Ctrl+L</kbd>, <kbd>Alt+D</kbd>, <kbd>F4</kbd></td></tr>
+        <tr><td>새로 고침</td><td><kbd>F5</kbd>, <kbd>Ctrl+R</kbd></td></tr>
+        <tr><td>탐색 창에서 현재 폴더 표시</td><td><kbd>Ctrl+Shift+E</kbd></td></tr>
+        <tr><td>탐색 창에서 펼치기 / 접기</td><td><kbd>&rarr;</kbd> / <kbd>&larr;</kbd></td></tr>
+        <tr><th scope="row" colspan="2">검색</th></tr>
+        <tr><td>검색</td><td><kbd>Ctrl+F</kbd>, <kbd>Ctrl+E</kbd>, <kbd>F3</kbd></td></tr>
+        <tr><td>자연어로 검색</td><td>검색 창에서 <kbd>Ctrl+Enter</kbd></td></tr>
+        <tr><td>해석 멈추기</td><td>검색 창에서 <kbd>Esc</kbd></td></tr>
+        <tr><th scope="row" colspan="2">창과 보기</th></tr>
+        <tr><td>미리 보기 / 세부 정보 창</td><td><kbd>Alt+P</kbd> / <kbd>Alt+Shift+P</kbd></td></tr>
+        <tr><td>분할 보기 켜기·끄기 / 패널 바꾸기</td><td><kbd>Ctrl+\</kbd> / <kbd>F6</kbd></td></tr>
+        <tr><td>보기 바꾸기</td><td><kbd>Ctrl+Shift+1</kbd>&ndash;<kbd>Ctrl+Shift+8</kbd>, <kbd>Ctrl</kbd>+마우스 휠</td></tr>
+        <tr><th scope="row" colspan="2">파일</th></tr>
+        <tr><td>열기</td><td><kbd>Enter</kbd></td></tr>
+        <tr><td>이름 바꾸기 (여러 개를 골랐다면 한꺼번에)</td><td><kbd>F2</kbd></td></tr>
+        <tr><td>새 폴더</td><td><kbd>Ctrl+Shift+N</kbd></td></tr>
+        <tr><td>복사 / 잘라내기 / 붙여넣기</td><td><kbd>Ctrl+C</kbd> / <kbd>Ctrl+X</kbd> / <kbd>Ctrl+V</kbd></td></tr>
+        <tr><td>모두 선택</td><td><kbd>Ctrl+A</kbd></td></tr>
+        <tr><td>경로로 복사</td><td><kbd>Ctrl+Shift+C</kbd></td></tr>
+        <tr><td>휴지통으로 이동</td><td><kbd>Delete</kbd>, <kbd>Ctrl+D</kbd></td></tr>
+        <tr><td>영구 삭제 (항상 확인, 되돌릴 수 없음)</td><td><kbd>Shift+Delete</kbd></td></tr>
+        <tr><td>실행 취소 / 다시 실행</td><td><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd>, <kbd>Ctrl+Shift+Z</kbd></td></tr>
+        <tr><td>속성</td><td><kbd>Alt+Enter</kbd></td></tr>
+        <tr><td>추가 옵션 표시 (Windows 메뉴)</td><td><kbd>Shift+F10</kbd></td></tr>
+        <tr><th scope="row" colspan="2">끌어서 놓기</th></tr>
+        <tr><td>복사 / 이동 / 바로 가기 만들기</td><td>놓을 때 <kbd>Ctrl</kbd> / <kbd>Shift</kbd> / <kbd>Alt</kbd> 또는 <kbd>Ctrl+Shift</kbd></td></tr>
+        <tr><td>끌기 취소</td><td><kbd>Esc</kbd></td></tr>
+        <tr><th scope="row" colspan="2">텍스트 편집과 AI 도우미</th></tr>
+        <tr><td>세로로 고르기 / 커서 더하기</td><td><kbd>Alt</kbd>+끌기 / <kbd>Ctrl</kbd>+클릭</td></tr>
+        <tr><td>대화 요약 / 새 대화</td><td><code>/compact</code> / <code>/clear</code> 입력</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 id="faq">문제 해결</h2>
+  <h3>AI 도우미가 AI가 꺼져 있다고 합니다</h3>
+  <p>AI는 기본으로 꺼져 있습니다. 설정의 AI 탭에서 <strong>AI 사용</strong>을 켜고 모델 서버를 연결하세요. 방법은 <a href="#assistant">AI와 AI 도우미</a>에 있습니다. 탐색, 분석, 검색은 AI 없이도 동작합니다.</p>
+  <h3>&lsquo;모델에 연결하지 못했습니다&rsquo;가 나옵니다</h3>
+  <p>Ollama나 LM Studio가 실행 중인지, 엔드포인트 주소가 <code>/v1</code>로 끝나는지, 모델을 불러왔는지 확인하세요. 모델 목록 옆의 <strong>새로 고침</strong>으로 다시 시도합니다. 모델에 연결하지 못하면 자연어 검색은 기본 규칙으로 해석합니다.</p>
+  <h3>설치할 때 Windows가 경고합니다</h3>
+  <p>설치 파일에 아직 코드 서명이 없어 SmartScreen 경고가 나타날 수 있습니다.</p>
+  <h3>업데이트</h3>
+  <ul>
+    <li>설치판: 설정의 <strong>업데이트 확인</strong>을 누릅니다. 회사 프록시 때문에 받지 못하면 <strong>브라우저에서 받기</strong>를 고르거나, <strong>연결 진단 정보 복사</strong>로 IT 부서에 전달하세요.</li>
+    <li>포터블판: 알림 영역에서 FolderAI를 끝낸 뒤 같은 폴더에 새 ZIP을 덮어 풉니다. <code>portable.txt</code>는 지우지 마세요. 설정은 <code>folderai.exe</code> 옆 <code>data</code> 폴더에 있습니다.</li>
+    <li>Microsoft Store판: Store가 업데이트합니다.</li>
+  </ul>
+  <h3>최근 항목이 비어 있습니다</h3>
+  <p>다른 프로그램에서 연 항목도 보려면 Windows 설정의 개인 설정 &gt; 시작에서 &lsquo;점프 목록 및 파일 탐색기에 최근 항목 표시&rsquo;를 켜고, 로컬 파일을 새로 연 뒤 최근 항목을 새로 고치세요.</p>
+  <h3>옮긴 파일이 검색 결과에 없습니다</h3>
+  <p>앱에서 이름을 바꾸면 결과에도 반영되지만, 옮긴 항목은 빠질 수 있습니다. <kbd>F5</kbd>로 다시 검색하세요.</p>
+  <h3>어디서나 여는 단축키가 동작하지 않습니다</h3>
+  <p>다른 프로그램이 이미 쓰고 있을 수 있습니다. 설정의 일반 탭에서 다른 키를 고르세요.</p>
+  <h3>내 정보는 어디에 저장되나요?</h3>
+  <p>모두 내 PC에만 저장됩니다. 저장 위치와 FolderAI가 연결하는 두 곳은 <a href="../../privacy/#ko">개인정보 처리방침</a>에서 볼 수 있습니다.</p>
+  <p>해결되지 않으면 <a href="https://github.com/geniuskey/folderai/issues">GitHub Issues</a>에 남겨 주세요. <a class="top-link" href="#top">맨 위로</a></p>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>FolderAI는 <a href="https://github.com/geniuskey/folderai/blob/main/LICENSE">MIT 라이선스</a>의 오픈소스입니다. <a href="../../privacy/#ko">개인정보 처리방침</a></span>
+  </div>
+</footer>
+</body>
+</html>
