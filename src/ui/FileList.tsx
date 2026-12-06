@@ -11,8 +11,10 @@ import type { Column, View } from "../layout";
 import {
   activeId, analyzing, chart, chartMatches, clearSelection, clipboard, endRename, fail, getTab, goBack, held, inFolder, isRecent, newTab,
   openRow, placeName, renameNext, renaming, select, selectAll, selectedPaths, selectWithin, setSort, settings, startRename, tabTitle,
-  panes, tick, topRow,
+  panes, tick, topRow, compareViews,
 } from "../store";
+import { markOf } from "../folderCompare";
+import { CompareBadge } from "./FolderCompare";
 import type { Tab } from "../store";
 import { touched } from "./band";
 import type { Band } from "./band";
@@ -120,6 +122,7 @@ export function FileList({ tab }: { tab: Tab }) {
   const tagDots = !shownColumns.includes("tags");
   const cloudMark = !shownColumns.includes("status");
   const gitInName = !shownColumns.includes("git");
+  const compared = !tab.query && panes.value?.includes(tab.id) ? compareViews.value.get(tab.id) : undefined;
   const margin = grid ? MARGIN.grid : MARGIN.rows;
   const cell = {
     width: shape.width ?? Math.max(1, width - 2 * margin.x),
@@ -563,10 +566,12 @@ export function FileList({ tab }: { tab: Tab }) {
       ...(grid ? { left: px(spot.left), width: px(cell.width) } : {}),
     };
     const git = row && tab.git ? gitMark(tab.git, row.name, row.folder) : null;
+    const versus = row ? markOf(compared, row.name) : null;
     const tip = row && [
       row.name, `${t("type")}: ${typeName(row)}`, `${t("modified")}: ${dateTime(row.modified)}`,
       ...(quiet ? [] : [`${t("size")}: ${size}`]), ...(row.cloud ? [`${t("status")}: ${t(`cloud_${row.cloud}`)}`] : []),
-      ...(git ? [`${t("git")}: ${gitLabel(git)}`] : []), ...(row.note ? [row.note] : []),
+      ...(git ? [`${t("git")}: ${gitLabel(git)}`] : []), ...(versus ? [`${t("compareFolders")}: ${t(`compare_${versus}`)}`] : []),
+      ...(row.note ? [row.note] : []),
     ].join("\n");
     const cells: Record<Column, ComponentChildren> = {
       name: (
@@ -582,6 +587,7 @@ export function FileList({ tab }: { tab: Tab }) {
           {table && row?.note && <span class="note">{row.note}</span>}
           {cloudMark && row?.cloud && <CloudState cloud={row.cloud} />}
           {gitInName && git && <GitMark {...git} />}
+          {versus && <CompareBadge mark={versus} />}
           {tagDots && <TagDots names={row?.tags} />}
         </span>
       ),
@@ -635,7 +641,7 @@ export function FileList({ tab }: { tab: Tab }) {
         data-bytes={known ?? undefined}
         class={`row${selected ? " selected" : ""}${i === tab.cursor ? " cursor" : ""}${
           i === tab.contains ? " contains" : ""
-        }${row && cut.includes(row.path) ? " cut" : ""}${git?.state === "ignored" ? " ignored" : ""}${colorSpecial && row?.mark ? ` ${row.mark}` : ""}`}
+        }${versus ? ` compare-${versus}` : ""}${row && cut.includes(row.path) ? " cut" : ""}${git?.state === "ignored" ? " ignored" : ""}${colorSpecial && row?.mark ? ` ${row.mark}` : ""}`}
         style={place}
         {...(row?.folder ? dropOn(row.path, row.name) : {})}
         onDblClick={(e) => {

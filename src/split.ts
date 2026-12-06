@@ -92,6 +92,14 @@ export function toggleSplit() {
   setLayout({ explorerPane: true });
 }
 
+/** Opens the split if needed, and waits until both panes are there. */
+export async function showSplit(): Promise<Panes | null> {
+  if (!layout.peek().explorerPane) toggleSplit();
+  // `followSplit` opens it as the layout asks, a moment later.
+  for (let i = 0; i < 100 && !panes.peek(); i++) await new Promise((r) => setTimeout(r, 20));
+  return panes.peek();
+}
+
 export function switchPane() {
   const now = panes.peek();
   if (!now) return;

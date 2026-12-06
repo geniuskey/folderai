@@ -8,7 +8,9 @@ export function JobPanel() {
   if (!now) return null;
   const { kind, status, speed, stopping } = now;
   const { done, items, copied, bytes: total, current } = status;
-  const counting = kind === "copy" && total === null;
+  // A comparison does not know how many items there are until it has read them.
+  const reading = kind === "compare" && !total;
+  const counting = (kind === "copy" && total === null) || reading;
   const share = total ? Math.min(1, copied / total) : items ? done / items : 0;
   const title = t(`job_${kind}`, number(items));
   const details = total
@@ -17,7 +19,7 @@ export function JobPanel() {
         speed ? t("perSecond", bytes(speed)) : "",
         speed ? timeLeft(Math.max(0, total - copied) / speed) : "",
       ]
-    : [counting ? t("jobCounting") : t("jobItems", number(done), number(items))];
+    : [reading ? t("jobCompared", number(done)) : counting ? t("jobCounting") : t("jobItems", number(done), number(items))];
   return (
     <section id="job" class="job" aria-label={title}>
       <header>

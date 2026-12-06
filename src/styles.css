@@ -1109,3 +1109,30 @@ dialog .body .diag-item p { margin: 4px 0 0; }
 .save-item { position: relative; }
 .save-item form { position: absolute; right: 0; top: 100%; z-index: 12; display: flex; padding: 6px; background: Canvas; color: CanvasText; border: 1px solid GrayText; }
 .proposal .save-item form { left: 0; right: auto; }
+.main.compared { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+.compare-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 2px 6px 2px 10px; border-bottom: 1px solid var(--line);
+  background: var(--raised); font-size: 12px;
+}
+.compare-bar > .grow, .compare-counts { flex: 1 1 220px; min-width: 0; }
+.compare-bar .warning { margin: 2px 0; padding: 3px 8px; }
+.compare-bar .check { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.compare-bar .divider { width: 1px; height: 20px; background: var(--line); }
+.compare-bar button.icon { width: 30px; height: 28px; }
+.compare-bar button.named { display: inline-flex; gap: 6px; width: auto; padding: 0 8px; }
+.compare-counts { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.compare-mark { flex: none; min-width: 12px; margin-left: 4px; font-size: 11px; font-weight: 600; text-align: center; }
+.compare-count.here, .compare-mark.here { color: var(--good); }
+.compare-count.newer, .compare-mark.newer, .compare-mark.inside { color: var(--accent); }
+.compare-mark.older { color: var(--warn-ink); }
+.compare-count.differs, .compare-mark.differs { color: var(--danger); }
+.compare-count.same, .compare-count.skipped, .compare-mark.same, .compare-mark.skipped { color: var(--muted); }
+#toggle-compare[aria-pressed="true"] { color: var(--accent); }
+dialog.sync-preview { width: min(780px, 94vw); }
+.sync-totals { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-bottom: 10px; }
+.sync-totals li[data-action="remove"] strong { color: var(--danger); }
+.sync-all { display: flex; gap: 14px; }
+.sync-steps li { justify-content: flex-start; align-items: center; gap: 8px; }
+.sync-steps li.off { color: var(--muted); }
+.sync-steps .path { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sync-steps .arrow { width: 14px; text-align: center; }

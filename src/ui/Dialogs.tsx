@@ -14,6 +14,7 @@ import { DEFAULTS, layout, setLayout, TOOL_GROUP_NAMES } from "../layout";
 import type { Layout } from "../layout";
 import { DEFAULT_TYPES, defaultsByKind, KINDS, parseExtensions, withType } from "../preview";
 import { isComplete, newRule, ruleName, shortPath } from "../rules";
+import { SyncDialog } from "./FolderCompare";
 import { FileIcon, Glyph } from "./Icon";
 import type { GlyphName } from "./Icon";
 import { Splitter } from "./Splitter";
@@ -47,11 +48,13 @@ export function Dialogs() {
       return <NetworkLocationDialog />;
     case "batchRename":
       return <BatchRenameDialog d={d} />;
+    case "sync":
+      return <SyncDialog token={d.token} plan={d.plan} />;
   }
 }
 
 /** Native modal: keeps focus inside, and Escape always means cancel. */
-function Modal(props: {
+export function Modal(props: {
   title: string; class?: string; onCancel: () => void; children: ComponentChildren; actions: ComponentChildren;
 }) {
   const ref = useRef<HTMLDialogElement>(null);

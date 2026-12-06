@@ -28,6 +28,7 @@ use folderai_core::launch::{self, Target};
 use folderai_core::complete::{self, Completion};
 use folderai_core::details::{self, ItemInfo};
 use folderai_core::diagnose;
+use folderai_core::folder_sync::{self, Direction, Pick, SyncPlan};
 use folderai_core::listing::{Group, GroupSpec, Listing, Row, SortBy};
 use folderai_core::nlsearch::{self, Day};
 use folderai_core::ops::{self, Mode, NewName, OnConflict, PastePlan, Report, TrashPlan};
@@ -144,6 +145,11 @@ struct App {
     owners: Mutex<HashMap<u64, String>>,
     windows: Mutex<Windows>,
     plans: Mutex<HashMap<u64, Plan>>,
+    /// Folders of a split view compared, by id.
+    comparisons: Mutex<HashMap<u64, Arc<folder_sync::Comparison>>>,
+    /// Syncs the user is looking at, by token. Unlike other plans, only the
+    /// steps the user keeps run.
+    syncs: Mutex<HashMap<u64, SyncPlan>>,
     /// What the assistant wants to change in a running request, by its job.
     approvals: Mutex<HashMap<u64, Pending>>,
     decided: Condvar,
@@ -193,10 +199,15 @@ impl App {
         lock(&self.listings).get(&id).cloned().ok_or_else(|| Code::Expired.into())
     }
 
+    fn comparison(&self, id: u64) -> Result<Arc<folder_sync::Comparison>> {
+        lock(&self.comparisons).get(&id).cloned().ok_or_else(|| Code::Expired.into())
+    }
+
     /// Frees a scan, search or list, and stops it if needed.
     fn close(&self, id: u64) {
         lock(&self.owners).remove(&id);
         lock(&self.listings).remove(&id);
+        lock(&self.comparisons).remove(&id);
         let scan = lock(&self.scans).remove(&id);
         if let Some(scan) = scan {
             scan.cancel();
@@ -506,13 +517,19 @@ async fn list_open(
     scan: Option<u64>,
     search: Option<u64>,
     group: Option<GroupSpec>,
+    differences: Option<u64>,
 ) -> Result<Opened> {
     pool(app, move |app| {
         let mut listing = match (search, path) {
             (Some(search), _) => app.search(search)?.listing(sort, desc),
             (None, Some(path)) => {
                 let shown = lock(&app.settings).shown();
-                Listing::open(&path.0, shown, sort, desc, app.scan_if(scan).as_deref())?
+                let mut listing = Listing::open(&path.0, shown, sort, desc, app.scan_if(scan).as_deref())?;
+                // Only what differs from the folder it is compared with.
+                if let Some(view) = differences.and_then(|id| app.comparison(id).ok()?.view(&path.0)) {
+                    listing.hide(|name| view.items.get(name) == Some(&folder_sync::Mark::Same));
+                }
+                listing
             }
             (None, None) => return Err(Code::InvalidPath.into()),
         };
@@ -1284,10 +1301,75 @@ async fn history_run(app: State<'_, Shared>, id: u64, redo: bool) -> Result<Repo
     .await
 }
 
+#[derive(Serialize)]
+struct Compared {
+    id: u64,
+    summary: folder_sync::Summary,
+}
+
+/// Compares two folders as job `job`, which can be followed and cancelled.
+#[tauri::command]
+async fn compare_folders(
+    app: State<'_, Shared>,
+    window: WebviewWindow,
+    job: u64,
+    left: PathKey,
+    right: PathKey,
+    options: folder_sync::Options,
+) -> Result<Compared> {
+    pool(app, move |app| {
+        let shown = lock(&app.settings).shown();
+        let comparison = app.job(job, |progress| folder_sync::compare(&left.0, &right.0, options, shown, progress))?;
+        let compared = Compared { id: app.id(), summary: comparison.summary.clone() };
+        lock(&app.comparisons).insert(compared.id, Arc::new(comparison));
+        app.own(compared.id, &window);
+        Ok(compared)
+    })
+    .await
+}
+
+/// What the comparison says about the items of a folder on either side.
+#[tauri::command]
+async fn compare_view(app: State<'_, Shared>, id: u64, path: PathKey) -> Result<Option<folder_sync::View>> {
+    pool(app, move |app| Ok(app.comparison(id)?.view(&path.0))).await
+}
+
+#[tauri::command]
+async fn compare_release(app: State<'_, Shared>, id: u64) -> Result<()> {
+    pool(app, move |app| {
+        app.close(id);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn plan_sync(app: State<'_, Shared>, id: u64, direction: Direction, mirror: bool) -> Result<Planned<SyncPlan>> {
+    pool(app, move |app| {
+        let plan = app.comparison(id)?.plan(direction, mirror);
+        let token = app.id();
+        lock(&app.syncs).insert(token, plan.clone());
+        Ok(Planned { token, plan })
+    })
+    .await
+}
+
+/// Runs the steps the user kept of the sync they were shown, as one change to undo.
+#[tauri::command]
+async fn run_sync(app: State<'_, Shared>, token: u64, picks: Vec<Pick>) -> Result<Report> {
+    pool(app, move |app| {
+        let plan = lock(&app.syncs).remove(&token).ok_or_else(|| Error::from(Code::Expired))?;
+        let report = app.job(token, |progress| folder_sync::run(&plan, &picks, progress));
+        Ok(app.recorded(history::Kind::Sync, report))
+    })
+    .await
+}
+
 #[tauri::command]
 async fn discard_plan(app: State<'_, Shared>, token: u64) -> Result<()> {
     pool(app, move |app| {
         lock(&app.plans).remove(&token);
+        lock(&app.syncs).remove(&token);
         Ok(())
     })
     .await
@@ -1845,6 +1927,8 @@ fn main() {
                 owners: Mutex::default(),
                 windows: Mutex::default(),
                 plans: Mutex::default(),
+                comparisons: Mutex::default(),
+                syncs: Mutex::default(),
                 approvals: Mutex::default(),
                 decided: Condvar::new(),
                 jobs: Mutex::default(),
@@ -1957,6 +2041,11 @@ fn main() {
             rebase,
             create_shortcuts,
             plan_paste,
+            compare_folders,
+            compare_view,
+            compare_release,
+            plan_sync,
+            run_sync,
             plan_trash,
             run_plan,
             discard_plan,

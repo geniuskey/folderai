@@ -1,12 +1,14 @@
+import { toggleCompare } from "../folderCompare";
 import { t } from "../i18n";
 import { focusPane, toggleSplit } from "../split";
-import { activeId, analyzing, onAppFavorites, onDrives, tabs, tabTitle } from "../store";
+import { activeId, analyzing, comparing, onAppFavorites, onDrives, tabs, tabTitle } from "../store";
 import type { Tab } from "../store";
 import { Analysis } from "./Analysis";
 import { FileList } from "./FileList";
 import { FileIcon, Glyph, placeIcon } from "./Icon";
 import { Drives } from "./Places";
 import { AppFavorites } from "./AppFavorites";
+import { CompareBar } from "./FolderCompare";
 import { Splitter } from "./Splitter";
 
 /** The second tab in the place of the other panes, where it takes turns with them. */
@@ -14,7 +16,10 @@ export function SplitView({ ids }: { ids: readonly [number, number] }) {
   const [first, second] = ids.map((id) => tabs.value.find((x) => x.id === id));
   return (
     <>
-      <main class="main">{first && <Pane tab={first} on={first.id === activeId.value} />}</main>
+      <main class={comparing.value ? "main compared" : "main"}>
+        <CompareBar />
+        {first && <Pane tab={first} on={first.id === activeId.value} />}
+      </main>
       <aside id="explorer-pane" class="explorer-pane" aria-label={t("splitView")}>
         <Splitter size="aside" left />
         {second && <Pane tab={second} on={second.id === activeId.value} close={toggleSplit} />}
@@ -37,6 +42,14 @@ function Pane({ tab, on, close }: { tab: Tab; on: boolean; close?: () => void })
       <header class="pane-head" title={tab.place?.display ?? ""}>
         {onAppFavorites(tab) ? <Glyph name="tiles" /> : tab.place && <FileIcon icon={placeIcon(tab.place)} />}
         <span class="grow text">{title}</span>
+        {close && (
+          <button
+            id="toggle-compare" class="icon" aria-pressed={comparing.value !== null}
+            aria-label={t("compareFolders")} title={`${t("compareFolders")} (Ctrl+Shift+\\)`} onClick={() => void toggleCompare()}
+          >
+            <Glyph name="compare" />
+          </button>
+        )}
         {close && (
           <button id="close-explorer" class="icon" aria-label={t("close")} title={t("close")} onClick={close}>
             <Glyph name="close" />

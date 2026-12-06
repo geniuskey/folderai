@@ -49,6 +49,8 @@ pub enum Kind {
     Compress,
     Extract,
     Edit,
+    /// Two folders made alike, as one batch.
+    Sync,
 }
 
 #[derive(Debug)]

@@ -13,6 +13,7 @@ pub mod edit;
 pub mod text_edit;
 pub mod ai;
 pub mod error;
+pub mod folder_sync;
 pub mod git;
 mod hint;
 pub mod history;

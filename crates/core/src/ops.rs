@@ -566,6 +566,67 @@ pub(crate) fn move_to(source: &Path, target: PathBuf, report: &mut Report, progr
     paste_one(&item, Mode::Move, may_recycle, OnConflict::Skip, report, progress).map(drop)
 }
 
+/// Copies an item to a name that must still be free, unless it changed since
+/// the user saw it as `seen`.
+pub(crate) fn copy_new(source: &Path, target: PathBuf, seen: Stamp, report: &mut Report, progress: &Progress) -> Result<Option<PathBuf>> {
+    let item = PlanItem { target: Some((target, None)), ..plan_item(source)? };
+    if !item.stamp.is_still(&seen) {
+        return Err(Error::new(Code::Changed, source.display().to_string()));
+    }
+    paste_one(&item, Mode::Copy, false, OnConflict::Skip, report, progress)
+}
+
+/// Puts a copy of `source` in the place of `target`. The target goes to the
+/// Recycle Bin instead of being overwritten, so that undo brings it back, and
+/// only once the copy is complete. Problems inside the copy are reported, and
+/// then the target stays as it is.
+pub(crate) fn copy_over(
+    source: &Path,
+    target: &Path,
+    (source_seen, target_seen): (Stamp, Stamp),
+    report: &mut Report,
+    progress: &Progress,
+) -> Result<Option<PathBuf>> {
+    if !stamp(source)?.is_still(&source_seen) {
+        return Err(Error::new(Code::Changed, source.display().to_string()));
+    }
+    let temp = temp_name(target);
+    let before = report.failures.len();
+    if let Err(e) = copy_tree(source, &temp, report, progress, &mut None) {
+        discard_temp(&temp);
+        return Err(e);
+    }
+    let recycled = progress.check().and_then(|()| match stamp(target)? {
+        now if now.is_still(&target_seen) && report.failures.len() == before => platform::recycle(target).map(Some),
+        now if now.is_still(&target_seen) => Ok(None),
+        _ => Err(Error::new(Code::Changed, target.display().to_string())),
+    });
+    let item = match recycled {
+        Ok(Some(item)) => item,
+        Ok(None) => {
+            discard_temp(&temp);
+            return Ok(None);
+        }
+        Err(e) => {
+            discard_temp(&temp);
+            return Err(e);
+        }
+    };
+    report.touch(target);
+    let mut chain = vec![Change::Recycled { original: target.to_path_buf(), item: item.clone() }];
+    if let Err(e) = platform::rename_noreplace(&paths::io(&temp), &paths::io(target)) {
+        discard_temp(&temp);
+        // What undo would do anyway, right away.
+        if platform::restore(&item, target).is_err() {
+            report.chains.push(chain);
+        }
+        return Err(e.into());
+    }
+    chain.extend(added(target));
+    report.chains.push(chain);
+    Ok(Some(target.to_path_buf()))
+}
+
 fn paste_one(
     item: &PlanItem,
     mode: Mode,

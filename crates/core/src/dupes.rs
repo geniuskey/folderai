@@ -218,7 +218,7 @@ fn sample(path: &Path, size: u64) -> std::io::Result<Sample> {
     Ok(Sample { id, ends: hasher.finalize().into(), whole: None })
 }
 
-fn hash(path: &Path, size: u64, progress: &Progress) -> std::io::Result<Digest32> {
+pub(crate) fn hash(path: &Path, size: u64, progress: &Progress) -> std::io::Result<Digest32> {
     let mut file = open(path, size)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; BUFFER];

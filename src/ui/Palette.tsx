@@ -25,7 +25,8 @@ import { findSimilar } from "./Space";
 import { focusSearch, smartSearch } from "./SearchBox";
 import { promptNewTag, showTag, tagList, toggleTag } from "../tags";
 import { switchPane } from "../split";
-import { panes } from "../store";
+import { comparing, panes } from "../store";
+import { askSync, toggleCompare } from "../folderCompare";
 
 type Entry = Item & Found & {
   /** Windows' own icon, instead of a glyph. */
@@ -79,6 +80,7 @@ function commands(tab: Tab): Entry[] {
   const star = starred ? "removeFavorite" : "addFavorite";
   const { undo: before, redo: after } = history.peek();
   // On This PC, or off the fixed drives, the first fixed drive: usually Windows'.
+  const syncable = (comparing.peek()?.id ?? null) !== null && !busy.peek();
   const drive = driveOf(tab.path, drives.peek()) ?? drives.peek().find((d) => d.kind === "fixed")?.path ?? null;
 
   const command = (key: Key, icon: GlyphName, keys: string, run: () => unknown, more: Partial<Entry> = {}): Entry =>
@@ -151,6 +153,10 @@ function commands(tab: Tab): Entry[] {
     command("newChat", "add", "/clear", () => clearChat(id), { disabled: !tab.chat.length || !!tab.agent }),
     command("compactChat", "chat", "/compact", () => void compactChat(id).catch(fail), { disabled: !tab.chat.length || !!tab.agent }),
     command("switchPane", "splitView", "F6", switchPane, { disabled: !panes.peek() }),
+    command("compareFolders", "compare", "Ctrl+Shift+\\", toggleCompare, { checked: comparing.peek() !== null }),
+    command("syncToRight", "forward", "", () => askSync("toRight"), { disabled: !syncable }),
+    command("syncToLeft", "back", "", () => askSync("toLeft"), { disabled: !syncable }),
+    command("syncBoth", "compare", "", () => askSync("both"), { disabled: !syncable }),
     command("duplicateTab", "copy", "", () => duplicateTab(id)),
     command("tabToNewWindow", "newWindow", "", () => tabToNewWindow(id), { disabled: last === 0 }),
     command("reopenTab", "undo", "Ctrl+Shift+T", reopenTab, { disabled: !canReopenTab() }),

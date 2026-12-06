@@ -381,8 +381,28 @@ export type PastePlan = {
   recyclesSources: boolean;
 };
 export type TrashPlan = { items: PlanItem[]; rejected: Failure[] };
-export type Change = Action | "rename" | "create" | "trash" | "organize" | "rule" | "compress" | "extract" | "edit";
+export type Change = Action | "rename" | "create" | "trash" | "organize" | "rule" | "compress" | "extract" | "edit" | "sync";
 export type History = { undo: Change | null; redo: Change | null };
+/** Folders compared side by side: by size and time, or also by contents. */
+export type CompareOptions = { by: "time" | "content"; ignoreHour: boolean };
+export type CompareSummary = {
+  leftOnly: number; rightOnly: number; leftNewer: number; rightNewer: number; differs: number; same: number; skipped: number;
+};
+export type Side = "left" | "right";
+/** How an item compares, from the side that shows it. `here` is not on the other side. */
+export type CompareMark = "here" | "newer" | "older" | "same" | "differs" | "inside" | "skipped";
+export type CompareView = { side: Side; items: Record<string, CompareMark>; other: PathKey; missing: number };
+export type SyncDirection = "toRight" | "toLeft" | "both";
+export type SyncAction = "copy" | "replace" | "remove";
+export type SyncStep = {
+  path: string; folder: boolean; action: SyncAction;
+  /** The side it changes; both for a conflict that the user settles. */
+  to: Side[];
+  sizes: [number | null, number | null];
+  conflict: boolean;
+};
+export type SyncPlan = { direction: SyncDirection; mirror: boolean; steps: SyncStep[]; online: number };
+export type SyncPick = { step: number; to: Side };
 export type Preview = { id: number; kind: Change; recycles: PathKey[] };
 /** Something the assistant did during a request, in order. */
 export type AgentEvent =
@@ -585,10 +605,11 @@ export const api = {
   /** With `search`, lists what that has found so far instead. */
   listOpen: (
     path: PathKey, sort: SortBy, desc: boolean, scan: number | null, search: number | null = null, group: GroupSpec | null = null,
+    differences: number | null = null,
   ) =>
     // This PC has no path of its own; its searches are listed by `search` alone.
     invoke<{ listing: number; total: number; groups: Group[] }>(
-      "list_open", { path: path || null, sort, desc, scan, search, group },
+      "list_open", { path: path || null, sort, desc, scan, search, group, differences },
     ),
   listPage: (listing: number, offset: number, limit: number, scan: number | null) =>
     invoke<Row[]>("list_page", { listing, offset, limit, scan }),
@@ -694,6 +715,15 @@ export const api = {
     invoke<{ token: number; plan: TrashPlan }>("plan_trash", { targets, permanent }),
   runPlan: (token: number, onConflict: OnConflict) => invoke<Report>("run_plan", { token, onConflict }),
   discardPlan: (token: number) => invoke<void>("discard_plan", { token }),
+  /** `job` comes from `agentStart`, and can be followed and cancelled like any other. */
+  compareFolders: (job: number, left: PathKey, right: PathKey, options: CompareOptions) =>
+    invoke<{ id: number; summary: CompareSummary }>("compare_folders", { job, left, right, options }),
+  /** Null for a folder that is not on both sides of the comparison. */
+  compareView: (id: number, path: PathKey) => invoke<CompareView | null>("compare_view", { id, path }),
+  compareRelease: (id: number) => invoke<void>("compare_release", { id }),
+  planSync: (id: number, direction: SyncDirection, mirror: boolean) =>
+    invoke<{ token: number; plan: SyncPlan }>("plan_sync", { id, direction, mirror }),
+  runSync: (token: number, picks: SyncPick[]) => invoke<Report>("run_sync", { token, picks }),
   jobStatus: (job: number) => invoke<Status | null>("job_status", { job }),
   jobCancel: (job: number) => invoke<void>("job_cancel", { job }),
   historyAvailable: () => invoke<History>("history_available"),

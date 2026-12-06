@@ -19,6 +19,7 @@ import { openQuickLook } from "./QuickLook";
 import { ARCHIVES, imageLabel, isArchive, previewKind, previewSource } from "../preview";
 import { layout, setLayout } from "../layout";
 import { tagItems } from "../tags";
+import { compareWith } from "../folderCompare";
 
 type Open = {
   x: number;
@@ -93,6 +94,7 @@ function folderItems(path: PathKey, id: number): Item[] {
     ...(path === THIS_PC ? [] : [
       { label: t("moveToGroup"), icon: "folder" as const, sub: () => favoriteGroupItems(path) },
       { label: t("ruleForFolder"), icon: "list" as const, run: () => openRules({ folder: path }) },
+      { label: t("compareWithFolder"), icon: "compare" as const, run: () => compareWith(path) },
     ]),
     ...(diagnosable(path) ? [{ label: t("diagnoseDrive"), icon: "diagnose" as const, run: () => openDiagnosis(path) }] : []),
   ];

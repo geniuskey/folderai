@@ -38,6 +38,7 @@ import { SplitView } from "./SplitView";
 import { TagPrompt } from "./Tags";
 import { TabBar } from "./Tabs";
 import { followSplit, switchPane, toggleSplit } from "../split";
+import { followCompare, toggleCompare } from "../folderCompare";
 import { SpaceNotice, StartNotice } from "./StartNotice";
 import { UpdateNotice } from "./Update";
 
@@ -45,6 +46,7 @@ export function Shell() {
   const tab = active();
 
   useEffect(followSplit, []);
+  useEffect(followCompare, []);
 
   useEffect(() => {
     window.addEventListener("keydown", shortcuts);
@@ -749,6 +751,9 @@ function shortcuts(e: KeyboardEvent) {
     "C-S-u": () => toggleAnalysis(id),
     "C-i": () => toggleAssistant(),
     "C-\\": toggleSplit,
+    // Shift makes the key "|" on most layouts.
+    "C-S-|": toggleCompare,
+    "C-S-\\": toggleCompare,
     F6: switchPane,
     "A-p": togglePreview,
     "A-S-p": toggleDetails,

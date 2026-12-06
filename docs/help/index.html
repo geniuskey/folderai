@@ -283,6 +283,13 @@
     <img src="../help/img/split-view-en.svg" width="960" height="520" loading="lazy" decoding="async" alt="Animated diagram: Ctrl+\ splits the window into two file panes, F6 switches the active pane, and a file is dragged from one pane to the other.">
     <figcaption>Split view in three steps.</figcaption>
   </figure>
+  <h3>Compare and sync folders</h3>
+  <ul>
+    <li>Press <kbd>Ctrl+Shift+\</kbd> or the <strong>Compare folders</strong> button in the right pane to compare the two panes' folders and everything below them. Rows are marked <strong>only here</strong>, <strong>newer</strong>, <strong>older</strong>, <strong>same</strong> or <strong>differs</strong>, and a folder with differences inside gets a dot. <strong>Differences only</strong> hides what is the same. Opening a subfolder in one pane opens the same one in the other.</li>
+    <li>Items compare by size and date modified, allowing 2 seconds for FAT and exFAT drives and, if you like, a whole hour for daylight saving time. <strong>Contents</strong> also reads files of the same size. Files that are only in the cloud are never read.</li>
+    <li><strong>Copy left to right</strong>, <strong>Copy right to left</strong> or <strong>Sync both ways</strong> (the newer one wins) first shows every step with its size, so you can uncheck any. Conflicts are skipped until you pick a side. <strong>Mirror</strong> also removes what is only on the target side. Replaced and removed items go to the Recycle Bin, and <kbd>Ctrl+Z</kbd> undoes the whole sync.</li>
+    <li>Outside split view, right-click a folder and choose <strong>Compare with&hellip;</strong> to open it in the other pane.</li>
+  </ul>
 
   <h2 id="tags">Tags and Recent</h2>
   <h3>Tags</h3>
@@ -343,6 +350,7 @@
         <tr><td>Show or hide the preview / details pane</td><td><kbd>Alt+P</kbd> / <kbd>Alt+Shift+P</kbd></td></tr>
         <tr><td>Quick Look / close it</td><td><kbd>Space</kbd> / <kbd>Space</kbd>, <kbd>Esc</kbd></td></tr>
         <tr><td>Split view on or off / switch pane</td><td><kbd>Ctrl+\</kbd> / <kbd>F6</kbd></td></tr>
+        <tr><td>Compare the folders of split view</td><td><kbd>Ctrl+Shift+\</kbd></td></tr>
         <tr><td>Change view</td><td><kbd>Ctrl+Shift+1</kbd>&ndash;<kbd>Ctrl+Shift+8</kbd>, <kbd>Ctrl</kbd>+mouse wheel</td></tr>
         <tr><th scope="row" colspan="2">Files</th></tr>
         <tr><td>Open</td><td><kbd>Enter</kbd></td></tr>

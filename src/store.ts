@@ -4,8 +4,8 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
 import type {
-  AgentEvent, AgentReply, Answer, AppError, ArcData, ChartData, Chosen, Clip, Draft, Drive, Favorite, GitView, Group, GroupBy, History, Located, MenuCommand, MenuTarget, Mode, NewType, OnConflict, PastePlan, PathKey, Place, PlanStep, Preview, Report, Row,
-  Rule, SearchSummary, Settings, SortBy, Status, Summary, TrashPlan, Turn, Update,
+  AgentEvent, AgentReply, Answer, AppError, ArcData, ChartData, Chosen, Clip, CompareOptions, CompareSummary, CompareView, Draft, Drive, Favorite, GitView, Group, GroupBy, History, Located, MenuCommand, MenuTarget, Mode, NewType, OnConflict, PastePlan, PathKey, Place, PlanStep, Preview, Report, Row,
+  Rule, SearchSummary, Settings, SortBy, Status, Summary, SyncPlan, TrashPlan, Turn, Update,
 } from "./api";
 import { withIds } from "./batchRename";
 import { addGroup, favoritePaths, mapFolders, moveGroup, placeFolders, removeFolders, renameGroup, ungroup } from "./favorites";
@@ -137,12 +137,31 @@ export type Dialog =
   | { type: "issues"; scan: number; total: number }
   | { type: "clearRecent" }
   | { type: "networkLocation" }
-  | { type: "batchRename"; tab: number; items: Source[] };
+  | { type: "batchRename"; tab: number; items: Source[] }
+  | { type: "sync"; token: number; plan: SyncPlan };
 
 export const tabs = signal<Tab[]>([]);
 export const activeId = signal(0);
 /** The tabs side by side in a split view, left first. One of them is active. See `split.ts`. */
 export const panes = signal<readonly [number, number] | null>(null);
+/** The folders of the split view compared item by item. See `folderCompare.ts`. */
+export type Comparing = {
+  /** The comparison in the core, once there is one. */
+  id: number | null;
+  /** The folders it compared, left first. */
+  roots: readonly [PathKey, PathKey] | null;
+  summary: CompareSummary | null;
+  options: CompareOptions;
+  differencesOnly: boolean;
+  /** A sync in one direction also sends what is only on the target side to the Recycle Bin. */
+  mirror: boolean;
+  /** The job comparing, while it runs. */
+  job: number | null;
+  error: AppError | null;
+};
+export const comparing = signal<Comparing | null>(null);
+/** What the comparison says about the folder each pane shows, by tab. */
+export const compareViews = signal<ReadonlyMap<number, CompareView>>(new Map());
 export const settings = signal<Settings | null>(null);
 export const drives = signal<Drive[]>([]);
 export const favorites = signal<Place[]>([]);
@@ -164,7 +183,7 @@ export const toast = signal<string | null>(null);
 export const busy = signal(false);
 export type Job = {
   id: number;
-  kind: Mode | "trash" | "delete" | "undo" | "redo" | "organize" | "extract" | "keepOnDevice" | "freeUpSpace";
+  kind: Mode | "trash" | "delete" | "undo" | "redo" | "organize" | "extract" | "keepOnDevice" | "freeUpSpace" | "compare" | "sync";
   status: Status;
   /** Bytes per second lately. */
   speed: number | null;
@@ -674,7 +693,9 @@ async function load(
     const scan = query ? null : (getTab(id)?.scan?.scan ?? null);
     // An analysis lists the largest items first, whatever they are.
     const grouping = group && !(tab.analysis && !query) ? { by: group, dates: dateGroupStarts() } : null;
-    opened = await api.listOpen(path, sort, desc, scan, search?.search ?? null, grouping);
+    const compare = comparing.peek();
+    const differences = !query && compare?.differencesOnly && panes.peek()?.includes(id) ? compare.id : null;
+    opened = await api.listOpen(path, sort, desc, scan, search?.search ?? null, grouping, differences);
   } catch (e) {
     error = asError(e);
   }
@@ -1393,7 +1414,7 @@ export function chartMatches(tab: Tab, chart: ChartData | null): chart is ChartD
 // ---- File operations
 
 /** Shows the results, and selects what is new if the tab still shows `dest`. */
-async function finish(id: number, report: Report, dest: PathKey | null) {
+export async function finish(id: number, report: Report, dest: PathKey | null) {
   const created = report.created.length ? report.created : undefined;
   await Promise.all(tabs.peek().map(async (x) => {
     await reload(x.id, x.id === id && x.path === dest ? created : undefined);
@@ -1458,7 +1479,7 @@ async function followRename(from: PathKey, to: PathKey) {
 }
 
 /** Runs an operation, and follows it if it takes longer than a moment. */
-export async function track(id: number, kind: Job["kind"], run: () => Promise<Report>): Promise<Report> {
+export async function track<T>(id: number, kind: Job["kind"], run: () => Promise<T>): Promise<T> {
   let samples: { at: number; copied: number }[] = [];
   let running = true;
   const follow = async () => {
@@ -1488,7 +1509,7 @@ export function stopJob() {
 }
 
 /** Only one operation runs at a time. */
-async function working(task: () => Promise<void>) {
+export async function working(task: () => Promise<void>) {
   // Most are over in a moment, and keys pressed meanwhile must not get lost.
   for (let i = 0; i < 40 && busy.peek() && !job.peek(); i++) await new Promise((r) => setTimeout(r, 25));
   if (busy.peek() || dialog.peek()) return;
