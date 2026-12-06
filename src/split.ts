@@ -1,6 +1,6 @@
 import { batch, effect } from "@preact/signals";
 import { layout, setLayout } from "./layout";
-import { activeId, duplicateTab, getTab, panes, tabs } from "./store";
+import { activeId, closeOtherPanels, duplicateTab, getTab, panes, tabs } from "./store";
 
 type Panes = readonly [number, number];
 
@@ -28,8 +28,6 @@ export function fitPanes(now: Panes, side: 0 | 1, active: number, open: readonly
 }
 
 let side: 0 | 1 = 0;
-/** Whether the other tab is in the folder pane, as last followed. */
-let aside = false;
 /** The other pane from the last split, which is shown again if it is still open. */
 let partner: number | null = null;
 
@@ -87,13 +85,11 @@ export function closeSplit() {
   save();
 }
 
-/** From the folder pane, the other tab moves beside the first. */
+/** The other tab takes the place of the panes it takes turns with. */
 export function toggleSplit() {
-  if (panes.peek() && layout.peek().explorerPane) {
-    aside = false;
-    return setLayout({ explorerPane: false });
-  }
-  return panes.peek() ? closeSplit() : openSplit();
+  if (layout.peek().explorerPane) return setLayout({ explorerPane: false });
+  closeOtherPanels("explorer");
+  setLayout({ explorerPane: true });
 }
 
 export function switchPane() {
@@ -110,21 +106,17 @@ export function focusPane(id: number) {
 
 /** Restores a split from last time, and keeps the panes on open tabs. */
 export function followSplit() {
-  const last = saved();
-  if (last) {
-    const other = tabs.peek()[last.partner];
-    void openSplit(other && other.id !== activeId.peek() ? other.id : null);
-  }
-  // The folder pane is the split's other tab in another place: it opens and closes the split.
-  aside = layout.peek().explorerPane;
+  const other = tabs.peek()[saved()?.partner ?? -1];
+  if (other && other.id !== activeId.peek()) partner = other.id;
+  // The split is open while its pane is.
+  let shown = false;
   const placed = effect(() => {
     const now = layout.value.explorerPane;
-    if (now === aside) return;
-    aside = now;
+    if (now === shown) return;
+    shown = now;
     if (now) void openSplit();
     else closeSplit();
   });
-  if (aside && !panes.peek()) void openSplit();
   const fitted = effect(() => {
     const now = panes.value;
     if (!now) return;

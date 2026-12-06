@@ -664,7 +664,7 @@ try {
     await page.waitForFunction(() => document.querySelectorAll(".tab").length === 1);
   });
 
-  await step("the folder pane shows another tab, and takes turns with the other panes", async () => {
+  await step("the split view shows another tab, and takes turns with the other panes", async () => {
     await go(root);
     const head = () => page.locator("#explorer-pane .pane-head .text").textContent();
     await page.click("#toggle-explorer");
@@ -676,7 +676,7 @@ try {
     await waitAt(at("문서"));
     await page.locator('.main .row[data-name="zero.txt"] .text').click();
     await waitAt(root);
-    await shot("folder-pane-ko");
+    await shot("split-view-ko");
     await page.click("#toggle-preview");
     await page.locator("#explorer-pane").waitFor({ state: "detached" });
     await page.click("#toggle-explorer");

@@ -506,7 +506,6 @@ export const api = {
   mapDrive: () => invoke<void>("map_drive"),
   disconnectDrive: () => invoke<void>("disconnect_drive"),
   /** Like Explorer: "name (1).jpg", "name (2).png" and so on, in this order. `name` has no extension. */
-  renameMany: (paths: PathKey[], name: string) => invoke<Report>("rename_many", { paths, name }),
   /** Each item gets its own name in its own folder. Names may be swapped among them; nothing else is replaced. */
   renameEach: (items: { path: PathKey; name: string }[]) => invoke<Report>("rename_each", { items }),
   openTerminal: (dir: PathKey) => invoke<void>("open_terminal", { dir }),

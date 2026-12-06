@@ -18,7 +18,7 @@ import type { Stop, Tab } from "../store";
 import { Analysis } from "./Analysis";
 import { AppFavorites } from "./AppFavorites";
 import { Assistant } from "./Assistant";
-import { moreItems, newItems, setView, toggleDetails, toggleExplorerPane, togglePreview } from "./commands";
+import { moreItems, newItems, setView, toggleDetails, togglePreview } from "./commands";
 import { Dialogs, SettingsPane } from "./Dialogs";
 import { FileList } from "./FileList";
 import { DetailsPane, useSelectedSize } from "./Details";
@@ -31,7 +31,7 @@ import { Palette, palette, togglePalette } from "./Palette";
 import { PreviewPane } from "./Preview";
 import { Drives, Sidebar } from "./Places";
 import { focusSearch, interpreting, SearchBox, SearchChips } from "./SearchBox";
-import { ExplorerPane, SplitView } from "./SplitView";
+import { SplitView } from "./SplitView";
 import { TagPrompt } from "./Tags";
 import { TabBar } from "./Tabs";
 import { followSplit, switchPane, toggleSplit } from "../split";
@@ -69,7 +69,7 @@ export function Shell() {
   const launcher = onAppFavorites(tab);
   const analysis = analyzing(tab);
   const {
-    side, files, aside, assistant, previewPane, detailsPane, explorerPane, name, location, modified, type, size, created, sidebar, compact,
+    side, files, aside, assistant, previewPane, detailsPane, name, location, modified, type, size, created, sidebar, compact,
   } = layout.value;
   const status = !launcher && settings.value?.statusBar !== false;
   return (
@@ -85,7 +85,7 @@ export function Shell() {
       <Toolbar tab={tab} />
       {sidebar && <Sidebar tab={tab} />}
       {panes.value ? (
-        explorerPane ? <ExplorerPane ids={panes.value} /> : <SplitView ids={panes.value} />
+        <SplitView ids={panes.value} />
       ) : (
         <main class={analysis ? "main split" : "main"}>
           {launcher ? <AppFavorites key={`apps-${tab.id}`} /> : pc ? <Drives tab={tab} /> : <FileList key={`list-${tab.id}`} tab={tab} />}
@@ -240,7 +240,7 @@ function Toolbar({ tab }: { tab: Tab }) {
         "toggle-preview",
         toggle("toggle-preview", "preview", t("previewPane"), "Alt+P", layout.value.previewPane || layout.value.detailsPane, togglePreview),
       ],
-      ["toggle-explorer", toggle("toggle-explorer", "splitView", t("explorerPane"), "", layout.value.explorerPane, toggleExplorerPane)],
+      ["toggle-explorer", toggle("toggle-explorer", "splitView", t("splitView"), "Ctrl+\\", layout.value.explorerPane, toggleSplit)],
       ["toggle-assistant", toggle("toggle-assistant", "chat", t("assistant"), "Ctrl+I", layout.value.assistant, toggleAssistant)],
       ["settings", toggle("settings", "settings", t("settings"), "", settingsPane.value !== null, toggleSettings)],
     ],

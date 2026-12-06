@@ -45,6 +45,8 @@ export function createEditor(host: HTMLElement, row: Row, contents: string, wrap
     overviewRulerLanes: 0,
     minimap: { enabled: false },
     mouseWheelZoom: true,
+    // Alt with a drag selects a block, as in Notepad++; Ctrl with a click adds a cursor.
+    multiCursorModifier: "ctrlCmd",
     scrollBeyondLastLine: false,
     tabCompletion: "on",
     wordWrap: wrap ? "on" : "off",

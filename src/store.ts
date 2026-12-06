@@ -129,10 +129,9 @@ export const favorites = signal<Place[]>([]);
 export const clipboard = signal<Clip | null>(null);
 /**
  * The row whose name is being edited. `text` is what the editor starts with,
- * and `hidden` is the extension it leaves out. With `many`, the name goes to
- * all of those items, numbered as Explorer does.
+ * and `hidden` is the extension it leaves out.
  */
-export const renaming = signal<{ tab: number; row: Row; text: string; hidden: string; many: PathKey[] | null } | null>(null);
+export const renaming = signal<{ tab: number; row: Row; text: string; hidden: string } | null>(null);
 /** The parts of the navigation pane. The same folder can be in both. */
 export type Section = "favorites" | "tree";
 /** The same as `renaming`, for the navigation pane. */
@@ -1503,26 +1502,18 @@ export async function openTerminal(id: number, dir = openFolder(id)) {
   if (dir !== undefined) await api.openTerminal(dir).catch(fail);
 }
 
-/**
- * Edits the name of the selected item in the list. With several selected,
- * the name of the one at the cursor is edited, and goes to all of them.
- */
+/** Edits the name of the selected item in the list. Several selected are renamed together, by a rule. */
 export async function startRename(id: number) {
   const tab = getTab(id);
   if (!tab || tab.listing === null || tab.selected.size === 0 || busy.peek() || handsOn()) return;
-  let index = tab.cursor;
-  if (!tab.selected.has(index)) {
-    index = Infinity;
-    for (const i of tab.selected) index = Math.min(index, i);
-  }
-  const many = tab.selected.size > 1 ? await selectedPaths(id).catch(() => []) : [];
+  if (tab.selected.size > 1) return askBatchRename(id);
+  const [index] = tab.selected;
   const [row] = await api.listPage(tab.listing, index, 1, null).catch(() => []);
   const now = getTab(id);
   if (!row || now?.listing !== tab.listing || now.selected !== tab.selected || activeId.peek() !== id) return;
-  if (many.length !== (tab.selected.size > 1 ? tab.selected.size : 0)) return;
   patch(id, { cursor: index, still: false });
   const [text, hidden] = splitName(row);
-  renaming.value = { tab: id, row, text, hidden, many: many.length ? many : null };
+  renaming.value = { tab: id, row, text, hidden };
 }
 
 /** Like Explorer, Tab keeps the name and goes on to the next item. */
@@ -1530,7 +1521,6 @@ export async function renameNext(name: string, step: 1 | -1) {
   const edit = renaming.peek();
   const tab = edit && getTab(edit.tab);
   if (!tab || tab.listing === null) return;
-  if (edit.many) return endRename(name, true);
   const index = tab.cursor + step;
   const next = index >= 0 && index < tab.total ? api.listPage(tab.listing, index, 1, null).catch(() => []) : [];
   await endRename(name);
@@ -1548,9 +1538,8 @@ export async function endRename(name: string | null, entered = false) {
   const edit = renaming.peek();
   if (!edit) return;
   renaming.value = null;
-  const { tab: id, row, hidden, many } = edit;
+  const { tab: id, row, hidden } = edit;
   const folder = getTab(id)?.path;
-  if (many && name && folder !== undefined) return renameAll(id, many, row, name, hidden, entered ? folder : null);
   if (!name || name + hidden === row.name || folder === undefined) return;
   await working(async () => {
     try {
@@ -1559,17 +1548,6 @@ export async function endRename(name: string | null, entered = false) {
       if (entered && getTab(id)?.path === folder && activeId.peek() === id) renaming.value = { ...edit, text: name };
       throw e;
     }
-  });
-}
-
-/** Each item keeps its own extension, so the one typed for the edited item is left out. */
-function renameAll(id: number, paths: PathKey[], row: Row, name: string, hidden: string, select: PathKey | null) {
-  const ext = row.folder || hidden || !row.ext ? "" : `.${row.ext}`;
-  const base = ext && name.length > ext.length && name.toLowerCase().endsWith(ext) ? name.slice(0, -ext.length) : name;
-  return working(async () => {
-    const report = await api.renameMany(paths, base);
-    for (const [from, to] of report.movedFolders ?? []) await followMove(from, to);
-    await finish(id, report, select);
   });
 }
 

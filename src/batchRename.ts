@@ -4,7 +4,9 @@ export type Source = Pick<Row, "path" | "name" | "folder" | "modified" | "create
 export type Casing = "keep" | "lower" | "upper" | "title";
 export type Order = "list" | "name" | "modified" | "created";
 export type Rule = {
+  prefix: string;
   template: string;
+  suffix: string;
   find: string;
   replace: string;
   matchCase: boolean;
@@ -21,7 +23,7 @@ export const TOKENS = ["name", "n", "date", "created", "id", "uuid"] as const;
 export type Token = (typeof TOKENS)[number];
 
 export const DEFAULT_RULE: Rule = {
-  template: "{name}", find: "", replace: "", matchCase: false, start: 1, digits: 2,
+  prefix: "", template: "{name}", suffix: "", find: "", replace: "", matchCase: false, start: 1, digits: 2,
   dateFormat: "YYYY-MM-DD", casing: "keep", order: "list",
 };
 
@@ -83,7 +85,7 @@ export function newName(source: Source, index: number, rule: Rule): string {
     id: () => source.id,
     uuid: () => source.uuid,
   };
-  const made = rule.template.replace(/\{(name|n|date|created|id|uuid)\}/g, (_, token: Token) => values[token]());
+  const made = (rule.prefix + rule.template + rule.suffix).replace(/\{(name|n|date|created|id|uuid)\}/g, (_, token: Token) => values[token]());
   return cased(made, rule.casing).trim() + ext;
 }
 

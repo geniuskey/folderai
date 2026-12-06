@@ -976,22 +976,6 @@ async fn rename(app: State<'_, Shared>, path: PathKey, name: String) -> Result<R
     .await
 }
 
-/// Renames several items at once, as `name (1)`, `name (2)`… One undo puts
-/// them all back.
-#[tauri::command]
-async fn rename_many(app: State<'_, Shared>, paths: Vec<PathKey>, name: String) -> Result<Report> {
-    pool(app, move |app| {
-        let report = ops::rename_many(&paths, &name)?;
-        for change in report.chains.iter().flatten() {
-            if let history::Change::Moved { from, to, .. } = change {
-                lock(&app.searches).values().for_each(|search| search.rebase(from, to));
-            }
-        }
-        Ok(app.recorded(history::Kind::Rename, report))
-    })
-    .await
-}
-
 /// Gives each item its own new name. One undo puts them all back.
 #[tauri::command]
 async fn rename_each(app: State<'_, Shared>, items: Vec<NewName>) -> Result<Report> {
@@ -1740,7 +1724,6 @@ fn main() {
             shell_verb,
             map_drive,
             disconnect_drive,
-            rename_many,
             rename_each,
             compress,
             extract,

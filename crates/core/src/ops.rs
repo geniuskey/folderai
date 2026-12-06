@@ -258,68 +258,6 @@ pub fn rename(path: &Path, name: &str) -> Result<Report> {
     Ok(report)
 }
 
-/// Like Explorer when several items are renamed at once: `name (1)`,
-/// `name (2)`… in the given order. Files keep their own extensions, and names
-/// that are taken are skipped. All items must be in one folder.
-pub fn rename_many(items: &[PathKey], name: &str) -> Result<Report> {
-    let parent = items.first().and_then(|p| p.0.parent()).ok_or_else(|| Error::from(Code::InvalidPath))?;
-    if let Some(other) = items.iter().find(|p| p.0.parent() != Some(parent)) {
-        return Err(Error::new(Code::InvalidPath, other.0.display().to_string()));
-    }
-    paths::validate_name(name)?;
-    let mut report = Report::default();
-    let mut n = 1;
-    for PathKey(path) in items {
-        // A link to a folder counts as one, as in the list.
-        let folder = match fs::metadata(paths::io(path)) {
-            Ok(m) => m.is_dir(),
-            Err(e) => {
-                report.fail(path, e.into());
-                continue;
-            }
-        };
-        let ext = if folder { None } else { path.extension() };
-        let target = loop {
-            if n >= 10_000 {
-                break Err(Error::new(Code::AlreadyExists, name.to_owned()));
-            }
-            let mut file = std::ffi::OsString::from(format!("{name} ({n})"));
-            if let Some(ext) = ext {
-                file.push(".");
-                file.push(ext);
-            }
-            n += 1;
-            let candidate = parent.join(file);
-            let itself = candidate.file_name().zip(path.file_name()).is_some_and(|(a, b)| paths::same_name(a, b));
-            if itself || fs::symlink_metadata(paths::io(&candidate)).is_err() {
-                break Ok(candidate);
-            }
-        };
-        let renamed = target.and_then(|target| {
-            paths::validate_name(&target.file_name().unwrap_or_default().to_string_lossy())?;
-            if &target != path {
-                let state = FileState::read(path)?;
-                platform::rename_noreplace(&paths::io(path), &paths::io(&target))?;
-                report.chains.push(vec![Change::Moved { from: path.clone(), to: target.clone(), state }]);
-            }
-            Ok(target)
-        });
-        match renamed {
-            Ok(target) => {
-                report.done += 1;
-                report.touch(path);
-                // Favorites and tabs follow folders, as after undo.
-                if folder && &target != path {
-                    report.moved_folders.push((PathKey(path.clone()), PathKey(target.clone())));
-                }
-                report.created.push(PathKey(target));
-            }
-            Err(e) => report.fail(path, e),
-        }
-    }
-    Ok(report)
-}
-
 #[derive(Clone, Debug, Deserialize)]
 pub struct NewName {
     pub path: PathKey,
@@ -926,33 +864,6 @@ mod tests {
 
     fn read(p: &Path) -> String {
         fs::read_to_string(p).unwrap()
-    }
-
-    #[test]
-    fn several_items_are_numbered_in_order_and_keep_their_extensions() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path();
-        for f in ["a.txt", "b.jpg", "x (2).jpg", "x (1)"] {
-            fs::write(dir.join(f), f).unwrap();
-        }
-        fs::create_dir(dir.join("c")).unwrap();
-        let items = [key(&dir.join("a.txt")), key(&dir.join("b.jpg")), key(&dir.join("c"))];
-        let report = rename_many(&items, "x").unwrap();
-        assert_eq!((report.done, report.failures.len(), report.chains.len()), (3, 0, 3));
-        assert_eq!(read(&dir.join("x (1).txt")), "a.txt");
-        assert_eq!(read(&dir.join("x (3).jpg")), "b.jpg");
-        assert_eq!(read(&dir.join("x (2).jpg")), "x (2).jpg");
-        assert!(dir.join("x (4)").is_dir());
-        assert_eq!(report.moved_folders, [(key(&dir.join("c")), key(&dir.join("x (4)")))]);
-        assert_eq!(report.created, [key(&dir.join("x (1).txt")), key(&dir.join("x (3).jpg")), key(&dir.join("x (4)"))]);
-
-        let elsewhere = tempfile::tempdir().unwrap();
-        fs::write(elsewhere.path().join("d"), "").unwrap();
-        let mixed = [key(&dir.join("x (1).txt")), key(&elsewhere.path().join("d"))];
-        assert_eq!(rename_many(&mixed, "y").unwrap_err().code, Code::InvalidPath);
-        assert_eq!(rename_many(&items[..1], "bad/name").unwrap_err().code, Code::InvalidName);
-        let gone = rename_many(&[key(&dir.join("gone.txt"))], "z").unwrap();
-        assert_eq!((gone.done, gone.failures.len()), (0, 1));
     }
 
     fn new_names(items: &[(&Path, &str)]) -> Vec<NewName> {

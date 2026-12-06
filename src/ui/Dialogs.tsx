@@ -333,9 +333,15 @@ function BatchRenameDialog({ d }: { d: Of<"batchRename"> }) {
       </>}
     >
       <div class="batch-rules">
+        <label><span>{t("batchPrefix")}</span>
+          <input autofocus spellcheck={false} value={rule.prefix} onInput={(e) => set("prefix", e.currentTarget.value)} />
+        </label>
+        <label><span>{t("batchSuffix")}</span>
+          <input spellcheck={false} value={rule.suffix} onInput={(e) => set("suffix", e.currentTarget.value)} />
+        </label>
         <label class="batch-pattern">
           <span>{t("batchPattern")}</span>
-          <input ref={pattern} autofocus spellcheck={false} value={rule.template} onInput={(e) => set("template", e.currentTarget.value)} />
+          <input ref={pattern} spellcheck={false} value={rule.template} onInput={(e) => set("template", e.currentTarget.value)} />
         </label>
         <div class="batch-tokens" role="group" aria-label={t("batchPattern")}>
           {TOKENS.map((token) => (

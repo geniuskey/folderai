@@ -301,9 +301,7 @@ dialog.app-picker { height: min(560px, 86vh); }
 .app-tile-grid [data-target="after"]::after { right: -5px; }
 /* The analysis is as wide as the preview pane and the assistant, which take turns with it. */
 .main.split { grid-template-columns: minmax(230px, 1fr) min(var(--aside-width), max(0px, 100% - 230px)); }
-.main.panes { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .pane { display: grid; grid-template-rows: 26px minmax(0, 1fr); min-width: 0; min-height: 0; border-top: 2px solid transparent; }
-.pane + .pane { border-left: 1px solid var(--line); }
 .pane.on { border-top-color: var(--accent); }
 .pane-head {
   display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 10px; border-bottom: 1px solid var(--line);

@@ -49,6 +49,12 @@ describe("batch rename", () => {
     expect(plan(list, { ...DEFAULT_RULE, order: "modified" }, new Map()).map((p) => p.source.name)).toEqual(["a9.txt", "b.txt", "a10.txt"]);
   });
 
+  it("adds text before and after the name, ahead of the extension", () => {
+    const list = [source("a.jpg"), source("Trip", { folder: true, path: "C:\photos\Trip" })];
+    expect(names(list, { prefix: "2024_", suffix: " 사본" })).toEqual(["2024_a 사본.jpg", "2024_Trip 사본"]);
+    expect(names(list, { prefix: "{n}-", template: "x", digits: 1 })).toEqual(["1-x.jpg", "2-x"]);
+  });
+
   it("takes names typed for single items", () => {
     const list = [source("a.txt"), source("b.txt")];
     const typed = new Map([[list[1].path, "직접.md"]]);
