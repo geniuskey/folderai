@@ -1,7 +1,7 @@
 import { signal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
 import { api } from "../api";
-import type { PathKey } from "../api";
+import type { PathKey, Row } from "../api";
 import { dateTime, number, sizeCell } from "../format";
 import { t } from "../i18n";
 import { position, stepSelected, STEPS } from "../quickLook";
@@ -24,11 +24,23 @@ export function openQuickLook(id: number, from?: HTMLElement) {
   shown.value = { tab: id, path: tab.path };
 }
 
+/** Items that are not in the tab's list, such as search results gathered elsewhere, shown one by one. */
+const listed = signal<{ tab: number; rows: Row[]; at: number } | null>(null);
+
+/** Shows `rows[at]`, with the arrow keys moving through `rows`. */
+export function openQuickLookList(tab: number, rows: Row[], at: number, from?: HTMLElement) {
+  if (!rows.length) return;
+  returnTo = from ?? (document.activeElement as HTMLElement | null);
+  shown.value = null;
+  listed.value = { tab, rows, at: Math.min(Math.max(at, 0), rows.length - 1) };
+}
+
 export const quickLookOn = (id: number) => shown.value?.tab === id;
 
 export function closeQuickLook(refocus = true) {
-  if (!shown.peek()) return;
+  if (!shown.peek() && !listed.peek()) return;
   shown.value = null;
+  listed.value = null;
   if (refocus) (returnTo?.isConnected ? returnTo : document.getElementById("list"))?.focus();
   returnTo = null;
 }
@@ -39,6 +51,77 @@ const halt = (e: Event) => {
 };
 
 export function QuickLook() {
+  return listed.value ? <ListLook /> : <TabLook />;
+}
+
+function ListLook() {
+  const open = listed.value!;
+  const row = open.rows[open.at];
+  const gone = !tabs.value.some((x) => x.id === open.tab) || !!dialog.value;
+
+  useEffect(() => {
+    if (gone) closeQuickLook(!dialog.peek());
+  }, [gone]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      const typing = (target instanceof HTMLInputElement && target.type !== "checkbox") || target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement || target.isContentEditable;
+      if (typing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.key === " " || e.key === "Escape") {
+        halt(e);
+        closeQuickLook();
+      } else if (e.key === "Enter") {
+        halt(e);
+        closeQuickLook();
+        void openRow(open.tab, row);
+      } else if (e.key in STEPS) {
+        halt(e);
+        const last = open.rows.length - 1;
+        const step = STEPS[e.key];
+        const at = step === "first" ? 0 : step === "last" ? last : Math.min(Math.max(open.at + (step === "next" ? 1 : -1), 0), last);
+        listed.value = { ...open, at };
+      }
+    };
+    addEventListener("keydown", onKey, true);
+    return () => removeEventListener("keydown", onKey, true);
+  }, [open, row]);
+
+  if (gone) return null;
+  const run = (action: () => unknown) => () => {
+    closeQuickLook();
+    void action();
+  };
+  return (
+    <div class="quick-look-backdrop" onMouseDown={(e) => e.target === e.currentTarget && closeQuickLook()}>
+      <section class="quick-look" role="dialog" aria-label={t("quickLook")}>
+        <header>
+          <FileIcon icon={rowIcon(row)} />
+          <div class="quick-look-title grow">
+            <strong class="text" title={row.path}>{row.name}</strong>
+            <small class="muted">{[sizeCell(row.size), dateTime(row.modified)].filter(Boolean).join(" · ")}</small>
+          </div>
+          <span id="quick-look-position" class="muted">{`${number(open.at + 1)} / ${number(open.rows.length)}`}</span>
+          <button id="quick-look-open" class="icon" aria-label={t("open")} title={`${t("open")} (Enter)`}
+            onClick={run(() => openRow(open.tab, row))}>
+            <Glyph name="launch" />
+          </button>
+          <button id="quick-look-open-with" class="icon" aria-label={t("openWith")} title={t("openWith")}
+            onClick={run(() => openWith(open.tab, row.path))}>
+            <Glyph name="openWith" />
+          </button>
+          <button id="quick-look-close" class="icon" aria-label={t("close")} title={`${t("close")} (Space)`} onClick={() => closeQuickLook()}>
+            <Glyph name="close" />
+          </button>
+        </header>
+        <Viewer key={`${row.path}|${row.modified}`} row={row} tab={open.tab} quick />
+      </section>
+    </div>
+  );
+}
+
+function TabLook() {
   const open = shown.value;
   const tab = open ? tabs.value.find((x) => x.id === open.tab) : undefined;
   const row = useRow(tab ? tab.listing : null, tab ? tab.cursor : null);

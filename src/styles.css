@@ -984,6 +984,15 @@ pre.wrap .hl { width: auto; }
 .space-item .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; color: inherit; }
 .space-item > :not(.path) { flex: none; }
 .space-item .reason { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+.similar-photos { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 10px 8px; }
+.similar-photo { display: grid; justify-items: start; gap: 2px; width: 132px; padding: 6px; border: 1px solid var(--line); border-radius: 6px; }
+.similar-photo.keep { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.similar-photo.picked .similar-thumb { opacity: 0.6; }
+.similar-thumb { display: grid; place-items: center; width: 120px; height: 120px; padding: 0; border: 0; background: none; }
+.similar-badges { display: flex; flex-wrap: wrap; gap: 4px; min-height: 16px; }
+.badge.keep { background: var(--accent); color: var(--on-accent); }
+.similar-pick { display: flex; align-items: center; gap: 4px; width: 100%; min-width: 0; }
+.similar-pick .text, .similar-photo > .link { overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 
 dialog.diagnosis { width: min(860px, 94vw); }
 .diag-head { display: grid; gap: 4px; margin-bottom: 14px; }

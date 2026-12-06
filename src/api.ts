@@ -17,6 +17,19 @@ export type Duplicates = {
   /** Cancelled: these are the groups found until then, and `skipped` files were not compared. */
   stopped: boolean; skipped: number;
 };
+export type Strictness = "strict" | "normal" | "loose";
+export type SimilarPhoto = {
+  id: number; path: PathKey; size: number; modified: number | null; width: number | null; height: number | null;
+  /** 0 to 100, against the others in its group. */
+  score: number; blurry: boolean; dark: boolean; bright: boolean;
+};
+/** Best photo first: the one suggested to keep. */
+export type SimilarGroup = { photos: SimilarPhoto[]; freed: number };
+export type Similar = {
+  scan: number; focus: number; groups: SimilarGroup[]; freed: number; photos: number; unread: number; truncated: boolean;
+  /** Cancelled: these are the groups of photos measured until then, and `skipped` photos were not. */
+  stopped: boolean; skipped: number;
+};
 export type CleanupReason = "installer" | "build" | "temp" | "cache";
 export type CleanupItem = {
   id: number; path: PathKey; kind: Kind; size: number; modified: number | null; reason: CleanupReason; rule: string;
@@ -597,6 +610,9 @@ export const api = {
   /** `job` comes from `agentStart`, and can be followed and cancelled like any other. */
   scanDuplicates: (job: number, scan: number, node: number) =>
     invoke<Duplicates>("scan_duplicates", { job, scan, node }),
+  /** `job` comes from `agentStart`, and can be followed and cancelled like any other. */
+  scanSimilar: (job: number, scan: number, node: number, strictness: Strictness) =>
+    invoke<Similar>("scan_similar", { job, scan, node, strictness }),
   scanCleanup: (scan: number, node: number, days: number) => invoke<Cleanup>("scan_cleanup", { scan, node, days }),
   /** `job` comes from `agentStart`, and can be followed and cancelled like any other. */
   driveDiagnose: (job: number, root: PathKey) => invoke<DriveReport>("drive_diagnose", { job, root }),

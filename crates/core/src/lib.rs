@@ -40,6 +40,7 @@ pub mod semantic;
 pub mod settings;
 pub mod shell_menu;
 pub mod shell_new;
+pub mod similar;
 pub mod tags;
 mod text;
 pub mod thumbs;

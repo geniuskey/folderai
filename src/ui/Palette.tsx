@@ -21,6 +21,7 @@ import type { GlyphName, Icon } from "./Icon";
 import { openDiagnosis } from "./Diagnosis";
 import { driveOf } from "../diagnose";
 import { openQuickLook } from "./QuickLook";
+import { findSimilar } from "./Space";
 import { focusSearch, smartSearch } from "./SearchBox";
 import { promptNewTag, showTag, tagList, toggleTag } from "../tags";
 import { switchPane } from "../split";
@@ -138,6 +139,7 @@ function commands(tab: Tab): Entry[] {
     }),
     command("diagnoseDrive", "diagnose", "", () => drive && openDiagnosis(drive), { disabled: !drive }),
     command("analyze", "pie", "Ctrl+Shift+U", () => toggleAnalysis(id), { checked: analyzing(tab), disabled: !folder }),
+    command("similarFind", "picture", "", () => findSimilar(id), { disabled: !folder }),
     scan?.status === "running"
       ? command("stopScan", "close", "", () => cancelScan(id), { disabled: !analyzing(tab) })
       : command("rescan", "refresh", "", () => startScan(id, scan?.root), { disabled: !scan || !analyzing(tab) }),

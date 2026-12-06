@@ -1,29 +1,56 @@
+import { signal } from "@preact/signals";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
-import type { Cleanup, CleanupItem, Duplicates, PathKey, Status } from "../api";
+import type { Cleanup, CleanupItem, Duplicates, PathKey, Similar, Status, Strictness } from "../api";
 import { bytes, dateTime, number } from "../format";
 import { errorText, t } from "../i18n";
 import type { Key } from "../i18n";
-import { asError, dialog, fail, foldersChanged, showAnswerItem } from "../store";
+import { photoRow, present, suggested, toRecycle } from "../similar";
+import { analyzing, asError, dialog, fail, foldersChanged, getTab, showAnswerItem, toggleAnalysis } from "../store";
 import type { Tab } from "../store";
+import { openQuickLookList } from "./QuickLook";
+import { RowThumb } from "./Thumb";
 
-type View = "dupes" | "cleanup";
+type View = "dupes" | "similar" | "cleanup";
 
-/** Finds space to free in the analyzed folder: duplicate files and items that can usually go. */
+/** A view asked for from elsewhere, such as the command palette, which the tab's tools open once they are shown. */
+const requested = signal<{ tab: number; view: View } | null>(null);
+
+/** Opens the analysis of the tab's folder, if it is not open, with the similar photo finder shown. */
+export function findSimilar(id: number) {
+  const tab = getTab(id);
+  if (!tab) return;
+  if (!analyzing(tab)) void toggleAnalysis(id);
+  requested.value = { tab: id, view: "similar" };
+}
+
+/** Finds space to free in the analyzed folder: duplicate files, similar photos and items that can usually go. */
 export function SpaceTools({ tab }: { tab: Tab }) {
   const [view, setView] = useState<View | null>(null);
   const toggle = (v: View) => setView(view === v ? null : v);
+  const ask = requested.value;
+  const own = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (ask?.tab !== tab.id) return;
+    requested.value = null;
+    setView(ask.view);
+    own.current?.scrollIntoView({ block: "nearest" });
+  }, [ask]);
   return (
-    <div class="space-tools">
+    <div class="space-tools" ref={own}>
       <div class="space-tabs" role="toolbar">
         <button id="space-dupes" class="standard" aria-pressed={view === "dupes"} onClick={() => toggle("dupes")}>
           {t("spaceDupes")}
+        </button>
+        <button id="space-similar" class="standard" aria-pressed={view === "similar"} onClick={() => toggle("similar")}>
+          {t("spaceSimilar")}
         </button>
         <button id="space-cleanup" class="standard" aria-pressed={view === "cleanup"} onClick={() => toggle("cleanup")}>
           {t("spaceCleanup")}
         </button>
       </div>
       {view === "dupes" && <DupesView tab={tab} />}
+      {view === "similar" && <SimilarView tab={tab} />}
       {view === "cleanup" && <CleanupView tab={tab} />}
     </div>
   );
@@ -62,20 +89,62 @@ function relative(tab: Tab, path: PathKey): string {
   return path.startsWith(root) ? path.slice(root.length).replace(/^[\\/]/, "") || path : path;
 }
 
-function DupesView({ tab }: { tab: Tab }) {
-  const scan = tab.scan;
-  const [result, setResult] = useState<Duplicates | null>(null);
-  const [running, setRunning] = useState<{ job: number; status: Status | null; stopping: boolean } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [picked, setPicked] = useState<ReadonlySet<PathKey>>(new Set());
-  const all = useMemo(() => result?.groups.flatMap((g) => g.copies.map((c) => c.path)) ?? [], [result]);
-  const gone = useGone(all);
+type Running = { job: number; status: Status | null; stopping: boolean };
+
+/** Runs one job at a time and follows it; leaving the view cancels it. */
+function useJob() {
+  const [running, setRunning] = useState<Running | null>(null);
   const live = useRef(true);
   const job = useRef<number | null>(null);
   useEffect(() => () => {
     live.current = false;
     if (job.current !== null) void api.jobCancel(job.current).catch(() => {});
   }, []);
+
+  /** `undefined` once the view is gone. */
+  const run = async <T,>(work: (job: number) => Promise<T>): Promise<T | undefined> => {
+    const id = await api.agentStart();
+    job.current = id;
+    setRunning({ job: id, status: null, stopping: false });
+    const timer = window.setInterval(() => {
+      void api.jobStatus(id).then((status) => {
+        if (live.current && status) setRunning((r) => (r?.job === id ? { ...r, status } : r));
+      }, () => {});
+    }, 300);
+    try {
+      const done = await work(id);
+      return live.current ? done : undefined;
+    } finally {
+      clearInterval(timer);
+      job.current = null;
+      if (live.current) setRunning(null);
+    }
+  };
+  const stop = () => {
+    if (!running) return;
+    setRunning({ ...running, stopping: true });
+    void api.jobCancel(running.job).catch(fail);
+  };
+  return { running, run, stop, live };
+}
+
+function Meter({ status }: { status: Status | null | undefined }) {
+  const share = status ? (status.bytes ? status.copied / status.bytes : status.items ? status.done / status.items : 0) : 0;
+  return (
+    <div class="meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(share * 100)}>
+      <i style={{ width: `${share * 100}%` }} />
+    </div>
+  );
+}
+
+function DupesView({ tab }: { tab: Tab }) {
+  const scan = tab.scan;
+  const [result, setResult] = useState<Duplicates | null>(null);
+  const { running, run, stop, live } = useJob();
+  const [error, setError] = useState<string | null>(null);
+  const [picked, setPicked] = useState<ReadonlySet<PathKey>>(new Set());
+  const all = useMemo(() => result?.groups.flatMap((g) => g.copies.map((c) => c.path)) ?? [], [result]);
+  const gone = useGone(all);
 
   const groups = useMemo(
     () => (result?.groups ?? [])
@@ -92,32 +161,16 @@ function DupesView({ tab }: { tab: Tab }) {
 
   const find = async () => {
     if (!scan || !tab.focus) return;
+    const focus = tab.focus.id;
     setError(null);
     setResult(null);
     setPicked(new Set());
-    const id = await api.agentStart();
-    job.current = id;
-    setRunning({ job: id, status: null, stopping: false });
-    const timer = window.setInterval(() => {
-      void api.jobStatus(id).then((status) => {
-        if (live.current && status) setRunning((r) => (r?.job === id ? { ...r, status } : r));
-      }, () => {});
-    }, 300);
     try {
-      const found = await api.scanDuplicates(id, scan.scan, tab.focus.id);
-      if (live.current) setResult(found);
+      const found = await run((id) => api.scanDuplicates(id, scan.scan, focus));
+      if (found) setResult(found);
     } catch (e) {
       if (live.current) setError(errorText(asError(e).code));
-    } finally {
-      clearInterval(timer);
-      job.current = null;
-      if (live.current) setRunning(null);
     }
-  };
-  const stop = () => {
-    if (!running) return;
-    setRunning({ ...running, stopping: true });
-    void api.jobCancel(running.job).catch(fail);
   };
   const toggle = (path: PathKey) => {
     const next = new Set(picked);
@@ -128,7 +181,6 @@ function DupesView({ tab }: { tab: Tab }) {
   const keepOldest = () => setPicked(new Set(groups.flatMap((g) => g.copies.slice(1).map((c) => c.path))));
 
   const status = running?.status;
-  const share = status ? (status.bytes ? status.copied / status.bytes : status.items ? status.done / status.items : 0) : 0;
   return (
     <div id="dupes" class="space-panel">
       <div class="space-bar">
@@ -153,11 +205,7 @@ function DupesView({ tab }: { tab: Tab }) {
           </>
         )}
       </div>
-      {running && (
-        <div class="meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(share * 100)}>
-          <i style={{ width: `${share * 100}%` }} />
-        </div>
-      )}
+      {running && <Meter status={status} />}
       {error && <p class="warning" role="alert">{error}</p>}
       {result && !running && (
         <>
@@ -219,6 +267,155 @@ function DupesView({ tab }: { tab: Tab }) {
               );
             })}
             {groups.length > 300 && <li class="muted">+{number(groups.length - 300)}</li>}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+function SimilarView({ tab }: { tab: Tab }) {
+  const scan = tab.scan;
+  const [strictness, setStrictness] = useState<Strictness>("normal");
+  const [result, setResult] = useState<Similar | null>(null);
+  const { running, run, stop, live } = useJob();
+  const [error, setError] = useState<string | null>(null);
+  const [picked, setPicked] = useState<ReadonlySet<PathKey>>(new Set());
+  const all = useMemo(() => result?.groups.flatMap((g) => g.photos.map((p) => p.path)) ?? [], [result]);
+  const gone = useGone(all);
+  const groups = useMemo(() => present(result?.groups ?? [], gone), [result, gone]);
+  const chosen = toRecycle(groups, picked);
+  const freed = chosen.reduce((a, p) => a + p.size, 0);
+
+  const find = async () => {
+    if (!scan || !tab.focus) return;
+    const focus = tab.focus.id;
+    setError(null);
+    setResult(null);
+    setPicked(new Set());
+    try {
+      const found = await run((id) => api.scanSimilar(id, scan.scan, focus, strictness));
+      if (!found) return;
+      setResult(found);
+      setPicked(suggested(found.groups));
+    } catch (e) {
+      if (live.current) setError(errorText(asError(e).code));
+    }
+  };
+  const toggle = (path: PathKey) => {
+    const next = new Set(picked);
+    if (next.has(path)) next.delete(path);
+    else next.add(path);
+    setPicked(next);
+  };
+
+  const status = running?.status;
+  return (
+    <div id="similar" class="space-panel">
+      <div class="space-bar">
+        {running ? (
+          <>
+            <span class="text" title={status?.current}>
+              {t("similarReading", number(status?.done ?? 0), number(status?.items ?? 0))}
+            </span>
+            <button id="similar-stop" class="standard" disabled={running.stopping} onClick={stop}>{t("cancel")}</button>
+          </>
+        ) : (
+          <>
+            <span class="muted">{t("similarHelp")}</span>
+            <label class="days">
+              {t("similarStrictness")}
+              <select value={strictness} onChange={(e) => setStrictness(e.currentTarget.value as Strictness)}>
+                {(["strict", "normal", "loose"] as const).map((s) => <option key={s} value={s}>{t(`strictness_${s}`)}</option>)}
+              </select>
+            </label>
+            <button
+              id="similar-find" class="primary" disabled={!tab.focus || scan?.status === "running"}
+              title={scan?.status === "running" ? t("spaceAfterScan") : undefined} onClick={() => void find()}
+            >
+              {t("similarFind")}
+            </button>
+          </>
+        )}
+      </div>
+      {running && <Meter status={status} />}
+      {error && <p class="warning" role="alert">{error}</p>}
+      {result && !running && (
+        <>
+          <div class="space-bar">
+            <span role="status">
+              {groups.length
+                ? t("similarSummary", number(groups.length), bytes(groups.reduce((a, g) => a + g.freed, 0)))
+                : t(result.stopped ? "similarNoneYet" : "similarNone")}
+              {result.unread > 0 && <span class="muted"> · {t("similarUnread", number(result.unread))}</span>}
+              {result.truncated && <span class="muted"> · {t("similarTruncated")}</span>}
+              {result.stopped && <span class="muted"> · {t("similarStopped", number(result.skipped))}</span>}
+            </span>
+            {groups.length > 0 && (
+              <>
+                <button class="link" onClick={() => setPicked(suggested(groups))}>{t("similarSuggest")}</button>
+                <button class="link" disabled={!picked.size} onClick={() => setPicked(new Set())}>{t("selectNone")}</button>
+                <button
+                  id="similar-trash" class="danger" disabled={!chosen.length}
+                  onClick={() => void recycle(chosen.map((p) => p.path))}
+                >
+                  {t("trashSelected", number(chosen.length), bytes(freed))}
+                </button>
+              </>
+            )}
+          </div>
+          <ul class="space-list">
+            {groups.slice(0, 200).map((g) => {
+              const left = g.photos.filter((p) => !picked.has(p.path)).length;
+              const rows = g.photos.map(photoRow);
+              return (
+                <li key={g.photos[0].path} class="group">
+                  <div class="group-head">
+                    <strong>{t("similarGroup", number(g.photos.length))}</strong>
+                    <span class="muted">{t("dupesWasted", bytes(g.freed))}</span>
+                  </div>
+                  <ul class="similar-photos">
+                    {g.photos.map((p, i) => {
+                      const on = picked.has(p.path);
+                      const locked = !on && left <= 1;
+                      const look = (from: HTMLElement) => openQuickLookList(tab.id, rows, i, from);
+                      return (
+                        <li key={p.path} class={`similar-photo${i === 0 ? " keep" : ""}${on ? " picked" : ""}`}>
+                          <button
+                            class="similar-thumb" title={`${t("quickLook")} (Space)`} aria-label={`${t("quickLook")}: ${rows[i].name}`}
+                            onClick={(e) => look(e.currentTarget)}
+                            onKeyDown={(e) => {
+                              if (e.key !== " ") return;
+                              e.preventDefault();
+                              look(e.currentTarget);
+                            }}
+                          >
+                            <RowThumb row={rows[i]} size={112} />
+                          </button>
+                          <div class="similar-badges">
+                            {i === 0 && <span class="badge keep">{t("similarKeep")}</span>}
+                            {p.blurry && <span class="badge">{t("similarBlurry")}</span>}
+                            {p.dark && <span class="badge">{t("similarDark")}</span>}
+                            {p.bright && <span class="badge">{t("similarBright")}</span>}
+                          </div>
+                          <label class="similar-pick" title={locked ? t("similarKeepOne") : undefined}>
+                            <input type="checkbox" checked={on} disabled={locked} onChange={() => toggle(p.path)} />
+                            <span class="text">{rows[i].name}</span>
+                          </label>
+                          <button
+                            class="link muted" title={p.path} disabled={tab.scan?.scan !== result.scan}
+                            onClick={() => void showAnswerItem(tab.id, result.scan, p.id)}
+                          >
+                            {[bytes(p.size), p.width && p.height ? `${p.width}×${p.height}` : null].filter(Boolean).join(" · ")}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </li>
+              );
+            })}
+            {groups.length > 200 && <li class="muted">+{number(groups.length - 200)}</li>}
           </ul>
         </>
       )}

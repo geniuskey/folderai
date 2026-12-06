@@ -814,6 +814,22 @@ async fn scan_duplicates(
     .await
 }
 
+/// Measures photos below `node` as job `job`, which can be followed and cancelled.
+#[tauri::command]
+async fn scan_similar(
+    app: State<'_, Shared>,
+    job: u64,
+    scan: u64,
+    node: NodeId,
+    strictness: folderai_core::similar::Strictness,
+) -> Result<folderai_core::similar::Similar> {
+    pool(app, move |app| {
+        let scan = app.scan(scan)?;
+        app.job(job, |progress| folderai_core::similar::find(&scan, node, strictness, progress))
+    })
+    .await
+}
+
 /// Only looks at the scan, never at the disk.
 #[tauri::command]
 async fn scan_cleanup(
@@ -1760,6 +1776,7 @@ fn main() {
             let at_login = std::env::args().any(|a| a == tray::BACKGROUND) || package::started_at_login();
             let hidden = settings.tray && at_login;
             vision::keep_in(data_dir.join("pictures.jsonl"));
+            folderai_core::similar::keep_in(data_dir.join("photos.jsonl"));
             if !settings.ai.send_images {
                 vision::forget();
             }
@@ -1863,6 +1880,7 @@ fn main() {
             hotkey_ok,
             scan_diff,
             scan_duplicates,
+            scan_similar,
             scan_cleanup,
             drive_diagnose,
             recycle_bin_empty,

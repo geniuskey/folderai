@@ -51,12 +51,17 @@ pub(crate) fn is_video(ext: &str) -> bool {
 
 /// A small JPEG of what the file shows, or `None` if there is none to make.
 pub(crate) fn jpeg(path: &Path) -> Option<Vec<u8>> {
+    encode(&fit(&pixels(path, SIZE)?, SIZE)?)
+}
+
+/// What the file shows, about `size` on its longest side, from a file on
+/// this computer only.
+pub(crate) fn pixels(path: &Path, size: u32) -> Option<Pixels> {
     let meta = fs::symlink_metadata(paths::io(path)).ok()?;
     if !meta.is_file() || !platform::is_present(&meta) {
         return None;
     }
-    let pixels = platform::thumbnail(path, SIZE).or_else(|| png(path, meta.len()))?;
-    encode(&fit(&pixels, SIZE)?)
+    platform::thumbnail(path, size).or_else(|| png(path, meta.len()))
 }
 
 /// What Windows does not make, where it does not run: PNG files.
@@ -97,7 +102,7 @@ fn png(path: &Path, len: u64) -> Option<Pixels> {
 
 /// Scaled down to fit in `size` by averaging, top row first, as RGB on
 /// white.
-fn fit(pixels: &Pixels, size: u32) -> Option<(Vec<u8>, u16, u16)> {
+pub(crate) fn fit(pixels: &Pixels, size: u32) -> Option<(Vec<u8>, u16, u16)> {
     let Pixels { width: w, height: h, bgra } = pixels;
     let (w, h) = (*w as usize, *h as usize);
     if w == 0 || h == 0 || bgra.len() < w * h * 4 {

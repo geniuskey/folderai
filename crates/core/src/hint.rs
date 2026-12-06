@@ -71,6 +71,37 @@ pub(crate) fn taken(path: &Path) -> Option<String> {
     valid.then_some(day)
 }
 
+/// When a photo was taken, in seconds on the local clock, from what the
+/// camera wrote into it, or else from when it was last changed. Only the
+/// difference between two of these means anything.
+pub(crate) fn taken_at(path: &Path, modified: i64) -> i64 {
+    let shot = || {
+        let ext = path.extension().and_then(|e| e.to_str()).filter(|e| vision::is_picture(e))?;
+        let mut head = Vec::new();
+        platform::open_present(path).ok()?.take(JPEG_HEAD).read_to_end(&mut head).ok()?;
+        if let Some(exif) = Exif::find(&head).filter(|_| is_jpeg(&head)).and_then(|e| e.taken()) {
+            let n = |r: std::ops::Range<usize>| exif.get(r)?.parse::<u16>().ok();
+            return seconds([n(0..4)?, n(5..7)?, n(8..10)?, n(11..13)?, n(14..16)?, n(17..19)?]);
+        }
+        seconds(platform::local_clock(platform::shot(path, vision::is_video(ext))?.taken?)?)
+    };
+    shot().or_else(|| seconds(platform::local_clock(modified)?)).unwrap_or(modified.div_euclid(1000))
+}
+
+/// `[2024, 5, 1, 12, 30, 0]` as seconds since 1970 on the same clock.
+fn seconds([y, mo, d, h, mi, s]: [u16; 6]) -> Option<i64> {
+    if y == 0 || !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || s > 60 {
+        return None;
+    }
+    // Days from civil, as in Howard Hinnant's date algorithms.
+    let (y, mo, d) = (i64::from(y) - i64::from(mo <= 2), i64::from(mo), i64::from(d));
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (mo + if mo > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    Some(days * 86_400 + i64::from(h) * 3600 + i64::from(mi) * 60 + i64::from(s))
+}
+
 /// The text a file starts with, on one line, or `None` if it is not text.
 fn start(bytes: &[u8], cut: bool) -> Option<String> {
     let text = text::decode(bytes, cut)?;
@@ -313,6 +344,21 @@ pub(crate) mod tests {
         }
         assert_eq!(taken(&write(dir.path(), "a.txt", b"2019:04:30")), None);
         assert_eq!(taken(dir.path()), None);
+    }
+
+    #[test]
+    fn photos_tell_the_second_they_were_taken() {
+        assert_eq!(seconds([1970, 1, 1, 0, 0, 0]), Some(0));
+        assert_eq!(seconds([2024, 3, 1, 0, 0, 1]), Some(1_709_251_201));
+        assert_eq!(seconds([2024, 13, 1, 0, 0, 0]), None);
+        let dir = tempfile::tempdir().unwrap();
+        let a = write(dir.path(), "a.jpg", &jpeg(true, "Canon", "R5", "2019:04:30 23:59:00"));
+        let b = write(dir.path(), "b.jpg", &jpeg(false, "Canon", "R5", "2019:05:01 00:01:30"));
+        assert_eq!(taken_at(&b, 0) - taken_at(&a, 0), 150);
+        // Without a date in it, when it was last changed.
+        let c = write(dir.path(), "c.jpg", &jpeg(true, "Canon", "R5", ""));
+        let d = write(dir.path(), "d.png", b"png");
+        assert_eq!(taken_at(&d, 1_700_000_090_000) - taken_at(&c, 1_700_000_000_000), 90);
     }
 
     /// A JPEG that decoders can read, with the EXIF of `jpeg`.

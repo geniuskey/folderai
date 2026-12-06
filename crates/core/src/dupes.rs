@@ -261,7 +261,7 @@ fn file_id(file: &File) -> std::io::Result<FileId> {
 }
 
 /// Runs `f` on a few threads; nothing is returned for items left after a cancel.
-fn par_map<T: Sync, R: Send>(items: &[T], progress: &Progress, f: impl Fn(&T) -> R + Sync) -> Vec<Option<R>> {
+pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], progress: &Progress, f: impl Fn(&T) -> R + Sync) -> Vec<Option<R>> {
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 4);
     let next = AtomicUsize::new(0);
     let done = Mutex::new(Vec::with_capacity(items.len()));
