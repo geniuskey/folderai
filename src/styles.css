@@ -776,6 +776,7 @@ textarea {
 }
 textarea:focus { outline: none; border-bottom-color: var(--accent); box-shadow: inset 0 -1px var(--accent); background: var(--surface); }
 textarea:disabled { opacity: 0.5; }
+textarea.secret:not(:focus) { -webkit-text-security: disc; }
 .scope-line { min-height: 20px; }
 .scope-line.attached { display: flex; flex-wrap: wrap; gap: 4px; max-height: 92px; overflow: auto; }
 .scope-chip {

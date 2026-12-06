@@ -509,7 +509,7 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
     const load = ++loads.current;
     setMessage(t("loading"));
     try {
-      const found = await api.aiModels(draft.ai.endpoint);
+      const found = await api.aiModels(draft.ai.endpoint, draft.ai.headers);
       if (load !== loads.current) return;
       setModels(found);
       setMessage(t("aiModelsFound", found.length));
@@ -525,7 +525,7 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
     if (!loadOn) return;
     const timer = window.setTimeout(() => void loadModels(), 400);
     return () => window.clearTimeout(timer);
-  }, [loadOn, draft.ai.endpoint]);
+  }, [loadOn, draft.ai.endpoint, draft.ai.headers]);
   // A saved model stays selectable while the endpoint does not list it.
   const choices = draft.ai.model && !models.includes(draft.ai.model) ? [draft.ai.model, ...models] : models;
   const vision = draft.ai.visionModel;
@@ -785,6 +785,12 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
                   onInput={(e) => ai({ endpoint: e.currentTarget.value })}
                 />
                 <small>{t("aiEndpointHelp")}</small>
+                <label for="ai-headers">{t("aiHeaders")}</label>
+                <textarea
+                  id="ai-headers" class="secret" rows={2} value={draft.ai.headers} spellcheck={false}
+                  placeholder="Authorization: Bearer …" onInput={(e) => ai({ headers: e.currentTarget.value })}
+                />
+                <small>{t("aiHeadersHelp")}</small>
                 <label for="ai-model">{t("aiModel")}</label>
                 <div class="inline">
                   <select id="ai-model" value={draft.ai.model} onChange={(e) => ai({ model: e.currentTarget.value })}>

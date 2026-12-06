@@ -34,6 +34,7 @@ pub enum Code {
     AiDisabled,
     SemanticOff,
     AiEndpoint,
+    AiHeader,
     AiConnection,
     AiResponse,
     Update,

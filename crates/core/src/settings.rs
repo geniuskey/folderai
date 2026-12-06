@@ -18,6 +18,9 @@ pub enum Language {
 pub struct AiSettings {
     pub enabled: bool,
     pub endpoint: String,
+    /// Extra HTTP headers for every request to the endpoint, one `Name: value`
+    /// a line, for servers that want a key or other headers of their own.
+    pub headers: String,
     pub model: String,
     /// Lets the assistant read the start of texts, photo dates and document
     /// titles of the files it looks at.
@@ -44,6 +47,7 @@ impl Default for AiSettings {
         Self {
             enabled: false,
             endpoint: "http://127.0.0.1:11434/v1".into(),
+            headers: String::new(),
             model: String::new(),
             send_contents: false,
             send_images: false,
@@ -235,7 +239,7 @@ mod tests {
             "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "sizeRecords": true, "sizeAlerts": true, "ruleAlerts": true, "tray": true, "autostart": false, "autostartAsked": false, "winE": false, "hotkey": "Alt+Space", "autoUpdate": true, "favorites": ["D:/Work"],
             "preview": { "types": {}, "sniffText": true },
         });
-        expected["ai"] = serde_json::json!({ "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "model": "m", "sendContents": false, "sendImages": false, "visionModel": "", "autoApply": false, "semantic": false, "embeddingModel": "", "semanticFolders": [] });
+        expected["ai"] = serde_json::json!({ "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "headers": "", "model": "m", "sendContents": false, "sendImages": false, "visionModel": "", "autoApply": false, "semantic": false, "embeddingModel": "", "semanticFolders": [] });
         assert_eq!(s, expected);
         fs::write(&file, r#"{"start":"computer","tooltips":false}"#).unwrap();
         let s = Settings::load(&file);

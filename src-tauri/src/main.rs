@@ -1381,8 +1381,8 @@ async fn clipboard_clear(app: State<'_, Shared>, window: WebviewWindow, moved: V
 }
 
 #[tauri::command]
-async fn ai_models(app: State<'_, Shared>, endpoint: String) -> Result<Vec<String>> {
-    pool(app, move |_| ai::models(&endpoint)).await
+async fn ai_models(app: State<'_, Shared>, endpoint: String, headers: String) -> Result<Vec<String>> {
+    pool(app, move |_| ai::models(&endpoint, &headers)).await
 }
 
 #[tauri::command]

@@ -263,7 +263,7 @@ fn snippet(piece: &str) -> String {
 fn embed(settings: &AiSettings, inputs: &[String]) -> Result<Vec<Vec<f32>>> {
     check(settings)?;
     let body = json!({ "model": settings.embedding_model.trim(), "input": inputs });
-    let (status, reply) = ai::post(&settings.endpoint, "embeddings", &body, Duration::from_secs(300), MAX_RESPONSE)?;
+    let (status, reply) = ai::post(settings, "embeddings", &body, Duration::from_secs(300), MAX_RESPONSE)?;
     if status != 200 {
         let message = ai::error_message(&reply).unwrap_or_default();
         return Err(Error::new(Code::AiConnection, format!("HTTP {status} {message}")));

@@ -126,6 +126,37 @@ fn agent(timeout: Duration) -> ureq::Agent {
         .into()
 }
 
+/// Headers that HTTP or the app sets itself, and that are not taken from the
+/// settings.
+const OWN_HEADERS: [&str; 8] =
+    ["host", "content-length", "content-type", "transfer-encoding", "connection", "upgrade", "te", "trailer"];
+
+/// The extra headers in the settings, one `Name: value` a line. A line that
+/// is not one fails with only its name, since its value may be a key.
+pub fn headers(text: &str) -> Result<Vec<(String, String)>> {
+    let header = |line: &str| {
+        let Some((name, value)) = line.split_once(':') else {
+            return Err(Error::from(Code::AiHeader));
+        };
+        let (name, value) = (name.trim(), value.trim());
+        let token = !name.is_empty()
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
+        let control = value.chars().any(|c| c.is_control() && c != '\t');
+        if !token || control || OWN_HEADERS.contains(&name.to_ascii_lowercase().as_str()) {
+            return Err(Error::new(Code::AiHeader, name.chars().take(100).collect::<String>()));
+        }
+        Ok((name.to_owned(), value.to_owned()))
+    };
+    text.lines().map(str::trim).filter(|l| !l.is_empty()).map(header).collect()
+}
+
+fn with_headers<B>(mut request: ureq::RequestBuilder<B>, headers: &[(String, String)]) -> ureq::RequestBuilder<B> {
+    for (name, value) in headers {
+        request = request.header(name, value);
+    }
+    request
+}
+
 fn connection(e: impl std::fmt::Display) -> Error {
     Error::new(Code::AiConnection, e.to_string())
 }
@@ -180,9 +211,10 @@ pub(crate) fn error_message(reply: &Value) -> Option<String> {
 
 /// Sends `body` to `path` below the endpoint, and reads a JSON reply of at
 /// most `limit` bytes.
-pub(crate) fn post(endpoint: &str, path: &str, body: &Value, timeout: Duration, limit: u64) -> Result<(u16, Value)> {
-    let url = endpoint_base(endpoint)?.join(path).map_err(connection)?;
-    let mut response = agent(timeout).post(url.as_str()).send_json(body).map_err(connection)?;
+pub(crate) fn post(settings: &AiSettings, path: &str, body: &Value, timeout: Duration, limit: u64) -> Result<(u16, Value)> {
+    let url = endpoint_base(&settings.endpoint)?.join(path).map_err(connection)?;
+    let extra = headers(&settings.headers)?;
+    let mut response = with_headers(agent(timeout).post(url.as_str()), &extra).send_json(body).map_err(connection)?;
     let status = response.status().as_u16();
     let text = response.body_mut().with_config().limit(limit).read_to_string().map_err(connection)?;
     Ok((status, serde_json::from_str(&text).unwrap_or(Value::Null)))
@@ -215,10 +247,11 @@ pub(crate) fn complete_watched(
     }
     let url = endpoint_base(&settings.endpoint)?.join("chat/completions").map_err(connection)?;
     let http = agent(timeout);
+    let extra = headers(&settings.headers)?;
     body["model"] = json!(settings.model);
     body["stream"] = json!(progress.is_some());
     let send = |body: &Value| {
-        let response = http.post(url.as_str()).send_json(body).map_err(connection)?;
+        let response = with_headers(http.post(url.as_str()), &extra).send_json(body).map_err(connection)?;
         match progress {
             Some(progress) => read_stream(response, progress, watch),
             None => read_json(response),
@@ -255,9 +288,10 @@ pub(crate) fn object(content: &str) -> Result<Value> {
 }
 
 /// Model names offered by the endpoint. Sends no folder data.
-pub fn models(endpoint: &str) -> Result<Vec<String>> {
+pub fn models(endpoint: &str, extra: &str) -> Result<Vec<String>> {
     let url = endpoint_base(endpoint)?.join("models").map_err(connection)?;
-    let response = agent(Duration::from_secs(10)).get(url.as_str()).call().map_err(connection)?;
+    let extra = headers(extra)?;
+    let response = with_headers(agent(Duration::from_secs(10)).get(url.as_str()), &extra).call().map_err(connection)?;
     let (status, body) = read_json(response)?;
     if status != 200 {
         return Err(connection(format!("HTTP {status}")));
@@ -724,6 +758,33 @@ mod tests {
         assert_eq!(ask(&scan, ROOT, &request(&s, "x")).unwrap_err().code, Code::AiResponse);
         server.join().unwrap();
         assert_eq!(scan.summary().size, 11_000);
+    }
+
+    #[test]
+    fn extra_headers_go_along_with_every_request() {
+        let (_tmp, scan) = fixture();
+        let content = json!({"answer": "확인하세요 [c1]", "items": [{"id": "c1", "reason": "큼"}]}).to_string();
+        let list = http("200 OK", &json!({"data": [{"id": "m"}]}).to_string());
+        let (endpoint, server) = serve(vec![list, chat(&content)]);
+        let s = AiSettings { headers: "X-Api-Key: secret\n\n  api-version :2024-10 ".into(), ..settings(&endpoint) };
+        assert_eq!(models(&endpoint, &s.headers).unwrap(), ["m"]);
+        ask(&scan, ROOT, &request(&s, "큰 폴더")).unwrap();
+        for sent in server.join().unwrap() {
+            let sent = sent.to_ascii_lowercase();
+            assert!(sent.contains("x-api-key: secret\r\n") && sent.contains("api-version: 2024-10\r\n"), "{sent}");
+        }
+    }
+
+    #[test]
+    fn headers_the_app_sets_or_malformed_lines_are_refused() {
+        assert_eq!(headers("").unwrap(), []);
+        assert_eq!(headers("Authorization: Bearer a:b").unwrap(), [("Authorization".into(), "Bearer a:b".into())]);
+        for bad in ["Host: x", "content-length: 1", "no colon", ": empty", "Bad Name: x", "X-A: a\u{7f}"] {
+            assert_eq!(headers(bad).unwrap_err().code, Code::AiHeader, "{bad}");
+        }
+        // A value is never repeated in an error, as it may be a key.
+        assert_eq!(headers("X-Key: a\u{7f}secret").unwrap_err().detail, "X-Key");
+        assert_eq!(headers("X-Key secret").unwrap_err().detail, "");
     }
 
     #[test]

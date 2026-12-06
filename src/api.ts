@@ -48,6 +48,8 @@ export type Drive = {
 };
 export type AiSettings = {
   enabled: boolean; endpoint: string; model: string; sendContents: boolean;
+  /** Extra HTTP headers for the endpoint, one `Name: value` a line. */
+  headers: string;
   /** Small copies of pictures go to a model that understands images. */
   sendImages: boolean;
   /** Empty means `model`. */
@@ -657,7 +659,7 @@ export const api = {
   agentPending: (job: number) => invoke<Draft | null>("agent_pending", { job }),
   /** Runs only the steps at these positions, or none of them for `null`, which ends the request. */
   agentDecide: (job: number, picked: number[] | null) => invoke<void>("agent_decide", { job, picked }),
-  aiModels: (endpoint: string) => invoke<string[]>("ai_models", { endpoint }),
+  aiModels: (endpoint: string, headers: string) => invoke<string[]>("ai_models", { endpoint, headers }),
   aiAsk: (scan: number, node: number, question: string, korean: boolean) =>
     invoke<Answer>("ai_ask", { scan, node, question, korean }),
   /** The latest release on GitHub, if it is newer than this app. */
