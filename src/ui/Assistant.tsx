@@ -2,15 +2,16 @@ import { signal } from "@preact/signals";
 import { Fragment } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
-import type { AgentReply, Draft, Look, PathKey, Step } from "../api";
+import type { AgentEvent, AgentReply, Batch, Draft, PathKey, PlanStep, Step } from "../api";
 import { bytes, number } from "../format";
 import { errorText, locale, t } from "../i18n";
 import {
-  applyDraft, askAgent, busy, clearChat, compactChat, dismissDraft, openSettings, inFolder, patch, patchMessage, placeName, settings,
-  stopAgent, toggleAssistant,
+  askAgent, clearChat, compactChat, decideAgent, openSettings, inFolder, navigate, patch, placeName, setAutoApply, settings,
+  stopAgent, tickAgent, toggleAssistant,
 } from "../store";
 import type { Message, Tab } from "../store";
 import { FileIcon, Glyph } from "./Icon";
+import { Markdown } from "./markdown";
 import { lastPart, stepGroups } from "./proposal";
 import type { Group } from "./proposal";
 import { SaveItem } from "./SaveItem";
@@ -35,9 +36,9 @@ function useStarters(path: PathKey, ready: boolean): string[] {
   return found?.length ? found : EXAMPLES.map((k) => t(k));
 }
 
-/** Whether a new request can be sent from this tab. */
+/** Whether a request can be sent from this tab. While the assistant works, it waits its turn. */
 function usable(tab: Tab, on: boolean) {
-  return on && inFolder(tab) && !tab.error && !tab.agent;
+  return on && inFolder(tab) && !tab.error;
 }
 
 /** Must be keyed by tab. Files dropped on it are only attached. */
@@ -76,14 +77,24 @@ export function Assistant({ tab }: { tab: Tab }) {
 
 function Log({ tab, on }: { tab: Tab; on: boolean }) {
   const box = useRef<HTMLDivElement>(null);
+  // Follows what is being added, unless the user has scrolled up to read.
+  const follows = useRef(true);
   const last = tab.chat.at(-1);
   const examples = useStarters(tab.path, on && inFolder(tab) && !tab.chat.length);
   useLayoutEffect(() => {
-    // An answer starts with what it says, even if its suggestions are long.
-    box.current!.querySelector(".message:last-of-type")?.scrollIntoView({ block: last?.reply ? "start" : "end" });
-  }, [last?.id, last?.reply, last?.error]);
+    follows.current = true;
+  }, [last?.id]);
+  useLayoutEffect(() => {
+    if (follows.current) box.current!.scrollTop = box.current!.scrollHeight;
+  });
   return (
-    <div ref={box} class="chat" role="log" aria-live="polite" tabIndex={0}>
+    <div
+      ref={box} class="chat" role="log" aria-live="polite" tabIndex={0}
+      onScroll={(e) => {
+        const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
+        follows.current = scrollHeight - scrollTop - clientHeight < 48;
+      }}
+    >
       {!on && (
         <div class="intro">
           <p>{t("agentOff")}</p>
@@ -113,7 +124,7 @@ function Log({ tab, on }: { tab: Tab; on: boolean }) {
           )}
         </Fragment>
       ))}
-      {tab.compacting && last?.state !== "waiting" && (
+      {tab.compacting && (last?.reply || last?.error) && (
         <p class="thinking muted"><span class="spinner" /><span class="text">{t("agentCompacting")}</span></p>
       )}
     </div>
@@ -122,19 +133,29 @@ function Log({ tab, on }: { tab: Tab; on: boolean }) {
 
 function Exchange({ tab, message: m, on, last }: { tab: Tab; message: Message; on: boolean; last: boolean }) {
   const { reply, error } = m;
-  const ready = last && usable(tab, on);
+  const agent = !reply && !error ? tab.agent : null;
+  const ready = last && usable(tab, on) && !tab.agent;
+  const applied = reply?.batches.some((b) => !b.declined && b.done > 0);
   return (
     <div class="message">
       <p class="asked">{m.user}</p>
-      {m.state === "waiting" && (
-        <p class="thinking muted">
-          <span class="spinner" />
-          <span class="text">
-            {tab.compacting ? t("agentCompacting") : tab.agent?.current ? t("agentLooking", tab.agent.current) : t("agentThinking")}
-          </span>
-        </p>
+      <Events trail={reply?.trail ?? agent?.trail ?? []} batches={reply?.batches} />
+      {agent && (
+        <>
+          {agent.writing && <Markdown text={agent.writing}><span class="caret" /></Markdown>}
+          {agent.plan.length > 0 && <Plan plan={agent.plan} />}
+          {agent.pending ? (
+            <Proposal tab={tab} plan={agent.pending} off={agent.off} />
+          ) : !agent.writing && (
+            <p class="thinking muted">
+              <span class="spinner" />
+              <span class="text">
+                {tab.compacting ? t("agentCompacting") : agent.current ? t("agentLooking", agent.current) : t("agentThinking")}
+              </span>
+            </p>
+          )}
+        </>
       )}
-      {m.state === "waiting" && !!tab.agent?.trail.length && <Trail trail={tab.agent.trail} />}
       {error && (
         <p class={error.code === "cancelled" ? "muted" : "warning"} role="alert">
           {errorText(error.code)} {error.code !== "cancelled" && <small>{error.detail}</small>}
@@ -142,29 +163,31 @@ function Exchange({ tab, message: m, on, last }: { tab: Tab; message: Message; o
       )}
       {reply && (
         <>
-          {reply.trail.length > 0 && (
-            <details class="trail">
-              <summary class="muted">{t("agentSteps", number(reply.trail.length))}</summary>
-              <Trail trail={reply.trail} />
-            </details>
+          {reply.text && <Markdown text={reply.text} />}
+          {reply.links.length > 0 && (
+            <ul class="links">
+              {reply.links.map((link) => (
+                <li key={link.path}>
+                  <button
+                    class="link" title={link.path}
+                    onClick={() => void navigate(tab.id, link.folder, { select: [link.path] })}
+                  >
+                    <FileIcon icon={link.kind === "dir" ? { kind: "folder" } : { kind: "path", value: link.path }} />
+                    <span class="text">{link.name}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
-          {reply.text && <p class="answer">{reply.text}</p>}
           {reply.plan.length > 0 && <Plan plan={reply.plan} />}
-          {reply.draft && <Proposal tab={tab} message={m} plan={reply.draft.plan} />}
-          {reply.proposed && !reply.draft && <p class="muted">{t("agentNothing")}</p>}
+          {reply.proposed && <p class="muted">{t("agentNothing")}</p>}
           {reply.rejected.length > 0 && (
             <details>
               <summary>{t("agentRejected", number(reply.rejected.length))}</summary>
-              <ul class="targets failures">
-                {reply.rejected.slice(0, 100).map((f, i) => (
-                  <li key={i}>
-                    <span class="path" title={f.path}>{f.path}</span>
-                    <span title={f.error.detail}>{errorText(f.error.code)}</span>
-                  </li>
-                ))}
-              </ul>
+              <Failures failures={reply.rejected} />
             </details>
           )}
+          {applied && <SaveItem item={{ kind: "recipe", prompt: m.user, name: m.user.slice(0, 60) }} />}
           {reply.choices.length > 0 && (
             <div class="choices">
               {reply.choices.map((c) => (
@@ -185,12 +208,47 @@ function Exchange({ tab, message: m, on, last }: { tab: Tab; message: Message; o
   );
 }
 
-function Trail({ trail }: { trail: Look[] }) {
+function Failures({ failures }: { failures: AgentReply["rejected"] }) {
   return (
-    <ol class="steps">
-      {trail.map(({ action, target, found }, i) => {
+    <ul class="targets failures">
+      {failures.slice(0, 100).map((f, i) => (
+        <li key={i}>
+          <span class="path" title={f.path}>{f.path}</span>
+          <span title={f.error.detail}>{errorText(f.error.code)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+type Look = Extract<AgentEvent, { type: "look" }>;
+type Made = Extract<AgentEvent, { type: "changes" }>;
+
+/** What the assistant said and did, in order. Looks in a row share a list. */
+function Events({ trail, batches }: { trail: AgentEvent[]; batches?: Batch[] }) {
+  const parts: (Exclude<AgentEvent, Look> | Look[])[] = [];
+  for (const event of trail) {
+    const last = parts.at(-1);
+    if (event.type !== "look") parts.push(event);
+    else if (Array.isArray(last)) last.push(event);
+    else parts.push([event]);
+  }
+  return (
+    <>
+      {parts.map((part, i) =>
+        Array.isArray(part) ? <Looks key={i} looks={part} />
+        : part.type === "say" ? <Markdown key={i} text={part.text} />
+        : <Outcome key={i} made={part} batch={batches?.[part.batch]} />)}
+    </>
+  );
+}
+
+function Looks({ looks }: { looks: Look[] }) {
+  return (
+    <ol class="steps trail">
+      {looks.map(({ action, target, found }, i) => {
         const name = target || t("openFolder");
-        const count = found === null || action === "peek" ? ""
+        const count = found === null || action === "peek" || action === "read" ? ""
           : action === "survey" ? t("files", number(found))
           : action === "view" ? t("viewedPictures", number(found))
           : action === "trend" ? t("trendRecords", number(found))
@@ -206,7 +264,26 @@ function Trail({ trail }: { trail: Look[] }) {
   );
 }
 
-function Plan({ plan }: { plan: AgentReply["plan"] }) {
+/** What became of suggested changes. With the `batch`, it opens to show them. */
+function Outcome({ made, batch }: { made: Made; batch?: Batch }) {
+  const text = made.declined ? t("agentDeclined", number(made.steps)) : t("agentApplied", number(made.done));
+  const failed = made.failed > 0 && <span class="failed"> {t("agentFailed", number(made.failed))}</span>;
+  const state = made.declined ? "declined" : "applied";
+  if (!batch) return <p class="outcome" data-state={state} role="status">{text}{failed}</p>;
+  const { plan, picked, failures } = batch;
+  const off = new Set(plan.steps.flatMap((_, i) => (batch.declined || picked.includes(i) ? [] : [i])));
+  return (
+    <details class="proposal" data-state={state}>
+      <summary class="outcome">{text}{failed}</summary>
+      <div class="groups">
+        {stepGroups(plan).map((group) => <Steps key={group.key} group={group} plan={plan} off={off} />)}
+      </div>
+      {failures.length > 0 && <Failures failures={failures} />}
+    </details>
+  );
+}
+
+function Plan({ plan }: { plan: PlanStep[] }) {
   const next = plan.findIndex((p) => !p.done);
   return (
     <section class="plan" aria-label={t("agentPlan")}>
@@ -223,44 +300,29 @@ function Plan({ plan }: { plan: AgentReply["plan"] }) {
   );
 }
 
-function Proposal({ tab, message: m, plan }: { tab: Tab; message: Message; plan: Draft }) {
+/** Changes that wait for the user: the assistant goes on once they decide. */
+function Proposal({ tab, plan, off: unticked }: { tab: Tab; plan: Draft; off: number[] }) {
   const { steps } = plan;
-  const open = m.state === "open";
-  const off = new Set(m.off);
-  const picked = steps.flatMap((_, i) => (off.has(i) ? [] : [i]));
-  const trashed = picked.filter((i) => steps[i].op === "trash").length;
-  const turn = (indices: number[], on: boolean) => {
-    for (const i of indices) {
-      if (on) off.delete(i);
-      else off.add(i);
-    }
-    patchMessage(tab.id, m.id, { off: [...off] });
-  };
+  const off = new Set(unticked);
+  const picked = steps.filter((_, i) => !off.has(i));
+  const trashed = picked.filter((s) => s.op === "trash").length;
+  const turn = (indices: number[], on: boolean) => tickAgent(tab.id, indices, on);
   return (
-    <section class="proposal" data-state={m.state} aria-label={t("agentChanges", number(steps.length))}>
+    <section class="proposal" data-state="open" aria-label={t("agentChanges", number(steps.length))}>
       <label class="check">
-        <Tick all={steps.length} on={picked.length} disabled={!open} change={(on) => turn(steps.map((_, i) => i), on)} />
+        <Tick all={steps.length} on={picked.length} disabled={false} change={(on) => turn(steps.map((_, i) => i), on)} />
         <strong>{t("agentChanges", number(steps.length))}</strong>
       </label>
       <div class="groups">
-        {stepGroups(plan).map((group) => (
-          <Steps key={group.key} group={group} plan={plan} off={off} open={open} turn={turn} />
-        ))}
+        {stepGroups(plan).map((group) => <Steps key={group.key} group={group} plan={plan} off={off} turn={turn} />)}
       </div>
-      {(open || m.state === "applied") && <SaveItem item={{ kind: "recipe", prompt: m.user, name: m.user.slice(0, 60) }} />}
       {plan.recyclesSources && <p class="warning">{t("agentCrossVolume")}</p>}
-      {open ? (
-        <footer>
-          <button class="apply primary" disabled={!picked.length || busy.value} onClick={() => void applyDraft(tab.id, m.id)}>
-            {trashed ? t("agentApplyTrash", number(picked.length), number(trashed)) : t("agentApply", number(picked.length))}
-          </button>
-          <button class="dismiss standard" onClick={() => dismissDraft(tab.id, m.id)}>{t("agentDismiss")}</button>
-        </footer>
-      ) : (
-        <p class="outcome" role="status">
-          {m.state === "applied" ? t("agentApplied", number(m.done)) : t(m.state === "running" ? "working" : "agentDismissed")}
-        </p>
-      )}
+      <footer>
+        <button class="apply primary" disabled={!picked.length} onClick={() => decideAgent(tab.id, true)}>
+          {trashed ? t("agentApplyTrash", number(picked.length), number(trashed)) : t("agentApply", number(picked.length))}
+        </button>
+        <button class="dismiss standard" onClick={() => decideAgent(tab.id, false)}>{t("agentDismiss")}</button>
+      </footer>
     </section>
   );
 }
@@ -279,8 +341,9 @@ function Tick({ all, on, disabled, label, change }: {
   );
 }
 
-function Steps({ group, plan, off, open, turn }: {
-  group: Group; plan: Draft; off: ReadonlySet<number>; open: boolean; turn: (indices: number[], on: boolean) => void;
+/** Without `turn`, they only show what was decided. */
+function Steps({ group, plan, off, turn }: {
+  group: Group; plan: Draft; off: ReadonlySet<number>; turn?: (indices: number[], on: boolean) => void;
 }) {
   const [limit, setLimit] = useState(SHOWN);
   const { indices, trash, folder } = group;
@@ -289,8 +352,8 @@ function Steps({ group, plan, off, open, turn }: {
     <div class={trash ? "group trash" : "group"}>
       <label class="check">
         <Tick
-          all={indices.length} on={indices.filter((i) => !off.has(i)).length} disabled={!open}
-          change={(on) => turn(indices, on)}
+          all={indices.length} on={indices.filter((i) => !off.has(i)).length} disabled={!turn}
+          change={(on) => turn?.(indices, on)}
         />
         {trash ? <Glyph name="trash" /> : <FileIcon icon={{ kind: "folder" }} />}
         <strong class="text" title={name}>{name}</strong>
@@ -301,9 +364,15 @@ function Steps({ group, plan, off, open, turn }: {
         {indices.slice(0, limit).map((i) => (
           <li key={i}>
             <label class="check">
-              <Tick all={1} on={off.has(i) ? 0 : 1} disabled={!open} change={(on) => turn([i], on)} />
+              <Tick all={1} on={off.has(i) ? 0 : 1} disabled={!turn} change={(on) => turn?.([i], on)} />
               <Change step={plan.steps[i]} />
             </label>
+            {plan.steps[i].op === "write" && (
+              <details class="written">
+                <summary class="muted">{t("agentShowText")}</summary>
+                <pre>{plan.steps[i].text}</pre>
+              </details>
+            )}
           </li>
         ))}
       </ul>
@@ -318,11 +387,13 @@ function Steps({ group, plan, off, open, turn }: {
 
 function Change({ step }: { step: Step }) {
   const { op, from, name, size, renumbered, files } = step;
-  if (op === "create") {
+  if (op === "create" || op === "write") {
     return (
       <>
         <span class="text">{name}</span>
-        <span class="badge">{t("newFolder")}</span>
+        <span class="badge">{t(op === "create" ? "newFolder" : "newFile")}</span>
+        {renumbered && <span class="badge">{t("agentRenumbered")}</span>}
+        {op === "write" && size !== null && <span class="muted">{bytes(size)}</span>}
       </>
     );
   }
@@ -341,7 +412,8 @@ function Change({ step }: { step: Step }) {
 }
 
 function Prompt({ tab, on }: { tab: Tab; on: boolean }) {
-  const { id, agent, attached, prompt, chat } = tab;
+  const { id, agent, prompt, chat, queued } = tab;
+  const auto = settings.value?.ai.autoApply === true;
   const ready = usable(tab, on);
   const [previewKey, setPreviewKey] = useState<string | null>(null);
   const send = () => ready && void askAgent(id, prompt);
@@ -354,6 +426,21 @@ function Prompt({ tab, on }: { tab: Tab; on: boolean }) {
       }}
     >
       <Scope tab={tab} />
+      {queued.length > 0 && (
+        <div class="scope-line attached queued" role="group" aria-label={t("agentQueued")}>
+          {queued.map((text, i) => (
+            <span key={i} class="scope-chip" title={text}>
+              <span class="text">{text}</span>
+              <button
+                type="button" aria-label={t("agentDetach", text)} title={t("agentDetach", text)}
+                onClick={() => patch(id, { queued: queued.filter((_, n) => n !== i) })}
+              >
+                <Glyph name="close" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
       {savedItems.value.some(item => item.kind === "recipe") && <details>
         <summary>{t("savedRecipes")}</summary>
         {savedItems.value.map(item => item.kind === "recipe" && <div key={item.key}>
@@ -379,7 +466,10 @@ function Prompt({ tab, on }: { tab: Tab; on: boolean }) {
         onKeyDown={(e) => {
           // Enter also confirms text that is still being composed.
           if (e.isComposing) return;
-          if (e.key === "Escape") document.getElementById("list")?.focus();
+          if (e.key === "Escape") {
+            if (agent) stopAgent(id);
+            else document.getElementById("list")?.focus();
+          }
           const asked = chat.at(-1)?.user;
           if (e.key === "ArrowUp" && !prompt && asked) {
             e.preventDefault();
@@ -391,12 +481,14 @@ function Prompt({ tab, on }: { tab: Tab; on: boolean }) {
         }}
       />
       <footer>
-        <small class="grow">{attached.length ? "" : t("agentDropHint")}</small>
-        {agent ? (
-          <button id="agent-stop" type="button" class="standard" onClick={() => stopAgent(id)}>{t("cancel")}</button>
-        ) : (
-          <button id="agent-send" class="primary" disabled={!ready || !prompt.trim()}>{t("agentSend")}</button>
-        )}
+        <button
+          id="agent-mode" type="button" class="link grow" aria-pressed={auto} disabled={!on}
+          title={`${t("agentModeHelp")} (/auto)`} onClick={() => void setAutoApply(!auto)}
+        >
+          {t(auto ? "agentAuto" : "agentAsk")}
+        </button>
+        {agent && <button id="agent-stop" type="button" class="standard" title="Esc" onClick={() => stopAgent(id)}>{t("cancel")}</button>}
+        <button id="agent-send" class="primary" disabled={!ready || !prompt.trim()}>{t(agent ? "agentQueue" : "agentSend")}</button>
       </footer>
     </form>
   );
@@ -423,7 +515,9 @@ function Scope({ tab }: { tab: Tab }) {
       </div>
     );
   }
-  if (!selected.size || !inFolder(tab)) return <div class="scope-line muted">{t("agentWholeFolder")}</div>;
+  if (!selected.size || !inFolder(tab)) {
+    return <div class="scope-line muted" title={t("agentDropHint")}>{t("agentWholeFolder")}</div>;
+  }
   return (
     <label class="scope-line check">
       <input

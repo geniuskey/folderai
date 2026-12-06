@@ -1,6 +1,6 @@
 //! How far a long operation is, and a way to stop it.
 
-use crate::{lock, Code, Result};
+use crate::{lock, paths::PathKey, Code, Result};
 use serde::Serialize;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,9 +17,35 @@ pub struct Status {
     pub bytes: Option<u64>,
     /// Name of the file or folder being worked on.
     pub current: String,
-    /// What the assistant has looked at so far.
+    /// What the assistant has done so far.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub trail: Vec<Look>,
+    pub trail: Vec<Event>,
+    /// What the assistant is saying right now, as far as it has come.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub writing: String,
+    /// The assistant's to-do list.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub plan: Vec<PlanStep>,
+    /// Changes wait for the user to decide.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pending: bool,
+}
+
+/// Something the assistant did during a request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Event {
+    Say { text: String },
+    Look(Look),
+    /// Changes that the user decided on. `batch` counts them from 0, and
+    /// `moved` has the folders that went elsewhere.
+    Changes { batch: usize, steps: usize, done: usize, failed: usize, declined: bool, moved: Vec<(PathKey, PathKey)> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PlanStep {
+    pub step: String,
+    pub done: bool,
 }
 
 /// One look around by the assistant. An empty target is the open folder.
@@ -66,8 +92,23 @@ impl Progress {
         lock(&self.status).current = crate::paths::display_name(path);
     }
 
-    pub(crate) fn looked(&self, look: Look) {
-        lock(&self.status).trail.push(look);
+    pub(crate) fn happened(&self, event: Event) {
+        let mut status = lock(&self.status);
+        status.writing.clear();
+        status.trail.push(event);
+    }
+
+    pub(crate) fn writing(&self, text: String) {
+        lock(&self.status).writing = text;
+    }
+
+    pub(crate) fn planned(&self, plan: &[PlanStep]) {
+        lock(&self.status).plan = plan.to_vec();
+    }
+
+    /// Marks that the user is being waited for, or no longer.
+    pub fn waiting(&self, pending: bool) {
+        lock(&self.status).pending = pending;
     }
 
     pub(crate) fn copied(&self, bytes: u64) {

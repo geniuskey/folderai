@@ -719,7 +719,21 @@ dialog .scope p { margin: 4px 0 0; }
 .compacted p { white-space: pre-wrap; font-size: 0.9em; }
 .steps { margin: 4px 0; padding: 0; list-style: none; font: 12px/18px ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--muted); }
 .steps li::before { content: "\2022  "; }
-.trail summary { width: fit-content; font-size: 12px; cursor: default; }
+.answer > * { margin: 8px 0; }
+.answer :is(ul, ol) { padding-left: 22px; }
+.answer ul { list-style: disc; }
+.answer ol { list-style: decimal; }
+.answer li { padding: 1px 0; }
+.answer :is(code, pre) { font: 12px/18px ui-monospace, "Cascadia Mono", Consolas, monospace; }
+.answer code { border-radius: 3px; padding: 1px 4px; background: var(--hover); }
+.answer pre, .written pre { overflow: auto; max-height: 40vh; border-radius: 6px; padding: 8px 10px; background: var(--field); white-space: pre; user-select: text; }
+.answer pre code { padding: 0; background: none; }
+.caret { display: inline-block; width: 7px; height: 1em; margin-left: 2px; vertical-align: text-bottom; background: currentColor; animation: caret 1s steps(2, start) infinite; }
+@keyframes caret { to { visibility: hidden; } }
+.chat p.outcome { color: var(--muted); font-size: 12px; }
+.outcome .failed { color: var(--danger); }
+.links { margin: 8px 0; }
+.links button { display: flex; align-items: center; gap: 6px; max-width: 100%; height: 24px; }
 .plan { margin: 8px 0; }
 .plan ul { margin: 4px 0 0; padding: 0; list-style: none; }
 .plan li { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; overflow-wrap: anywhere; }
@@ -732,6 +746,12 @@ dialog .scope p { margin: 4px 0 0; }
 .next .chip { max-width: 100%; white-space: normal; text-align: left; }
 .proposal { margin-top: 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--surface); overflow: clip; }
 .proposal > .check, .proposal > footer, .proposal > .outcome { margin: 0; padding: 9px 12px; }
+details.proposal > .outcome { font-size: 12px; cursor: default; }
+details.proposal:not([open]) > .outcome { color: var(--muted); }
+details.proposal > .failures { margin: 0; border-width: 1px 0 0; border-radius: 0; }
+.written { margin: 2px 0 4px 24px; }
+.written summary { width: fit-content; font-size: 12px; cursor: default; }
+.written pre { margin: 4px 0 0; font: 12px/18px ui-monospace, "Cascadia Mono", Consolas, monospace; }
 .proposal .warning { margin: 0; border-radius: 0; }
 .proposal input[type="checkbox"] { width: 16px; height: 16px; flex: none; }
 .proposal .check { min-width: 0; }
@@ -747,6 +767,8 @@ dialog .scope p { margin: 4px 0 0; }
 .proposal footer, .prompt footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .prompt { display: grid; gap: 8px; flex: none; border-top: 1px solid var(--line); padding: 10px 14px 12px; }
 .prompt footer { flex-wrap: nowrap; }
+.prompt footer .link { text-align: left; font-size: 12px; }
+.prompt footer .link[aria-pressed="true"] { color: var(--warn-ink); }
 textarea {
   width: 100%; border: 1px solid var(--edge); border-radius: 4px; padding: 7px 10px; background: var(--field);
   color: inherit; font: inherit; resize: none; user-select: text;
@@ -903,7 +925,7 @@ pre.wrap .hl { width: auto; }
   .examples { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .spinner { animation: none; }
+  .spinner, .caret { animation: none; }
   .progress::after { width: 100%; animation: none; }
 }
 @media (forced-colors: active) {

@@ -272,7 +272,7 @@ describe("sunburst", () => {
 });
 
 describe("suggested changes", () => {
-  const step = (op: "create" | "move" | "trash", from: string, folder: string, name: string) => ({
+  const step = (op: "create" | "move" | "trash" | "write", from: string, folder: string, name: string) => ({
     op, from, folder, name, path: from || null, kind: "file" as const, size: 1, renumbered: false, files: null,
   });
 
@@ -290,6 +290,7 @@ describe("suggested changes", () => {
     expect(describeStep(step("move", "\\\\srv\\secret\\a.txt", "\\\\srv\\secret", "b.txt"))).toBe("a.txt -> secret/b.txt");
     expect(describeStep(step("create", "", "new", "x"))).toBe("create new/x");
     expect(describeStep(step("trash", "a.txt", "", "a.txt"))).toBe("trash a.txt");
+    expect(describeStep(step("write", "", "notes", "index.md"))).toBe("write notes/index.md");
   });
 });
 

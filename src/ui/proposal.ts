@@ -25,5 +25,5 @@ const told = (path: string) => (/^([a-z]:|[\\/])/i.test(path) ? lastPart(path) :
 export function describeStep({ op, from, folder, name }: Pick<Step, "op" | "from" | "folder" | "name">): string {
   const to = [told(folder), name].filter(Boolean).join("/").replaceAll("\\", "/");
   const old = told(from).replaceAll("\\", "/");
-  return op === "create" ? `create ${to}` : op === "trash" ? `trash ${old}` : `${old} -> ${to}`;
+  return op === "create" ? `create ${to}` : op === "write" ? `write ${to}` : op === "trash" ? `trash ${old}` : `${old} -> ${to}`;
 }

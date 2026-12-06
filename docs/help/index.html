@@ -233,6 +233,10 @@
   <ul>
     <li>Press <kbd>Ctrl+I</kbd> to open the <strong>Assistant</strong> and describe what to do, such as &ldquo;Sort the files by type&rdquo; or &ldquo;Move photos to folders by year and month&rdquo;. It looks through the folder first, then suggests changes folder by folder.</li>
     <li>Nothing changes until you press <strong>Apply</strong>. Pick only the changes you want; <kbd>Ctrl+Z</kbd> right after undoes them all at once.</li>
+    <li>Once you apply, the assistant checks the result and goes on with the next step until the request is finished. What it looked at and what it changed stay in the chat, in order. <strong>Don&rsquo;t apply</strong> stops it there.</li>
+    <li>Switch <strong>Ask before changes</strong> below the prompt to <strong>Apply changes automatically</strong>, or type <code>/auto</code>, to have changes made without asking. Sending things to the Recycle Bin is always asked about first.</li>
+    <li>Requests you send while the assistant works wait their turn. <kbd>Esc</kbd> or <strong>Cancel</strong> stops it; changes already made stay.</li>
+    <li>Ask for something like &ldquo;Make a list of the files in this folder&rdquo; and it writes a new text file. It never replaces an existing one. With <strong>Send parts of file contents to the AI</strong> on, it can read text files and search inside them.</li>
     <li>Select items, or drop them on the chat, to change only those. Big jobs are split into a <strong>Plan</strong> of steps, and the assistant asks when a request could mean several things.</li>
     <li>Type <code>/compact</code> to sum up a long chat, or <code>/clear</code> (or <strong>New chat</strong>) to start over. Save a request you use often with <strong>Save organizing request</strong>. Each tab has its own chat.</li>
     <li>With <strong>Show photos and pictures to the AI</strong> on and a model that understands images, the assistant can sort photos, screenshots and scans by what they show, for example &ldquo;Put receipt photos in their own folder&rdquo;. If your chat model can&rsquo;t see images, choose a <strong>Model for pictures</strong>.</li>

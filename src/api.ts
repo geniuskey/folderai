@@ -52,6 +52,8 @@ export type AiSettings = {
   sendImages: boolean;
   /** Empty means `model`. */
   visionModel: string;
+  /** The assistant's changes are made without asking, except what goes to the Recycle Bin. */
+  autoApply: boolean;
 };
 export type PreviewKind = "text" | "image" | "pdf" | "video" | "audio" | "thumbnail" | "none";
 export type PreviewSettings = {
@@ -299,11 +301,29 @@ export type TrashPlan = { items: PlanItem[]; rejected: Failure[] };
 export type Change = Action | "rename" | "create" | "trash" | "organize" | "compress" | "extract" | "edit";
 export type History = { undo: Change | null; redo: Change | null };
 export type Preview = { id: number; kind: Change; recycles: PathKey[] };
-/** A tool that the assistant used. An empty target is the open folder. `found` counts what it listed, found, read or surveyed. */
-export type Look = { action: "list" | "find" | "peek" | "survey" | "view" | "trend"; target: string; found: number | null };
-/** `trail` only comes from the assistant. */
+/** Something the assistant did during a request, in order. */
+export type AgentEvent =
+  | { type: "say"; text: string }
+  /** A tool it used. An empty target is the open folder. `found` counts what it listed, found, read or surveyed. */
+  | {
+    type: "look"; action: "list" | "find" | "peek" | "survey" | "view" | "trend" | "read" | "grep"; target: string;
+    found: number | null;
+  }
+  /** Changes that were decided on. `batch` is their place in `AgentReply.batches`. `moved` has only folders that went elsewhere. */
+  | {
+    type: "changes"; batch: number; steps: number; done: number; failed: number; declined: boolean;
+    moved: [from: PathKey, to: PathKey][];
+  };
+export type PlanStep = { step: string; done: boolean };
+/** All but the first five only come from the assistant, while it works. */
 export type Status = {
-  done: number; items: number; copied: number; bytes: number | null; current: string; trail?: Look[];
+  done: number; items: number; copied: number; bytes: number | null; current: string;
+  trail?: AgentEvent[];
+  /** What the model is saying right now. */
+  writing?: string;
+  plan?: PlanStep[];
+  /** Changes wait for the user to decide. */
+  pending?: boolean;
 };
 /** `computer` is This PC. */
 export type MenuTarget = { items: PathKey[] } | { background: PathKey } | "computer";
@@ -329,8 +349,9 @@ export type Answer = {
 
 /** One change that the assistant suggests. The app checked it, but has not made it. */
 export type Step = {
-  op: "create" | "move" | "trash";
-  /** Nothing for a new folder. */
+  /** `write` makes a new text file. */
+  op: "create" | "move" | "trash" | "write";
+  /** Nothing for a new folder or file. */
   path: PathKey | null;
   /** Where it is now, relative to the open folder. */
   from: string;
@@ -343,6 +364,8 @@ export type Step = {
   renumbered: boolean;
   /** How many files a folder for the Recycle Bin has. */
   files: number | null;
+  /** What a new text file holds. */
+  text?: string;
 };
 export type Draft = {
   root: PathKey;
@@ -354,24 +377,31 @@ export type Draft = {
 };
 /** An earlier exchange, as the model is reminded of it. */
 export type Turn = { user: string; reply: string; changes: string[]; applied: boolean };
+/** Changes the user decided on, and what came of them. */
+export type Batch = { plan: Draft; picked: number[]; done: number; failures: Failure[]; declined: boolean };
+/** An item an answer is about. */
+export type Link = { path: PathKey; folder: PathKey; name: string; kind: Kind };
 export type AgentReply = {
+  /** The final answer. Empty after changes were declined. */
   text: string;
   /** Folders it looked into, and names it searched for. */
   looked: string[];
-  draft: { token: number; plan: Draft } | null;
-  /** It suggested changes, whether or not any were left. */
+  /** Everything before the final answer. */
+  trail: AgentEvent[];
+  batches: Batch[];
+  /** Its last act was to suggest changes, of which none were left. */
   proposed: boolean;
   /** Suggestions that the app has turned down. */
   rejected: Failure[];
-  trail: Look[];
   /** Its to-do list for work in several steps. */
-  plan: { step: string; done: boolean }[];
+  plan: PlanStep[];
   /** The text is a question, and each choice is a request that answers it. */
   choices: string[];
   /** Requests that could come next. */
   next: string[];
+  /** Items the answer is about, to show in the list. */
+  links: Link[];
 };
-export type Organized = { report: Report; moved: [from: PathKey, to: PathKey][] };
 /** An address that the typed text may be heading for. */
 export type Completion = { text: string; path: PathKey; folder: boolean };
 /** A type of document in Explorer's "New" menu. */
@@ -551,8 +581,11 @@ export const api = {
     invoke<TabOutcome>("tab_drop", { drag, step, at, handoff, scan, alone }),
   tabCancel: (drag: number, step: number) => invoke<void>("tab_cancel", { drag, step }),
   agentStart: () => invoke<number>("agent_start"),
-  /** `job` comes from `agentStart`, and can be followed and cancelled like any other. */
-  /** `summary` sums up the exchanges before `history`, as `agentCompact` made it. */
+  /**
+   * `job` comes from `agentStart`, and can be followed and cancelled like any other. It lasts until the assistant is
+   * done, also while changes wait for a decision. `summary` sums up the exchanges before `history`, as
+   * `agentCompact` made it.
+   */
   agentAsk: (
     job: number, root: PathKey, scope: PathKey[], text: string, korean: boolean, history: Turn[], summary: string | null,
   ) => invoke<AgentReply>("agent_ask", { job, root, scope, text, korean, history, summary }),
@@ -561,8 +594,10 @@ export const api = {
     invoke<string>("agent_compact", { job, summary, turns, korean }),
   /** Requests that suit what is in the folder, made without the model. */
   agentSuggest: (root: PathKey, korean: boolean) => invoke<string[]>("agent_suggest", { root, korean }),
-  /** Only runs the steps at these positions. */
-  organize: (token: number, picked: number[]) => invoke<Organized>("organize", { token, picked }),
+  /** The changes of job `job` that wait for a decision. */
+  agentPending: (job: number) => invoke<Draft | null>("agent_pending", { job }),
+  /** Runs only the steps at these positions, or none of them for `null`, which ends the request. */
+  agentDecide: (job: number, picked: number[] | null) => invoke<void>("agent_decide", { job, picked }),
   aiModels: (endpoint: string) => invoke<string[]>("ai_models", { endpoint }),
   aiAsk: (scan: number, node: number, question: string, korean: boolean) =>
     invoke<Answer>("ai_ask", { scan, node, question, korean }),

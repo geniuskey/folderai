@@ -27,6 +27,9 @@ pub struct AiSettings {
     pub send_images: bool,
     /// The model that looks at pictures. Empty means `model`.
     pub vision_model: String,
+    /// Makes the assistant's changes without asking first, except when
+    /// they remove something.
+    pub auto_apply: bool,
 }
 
 impl Default for AiSettings {
@@ -38,6 +41,7 @@ impl Default for AiSettings {
             send_contents: false,
             send_images: false,
             vision_model: String::new(),
+            auto_apply: false,
         }
     }
 }
@@ -217,7 +221,7 @@ mod tests {
                 "driveLetters": true, "hideEmptyDrives": true, "colorSpecial": false,
                 "tooltips": true, "iconsOnly": false, "statusBar": true, "typeToSearch": false, "confirmTrash": false,
                 "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "sizeRecords": true, "sizeAlerts": true, "tray": true, "autostart": false, "autostartAsked": false, "winE": false, "hotkey": "Alt+Space", "autoUpdate": true, "favorites": ["D:/Work"],
-                "ai": { "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "model": "m", "sendContents": false, "sendImages": false, "visionModel": "" },
+                "ai": { "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "model": "m", "sendContents": false, "sendImages": false, "visionModel": "", "autoApply": false },
                 "preview": { "types": {}, "sniffText": true },
             })
         );

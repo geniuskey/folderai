@@ -13,6 +13,7 @@ mod tray;
 mod windows;
 
 use folderai_core::agent::{self, Draft, Turn};
+use folderai_core::history::Change;
 use folderai_core::archive;
 use folderai_core::edit;
 use folderai_core::ai::{self, Answer};
@@ -52,7 +53,8 @@ use shell_host::{Action, At, ShellHost};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::http::{header, HeaderValue, Request, Response, StatusCode};
 use tauri::webview::PageLoadEvent;
@@ -65,7 +67,55 @@ enum Plan {
     Trash(TrashPlan),
     /// Skips the Recycle Bin.
     Delete(TrashPlan),
-    Organize(Draft),
+}
+
+/// Changes of the assistant's running request that wait for the user.
+struct Pending {
+    draft: Draft,
+    /// The steps to run, or `None` to turn them down, once the user decided.
+    answer: Option<Option<Vec<usize>>>,
+}
+
+/// Asks the user in the window about the assistant's changes, unless the
+/// settings let them run right away. Removing always asks.
+struct Asking<'a> {
+    app: &'a App,
+    job: u64,
+}
+
+impl agent::Gate for Asking<'_> {
+    fn decide(&self, draft: &Draft, progress: &Progress) -> Result<Option<Vec<usize>>> {
+        let removes = draft.steps.iter().any(|step| step.op == agent::Op::Trash);
+        if lock(&self.app.settings).ai.auto_apply && !removes {
+            return Ok(Some((0..draft.steps.len()).collect()));
+        }
+        let mut waiting = lock(&self.app.approvals);
+        waiting.insert(self.job, Pending { draft: draft.clone(), answer: None });
+        progress.waiting(true);
+        let answer = loop {
+            if progress.is_cancelled() {
+                break None;
+            }
+            if let Some(answer) = waiting.get_mut(&self.job).and_then(|pending| pending.answer.take()) {
+                break Some(answer);
+            }
+            let waited = self.app.decided.wait_timeout(waiting, Duration::from_millis(200));
+            waiting = waited.unwrap_or_else(|e| e.into_inner()).0;
+        };
+        waiting.remove(&self.job);
+        drop(waiting);
+        progress.waiting(false);
+        answer.ok_or_else(|| Code::Cancelled.into())
+    }
+
+    fn record(&self, report: Report) -> Report {
+        for change in report.chains.iter().flatten() {
+            if let Change::Moved { from, to, .. } = change {
+                lock(&self.app.searches).values().for_each(|search| search.rebase(from, to));
+            }
+        }
+        self.app.recorded(history::Kind::Organize, report)
+    }
 }
 
 struct App {
@@ -85,6 +135,9 @@ struct App {
     owners: Mutex<HashMap<u64, String>>,
     windows: Mutex<Windows>,
     plans: Mutex<HashMap<u64, Plan>>,
+    /// What the assistant wants to change in a running request, by its job.
+    approvals: Mutex<HashMap<u64, Pending>>,
+    decided: Condvar,
     /// Running operations, by the id they were started with.
     jobs: Mutex<HashMap<u64, Arc<Progress>>>,
     history: Mutex<History>,
@@ -242,18 +295,6 @@ struct Planned<T: Serialize> {
     plan: T,
 }
 
-#[derive(Serialize)]
-struct Suggested {
-    #[serde(flatten)]
-    reply: agent::Reply,
-    draft: Option<Planned<Draft>>,
-}
-
-#[derive(Serialize)]
-struct Organized {
-    report: Report,
-    moved: Vec<(PathKey, PathKey)>,
-}
 
 #[tauri::command]
 async fn boot(app: State<'_, Shared>, window: WebviewWindow) -> Result<Boot> {
@@ -1061,8 +1102,6 @@ async fn run_plan(app: State<'_, Shared>, token: u64, on_conflict: OnConflict) -
             Plan::Trash(plan) => (history::Kind::Trash, ops::run_trash(plan, progress)),
             // Nothing is kept to undo, so nothing is recorded under this kind.
             Plan::Delete(plan) => (history::Kind::Trash, ops::run_delete(plan, progress)),
-            // Only `organize` knows which of its steps the user has picked.
-            Plan::Organize(_) => (history::Kind::Organize, Report::default()),
         });
         Ok(app.recorded(kind, report))
     })
@@ -1309,7 +1348,8 @@ async fn agent_compact(app: State<'_, Shared>, job: u64, summary: String, turns:
     .await
 }
 
-/// Only reads. What the assistant suggests is kept until the user decides.
+/// Runs until the assistant is done. It only changes what the user accepts
+/// meanwhile with `agent_decide`, or all of it if the settings say so.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn agent_ask(
@@ -1321,7 +1361,7 @@ async fn agent_ask(
     korean: bool,
     history: Vec<Turn>,
     summary: Option<String>,
-) -> Result<Suggested> {
+) -> Result<agent::Reply> {
     pool(app, move |app| {
         let (settings, shown, records) = {
             let settings = lock(&app.settings);
@@ -1338,14 +1378,28 @@ async fn agent_ask(
             korean,
             now_ms: now_ms(),
             trend: records.then(|| app.trend.store()),
+            gate: Some(&Asking { app, job }),
         };
-        let mut reply = app.job(job, |progress| agent::ask(&request, progress))?;
-        let draft = reply.draft.take().map(|plan| {
-            let token = app.id();
-            lock(&app.plans).insert(token, Plan::Organize(plan.clone()));
-            Planned { token, plan }
-        });
-        Ok(Suggested { reply, draft })
+        app.job(job, |progress| agent::ask(&request, progress))
+    })
+    .await
+}
+
+/// The changes of a running request that wait for the user, if any do.
+#[tauri::command]
+async fn agent_pending(app: State<'_, Shared>, job: u64) -> Result<Option<Draft>> {
+    pool(app, move |app| Ok(lock(&app.approvals).get(&job).map(|pending| pending.draft.clone()))).await
+}
+
+/// Runs those of the waiting changes that the user picked, or none of them.
+#[tauri::command]
+async fn agent_decide(app: State<'_, Shared>, job: u64, picked: Option<Vec<usize>>) -> Result<()> {
+    pool(app, move |app| {
+        let mut waiting = lock(&app.approvals);
+        let pending = waiting.get_mut(&job).ok_or(Code::Expired)?;
+        pending.answer = Some(picked);
+        app.decided.notify_all();
+        Ok(())
     })
     .await
 }
@@ -1359,21 +1413,6 @@ async fn agent_suggest(app: State<'_, Shared>, root: PathKey, korean: bool) -> R
             (settings.shown(), settings.ai.enabled && settings.ai.send_images)
         };
         agent::suggest(&root.0, shown, korean, images, &Default::default())
-    })
-    .await
-}
-
-/// Runs those steps of a suggestion that the user has picked. It works once.
-#[tauri::command]
-async fn organize(app: State<'_, Shared>, token: u64, picked: Vec<usize>) -> Result<Organized> {
-    pool(app, move |app| {
-        let plan = lock(&app.plans).remove(&token);
-        let Some(Plan::Organize(draft)) = plan else { return Err(Code::Expired.into()) };
-        let (report, moved) = app.job(token, |progress| agent::run(&draft, &picked, progress));
-        for (from, to) in &moved {
-            lock(&app.searches).values().for_each(|search| search.rebase(&from.0, &to.0));
-        }
-        Ok(Organized { report: app.recorded(history::Kind::Organize, report), moved })
     })
     .await
 }
@@ -1648,6 +1687,8 @@ fn main() {
                 owners: Mutex::default(),
                 windows: Mutex::default(),
                 plans: Mutex::default(),
+                approvals: Mutex::default(),
+                decided: Condvar::new(),
                 jobs: Mutex::default(),
                 history: Mutex::default(),
                 tags: Mutex::new(TagStore::load(&settings_file.with_file_name("tags.json"))),
@@ -1770,7 +1811,8 @@ fn main() {
             agent_compact,
             agent_ask,
             agent_suggest,
-            organize,
+            agent_pending,
+            agent_decide,
             ai_models,
             ai_ask,
             tags_list,

@@ -4,7 +4,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
 import type {
-  AgentReply, Answer, AppError, ArcData, ChartData, Chosen, Clip, Drive, Favorite, Group, GroupBy, History, Located, Look, MenuCommand, MenuTarget, Mode, NewType, OnConflict, PastePlan, PathKey, Place, Preview, Report, Row,
+  AgentEvent, AgentReply, Answer, AppError, ArcData, ChartData, Chosen, Clip, Draft, Drive, Favorite, Group, GroupBy, History, Located, MenuCommand, MenuTarget, Mode, NewType, OnConflict, PastePlan, PathKey, Place, PlanStep, Preview, Report, Row,
   SearchSummary, Settings, SortBy, Status, Summary, TrashPlan, Turn, Update,
 } from "./api";
 import { withIds } from "./batchRename";
@@ -78,26 +78,43 @@ export type Tab = Stop & {
   compacting: boolean;
   /** What is being typed to the assistant. */
   prompt: string;
-  /** The assistant's running job, what it is looking at, and what it has used so far. */
-  agent: { job: number | null; current: string; trail: Look[] } | null;
+  /** The assistant at work, if it is. */
+  agent: Agent | null;
+  /** Requests sent while it works, which go to it one by one once it is done. */
+  queued: string[];
   /** Dropped on the chat, as the only items to work on. */
   attached: Place[];
   /** The assistant may only work on the selected items, if there are any. */
   onlySelected: boolean;
 };
 
+/** The assistant's running job, and what it has done and said so far. */
+export type Agent = {
+  job: number | null;
+  /** What it is looking at. */
+  current: string;
+  trail: AgentEvent[];
+  /** What the model is saying right now. */
+  writing: string;
+  plan: PlanStep[];
+  /** Changes that wait for the user to decide. */
+  pending: Draft | null;
+  /** Positions of those steps that the user does not want. */
+  off: number[];
+  /** How many changes were decided on when the last decision was sent, so that it is not asked for again. */
+  decided: number | null;
+};
+
+const idle: Agent = { job: null, current: "", trail: [], writing: "", plan: [], pending: null, off: [], decided: null };
+
 export type Message = {
   id: number;
   /** Where it was asked. */
   root: PathKey;
   user: string;
+  /** While both are missing, the assistant is still at it. */
   reply: AgentReply | null;
   error: AppError | null;
-  state: "waiting" | "open" | "running" | "applied" | "dismissed";
-  /** Positions of the steps that the user does not want. */
-  off: number[];
-  /** How many changes were made. */
-  done: number;
 };
 
 export type ChatSummary = {
@@ -391,7 +408,7 @@ async function addTab({ selected, ...kept }: Handoff, index = tabs.peek().length
     sort, desc, view, iconSize: iconSizeIn(view, size), group, groups: [], selected: new Set(), anchor: 0, cursor: 0, still: false, contains: null,
     analysis: false,
     order: null, scan: null, scanStarting: null, focus: null, node: null, question: "", asking: false, answer: null, aiError: null,
-    chat: [], summary: null, compacting: false, prompt: "", agent: null, attached: [], onlySelected: true,
+    chat: [], summary: null, compacting: false, prompt: "", agent: null, queued: [], attached: [], onlySelected: true,
     ...kept,
   };
   batch(() => {
@@ -411,10 +428,7 @@ async function pack(id: number): Promise<Handoff | null> {
   if (!tab) return null;
   const { path, query, back, forward, sort, desc, view, iconSize, group, analysis, order, scan, question, answer, summary, prompt, attached } = tab;
   // What is still running only reports back to this window.
-  const chat = tab.chat.map((m): Message => {
-    if (m.state === "waiting") return { ...m, state: "dismissed", error: { code: "cancelled", detail: "" } };
-    return m.state === "running" ? { ...m, state: "dismissed" } : m;
-  });
+  const chat = tab.chat.map((m): Message => (m.reply || m.error ? m : { ...m, error: { code: "cancelled", detail: "" } }));
   return {
     path, query, back, forward, sort, desc, view, iconSize, group, analysis, order, scan, question, answer, chat, summary, prompt,
     attached, selected,
@@ -464,7 +478,6 @@ export function closeTab(id: number) {
   closed.push({ tab: withoutAnalysis(tab), index, title: tabTitle(tab), place: tab.query ? null : tab.place });
   if (closed.length > MAX_CLOSED) closed.shift();
   if (tab.scan) void api.scanRelease(tab.scan.scan).catch(() => {});
-  dropDrafts(tab);
   removeTab(id);
 }
 
@@ -1992,21 +2005,22 @@ export async function attach(id: number, paths: PathKey[]) {
   openAssistant();
 }
 
-export function patchMessage(id: number, message: number, change: Partial<Message>) {
+function patchMessage(id: number, message: number, change: Partial<Message>) {
   const chat = getTab(id)?.chat.map((m) => (m.id === message ? { ...m, ...change } : m));
   if (chat) patch(id, { chat });
 }
 
-function dropDrafts(tab: Tab) {
-  for (const m of tab.chat) {
-    if (m.state === "open" && m.reply?.draft) void api.discardPlan(m.reply.draft.token).catch(() => {});
-  }
+function patchAgent(id: number, change: Partial<Agent>) {
+  const agent = getTab(id)?.agent;
+  if (agent) patch(id, { agent: { ...agent, ...change } });
 }
 
-function remember({ user, reply, state, off }: Message): Turn {
-  const skipped = new Set(off);
-  const applied = state === "applied";
-  const steps = reply?.draft?.plan.steps.filter((_, i) => !applied || !skipped.has(i)) ?? [];
+/** An exchange as the model is reminded of it: what was made, or else what the user turned down. */
+export function remember({ user, reply }: Pick<Message, "user" | "reply">): Turn {
+  const batches = reply?.batches ?? [];
+  const made = batches.filter((b) => !b.declined);
+  const applied = made.some((b) => b.done > 0);
+  const steps = applied ? made.flatMap((b) => b.picked.map((i) => b.plan.steps[i])) : batches.flatMap((b) => b.plan.steps);
   const plan = reply?.plan.map((p) => `[${p.done ? "x" : " "}] ${p.step}`).join("; ");
   const text = (reply?.text ?? "") + (plan ? `\nPlan: ${plan}` : "");
   return { user, reply: text, changes: steps.slice(0, 30).map(describeStep), applied };
@@ -2047,7 +2061,13 @@ async function compact(id: number, job: number, root: PathKey, old: Message[]): 
   }
 }
 
-/** `/clear` and `/new` start over, `/compact` sums up the chat so far. */
+/** Whether the assistant makes changes without asking. What goes to the Recycle Bin is always asked about. */
+export async function setAutoApply(on: boolean) {
+  const s = settings.peek();
+  if (s && s.ai.autoApply !== on) await saveSettings({ ...s, ai: { ...s.ai, autoApply: on } });
+}
+
+/** `/clear` and `/new` start over, `/compact` sums up the chat so far, `/auto` turns asking before changes off or on. */
 function chatCommand(id: number, text: string): boolean {
   const word = text.trim().toLowerCase();
   if (word === "/clear" || word === "/new") {
@@ -2059,43 +2079,75 @@ function chatCommand(id: number, text: string): boolean {
     void compactChat(id).catch(fail);
     return true;
   }
+  if (word === "/auto") {
+    const on = !settings.peek()?.ai.autoApply;
+    patch(id, { prompt: "" });
+    void setAutoApply(on).then(() => notify(t(on ? "agentAutoOn" : "agentAutoOff")), fail);
+    return true;
+  }
   return false;
 }
 
 /** Sums up the chat in the open folder so far, all but the last exchange. */
 export async function compactChat(id: number) {
   const tab = getTab(id);
-  if (!tab || tab.agent || tab.chat.some((m) => m.state === "running")) return;
+  if (!tab || tab.agent) return;
   const { old } = toCompact(tab.chat, tab.summary, tab.path, true);
   if (!old.length) return notify(t("agentNothingToCompact"));
   const current = begin(id, "agent");
-  patch(id, { agent: { job: null, current: "", trail: [] } });
+  patch(id, { agent: idle });
   try {
     const job = await api.agentStart();
     if (!current()) return;
-    patch(id, { agent: { job, current: "", trail: [] } });
+    patch(id, { agent: { ...idle, job } });
     if (!(await compact(id, job, tab.path, old))) notify(t("agentCompactFailed"));
   } finally {
-    if (current()) patch(id, { agent: null });
+    if (current()) {
+      patch(id, { agent: null });
+      sendQueued(id, false);
+    }
   }
 }
 
-/** Asks about the open folder. A new request takes the place of open suggestions. */
+/** Shows what the assistant changed, in every tab, and follows folders that went elsewhere. */
+async function afterChanges(id: number, moved: [PathKey, PathKey][]) {
+  // What was dropped on the chat may be somewhere else by now.
+  patch(id, { attached: [] });
+  for (const [from, to] of moved) await followMove(from, to);
+  await Promise.all(tabs.peek().map(async (x) => {
+    await reload(x.id);
+    if (!x.error) await leaveMissing(x.id);
+  }));
+  void emit("operated", thisWindow()).catch(fail);
+  await afterOperation();
+}
+
+/**
+ * Asks about the open folder. The assistant looks, makes the changes the
+ * user agrees to, and goes on until it is done. While it works, further
+ * requests wait their turn.
+ */
 export async function askAgent(id: number, text: string) {
   const user = text.trim();
   if (chatCommand(id, user)) return;
   const tab = getTab(id);
-  if (!tab || tab.agent || !user || !inFolder(tab) || tab.error) return;
-  if (tab.chat.some((m) => m.state === "running")) return;
+  if (!tab || !user || !inFolder(tab) || tab.error) return;
+  if (tab.agent) return patch(id, { queued: [...tab.queued, user], prompt: "" });
   const current = begin(id, "agent");
   const root = tab.path;
   const { open, old } = toCompact(tab.chat, tab.summary, root);
   const message = (tab.chat.at(-1)?.id ?? 0) + 1;
-  dropDrafts(tab);
-  const chat = tab.chat.map((m): Message => (m.state === "open" && m.reply?.draft ? { ...m, state: "dismissed" } : m));
-  const asked: Message = { id: message, root, user, reply: null, error: null, state: "waiting", off: [], done: 0 };
-  patch(id, { chat: [...chat, asked], prompt: "", agent: { job: null, current: "", trail: [] } });
-  let timer = 0;
+  const asked: Message = { id: message, root, user, reply: null, error: null };
+  patch(id, { chat: [...tab.chat, asked], prompt: "", agent: idle });
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let failed = false;
+  // Changes already shown in the folder.
+  let shown = 0;
+  const show = (trail: AgentEvent[]) => {
+    const changes = trail.flatMap((e) => (e.type === "changes" ? [e] : []));
+    for (const made of changes.slice(shown)) if (made.done) void afterChanges(id, made.moved).catch(fail);
+    shown = Math.max(shown, changes.length);
+  };
   try {
     let scope = tab.attached.map((p) => p.path);
     if (!scope.length && tab.onlySelected && tab.selected.size) {
@@ -2105,90 +2157,110 @@ export async function askAgent(id: number, text: string) {
     }
     const job = await api.agentStart();
     if (!current()) return;
-    patch(id, { agent: { job, current: "", trail: [] } });
+    patch(id, { agent: { ...idle, job } });
     const summary = old.length ? await compact(id, job, root, old) : getTab(id)?.summary;
     if (!current()) return;
     const known = summary?.root === root ? summary : null;
     const turns = open.filter((m) => m.id > (known?.upTo ?? 0)).map(remember);
-    timer = window.setInterval(() => {
-      void api.jobStatus(job).then((status) => {
+    let asking = false;
+    const follow = async () => {
+      if (asking) return;
+      asking = true;
+      try {
+        const status = await api.jobStatus(job);
         const now = getTab(id)?.agent;
-        const trail = status?.trail ?? [];
-        const changed = now?.current !== status?.current || now?.trail.length !== trail.length ||
-          now?.trail.at(-1)?.found !== trail.at(-1)?.found;
-        if (status && now?.job === job && changed) {
-          patch(id, { agent: { job, current: status.current, trail } });
-        }
-      }, () => {});
-    }, 300);
+        if (!status || now?.job !== job || !current()) return;
+        const trail = status.trail ?? [];
+        show(trail);
+        const deciding = !!status.pending && now.decided === decisions(trail);
+        let pending = status.pending ? now.pending : null;
+        if (status.pending && !pending && !deciding) pending = await api.agentPending(job);
+        if (getTab(id)?.agent?.job !== job || !current()) return;
+        patchAgent(id, {
+          current: status.current, writing: status.writing ?? "", plan: status.plan ?? [],
+          trail: sameEvents(now.trail, trail) ? now.trail : trail,
+          pending, off: pending && pending === now.pending ? getTab(id)!.agent!.off : [],
+          decided: deciding ? now.decided : null,
+        });
+      } catch {
+        // The job is over, or the next look will tell.
+      } finally {
+        asking = false;
+      }
+    };
+    timer = setInterval(() => void follow(), 120);
     const reply = await api.agentAsk(job, root, scope, user, locale.peek() === "ko", turns, known?.text ?? null);
-    if (current()) patchMessage(id, message, { reply, state: "open" });
-    else if (reply.draft) void api.discardPlan(reply.draft.token);
+    show(reply.trail);
+    if (current()) patchMessage(id, message, { reply });
   } catch (e) {
-    if (current()) patchMessage(id, message, { error: asError(e), state: "dismissed" });
+    failed = true;
+    if (current()) patchMessage(id, message, { error: asError(e) });
   } finally {
     clearInterval(timer);
-    if (current()) patch(id, { agent: null });
+    if (current()) {
+      patch(id, { agent: null });
+      sendQueued(id, failed);
+    }
   }
 }
 
+const decisions = (trail: AgentEvent[]) => trail.filter((e) => e.type === "changes").length;
+
+/** Events only ever get added, and the last one's count can still grow. */
+function sameEvents(a: AgentEvent[], b: AgentEvent[]) {
+  const [x, y] = [a.at(-1), b.at(-1)];
+  return a.length === b.length && (x?.type !== "look" || y?.type !== "look" || x.found === y.found);
+}
+
+/** Sends the next waiting request. After a failure they go back to where they were typed, as they would likely fail too. */
+function sendQueued(id: number, failed: boolean) {
+  const tab = getTab(id);
+  if (!tab?.queued.length) return;
+  const [next, ...rest] = tab.queued;
+  if (failed) return patch(id, { queued: [], prompt: tab.prompt || tab.queued.join("\n") });
+  patch(id, { queued: rest });
+  void askAgent(id, next);
+}
+
+/** Makes exactly the suggested changes that are still ticked, or none of them, which ends the request. */
+export function decideAgent(id: number, accept: boolean) {
+  const agent = getTab(id)?.agent;
+  if (!agent?.pending || agent.job === null) return;
+  const off = new Set(agent.off);
+  const picked = agent.pending.steps.flatMap((_, i) => (off.has(i) ? [] : [i]));
+  if (accept && !picked.length) return;
+  patchAgent(id, { pending: null, off: [], decided: decisions(agent.trail) });
+  void api.agentDecide(agent.job, accept ? picked : null).catch(fail);
+}
+
+/** Ticks or unticks steps of the changes that wait for a decision. */
+export function tickAgent(id: number, indices: number[], on: boolean) {
+  const agent = getTab(id)?.agent;
+  if (!agent?.pending) return;
+  const off = new Set(agent.off);
+  for (const i of indices) {
+    if (on) off.delete(i);
+    else off.add(i);
+  }
+  patchAgent(id, { off: [...off] });
+}
+
+/** Changes already made stay. Requests that were waiting go back to where they were typed. */
 export function stopAgent(id: number) {
   const tab = getTab(id);
   if (!tab?.agent) return;
   begin(id, "agent");
   if (tab.agent.job !== null) void api.jobCancel(tab.agent.job).catch(fail);
-  const waiting = tab.chat.find((m) => m.state === "waiting");
-  if (waiting) patchMessage(id, waiting.id, { error: { code: "cancelled", detail: "" }, state: "dismissed" });
-  patch(id, { agent: null });
+  const waiting = tab.chat.find((m) => !m.reply && !m.error);
+  if (waiting) patchMessage(id, waiting.id, { error: { code: "cancelled", detail: "" } });
+  patch(id, { agent: null, queued: [], prompt: tab.prompt || tab.queued.join("\n") });
 }
 
 export function clearChat(id: number) {
-  const tab = getTab(id);
-  if (!tab || tab.chat.some((m) => m.state === "running")) return;
+  if (!getTab(id)) return;
   stopAgent(id);
-  dropDrafts(tab);
-  patch(id, { chat: [], summary: null, prompt: "" });
+  patch(id, { chat: [], summary: null, prompt: "", queued: [] });
   document.getElementById("prompt")?.focus();
-}
-
-export function dismissDraft(id: number, message: number) {
-  const draft = getTab(id)?.chat.find((m) => m.id === message && m.state === "open")?.reply?.draft;
-  if (!draft) return;
-  void api.discardPlan(draft.token).catch(fail);
-  patchMessage(id, message, { state: "dismissed" });
-}
-
-/** Makes exactly the suggested changes that are still ticked, and goes on with the plan if there is more. */
-export async function applyDraft(id: number, message: number) {
-  let applied = false;
-  await working(async () => {
-    const asked = getTab(id)?.chat.find((m) => m.id === message);
-    const draft = asked?.reply?.draft;
-    if (asked?.state !== "open" || !draft) return;
-    const { token, plan } = draft;
-    const off = new Set(asked.off);
-    const picked = plan.steps.flatMap((_, i) => (off.has(i) ? [] : [i]));
-    if (!picked.length) return;
-    patchMessage(id, message, { state: "running" });
-    let moved: [PathKey, PathKey][] = [];
-    const report = await track(token, "organize", async () => {
-      const done = await api.organize(token, picked);
-      moved = done.moved;
-      return done.report;
-    }).catch((e) => {
-      patchMessage(id, message, { state: "dismissed" });
-      throw e;
-    });
-    patchMessage(id, message, { state: "applied", done: report.done });
-    patch(id, { attached: [] });
-    const folders = new Set(plan.steps.filter((s) => s.kind === "dir").map((s) => s.path));
-    for (const [from, to] of moved) if (folders.has(from)) await followMove(from, to);
-    // Selecting the new items would also limit the next request to them.
-    await finish(id, report, null);
-    applied = true;
-  });
-  const todo = getTab(id)?.chat.find((m) => m.id === message)?.reply?.plan ?? [];
-  if (applied && todo.some((p) => !p.done) && settings.peek()?.ai.enabled) void askAgent(id, t("agentContinue"));
 }
 
 /** Saves an image edited in the preview pane. False if it was not saved. */

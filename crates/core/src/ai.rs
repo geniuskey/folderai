@@ -138,7 +138,11 @@ fn read_json(mut response: ureq::http::Response<ureq::Body>) -> Result<(u16, Val
 
 /// Puts a streamed reply together, in the form of one that came at once. The
 /// connection closes on cancelling, which makes the server stop as well.
-fn read_stream(mut response: ureq::http::Response<ureq::Body>, progress: &Progress) -> Result<(u16, Value)> {
+fn read_stream(
+    mut response: ureq::http::Response<ureq::Body>,
+    progress: &Progress,
+    watch: Option<&dyn Fn(&str)>,
+) -> Result<(u16, Value)> {
     let status = response.status().as_u16();
     let reader = BufReader::new(response.body_mut().with_config().limit(8 * MAX_RESPONSE).reader());
     let (mut whole, mut streamed) = (String::new(), false);
@@ -156,7 +160,11 @@ fn read_stream(mut response: ureq::http::Response<ureq::Body>, progress: &Progre
             return Err(connection(message));
         }
         let delta = &part["choices"][0]["delta"];
-        content.push_str(delta["content"].as_str().unwrap_or(""));
+        let more = delta["content"].as_str().unwrap_or("");
+        content.push_str(more);
+        if let Some(watch) = watch.filter(|_| !more.is_empty()) {
+            watch(&content);
+        }
         reasoning.push_str(delta["reasoning_content"].as_str().unwrap_or(""));
     }
     if !streamed {
@@ -174,9 +182,20 @@ fn error_message(reply: &Value) -> Option<String> {
 /// the reply is streamed, so that waiting for it can be cancelled.
 pub(crate) fn complete(
     settings: &AiSettings,
+    body: Value,
+    timeout: Duration,
+    progress: Option<&Progress>,
+) -> Result<String> {
+    complete_watched(settings, body, timeout, progress, None)
+}
+
+/// Like `complete`. `watch` gets the reply so far, each time more of it comes.
+pub(crate) fn complete_watched(
+    settings: &AiSettings,
     mut body: Value,
     timeout: Duration,
     progress: Option<&Progress>,
+    watch: Option<&dyn Fn(&str)>,
 ) -> Result<String> {
     if !settings.enabled {
         return Err(Code::AiDisabled.into());
@@ -191,7 +210,7 @@ pub(crate) fn complete(
     let send = |body: &Value| {
         let response = http.post(url.as_str()).send_json(body).map_err(connection)?;
         match progress {
-            Some(progress) => read_stream(response, progress),
+            Some(progress) => read_stream(response, progress, watch),
             None => read_json(response),
         }
     };

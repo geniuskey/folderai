@@ -37,12 +37,13 @@ fn main() {
         korean: true,
         now_ms,
         trend: None,
+        gate: None,
     };
     let started = Instant::now();
     let reply = agent::ask(&request, &Progress::default()).unwrap_or_else(|e| panic!("{e}"));
     println!("time: {:.1}s", started.elapsed().as_secs_f32());
-    for look in &reply.trail {
-        println!("look: {} {:?} {:?}", look.action, look.target, look.found);
+    for event in &reply.trail {
+        println!("{event:?}");
     }
     println!("say: {}", reply.text);
     for step in &reply.plan {
@@ -57,6 +58,7 @@ fn main() {
             Op::Create => println!("+ {to}"),
             Op::Move => println!("{} > {to}", step.from),
             Op::Trash => println!("- {}", step.from),
+            Op::Write => println!("= {to}"),
         }
     }
     println!("next: {:?}", reply.next);

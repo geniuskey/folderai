@@ -25,7 +25,7 @@ const files = () =>
 const before = files();
 
 const reply = (say, act, more = {}) => ({ say, do: act, items: [], pattern: "", changes: [], ...more });
-const change = (op, items, folder = "", name = "") => ({ op, items, folder, name });
+const change = (op, items, folder = "", name = "", text = "") => ({ op, items, folder, name, text });
 let replies = [];
 let hang = false;
 let hungUp = false;
@@ -77,13 +77,19 @@ async function step(name, run) {
   console.log(`ok   ${name}`);
 }
 
+/** Sends a request and waits until the assistant is done, or wants a decision. */
 async function ask(text, ...answers) {
   replies = answers;
   await page.fill("#prompt", text);
   await page.keyboard.press("Enter");
   await last.locator(".asked", { hasText: text }).waitFor();
-  await page.locator("#agent-send").waitFor();
+  // The one that loses the race times out later, which is fine.
+  const either = [last.locator('.proposal[data-state="open"]').waitFor(), page.locator("#agent-stop").waitFor({ state: "detached" })];
+  await Promise.any(either);
+  for (const waited of either) waited.catch(() => {});
 }
+
+const done = () => page.locator("#agent-stop").waitFor({ state: "detached" });
 
 async function go(to) {
   await page.keyboard.press("Control+l");
@@ -115,7 +121,7 @@ try {
     await shot("assistant-intro");
   });
 
-  await step("changes are only suggested, and those unticked stay off after a tab switch", async () => {
+  await step("changes wait for a decision, and those unticked stay off after a tab switch", async () => {
     await ask(
       "정리해줘",
       reply("", "list", { items: ["기존 폴더"] }),
@@ -125,13 +131,15 @@ try {
           change("trash", ["메모.txt"]), change("create", [], "보관"),
         ],
       }),
+      reply("**정리했습니다.**", "answer"),
     );
-    await last.locator(".proposal").waitFor();
+    await last.locator('.proposal[data-state="open"]').waitFor();
+    assert.ok(await page.locator("#agent-stop").isVisible(), "the assistant is not waiting");
     assert.deepEqual(files(), before, "something changed before it was applied");
     assert.equal(requests.length, 2);
     assert.ok(!JSON.stringify(requests).includes(path.basename(path.dirname(root))), "a full path was sent");
     const text = await last.innerText();
-    for (const part of ["여행 1.jpg", "보고서 (2).pdf", "번호 추가", "1단계 작업", "휴지통으로 1개"]) {
+    for (const part of ["여행 1.jpg", "보고서 (2).pdf", "번호 추가", "휴지통으로 1개"]) {
       assert.ok(text.includes(part), `${part} in ${text}`);
     }
     assert.ok((await last.locator(".trail").textContent()).includes("폴더 살펴봄: 기존 폴더"));
@@ -144,9 +152,12 @@ try {
     assert.equal(await last.locator("li input:not(:checked)").count(), 2);
   });
 
-  await step("only ticked changes are made, and one undo takes them all back", async () => {
+  await step("only ticked changes are made, the assistant goes on, and one undo takes them all back", async () => {
     await last.locator(".apply").click();
-    await last.locator('.proposal[data-state="applied"]').waitFor();
+    await done();
+    await last.locator(".answer strong", { hasText: "정리했습니다." }).waitFor();
+    await last.locator('.proposal[data-state="applied"]', { hasText: "변경 4개를 적용했습니다." }).waitFor();
+    assert.equal(requests.length, 3, "the model was not told what was done");
     await row("사진").waitFor();
     assert.deepEqual(files(), [
       "IMG_2.jpg", "기존 폴더/보고서 (2).pdf", "기존 폴더/보고서.pdf", "메모.txt", "사진/여행/여행 1.jpg", "사진/여행/여행 3.jpg",
@@ -170,10 +181,13 @@ try {
     const both = reply("이름을 바꿉니다.", "propose", { changes: [change("trash", ["IMG_1.jpg"]), inside] });
     await ask("이름 바꿔줘", outside, outside, both);
     assert.equal(await last.locator(".proposal li").count(), 1);
-    await last.getByText("제외한 제안 1개").waitFor();
     assert.ok(JSON.stringify(requests.at(-1)).includes("여행 1.jpg"), "earlier changes are remembered");
+    const asked = requests.length;
     await last.locator(".dismiss").click();
-    await last.getByText("닫은 제안입니다.").waitFor();
+    await done();
+    await last.getByText("변경 1개를 적용하지 않았습니다.").waitFor();
+    await last.getByText("제외한 제안 1개").waitFor();
+    assert.equal(requests.length, asked, "the model went on after the changes were turned down");
     assert.deepEqual(files(), before);
   });
 
@@ -197,14 +211,57 @@ try {
     await go(at("다른 폴더"));
     await page.keyboard.press("Control+Shift+Tab");
     await page.locator("#only-selected").uncheck();
-    await ask("폴더 이름 바꿔줘", reply("바꿉니다.", "propose", { changes: [change("rename", ["다른 폴더"], "", "새 이름")] }));
+    await ask(
+      "폴더 이름 바꿔줘",
+      reply("바꿉니다.", "propose", { changes: [change("rename", ["다른 폴더"], "", "새 이름")] }),
+      reply("바꿨습니다.", "answer"),
+    );
     await last.locator(".apply").click();
+    await done();
     await row("새 이름").waitFor();
     await page.locator(".tab", { hasText: "새 이름" }).waitFor();
     await page.keyboard.press("Control+Tab");
     await page.waitForFunction((want) => document.querySelector("#address")?.title === want, at("새 이름"));
     await page.keyboard.press("Control+w");
     await row("새 이름").waitFor();
+  });
+
+  await step("with automatic changes nothing is asked, and requests sent meanwhile wait their turn", async () => {
+    await page.click("#agent-mode");
+    await page.locator('#agent-mode[aria-pressed="true"]').waitFor();
+    hang = true;
+    await page.fill("#prompt", "기다려");
+    await page.keyboard.press("Enter");
+    await last.locator(".spinner").waitFor();
+    await page.fill("#prompt", "목록을 만들어줘");
+    await page.keyboard.press("Enter");
+    await page.locator(".queued .scope-chip", { hasText: "목록을 만들어줘" }).waitFor();
+    hang = false;
+    replies = [
+      reply("목록 파일을 만듭니다.", "propose", { changes: [change("write", [], "", "목록.md", "- IMG_1.jpg\n")] }),
+      reply("만들었습니다.", "answer"),
+    ];
+    // Stopping puts what was waiting back, to send again.
+    await page.locator("#prompt").press("Escape");
+    await last.getByText("취소했습니다.").waitFor();
+    assert.equal(await page.inputValue("#prompt"), "목록을 만들어줘");
+    await page.keyboard.press("Enter");
+    await last.locator(".asked", { hasText: "목록을 만들어줘" }).waitFor();
+    await done();
+    await last.getByText("만들었습니다.").waitFor();
+    await last.locator('.proposal[data-state="applied"]').waitFor();
+    await row("목록.md").waitFor();
+    assert.equal(fs.readFileSync(at("목록.md"), "utf8"), "- IMG_1.jpg\n");
+    await row("목록.md").click();
+    // Undoing it would send the new file to the Recycle Bin, which asks first.
+    await page.keyboard.press("Control+z");
+    await page.locator("dialog .targets", { hasText: "목록.md" }).waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator("dialog").waitFor({ state: "detached" });
+    fs.rmSync(at("목록.md"));
+    await row("목록.md").waitFor({ state: "detached" });
+    await page.click("#agent-mode");
+    await page.locator('#agent-mode[aria-pressed="false"]').waitFor();
     await page.keyboard.press("Control+i");
     await page.locator("#assistant").waitFor({ state: "detached" });
   });
