@@ -594,7 +594,8 @@ export function FileList({ tab }: { tab: Tab }) {
       </span>
     );
     const change = row?.folder ? recent?.get(row.name.toLowerCase()) : undefined;
-    const week = change?.week ?? null;
+    // A week without change is left blank, like Explorer's empty cells.
+    const week = change?.week || null;
     const trendCell = recent && (
       <span
         key="trend" class={`cell trend${week === null ? "" : week > 0 ? " up" : week < 0 ? " down" : ""}`} role="gridcell"
