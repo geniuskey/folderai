@@ -118,6 +118,69 @@ pub struct Covered {
     pub files: u64,
 }
 
+/// What a folder held on one recorded day, and the folders recorded in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Point {
+    pub day: Day,
+    pub size: u64,
+    pub partial: bool,
+    pub rules: u64,
+    /// The drive's free space.
+    pub free: Option<u64>,
+    pub children: Vec<Child>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Child {
+    pub name: String,
+    pub size: u64,
+    pub ended: bool,
+}
+
+/// How a folder in the one asked about changed over some records. A size
+/// is `None` where it was not recorded: too small to follow then.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Delta {
+    pub name: String,
+    pub then: Option<u64>,
+    pub now: Option<u64>,
+    /// It went: recorded for the last time as empty.
+    pub gone: bool,
+}
+
+impl Delta {
+    pub fn change(&self) -> i128 {
+        i128::from(self.now.unwrap_or(0)) - i128::from(self.then.unwrap_or(0))
+    }
+}
+
+/// How each folder in the one asked about changed from the first point to
+/// the last, biggest change first. One that stopped being recorded keeps
+/// what it held the last time.
+pub fn deltas(points: &[Point]) -> Vec<Delta> {
+    let mut out: Vec<Delta> = Vec::new();
+    let mut at: HashMap<String, usize> = HashMap::new();
+    for (i, p) in points.iter().enumerate() {
+        for c in &p.children {
+            let key = lower(&c.name);
+            let n = *at.entry(key).or_insert_with(|| {
+                out.push(Delta { name: c.name.clone(), then: None, now: None, gone: false });
+                out.len() - 1
+            });
+            let d = &mut out[n];
+            if i == 0 {
+                d.then = Some(c.size);
+            }
+            d.now = Some(c.size);
+            d.gone = c.ended && c.size == 0;
+            d.name.clone_from(&c.name);
+        }
+    }
+    out.retain(|d| d.change() != 0 || d.then.is_none() != d.now.is_none());
+    out.sort_by_key(|d| (Reverse(d.change().unsigned_abs()), lower(&d.name)));
+    out
+}
+
 /// A record without its folders.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SampleHead {
@@ -327,6 +390,27 @@ impl TrendStore {
             .collect();
         out.reverse();
         out
+    }
+
+    /// Records from `since` on that hold `folder`, oldest first.
+    pub fn series(&self, folder: &Path, since: Day) -> Vec<Point> {
+        let Some(root) = self.owner(folder) else { return vec![] };
+        let days = self.days(&root).into_iter().filter(|d| *d >= since);
+        days.filter_map(|day| {
+            let s = self.load(&root, day)?;
+            let at = s.find(folder)?;
+            let f = &s.folders[at];
+            let children = s.children(at).map(|c| &s.folders[c]).map(|c| Child { name: c.name.clone(), size: c.size, ended: c.ended });
+            Some(Point { day, size: f.size, partial: f.partial, rules: s.rules, free: s.free, children: children.collect() })
+        })
+        .collect()
+    }
+
+    /// The deepest folder at or above `folder` that the newest record holds.
+    pub fn nearest(&self, folder: &Path) -> Option<PathBuf> {
+        let root = self.owner(folder)?;
+        let s = self.load(&root, *self.days(&root).last()?)?;
+        folder.ancestors().find(|a| s.find(a).is_some()).map(Path::to_path_buf)
     }
 
     /// The record of `day` from the drive that holds `folder`.
@@ -668,6 +752,35 @@ mod tests {
         assert!(store.covering(&videos.join("2024")).is_empty(), "too deep to be recorded");
         assert!(store.covering(&tmp.path().join("elsewhere")).is_empty());
         assert_eq!(store.load_covering(&videos, first.day).unwrap(), first);
+    }
+
+    #[test]
+    fn series_tell_what_grew_inside_a_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = TrendStore::new(tmp.path().join("trend"));
+        let root = tmp.path().join("drive");
+        let mut first = Sample { root: root.clone(), ..sample("2026-12-01", drive(500, Some(300))) };
+        first.folders.push(f(1, "Old", 40));
+        let mut last = Sample { root: root.clone(), ..sample("2026-12-03", drive(800, None)) };
+        last.folders.push(Folder { ended: true, ..f(1, "Old", 0) });
+        store.save(&first).unwrap();
+        store.save(&Sample { root: root.clone(), ..sample("2026-12-02", drive(600, Some(300))) }).unwrap();
+        store.save(&last).unwrap();
+
+        let users = root.join("Users");
+        let points = store.series(&users, day("2026-12-02"));
+        assert_eq!(points.iter().map(|p| (p.day, p.size)).collect::<Vec<_>>(), [(day("2026-12-02"), 700), (day("2026-12-03"), 900)]);
+        let all = store.series(&users, day("2026-11-01"));
+        let got = deltas(&all);
+        assert_eq!(got[0], Delta { name: "me".into(), then: Some(600), now: Some(900), gone: false });
+        assert_eq!(got[1], Delta { name: "Old".into(), then: Some(40), now: Some(0), gone: true });
+
+        // Temp was last recorded the second day, and so stays as it was then.
+        assert!(deltas(&store.series(&root, day("2026-11-01"))).iter().all(|d| d.name != "Temp"));
+
+        let deep = users.join("me").join("Videos").join("2024");
+        assert_eq!(store.nearest(&deep), Some(users.join("me").join("Videos")));
+        assert!(store.series(&deep, day("2026-11-01")).is_empty());
     }
 
     #[test]

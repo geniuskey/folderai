@@ -291,7 +291,7 @@ export type Change = Action | "rename" | "create" | "trash" | "organize" | "comp
 export type History = { undo: Change | null; redo: Change | null };
 export type Preview = { id: number; kind: Change; recycles: PathKey[] };
 /** A tool that the assistant used. An empty target is the open folder. `found` counts what it listed, found, read or surveyed. */
-export type Look = { action: "list" | "find" | "peek" | "survey" | "view"; target: string; found: number | null };
+export type Look = { action: "list" | "find" | "peek" | "survey" | "view" | "trend"; target: string; found: number | null };
 /** `trail` only comes from the assistant. */
 export type Status = {
   done: number; items: number; copied: number; bytes: number | null; current: string; trail?: Look[];

@@ -1267,9 +1267,9 @@ async fn agent_ask(
     summary: Option<String>,
 ) -> Result<Suggested> {
     pool(app, move |app| {
-        let (settings, shown) = {
+        let (settings, shown, records) = {
             let settings = lock(&app.settings);
-            (settings.ai.clone(), settings.shown())
+            (settings.ai.clone(), settings.shown(), settings.size_records)
         };
         let request = agent::Request {
             settings: &settings,
@@ -1281,6 +1281,7 @@ async fn agent_ask(
             shown,
             korean,
             now_ms: now_ms(),
+            trend: records.then(|| app.trend.store()),
         };
         let mut reply = app.job(job, |progress| agent::ask(&request, progress))?;
         let draft = reply.draft.take().map(|plan| {

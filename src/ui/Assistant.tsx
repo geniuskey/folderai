@@ -193,6 +193,7 @@ function Trail({ trail }: { trail: Look[] }) {
         const count = found === null || action === "peek" ? ""
           : action === "survey" ? t("files", number(found))
           : action === "view" ? t("viewedPictures", number(found))
+          : action === "trend" ? t("trendRecords", number(found))
           : number(found);
         return (
           <li key={i} class="text" title={target}>

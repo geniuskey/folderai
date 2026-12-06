@@ -36,6 +36,7 @@ fn main() {
         shown: Shown { hidden: false, system: false },
         korean: true,
         now_ms,
+        trend: None,
     };
     let started = Instant::now();
     let reply = agent::ask(&request, &Progress::default()).unwrap_or_else(|e| panic!("{e}"));
