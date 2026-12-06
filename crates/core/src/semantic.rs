@@ -390,7 +390,7 @@ impl Store {
             let (len, modified, count) = (r.u64()?, r.i64()?, r.u32()? as usize);
             let snippets = (0..count).map(|_| r.text()).collect::<Option<Vec<_>>>()?;
             let vectors = r.take(count.checked_mul(dims)?.checked_mul(4)?)?;
-            let vectors = vectors.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+            let vectors = vectors.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
             docs.insert(path, Doc { len, modified, snippets, vectors });
         }
         r.0.is_empty().then_some(Self { model, dims, updated, docs })
