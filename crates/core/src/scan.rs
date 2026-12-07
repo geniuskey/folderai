@@ -71,26 +71,126 @@ pub enum Coverage {
     Skipped,
 }
 
+/// Kept small, since a drive holds millions: the name lives in `Names`,
+/// and what only folders need lives in `Folder`.
 struct Node {
-    name: Box<OsStr>,
-    children: Vec<NodeId>,
     size: u64,
-    files: u64,
     modified: i64,
-    /// Tells an item from a later one with the same name; 0 when unknown.
-    ident: u64,
+    name: NameRef,
     parent: NodeId,
-    /// Unfinished folders in this subtree, itself included.
-    pending: u32,
+    /// The next item in the same folder; `ROOT`, which is in none, ends it.
+    next: NodeId,
+    /// Index into `Tree::folders`, or `NO_FOLDER`.
+    folder: u32,
     kind: Kind,
     issue: Option<Issue>,
     /// Something in this subtree could not be counted.
     incomplete: bool,
 }
 
+const NO_FOLDER: u32 = u32::MAX;
+
+#[derive(Default)]
+struct Folder {
+    files: u64,
+    /// Tells a folder from a later one with the same name; 0 when unknown.
+    ident: u64,
+    /// Unfinished folders in this subtree, itself included.
+    pending: u32,
+    count: u32,
+    first: NodeId,
+    last: NodeId,
+}
+
+/// Fixed-size blocks, so the tree grows without copying what it holds or
+/// needing twice the room for a moment.
+struct Blocks<T>(Vec<Vec<T>>);
+
+const BLOCK_BITS: u32 = 14;
+
+impl<T> Default for Blocks<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T> Blocks<T> {
+    fn len(&self) -> usize {
+        self.0.last().map_or(0, |b| ((self.0.len() - 1) << BLOCK_BITS) + b.len())
+    }
+
+    fn push(&mut self, item: T) -> u32 {
+        let at = self.len() as u32;
+        match self.0.last_mut() {
+            Some(b) if b.len() < 1 << BLOCK_BITS => b.push(item),
+            _ => {
+                let mut b = Vec::with_capacity(1 << BLOCK_BITS);
+                b.push(item);
+                self.0.push(b);
+            }
+        }
+        at
+    }
+}
+
+impl<T> std::ops::Index<u32> for Blocks<T> {
+    type Output = T;
+    fn index(&self, i: u32) -> &T {
+        &self.0[(i >> BLOCK_BITS) as usize][(i & ((1 << BLOCK_BITS) - 1)) as usize]
+    }
+}
+
+impl<T> std::ops::IndexMut<u32> for Blocks<T> {
+    fn index_mut(&mut self, i: u32) -> &mut T {
+        &mut self.0[(i >> BLOCK_BITS) as usize][(i & ((1 << BLOCK_BITS) - 1)) as usize]
+    }
+}
+
+#[derive(Clone, Copy)]
+struct NameRef {
+    at: u32,
+    len: u32,
+}
+
+/// All names in a few large blocks instead of one allocation each.
+#[derive(Default)]
+struct Names(Vec<Vec<u8>>);
+
+const NAME_BITS: u32 = 20;
+
+impl Names {
+    fn add(&mut self, name: &OsStr) -> NameRef {
+        let bytes = name.as_encoded_bytes();
+        if bytes.is_empty() {
+            return NameRef { at: 0, len: 0 };
+        }
+        if self.0.last().is_none_or(|b| b.len() + bytes.len() > 1 << NAME_BITS) {
+            assert!(self.0.len() < 1 << (32 - NAME_BITS), "names take more than 4 GB");
+            self.0.push(Vec::with_capacity(bytes.len().max(1 << NAME_BITS)));
+        }
+        let block = self.0.len() - 1;
+        let b = &mut self.0[block];
+        let at = (block << NAME_BITS | b.len()) as u32;
+        b.extend_from_slice(bytes);
+        NameRef { at, len: bytes.len() as u32 }
+    }
+
+    fn get(&self, r: NameRef) -> &OsStr {
+        if r.len == 0 {
+            return OsStr::new("");
+        }
+        let start = (r.at & ((1 << NAME_BITS) - 1)) as usize;
+        let bytes = &self.0[(r.at >> NAME_BITS) as usize][start..start + r.len as usize];
+        // SAFETY: `add` copied these bytes whole from an `OsStr`.
+        unsafe { OsStr::from_encoded_bytes_unchecked(bytes) }
+    }
+}
+
 #[derive(Default)]
 struct Tree {
-    nodes: Vec<Node>,
+    nodes: Blocks<Node>,
+    folders: Blocks<Folder>,
+    names: Names,
     issues: Vec<(NodeId, Issue)>,
     dirs: u64,
     /// Bytes of files only in the cloud, as far as this scan read them
@@ -98,14 +198,130 @@ struct Tree {
     cloud: Option<u64>,
 }
 
+impl Tree {
+    /// Adds an item at the end of `parent`, or the root when there is none yet.
+    fn push(&mut self, parent: NodeId, name: &OsStr, kind: Kind) -> NodeId {
+        let name = self.names.add(name);
+        let folder = if kind == Kind::Dir { self.folders.push(Folder::default()) } else { NO_FOLDER };
+        let node = Node {
+            size: 0,
+            modified: NO_TIME,
+            name,
+            parent,
+            next: ROOT,
+            folder,
+            kind,
+            issue: None,
+            incomplete: false,
+        };
+        let id = self.nodes.push(node);
+        if id != ROOT {
+            self.link(parent, id);
+        }
+        id
+    }
+
+    fn link(&mut self, parent: NodeId, child: NodeId) {
+        let n = &mut self.nodes[child];
+        (n.parent, n.next) = (parent, ROOT);
+        let f = self.folder_mut(parent);
+        let last = std::mem::replace(&mut f.last, child);
+        f.count += 1;
+        if f.count == 1 {
+            f.first = child;
+        } else {
+            self.nodes[last].next = child;
+        }
+    }
+
+    /// Unlinks the items in `id` and returns them.
+    fn take_children(&mut self, id: NodeId) -> Vec<NodeId> {
+        let old = self.children(id).collect();
+        if let Some(f) = self.folder(id) {
+            let f = &mut self.folders[f];
+            (f.count, f.first, f.last) = (0, ROOT, ROOT);
+        }
+        old
+    }
+
+    fn folder(&self, id: NodeId) -> Option<u32> {
+        let f = self.nodes[id].folder;
+        (f != NO_FOLDER).then_some(f)
+    }
+
+    fn folder_mut(&mut self, id: NodeId) -> &mut Folder {
+        let f = match self.folder(id) {
+            Some(f) => f,
+            None => {
+                let f = self.folders.push(Folder::default());
+                self.nodes[id].folder = f;
+                f
+            }
+        };
+        &mut self.folders[f]
+    }
+
+    fn name(&self, id: NodeId) -> &OsStr {
+        self.names.get(self.nodes[id].name)
+    }
+
+    fn children(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        let (first, count) = self.folder(id).map_or((ROOT, 0), |f| (self.folders[f].first, self.folders[f].count));
+        std::iter::successors(Some(first), |c| Some(self.nodes[*c].next)).take(count as usize)
+    }
+
+    fn count(&self, id: NodeId) -> usize {
+        self.folder(id).map_or(0, |f| self.folders[f].count as usize)
+    }
+
+    fn files(&self, id: NodeId) -> u64 {
+        self.folder(id).map_or(u64::from(self.nodes[id].kind == Kind::File), |f| self.folders[f].files)
+    }
+
+    fn pending(&self, id: NodeId) -> u32 {
+        self.folder(id).map_or(0, |f| self.folders[f].pending)
+    }
+
+    fn ident(&self, id: NodeId) -> u64 {
+        self.folder(id).map_or(0, |f| self.folders[f].ident)
+    }
+}
+
 struct Found {
-    name: Box<OsStr>,
+    /// Where the name is in `Batch::names`.
+    name: (usize, usize),
     kind: Kind,
     online: bool,
     size: u64,
     modified: i64,
     ident: u64,
     issue: Option<Issue>,
+}
+
+/// Items read from a folder, with their names in one buffer so that reading
+/// allocates almost nothing per item.
+#[derive(Default)]
+struct Batch {
+    names: Vec<u8>,
+    found: Vec<Found>,
+}
+
+impl Batch {
+    fn push(&mut self, name: &[u8], mut found: Found) {
+        found.name = (self.names.len(), self.names.len() + name.len());
+        self.names.extend_from_slice(name);
+        self.found.push(found);
+    }
+
+    fn name(&self, f: &Found) -> &OsStr {
+        // SAFETY: `push` is only given the encoded bytes of a whole `OsStr`.
+        unsafe { OsStr::from_encoded_bytes_unchecked(&self.names[f.name.0..f.name.1]) }
+    }
+
+    fn clear(&mut self) {
+        self.names.clear();
+        self.found.clear();
+    }
 }
 
 pub struct Scan {
@@ -241,23 +457,9 @@ impl Scan {
         if !std::fs::metadata(&io)?.is_dir() {
             return Err(Error::new(Code::NotADirectory, root.display().to_string()));
         }
-        let tree = Tree {
-            nodes: vec![Node {
-                name: root.as_os_str().into(),
-                children: vec![],
-                size: 0,
-                files: 0,
-                modified: NO_TIME,
-                ident: 0,
-                parent: ROOT,
-                pending: 1,
-                kind: Kind::Dir,
-                issue: None,
-                incomplete: false,
-            }],
-            cloud: Some(0),
-            ..Tree::default()
-        };
+        let mut tree = Tree { cloud: Some(0), ..Tree::default() };
+        tree.push(ROOT, OsStr::new(""), Kind::Dir);
+        tree.folder_mut(ROOT).pending = 1;
         Ok(Arc::new(Self {
             id,
             canonical: std::fs::canonicalize(&io).ok(),
@@ -341,6 +543,7 @@ impl Scan {
     }
 
     fn work(&self, before_read: &(dyn Fn(&Path) + Sync)) {
+        let mut batch = Batch::default();
         loop {
             let dir = {
                 let mut q = crate::lock(&self.queue);
@@ -364,41 +567,30 @@ impl Scan {
             };
             let path = self.path_in(&self.read(), dir);
             before_read(&path);
-            self.read_folder(dir, &path);
+            self.read_folder(dir, &path, &mut batch);
             crate::lock(&self.queue).active -= 1;
             self.wake.notify_all();
         }
     }
 
-    fn read_folder(&self, dir: NodeId, path: &Path) {
-        let entries = match std::fs::read_dir(paths::io(path)) {
-            Ok(e) => e,
-            Err(e) => return self.apply(dir, vec![], &[Issue::from_io(&e)], true),
-        };
-        let mut batch = Vec::new();
-        let mut issues = Vec::new();
-        for entry in entries {
-            if !self.running() {
-                return;
+    fn read_folder(&self, dir: NodeId, path: &Path, batch: &mut Batch) {
+        batch.clear();
+        let listed = sys::list(&paths::io(path), batch, &mut |b| {
+            if b.found.len() == BATCH {
+                self.apply(dir, b, &[], false);
+                b.clear();
             }
-            let entry = match entry {
-                Ok(e) => e,
-                Err(e) => {
-                    issues.push(Issue::from_io(&e));
-                    // An enumeration that fails once keeps failing.
-                    break;
-                }
-            };
-            batch.push(inspect(&entry));
-            if batch.len() == BATCH {
-                self.apply(dir, std::mem::take(&mut batch), &[], false);
-            }
+            self.running()
+        });
+        match listed {
+            Err(e) => self.apply(dir, &Batch::default(), &[Issue::from_io(&e)], true),
+            Ok(None) => self.apply(dir, batch, &[], true),
+            Ok(Some(e)) => self.apply(dir, batch, &[Issue::from_io(&e)], true),
         }
-        self.apply(dir, batch, &issues, true);
     }
 
     /// Adds children to `dir` and updates it and its ancestors in one step.
-    fn apply(&self, dir: NodeId, found: Vec<Found>, dir_issues: &[Issue], finished: bool) {
+    fn apply(&self, dir: NodeId, batch: &Batch, dir_issues: &[Issue], finished: bool) {
         let mut queued = Vec::new();
         {
             let mut guard = self.write();
@@ -407,11 +599,14 @@ impl Scan {
             }
             let tree = &mut *guard;
             let (mut size, mut files, mut incomplete) = (0u64, 0u64, !dir_issues.is_empty());
-            for f in found {
-                let id = tree.nodes.len() as NodeId;
-                let enter = f.kind == Kind::Dir && f.issue.is_none() && !(dir == ROOT && self.keep.skips(&f.name, f.ident));
+            for f in &batch.found {
+                let name = batch.name(f);
+                let enter = f.kind == Kind::Dir && f.issue.is_none() && !(dir == ROOT && self.keep.skips(name, f.ident));
+                let id = tree.push(dir, name, f.kind);
                 if f.kind == Kind::Dir {
                     tree.dirs += 1;
+                    let folder = tree.folder_mut(id);
+                    (folder.ident, folder.pending) = (f.ident, u32::from(enter));
                 }
                 if enter {
                     queued.push(id);
@@ -420,43 +615,32 @@ impl Scan {
                     tree.issues.push((id, issue));
                     incomplete = true;
                 }
-                let is_file = f.kind == Kind::File;
                 size = size.saturating_add(f.size);
-                files += u64::from(is_file);
+                files += u64::from(f.kind == Kind::File);
                 if f.online {
                     tree.cloud = tree.cloud.map(|c| c.saturating_add(f.size));
                 }
-                tree.nodes.push(Node {
-                    name: f.name,
-                    children: vec![],
-                    size: f.size,
-                    files: u64::from(is_file),
-                    modified: f.modified,
-                    ident: f.ident,
-                    parent: dir,
-                    pending: u32::from(enter),
-                    kind: f.kind,
-                    issue: f.issue,
-                    incomplete: f.issue.is_some(),
-                });
-                tree.nodes[dir as usize].children.push(id);
+                let n = &mut tree.nodes[id];
+                (n.size, n.modified, n.issue, n.incomplete) = (f.size, f.modified, f.issue, f.issue.is_some());
             }
             for issue in dir_issues {
-                tree.nodes[dir as usize].issue = Some(*issue);
+                tree.nodes[dir].issue = Some(*issue);
                 tree.issues.push((dir, *issue));
             }
             let added = queued.len() as u32;
             let mut at = dir;
             loop {
-                let n = &mut tree.nodes[at as usize];
+                let n = &mut tree.nodes[at];
                 n.size = n.size.saturating_add(size);
-                n.files += files;
-                n.pending = n.pending + added - u32::from(finished);
                 n.incomplete |= incomplete;
+                let parent = n.parent;
+                let folder = tree.folder_mut(at);
+                folder.files += files;
+                folder.pending = folder.pending + added - u32::from(finished);
                 if at == ROOT {
                     break;
                 }
-                at = n.parent;
+                at = parent;
             }
         }
         let ms = self.started.elapsed().as_millis() as u64;
@@ -470,23 +654,24 @@ impl Scan {
     fn path_in(&self, tree: &Tree, mut id: NodeId) -> PathBuf {
         let mut names = Vec::new();
         while id != ROOT {
-            let n = &tree.nodes[id as usize];
-            names.push(&n.name);
-            id = n.parent;
+            names.push(tree.name(id));
+            id = tree.nodes[id].parent;
         }
         let mut path = self.root.clone();
-        path.extend(names.iter().rev().map(|n| Path::new(&***n)));
+        path.extend(names.iter().rev());
         path
     }
 
-    fn coverage(&self, n: &Node) -> Coverage {
+    fn coverage(&self, tree: &Tree, id: NodeId) -> Coverage {
+        let n = &tree.nodes[id];
+        let pending = tree.pending(id);
         if n.kind == Kind::Link || n.issue == Some(Issue::Cloud) {
             Coverage::Skipped
-        } else if n.issue == Some(Issue::Denied) && n.children.is_empty() {
+        } else if n.issue == Some(Issue::Denied) && tree.count(id) == 0 {
             Coverage::Denied
-        } else if n.pending > 0 && self.running() {
+        } else if pending > 0 && self.running() {
             Coverage::Computing
-        } else if n.incomplete || n.pending > 0 {
+        } else if n.incomplete || pending > 0 {
             Coverage::Partial
         } else {
             Coverage::Complete
@@ -494,18 +679,18 @@ impl Scan {
     }
 
     fn view(&self, tree: &Tree, id: NodeId) -> NodeView {
-        let n = &tree.nodes[id as usize];
-        let whole = if id == ROOT { n.size } else { tree.nodes[n.parent as usize].size };
+        let n = &tree.nodes[id];
+        let whole = if id == ROOT { n.size } else { tree.nodes[n.parent].size };
         NodeView {
             id,
             parent: (id != ROOT).then_some(n.parent),
-            name: if id == ROOT { paths::display_name(&self.root) } else { n.name.to_string_lossy().into_owned() },
+            name: if id == ROOT { paths::display_name(&self.root) } else { tree.name(id).to_string_lossy().into_owned() },
             kind: n.kind,
             size: n.size,
             share: if whole == 0 { 0.0 } else { n.size as f64 / whole as f64 },
-            files: n.files,
-            children: n.children.len(),
-            coverage: self.coverage(n),
+            files: tree.files(id),
+            children: tree.count(id),
+            coverage: self.coverage(tree, id),
             issue: n.issue,
             modified: (n.modified != NO_TIME).then_some(n.modified),
         }
@@ -517,7 +702,7 @@ impl Scan {
 
     pub fn summary(&self) -> Summary {
         let tree = self.read();
-        let root = &tree.nodes[0];
+        let root = &tree.nodes[ROOT];
         let mut issues = BTreeMap::new();
         for (_, issue) in &tree.issues {
             *issues.entry(*issue).or_insert(0) += 1;
@@ -529,9 +714,9 @@ impl Scan {
             status: self.status(),
             stale: self.stale.load(Ordering::SeqCst),
             size: root.size,
-            files: root.files,
+            files: tree.files(ROOT),
             dirs: tree.dirs,
-            partial: root.incomplete || root.pending > 0,
+            partial: root.incomplete || tree.pending(ROOT) > 0,
             root_issue: root.issue,
             issues,
             cloud: tree.cloud,
@@ -546,8 +731,8 @@ impl Scan {
     pub fn children(&self, id: NodeId, offset: usize, limit: usize) -> Result<Page> {
         let tree = self.read();
         Self::check(&tree, id)?;
-        let total = tree.nodes[id as usize].children.len();
-        let ids = largest(&tree, &tree.nodes[id as usize].children, offset.saturating_add(limit.min(MAX_PAGE)));
+        let total = tree.count(id);
+        let ids = largest(&tree, tree.children(id), offset.saturating_add(limit.min(MAX_PAGE)));
         let rows = ids.iter().skip(offset).map(|c| self.view(&tree, *c)).collect();
         Ok(Page { scan: self.id, node: id, offset, total, rows })
     }
@@ -575,9 +760,9 @@ impl Scan {
         let mut ranks = Vec::new();
         let mut at = id;
         while at != ROOT {
-            let parent = tree.nodes[at as usize].parent;
+            let parent = tree.nodes[at].parent;
             let me = order(&tree, at);
-            ranks.push(tree.nodes[parent as usize].children.iter().filter(|c| order(&tree, **c) < me).count());
+            ranks.push(tree.children(parent).filter(|c| order(&tree, *c) < me).count());
             ancestors.push(parent);
             at = parent;
         }
@@ -603,11 +788,10 @@ impl Scan {
         let find = |path: &Path| {
             let tree = self.read();
             path.components().skip(depth).try_fold(ROOT, |at, part| {
-                let children = &tree.nodes[at as usize].children;
-                let name = |c: &&NodeId| &*tree.nodes[**c as usize].name;
+                let part = part.as_os_str();
                 // Exact first: NTFS folders can be case-sensitive.
-                let exact = children.iter().find(|c| name(c) == part.as_os_str());
-                exact.or_else(|| children.iter().find(|c| paths::same_name(name(c), part.as_os_str()))).copied()
+                let exact = tree.children(at).find(|c| tree.name(*c) == part);
+                exact.or_else(|| tree.children(at).find(|c| paths::same_name(tree.name(*c), part)))
             })
         };
         find(path).or_else(|| find(&long_names(path, depth)?))
@@ -617,11 +801,9 @@ impl Scan {
     pub fn child_totals(&self, dir: &Path) -> std::collections::HashMap<Box<OsStr>, (u64, Coverage)> {
         let Some(id) = self.locate(dir) else { return Default::default() };
         let tree = self.read();
-        let ids = &tree.nodes[id as usize].children;
-        ids.iter()
-            .map(|c| &tree.nodes[*c as usize])
-            .filter(|n| n.kind == Kind::Dir)
-            .map(|n| (n.name.clone(), (n.size, self.coverage(n))))
+        tree.children(id)
+            .filter(|c| tree.nodes[*c].kind == Kind::Dir)
+            .map(|c| (tree.name(c).into(), (tree.nodes[c].size, self.coverage(&tree, c))))
             .collect()
     }
 
@@ -631,19 +813,19 @@ impl Scan {
         const MAX_SIBLINGS: usize = 40;
         let tree = self.read();
         Self::check(&tree, focus)?;
-        let total = tree.nodes[focus as usize].size;
+        let total = tree.nodes[focus].size;
         let mut arcs = Vec::new();
         if total > 0 {
             let min = min_fraction.clamp(0.001, 0.5);
             let mut stack = vec![(focus, 1u32, 0u64)];
             while let Some((id, ring, base)) = stack.pop() {
-                let node = &tree.nodes[id as usize];
+                let node = &tree.nodes[id];
                 let frac = |v: u64| v as f64 / total as f64;
-                let ids = largest(&tree, &node.children, MAX_SIBLINGS);
+                let ids = largest(&tree, tree.children(id), MAX_SIBLINGS);
                 let mut at = base;
                 let mut shown = 0;
                 for c in &ids {
-                    let n = &tree.nodes[*c as usize];
+                    let n = &tree.nodes[*c];
                     if n.size == 0 || frac(n.size) < min {
                         break;
                     }
@@ -655,7 +837,7 @@ impl Scan {
                         start: frac(at),
                         end: frac(at + n.size),
                         size: n.size,
-                        name: n.name.to_string_lossy().into_owned(),
+                        name: tree.name(*c).to_string_lossy().into_owned(),
                         kind: n.kind,
                         count: 1,
                         offset: 0,
@@ -676,7 +858,7 @@ impl Scan {
                         size: rest,
                         name: String::new(),
                         kind: Kind::File,
-                        count: node.children.len() - shown,
+                        count: tree.count(id) - shown,
                         offset: shown,
                     });
                 }
@@ -699,18 +881,18 @@ impl Scan {
         let mut hits = Vec::new();
         let mut stack = vec![focus];
         while let Some(id) = stack.pop() {
-            for c in &tree.nodes[id as usize].children {
-                let n = &tree.nodes[*c as usize];
+            for c in tree.children(id) {
+                let n = &tree.nodes[c];
                 let old = before.is_none_or(|t| n.modified != NO_TIME && n.modified < t);
                 if n.kind == kind && n.size > 0 && old {
-                    hits.push(*c);
+                    hits.push(c);
                 }
                 if !direct && n.kind == Kind::Dir {
-                    stack.push(*c);
+                    stack.push(c);
                 }
             }
         }
-        Ok(largest(&tree, &hits, limit))
+        Ok(largest(&tree, hits, limit))
     }
 
     /// Sum of the given nodes, counting nested ones once.
@@ -721,14 +903,14 @@ impl Scan {
         let nested = |id: NodeId| {
             let mut at = id;
             while at != ROOT {
-                at = tree.nodes[at as usize].parent;
+                at = tree.nodes[at].parent;
                 if set.contains(&at) {
                     return true;
                 }
             }
             false
         };
-        set.iter().filter(|i| !nested(**i)).map(|i| tree.nodes[*i as usize].size).sum()
+        set.iter().filter(|i| !nested(**i)).map(|i| tree.nodes[*i].size).sum()
     }
 
     /// Compares a scanned item with the disk, without opening its contents.
@@ -736,7 +918,7 @@ impl Scan {
         let (path, kind, size, modified) = {
             let tree = self.read();
             Self::check(&tree, id)?;
-            let n = &tree.nodes[id as usize];
+            let n = &tree.nodes[id];
             (self.path_in(&tree, id), n.kind, n.size, n.modified)
         };
         let meta = match std::fs::symlink_metadata(paths::io(&path)) {
@@ -762,17 +944,17 @@ impl Scan {
         Self::check(&tree, from)?;
         let mut stack = vec![(from, self.path_in(&tree, from))];
         while let Some((id, path)) = stack.pop() {
-            for c in &tree.nodes[id as usize].children {
-                let n = &tree.nodes[*c as usize];
+            for c in tree.children(id) {
+                let n = &tree.nodes[c];
                 let entry = Entry {
-                    id: *c,
-                    path: path.join(&*n.name),
+                    id: c,
+                    path: path.join(tree.name(c)),
                     kind: n.kind,
                     size: n.size,
                     modified: (n.modified != NO_TIME).then_some(n.modified),
                 };
                 if visit(&entry) && n.kind == Kind::Dir && n.issue.is_none() {
-                    stack.push((*c, entry.path));
+                    stack.push((c, entry.path));
                 }
             }
         }
@@ -790,43 +972,160 @@ pub struct Entry {
     pub modified: Option<i64>,
 }
 
-/// Reads an entry's metadata from the directory listing. Windows supplies it
-/// with the listing itself, so no file is opened and nothing is downloaded.
-fn inspect(entry: &std::fs::DirEntry) -> Found {
-    let name = entry.file_name().into_boxed_os_str();
-    let meta = match entry.metadata() {
-        Ok(m) => m,
-        Err(e) => {
-            let kind = entry.file_type().map_or(Kind::File, kind_of);
-            return Found { name, kind, online: false, size: 0, modified: NO_TIME, ident: 0, issue: Some(Issue::from_io(&e)) };
+/// Reading a folder. Windows gives everything needed with the listing, so
+/// no item is opened and nothing is downloaded.
+#[cfg(windows)]
+mod sys {
+    use super::{Batch, Found, Issue, Kind};
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::path::Path;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, FILETIME, HANDLE};
+    use windows::Win32::Storage::FileSystem::*;
+
+    const DIRECTORY: u32 = 0x10;
+    const REPARSE_POINT: u32 = 0x400;
+    /// Symbolic links, junctions and mount points.
+    const NAME_SURROGATE: u32 = 0x2000_0000;
+    /// From 1601, where Windows counts from, to 1970, in 100 ns steps.
+    const EPOCH: i64 = 116_444_736_000_000_000;
+
+    fn io(e: &windows::core::Error) -> std::io::Error {
+        match e.code().0 as u32 {
+            hr if hr >> 16 == 0x8007 => std::io::Error::from_raw_os_error((hr & 0xFFFF) as i32),
+            _ => std::io::Error::other(e.clone()),
         }
-    };
-    let kind = kind_of(meta.file_type());
-    let issue = match kind {
-        Kind::Link => Some(Issue::Link),
-        Kind::Dir if platform::needs_recall(&meta) => Some(Issue::Cloud),
-        _ => None,
-    };
-    // Sizes count what a file holds, wherever it is kept.
-    let size = if kind == Kind::File { meta.len() } else { 0 };
-    let online = kind == Kind::File && !platform::is_present(&meta);
-    Found { name, kind, online, size, modified: modified_ms(&meta), ident: ident(&meta), issue }
+    }
+
+    fn ticks(t: FILETIME) -> u64 {
+        u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime)
+    }
+
+    /// Lists `path` into `batch`, calling `each` after every item until it
+    /// returns false. `Ok(Some)` when listing failed part way.
+    pub(super) fn list(
+        path: &Path,
+        batch: &mut Batch,
+        each: &mut dyn FnMut(&mut Batch) -> bool,
+    ) -> std::io::Result<Option<std::io::Error>> {
+        let pattern: Vec<u16> = path.join("*").as_os_str().encode_wide().chain([0]).collect();
+        let mut d = WIN32_FIND_DATAW::default();
+        let first = unsafe {
+            FindFirstFileExW(
+                PCWSTR(pattern.as_ptr()),
+                FindExInfoBasic,
+                (&raw mut d).cast(),
+                FindExSearchNameMatch,
+                None,
+                FIND_FIRST_EX_LARGE_FETCH,
+            )
+        };
+        let handle: HANDLE = match first {
+            Ok(h) => h,
+            // A drive root has no `.` entry, so an empty one matches nothing.
+            Err(e) if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() => return Ok(None),
+            Err(e) => return Err(io(&e)),
+        };
+        let mut name = Vec::new();
+        let ended = loop {
+            let wide = &d.cFileName[..d.cFileName.iter().position(|c| *c == 0).unwrap_or(d.cFileName.len())];
+            if wide != [b'.' as u16] && wide != [b'.' as u16, b'.' as u16] {
+                name.clear();
+                for c in char::decode_utf16(wide.iter().copied()) {
+                    match c {
+                        Ok(c) => name.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()),
+                        Err(_) => {
+                            name.clear();
+                            name.extend_from_slice(std::ffi::OsString::from_wide(wide).as_encoded_bytes());
+                            break;
+                        }
+                    }
+                }
+                batch.push(&name, found(&d));
+                if !each(batch) {
+                    break None;
+                }
+            }
+            if let Err(e) = unsafe { FindNextFileW(handle, &mut d) } {
+                break (e.code() != ERROR_NO_MORE_FILES.to_hresult()).then(|| io(&e));
+            }
+        };
+        let _ = unsafe { FindClose(handle) };
+        Ok(ended)
+    }
+
+    /// As `std::fs::Metadata` would read the same listing.
+    fn found(d: &WIN32_FIND_DATAW) -> Found {
+        let a = d.dwFileAttributes;
+        let kind = if a & REPARSE_POINT != 0 && d.dwReserved0 & NAME_SURROGATE != 0 {
+            Kind::Link
+        } else if a & DIRECTORY != 0 {
+            Kind::Dir
+        } else {
+            Kind::File
+        };
+        let issue = match kind {
+            Kind::Link => Some(Issue::Link),
+            Kind::Dir if crate::platform::recalls(a) => Some(Issue::Cloud),
+            _ => None,
+        };
+        // Sizes count what a file holds, wherever it is kept.
+        let size = if kind == Kind::File { u64::from(d.nFileSizeHigh) << 32 | u64::from(d.nFileSizeLow) } else { 0 };
+        Found {
+            name: (0, 0),
+            kind,
+            online: kind == Kind::File && !crate::platform::present(a),
+            size,
+            modified: (ticks(d.ftLastWriteTime) as i64 - EPOCH) / 10_000,
+            // Creation time, which a rename keeps.
+            ident: ticks(d.ftCreationTime),
+            issue,
+        }
+    }
 }
 
-/// Creation time on Windows, which a rename keeps; the inode elsewhere.
-fn ident(meta: &std::fs::Metadata) -> u64 {
-    #[cfg(windows)]
-    {
-        std::os::windows::fs::MetadataExt::creation_time(meta)
+#[cfg(not(windows))]
+mod sys {
+    use super::{kind_of, modified_ms, platform, Batch, Found, Issue, Kind, NO_TIME};
+    use std::path::Path;
+
+    pub(super) fn list(
+        path: &Path,
+        batch: &mut Batch,
+        each: &mut dyn FnMut(&mut Batch) -> bool,
+    ) -> std::io::Result<Option<std::io::Error>> {
+        for entry in std::fs::read_dir(path)? {
+            match entry {
+                Ok(entry) => batch.push(entry.file_name().as_encoded_bytes(), found(&entry)),
+                // An enumeration that fails once keeps failing.
+                Err(e) => return Ok(Some(e)),
+            }
+            if !each(batch) {
+                break;
+            }
+        }
+        Ok(None)
     }
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::MetadataExt::ino(meta)
-    }
-    #[cfg(not(any(windows, unix)))]
-    {
-        let _ = meta;
-        0
+
+    fn found(entry: &std::fs::DirEntry) -> Found {
+        let meta = match entry.metadata() {
+            Ok(m) => m,
+            Err(e) => {
+                let kind = entry.file_type().map_or(Kind::File, kind_of);
+                let issue = Some(Issue::from_io(&e));
+                return Found { name: (0, 0), kind, online: false, size: 0, modified: NO_TIME, ident: 0, issue };
+            }
+        };
+        let kind = kind_of(meta.file_type());
+        let issue = match kind {
+            Kind::Link => Some(Issue::Link),
+            Kind::Dir if platform::needs_recall(&meta) => Some(Issue::Cloud),
+            _ => None,
+        };
+        let size = if kind == Kind::File { meta.len() } else { 0 };
+        let online = kind == Kind::File && !platform::is_present(&meta);
+        let ident = std::os::unix::fs::MetadataExt::ino(&meta);
+        Found { name: (0, 0), kind, online, size, modified: modified_ms(&meta), ident, issue }
     }
 }
 
@@ -866,15 +1165,15 @@ pub(crate) fn modified_ms(meta: &std::fs::Metadata) -> i64 {
 }
 
 fn order(tree: &Tree, id: NodeId) -> (std::cmp::Reverse<u64>, NodeId) {
-    (std::cmp::Reverse(tree.nodes[id as usize].size), id)
+    (std::cmp::Reverse(tree.nodes[id].size), id)
 }
 
 /// The `k` largest ids in order, without sorting the rest.
-fn largest(tree: &Tree, ids: &[NodeId], k: usize) -> Vec<NodeId> {
-    let mut v = ids.to_vec();
+fn largest(tree: &Tree, ids: impl IntoIterator<Item = NodeId>, k: usize) -> Vec<NodeId> {
     if k == 0 {
         return vec![];
     }
+    let mut v: Vec<NodeId> = ids.into_iter().collect();
     if k < v.len() {
         v.select_nth_unstable_by_key(k - 1, |i| order(tree, *i));
         v.truncate(k);

@@ -157,7 +157,7 @@ mod imp {
         recalls(meta.file_attributes())
     }
 
-    fn recalls(attributes: u32) -> bool {
+    pub(crate) fn recalls(attributes: u32) -> bool {
         attributes & (ATTR_RECALL_ON_OPEN | ATTR_RECALL_ON_DATA_ACCESS) != 0
     }
 
@@ -1325,7 +1325,11 @@ mod imp {
 
     /// Whether all of a file's contents are on the disk.
     pub(crate) fn is_present(meta: &std::fs::Metadata) -> bool {
-        !needs_recall(meta) && meta.file_attributes() & ATTR_OFFLINE == 0
+        present(meta.file_attributes())
+    }
+
+    pub(crate) fn present(attributes: u32) -> bool {
+        !recalls(attributes) && attributes & ATTR_OFFLINE == 0
     }
 
     /// The long form of a path that may use 8.3 short names. Only a path that

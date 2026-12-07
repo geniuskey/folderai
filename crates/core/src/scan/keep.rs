@@ -204,34 +204,23 @@ impl Scan {
             return Err(Error::new(Code::Io, "damaged snapshot"));
         }
         let scan = Self::create(id, snap.root.clone())?;
-        let mut tree = Tree { nodes: Vec::with_capacity(snap.nodes.len()), issues: vec![], dirs: snap.dirs, cloud: None };
+        let mut tree = Tree { dirs: snap.dirs, cloud: None, ..Tree::default() };
         // Folders whose contents are still being added, with where they end.
         let mut open: Vec<(NodeId, usize)> = Vec::new();
         for (i, s) in snap.nodes.iter().enumerate() {
             while open.last().is_some_and(|(_, end)| *end <= i) {
                 open.pop();
             }
-            let id = i as NodeId;
             let parent = open.last().map_or(ROOT, |(p, _)| *p);
-            if i > 0 {
-                tree.nodes[parent as usize].children.push(id);
-            }
+            let id = tree.push(parent, if i == 0 { OsStr::new("") } else { &s.name }, s.kind);
             if let Some(issue) = s.issue {
                 tree.issues.push((id, issue));
             }
-            tree.nodes.push(Node {
-                name: if i == 0 { snap.root.as_os_str().into() } else { s.name.as_os_str().into() },
-                children: vec![],
-                size: s.size,
-                files: s.files,
-                modified: s.modified,
-                ident: 0,
-                parent,
-                pending: 0,
-                kind: s.kind,
-                issue: s.issue,
-                incomplete: s.incomplete,
-            });
+            let n = &mut tree.nodes[id];
+            (n.size, n.modified, n.issue, n.incomplete) = (s.size, s.modified, s.issue, s.incomplete);
+            if s.kind == Kind::Dir {
+                tree.folder_mut(id).files = s.files;
+            }
             open.push((id, i + 1 + s.below as usize));
         }
         *scan.write() = tree;
@@ -256,21 +245,22 @@ impl Scan {
                 nodes[at].below = (nodes.len() - at - 1) as u32;
                 continue;
             };
-            let n = &tree.nodes[id as usize];
+            let n = &tree.nodes[id];
             dirs += u64::from(id != ROOT && n.kind == Kind::Dir);
             entered.push(nodes.len());
             nodes.push(SnapNode {
-                name: if id == ROOT { OsString::new() } else { n.name.to_os_string() },
+                name: if id == ROOT { OsString::new() } else { tree.name(id).to_os_string() },
                 kind: n.kind,
                 issue: n.issue,
                 size: n.size,
-                files: n.files,
+                files: tree.files(id),
                 modified: n.modified,
-                incomplete: n.incomplete || n.pending > 0,
+                incomplete: n.incomplete || tree.pending(id) > 0,
                 below: 0,
             });
             stack.push(None);
-            stack.extend(n.children.iter().rev().map(|c| Some(*c)));
+            let kids: Vec<NodeId> = tree.children(id).collect();
+            stack.extend(kids.into_iter().rev().map(Some));
         }
         Snapshot { root: self.root.clone(), saved_ms, dirs, nodes }
     }
@@ -292,7 +282,7 @@ impl Scan {
         let Some(at) = self.locate(dir) else { return Refresh::Missing };
         let keep: Vec<(Box<OsStr>, u64)> = {
             let tree = self.read();
-            let n = &tree.nodes[at as usize];
+            let n = &tree.nodes[at];
             if n.kind != Kind::Dir {
                 return Refresh::Missing;
             }
@@ -302,8 +292,8 @@ impl Scan {
             if deep {
                 vec![]
             } else {
-                let dirs = n.children.iter().map(|c| &tree.nodes[*c as usize]);
-                dirs.filter(|c| c.kind == Kind::Dir && c.issue.is_none()).map(|c| (c.name.clone(), c.ident)).collect()
+                let dirs = tree.children(at).filter(|c| tree.nodes[*c].kind == Kind::Dir && tree.nodes[*c].issue.is_none());
+                dirs.map(|c| (tree.name(c).into(), tree.ident(c))).collect()
             }
         };
         let path = self.path(at).unwrap_or_else(|_| dir.to_path_buf());
@@ -334,100 +324,84 @@ impl Scan {
 
     /// Replaces what is below `at` with `fresh`, matching items by name.
     fn graft(&self, tree: &mut Tree, at: NodeId, fresh: &Tree, keep: &[(Box<OsStr>, u64)]) {
-        let before = {
-            let n = &tree.nodes[at as usize];
-            (n.size, n.files, n.pending)
-        };
+        let before = (tree.nodes[at].size, tree.files(at), tree.pending(at));
         let dirs_before = dirs_below(tree, at);
         tree.cloud = if at == ROOT { fresh.cloud } else { None };
         let issues = std::mem::take(&mut tree.issues);
         tree.issues = issues.into_iter().filter(|(id, _)| !is_below(tree, *id, at)).collect();
 
-        tree.nodes[at as usize].issue = fresh.nodes[ROOT as usize].issue;
+        tree.nodes[at].issue = fresh.nodes[ROOT].issue;
         let mut grafted = Vec::new();
         let mut stack = vec![(at, ROOT)];
         while let Some((live, from)) = stack.pop() {
             grafted.push(live);
-            let old = std::mem::take(&mut tree.nodes[live as usize].children);
-            let mut by_name: HashMap<Box<OsStr>, NodeId> =
-                old.into_iter().map(|c| (tree.nodes[c as usize].name.clone(), c)).collect();
-            let mut kids = Vec::with_capacity(fresh.nodes[from as usize].children.len());
-            for &fc in &fresh.nodes[from as usize].children {
-                let f = &fresh.nodes[fc as usize];
-                let reused = by_name.remove(&f.name).filter(|c| tree.nodes[*c as usize].kind == f.kind);
-                let id = reused.unwrap_or_else(|| {
-                    tree.nodes.push(Node {
-                        name: f.name.clone(),
-                        children: vec![],
-                        size: 0,
-                        files: 0,
-                        modified: NO_TIME,
-                        ident: 0,
-                        parent: live,
-                        pending: 0,
-                        kind: f.kind,
-                        issue: None,
-                        incomplete: false,
-                    });
-                    (tree.nodes.len() - 1) as NodeId
-                });
-                let n = &mut tree.nodes[id as usize];
+            let old = tree.take_children(live);
+            let mut by_name: HashMap<OsString, NodeId> = old.into_iter().map(|c| (tree.name(c).to_os_string(), c)).collect();
+            for fc in fresh.children(from) {
+                let f = &fresh.nodes[fc];
+                let name = fresh.name(fc);
+                let reused = by_name.remove(name).filter(|c| tree.nodes[*c].kind == f.kind);
+                let id = match reused {
+                    Some(id) => {
+                        tree.link(live, id);
+                        id
+                    }
+                    None => tree.push(live, name, f.kind),
+                };
                 let kept = reused.is_some()
                     && from == ROOT
                     && f.kind == Kind::Dir
                     && f.issue.is_none()
-                    && n.issue.is_none()
-                    && keep.iter().any(|(k, i)| **k == *f.name && *i == f.ident);
-                (n.modified, n.ident) = (f.modified, f.ident);
+                    && tree.nodes[id].issue.is_none()
+                    && keep.iter().any(|(k, i)| **k == *name && *i == fresh.ident(fc));
+                if f.kind == Kind::Dir {
+                    tree.folder_mut(id).ident = fresh.ident(fc);
+                }
+                let n = &mut tree.nodes[id];
+                n.modified = f.modified;
                 if !kept {
                     n.issue = f.issue;
                     if f.kind == Kind::Dir {
                         stack.push((id, fc));
                     } else {
-                        n.children.clear();
-                        (n.size, n.files, n.pending, n.incomplete) = (f.size, f.files, 0, f.incomplete);
+                        (n.size, n.incomplete) = (f.size, f.incomplete);
                     }
                 }
-                kids.push(id);
             }
-            tree.nodes[live as usize].children = kids;
         }
         // Contents before their folders.
         for &id in grafted.iter().rev() {
-            let n = &tree.nodes[id as usize];
-            let mut sum = (0u64, 0u64, 0u32, n.issue.is_some());
-            for c in &n.children {
-                let c = &tree.nodes[*c as usize];
-                sum = (sum.0.saturating_add(c.size), sum.1 + c.files, sum.2 + c.pending, sum.3 | c.incomplete);
+            let mut sum = (0u64, 0u64, 0u32, tree.nodes[id].issue.is_some());
+            for c in tree.children(id) {
+                let n = &tree.nodes[c];
+                sum = (sum.0.saturating_add(n.size), sum.1 + tree.files(c), sum.2 + tree.pending(c), sum.3 | n.incomplete);
             }
-            let n = &mut tree.nodes[id as usize];
-            (n.size, n.files, n.pending, n.incomplete) = sum;
+            let n = &mut tree.nodes[id];
+            (n.size, n.incomplete) = (sum.0, sum.3);
+            let folder = tree.folder_mut(id);
+            (folder.files, folder.pending) = (sum.1, sum.2);
         }
 
-        let after = {
-            let n = &tree.nodes[at as usize];
-            (n.size, n.files, n.pending)
-        };
+        let after = (tree.nodes[at].size, tree.files(at), tree.pending(at));
         let mut child = at;
         while child != ROOT {
-            let parent = tree.nodes[child as usize].parent;
-            let incomplete = tree.nodes[parent as usize].issue.is_some()
-                || tree.nodes[parent as usize].children.iter().any(|c| tree.nodes[*c as usize].incomplete);
-            let p = &mut tree.nodes[parent as usize];
+            let parent = tree.nodes[child].parent;
+            let incomplete = tree.nodes[parent].issue.is_some() || tree.children(parent).any(|c| tree.nodes[c].incomplete);
+            let p = &mut tree.nodes[parent];
             p.size = p.size.saturating_sub(before.0).saturating_add(after.0);
-            p.files = p.files.saturating_sub(before.1) + after.1;
-            p.pending = p.pending.saturating_sub(before.2) + after.2;
             p.incomplete = incomplete;
+            let folder = tree.folder_mut(parent);
+            folder.files = folder.files.saturating_sub(before.1) + after.1;
+            folder.pending = folder.pending.saturating_sub(before.2) + after.2;
             child = parent;
         }
         tree.dirs = tree.dirs.saturating_sub(dirs_before) + dirs_below(tree, at);
         let mut stack = vec![at];
         while let Some(id) = stack.pop() {
-            let n = &tree.nodes[id as usize];
-            if let Some(issue) = n.issue {
+            if let Some(issue) = tree.nodes[id].issue {
                 tree.issues.push((id, issue));
             }
-            stack.extend(&n.children);
+            stack.extend(tree.children(id));
         }
     }
 
@@ -451,8 +425,8 @@ impl Scan {
         let mut names = Vec::new();
         let mut at = id;
         while at != ROOT {
-            names.push(&*tree.nodes[at as usize].name);
-            at = tree.nodes[at as usize].parent;
+            names.push(tree.name(at));
+            at = tree.nodes[at].parent;
         }
         names.reverse();
         let then = base.find(&names);
@@ -460,13 +434,12 @@ impl Scan {
             let kids = base.children(b);
             kids.iter().map(|c| &base.nodes[*c]).map(|n| Item { name: n.name.clone(), kind: n.kind, size: n.size, id: None }).collect()
         });
-        let node = &tree.nodes[id as usize];
-        let after: Vec<Item> = node
-            .children
-            .iter()
+        let node = &tree.nodes[id];
+        let after: Vec<Item> = tree
+            .children(id)
             .map(|c| {
-                let n = &tree.nodes[*c as usize];
-                Item { name: n.name.to_os_string(), kind: n.kind, size: n.size, id: Some(*c) }
+                let n = &tree.nodes[c];
+                Item { name: tree.name(c).to_os_string(), kind: n.kind, size: n.size, id: Some(c) }
             })
             .collect();
         let rows = scan_diff::diff(before, after);
@@ -492,12 +465,12 @@ impl Scan {
         let mut names = Vec::new();
         let mut at = id;
         while at != ROOT {
-            names.push(&*tree.nodes[at as usize].name);
-            at = tree.nodes[at as usize].parent;
+            names.push(tree.name(at));
+            at = tree.nodes[at].parent;
         }
         let mut path = self.root.clone();
         path.extend(names.iter().rev());
-        let node = &tree.nodes[id as usize];
+        let node = &tree.nodes[id];
         let mut out = Comparison {
             scan: self.id,
             node: id,
@@ -521,14 +494,13 @@ impl Scan {
             .map(|c| &sample.folders[*c])
             .map(|f| Item { name: f.name.clone().into(), kind: Kind::Dir, size: f.size, id: None })
             .collect();
-        let after: Vec<Item> = node
-            .children
-            .iter()
-            .map(|c| (*c, &tree.nodes[*c as usize]))
-            .filter(|(_, n)| n.kind == Kind::Dir && before.iter().any(|b| paths::same_name(&b.name, &n.name)))
-            .map(|(c, n)| {
+        let after: Vec<Item> = tree
+            .children(id)
+            .map(|c| (c, &tree.nodes[c], tree.name(c)))
+            .filter(|(_, n, name)| n.kind == Kind::Dir && before.iter().any(|b| paths::same_name(&b.name, name)))
+            .map(|(c, n, name)| {
                 // Spelled as recorded, so that a change of case is no change.
-                let name = before.iter().find(|b| paths::same_name(&b.name, &n.name)).map_or_else(|| n.name.to_os_string(), |b| b.name.clone());
+                let name = before.iter().find(|b| paths::same_name(&b.name, name)).map_or_else(|| name.to_os_string(), |b| b.name.clone());
                 Item { name, kind: n.kind, size: n.size, id: Some(c) }
             })
             .collect();
@@ -549,7 +521,7 @@ fn is_below(tree: &Tree, mut id: NodeId, at: NodeId) -> bool {
         if id == ROOT {
             return false;
         }
-        id = tree.nodes[id as usize].parent;
+        id = tree.nodes[id].parent;
     }
 }
 
@@ -558,10 +530,10 @@ fn dirs_below(tree: &Tree, at: NodeId) -> u64 {
     let mut count = 0;
     let mut stack = vec![at];
     while let Some(id) = stack.pop() {
-        for c in &tree.nodes[id as usize].children {
-            if tree.nodes[*c as usize].kind == Kind::Dir {
+        for c in tree.children(id) {
+            if tree.nodes[c].kind == Kind::Dir {
                 count += 1;
-                stack.push(*c);
+                stack.push(c);
             }
         }
     }
