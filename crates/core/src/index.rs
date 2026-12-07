@@ -995,7 +995,8 @@ fn build(table: Table, ex: &Exclude, stop: &AtomicBool, progress: &AtomicU64) ->
         found.iter().zip(ids).filter(|(f, _)| descends(f)).map(|(f, id)| (id, path.join(&f.name))).collect()
     };
     let start = take_in(ROOT, &root, first);
-    crawl(start, stop, |dir, path| take_in(dir, path, sys::read_dir(path).unwrap_or_default()));
+    // Nothing can be found until the first reading ends, so it goes at full speed.
+    crawl(start, stop, false, |dir, path| take_in(dir, path, sys::read_dir(path).unwrap_or_default()));
     progress.store(0, Ordering::Relaxed);
     if stop.load(Ordering::Relaxed) {
         return None;
@@ -1010,7 +1011,7 @@ fn build(table: Table, ex: &Exclude, stop: &AtomicBool, progress: &AtomicU64) ->
 fn refresh(t: &Table, ex: &Exclude, stop: &AtomicBool) -> Option<Vec<Op>> {
     sys::read_dir(&t.root)?;
     let ops = Mutex::new(Vec::new());
-    crawl(vec![(ROOT, t.root.clone())], stop, |dir, path| {
+    crawl(vec![(ROOT, t.root.clone())], stop, true, |dir, path| {
         let mut p = Planner { t, ex, stop, names: Lookup { t, large: HashMap::new() }, whole: HashSet::new(), ops: Vec::new() };
         let deeper = p.again(dir, path);
         lock(&ops).append(&mut p.ops);
@@ -1020,15 +1021,18 @@ fn refresh(t: &Table, ex: &Exclude, stop: &AtomicBool) -> Option<Vec<Op>> {
 }
 
 /// Reads folders on several threads, starting with `start`; `visit` reads
-/// one and returns the folders inside it to read next.
-fn crawl(start: Vec<(u32, PathBuf)>, stop: &AtomicBool, visit: impl Fn(u32, &Path) -> Vec<(u32, PathBuf)> + Sync) {
+/// one and returns the folders inside it to read next. `quiet` lowers the
+/// threads' priority, so that the disk stays free for what the user does.
+fn crawl(start: Vec<(u32, PathBuf)>, stop: &AtomicBool, quiet: bool, visit: impl Fn(u32, &Path) -> Vec<(u32, PathBuf)> + Sync) {
     let queue = Mutex::new(Queue { dirs: start, active: 0 });
     let wake = Condvar::new();
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8);
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| {
-                sys::background();
+                if quiet {
+                    sys::background();
+                }
                 platform::no_disk_prompts();
                 loop {
                     let (dir, path) = {
