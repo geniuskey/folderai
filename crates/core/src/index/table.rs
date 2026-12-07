@@ -56,6 +56,7 @@ const BIG: u32 = u32::MAX;
 
 pub(super) struct Table {
     pub root: PathBuf,
+    /// Names, each kept once however many items share it.
     text: Vec<u8>,
     name_at: Vec<u32>,
     name_len: Vec<u16>,
@@ -74,6 +75,9 @@ pub(super) struct Table {
     dead: usize,
     /// Read in full, so it now grows by little at a time rather than doubling.
     steady: bool,
+    /// Where each name read so far is, by its hash, until the table is read
+    /// in full. A name such as `index.js` comes back thousands of times.
+    same: HashMap<u64, u32>,
 }
 
 impl Table {
@@ -90,6 +94,7 @@ impl Table {
             created: Vec::new(),
             attributes: Vec::new(),
             high: HashMap::new(),
+            same: HashMap::new(),
             flags: Vec::new(),
             kids: HashMap::new(),
             more: HashMap::new(),
@@ -175,8 +180,8 @@ impl Table {
         if self.steady && self.text.capacity() - self.text.len() < name.len() {
             self.text.reserve_exact((self.text.len() / 64).max(name.len() + (1 << 16)));
         }
-        let (at, len) = (self.text.len() as u32, name.len() as u16);
-        self.text.extend_from_slice(name.as_bytes());
+        let len = name.len() as u16;
+        let at = self.place_name(name);
         if id as usize == self.name_at.len() {
             self.name_at.push(at);
             self.name_len.push(len);
@@ -184,6 +189,24 @@ impl Table {
             self.name_at[id as usize] = at;
             self.name_len[id as usize] = len;
         }
+    }
+
+    /// Where the name is in the buffer, added unless it is there already.
+    fn place_name(&mut self, name: &str) -> u32 {
+        let at = self.text.len() as u32;
+        if self.steady {
+            self.text.extend_from_slice(name.as_bytes());
+            return at;
+        }
+        let key = fx(name.as_bytes());
+        if let Some(&was) = self.same.get(&key) {
+            if self.text.get(was as usize..was as usize + name.len()) == Some(name.as_bytes()) {
+                return was;
+            }
+        }
+        self.same.insert(key, at);
+        self.text.extend_from_slice(name.as_bytes());
+        at
     }
 
     fn set_attributes(&mut self, id: u32, attributes: u32) {
@@ -225,6 +248,7 @@ impl Table {
     /// come later then each add a sixty-fourth at most.
     pub fn shrink(&mut self) {
         self.steady = true;
+        self.same = HashMap::new();
         self.text.shrink_to_fit();
         self.name_at.shrink_to_fit();
         self.name_len.shrink_to_fit();
@@ -517,8 +541,8 @@ impl Table {
             return None;
         }
         let count = u32::try_from(count).ok()?;
-        // Names make up most of what was written.
-        t.reserve(count as usize + 1, size as usize / 4 * 3);
+        // Names make up most of what was written, but many repeat.
+        t.reserve(count as usize + 1, size as usize / 3);
         for n in 1..=count {
             let parent = n.checked_sub(u32::try_from(r.u64()?).ok()?)?;
             let name = r.text()?.to_owned();
@@ -536,6 +560,17 @@ impl Table {
         t.shrink();
         r.at_end().then_some(t)
     }
+}
+
+/// A quick hash, good enough to find repeated names.
+fn fx(bytes: &[u8]) -> u64 {
+    let mut h = bytes.len() as u64;
+    for chunk in bytes.chunks(8) {
+        let mut word = [0u8; 8];
+        word[..chunk.len()].copy_from_slice(chunk);
+        h = (h.rotate_left(5) ^ u64::from_le_bytes(word)).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+    h
 }
 
 /// Whether `search::lower` leaves the name as it is.
@@ -729,6 +764,20 @@ mod tests {
         let mut buf = String::new();
         assert_eq!((lower_in("ÜNÏ.txt", &mut buf), t.child(1, "ünï.txt")), ("ünï.txt", Some(f)));
         assert_eq!(lower_in("Read.ME", &mut buf), "read.me");
+    }
+
+    #[test]
+    fn a_name_shared_by_many_items_is_kept_once() {
+        let mut t = Table::new(PathBuf::from("/r"));
+        let (a, b) = (t.push(ROOT, &item("a", Kind::Dir)), t.push(ROOT, &item("b", Kind::Dir)));
+        let (x, y) = (t.push(a, &item("index.js", Kind::File)), t.push(b, &item("index.js", Kind::File)));
+        assert_eq!(t.text.len(), "abindex.js".len());
+        t.update(y, &item("main.js", Kind::File));
+        assert_eq!((t.name(x), t.name(y)), ("index.js", "main.js"));
+        let back = Table::decode(&t.encode().unwrap()).unwrap();
+        assert_eq!(back.text.len(), "abindex.jsmain.js".len());
+        assert_eq!(back.path(back.locate(Path::new("/r/b/main.js")).unwrap()), Path::new("/r/b/main.js"));
+        assert!(back.same.is_empty());
     }
 
     #[test]
