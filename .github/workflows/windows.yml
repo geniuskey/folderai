@@ -80,7 +80,7 @@ jobs:
     if: >-
       needs.plan.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -89,26 +89,56 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile
-      - run: pnpm tauri build
+      - id: build
+        run: pnpm tauri build
+      - name: Set the screen size for the E2E tests
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      # Each E2E runs even when one before it failed, so one run shows them all;
+      # any failure still skips packaging, and so the release.
       # Nothing but a real mouse can show that Windows drags files as it should.
       - name: Drag files with the real mouse
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: pwsh
         timeout-minutes: 5
         env:
           FOLDERAI_REAL_MOUSE: 1
         run: |
-          Set-DisplayResolution -Width 1920 -Height 1080 -Force
-          # Run as an administrator, WebView2 only takes its arguments from here.
+          # Run as an administrator, WebView2 only takes its arguments from here,
+          # so each test sets the port it connects to.
           $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
           New-Item $key -Force | Out-Null
           Set-ItemProperty $key folderai.exe '--remote-debugging-port=9333'
           node e2e/drag.mjs target/release/folderai.exe
           exit $LASTEXITCODE
+      # Browsing, analysis, file commands and AI answers from a stub model.
+      - name: Run the app E2E
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key folderai.exe '--remote-debugging-port=9333'
+          node e2e/app.mjs target/release/folderai.exe
+          exit $LASTEXITCODE
+      # The assistant, the command palette and the tab menus.
+      - name: Run the assistant E2E
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key folderai.exe '--remote-debugging-port=9666'
+          node e2e/assistant.mjs target/release/folderai.exe
+          exit $LASTEXITCODE
+      # Screenshots, and app.json with each step's result.
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: drag-screenshots
-          path: e2e/out/*.png
+          name: e2e-results
+          path: e2e/out/
           if-no-files-found: ignore
           retention-days: 14
       - name: Package the installer and portable edition
