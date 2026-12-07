@@ -142,6 +142,11 @@ describe("command palette", () => {
     ]);
   });
 
+  it("puts a name typed as it begins before the same words found apart", () => {
+    const all = [{ id: "menu", names: ["Folder", "New: Folder"] }, entry("New folder")];
+    expect(ids("new folder", all)).toEqual(["New folder", "menu"]);
+  });
+
   it("finds Korean by initial consonants, even joined ones, and in either language", () => {
     const all = (["newFolder", "copy", "cut"] as const).map((id) => ({ id, names: inAll(id) }));
     expect(ids("ㅅㅍㄷ", all)).toEqual(["newFolder"]);

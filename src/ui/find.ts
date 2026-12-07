@@ -54,13 +54,17 @@ function rate(text: string, word: string, scattered: boolean) {
 
 /** Those that match every word, the best first. */
 export function find<T extends Found>(query: string, all: T[]): T[] {
-  const words = fold(query).replace(/[ㄳ-ㅄ]/g, (c) => JOINED[c] ?? c).split(/\s+/).filter(Boolean);
+  const phrase = fold(query).trim().replace(/\s+/g, " ");
+  const words = phrase.replace(/[ㄳ-ㅄ]/g, (c) => JOINED[c] ?? c).split(" ").filter(Boolean);
   const score = ({ names, path, risky }: T) => {
-    const texts = names.map(fold);
-    const rates = words.map((word) =>
-      Math.max(...texts.map((text) => rate(text, word, !risky)), path ? rate(fold(path), word, false) : 0),
-    );
-    return rates.includes(0) ? 0 : rates.reduce((sum, x) => sum + x, risky ? -0.5 : 0);
+    const inPath = words.map((word) => (path ? rate(fold(path), word, false) : 0));
+    // All the words count against one name, so that two names cannot add up.
+    const best = Math.max(0, ...names.map(fold).map((text) => {
+      const rates = words.map((word, i) => Math.max(rate(text, word, !risky), inPath[i]));
+      // Words typed as the name begins outrank the same words found apart.
+      return rates.includes(0) ? 0 : rates.reduce((sum, x) => sum + x, text.startsWith(phrase) ? 0.5 : 0);
+    }));
+    return best && best - (risky ? 0.5 : 0);
   };
   return all.map((entry) => ({ entry, score: score(entry) }))
     .filter((x) => x.score > 0)
