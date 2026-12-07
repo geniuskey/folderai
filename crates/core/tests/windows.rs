@@ -488,6 +488,15 @@ fn icons_have_the_requested_size_and_alpha() {
 }
 
 #[test]
+fn plain_files_and_folders_have_no_overlay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("plain.txt");
+    fs::write(&file, "x").unwrap();
+    assert!(icon::load(&Icon::Overlay(key(&file)), 16).is_none());
+    assert!(icon::load(&Icon::Overlay(key(tmp.path())), 16).is_none());
+}
+
+#[test]
 fn folder_icon_is_yellow_and_upright() {
     let all = pixels(&Icon::Folder, 256);
     let opaque = || all.iter().filter(|p| p[3] == 255);

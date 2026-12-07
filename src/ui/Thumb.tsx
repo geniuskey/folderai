@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import type { Row } from "../api";
 import { thumbs, thumbSource } from "../thumbs";
-import { FileIcon, rowIcon } from "./Icon";
+import { FileIcon, Overlay, rowIcon } from "./Icon";
 
 /** Windows' thumbnail of a file once it has loaded, and its icon until then or without one. */
 export function RowThumb({ row, size }: { row: Row; size: number }) {
@@ -17,6 +17,7 @@ export function RowThumb({ row, size }: { row: Row; size: number }) {
   return (
     <span class="file-icon thumb" style={{ width: `${size}px`, height: `${size}px` }}>
       <img src={src} alt="" draggable={false} />
+      {!row.folder && <Overlay path={row.path} size={Math.round(size * devicePixelRatio)} />}
     </span>
   );
 }

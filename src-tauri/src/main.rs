@@ -1764,7 +1764,11 @@ fn icon_response(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
             headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
             *response.body_mut() = bmp.to_vec();
         }
-        None => *response.status_mut() = StatusCode::NOT_FOUND,
+        None => {
+            // Most files have no overlay: not asked again on every redraw.
+            response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("max-age=60"));
+            *response.status_mut() = StatusCode::NOT_FOUND;
+        }
     }
     response
 }

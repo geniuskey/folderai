@@ -13,6 +13,8 @@ pub enum Icon {
     App(String),
     /// A real item, whose icon may differ from its type's.
     Path(PathKey),
+    /// The mark the shell draws over a real file's icon, as for DRM.
+    Overlay(PathKey),
 }
 
 impl Icon {
@@ -28,13 +30,14 @@ impl Icon {
             "pc" => Self::Pc,
             "app" if !value.is_empty() && value.len() <= 2048 => Self::App(value.into()),
             "path" => Self::Path(PathKey::decode(value).ok()?),
+            "overlay" => Self::Overlay(PathKey::decode(value).ok()?),
             _ => return None,
         };
         Some((icon, args.get("size")?.parse::<u32>().ok()?.clamp(16, 256)))
     }
 
     pub fn is_generic(&self) -> bool {
-        !matches!(self, Self::Path(_) | Self::App(_))
+        !matches!(self, Self::Path(_) | Self::Overlay(_) | Self::App(_))
     }
 }
 
@@ -123,6 +126,7 @@ mod tests {
         let root = if cfg!(windows) { r"C:\" } else { "/" };
         let path = PathKey(std::path::PathBuf::from(root).join("한글 a+b&c%.exe"));
         let value: String = url::form_urlencoded::byte_serialize(path.encode().as_bytes()).collect();
+        assert_eq!(parse(&format!("kind=overlay&value={value}&size=16")), Some((Icon::Overlay(path.clone()), 16)));
         assert_eq!(parse(&format!("kind=path&value={value}&size=16")), Some((Icon::Path(path), 16)));
         for bad in [
             "",

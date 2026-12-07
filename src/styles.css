@@ -67,6 +67,7 @@ small { font-size: 12px; }
 .file-icon { position: relative; display: block; flex: none; }
 .file-icon img { display: block; width: 100%; height: 100%; }
 .file-icon.thumb img { object-fit: contain; }
+.file-icon img.overlay { position: absolute; inset: 0; }
 /* The arrow Explorer puts on links. */
 .file-icon.link::after {
   content: "\e8ad"; position: absolute; bottom: -1px; left: -1px; width: 45%; max-width: 24px; aspect-ratio: 1;

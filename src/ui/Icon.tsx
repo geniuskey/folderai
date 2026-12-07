@@ -31,12 +31,19 @@ export function Glyph({ name }: { name: GlyphName }) {
 export const dropOn = (path: PathKey, name: string) =>
   path === THIS_PC ? {} : { "data-drop": path, "data-drop-name": name };
 
-export type Icon = { kind: "folder" | "file" | "path" | "pc" | "app"; value?: string; folder?: boolean; link?: boolean };
+export type Icon = {
+  kind: "folder" | "file" | "path" | "pc" | "app";
+  value?: string;
+  folder?: boolean;
+  link?: boolean;
+  /** A real file, which Explorer may mark, as DRM products do. */
+  overlay?: PathKey;
+};
 
 const base = convertFileSrc("", "icon");
 /** The webview keeps icons of types for a day, so this changes when they do. */
 const REVISION = "2";
-const source = (kind: Icon["kind"], value: string, size: number) =>
+const source = (kind: Icon["kind"] | "overlay", value: string, size: number) =>
   `${base}?${new URLSearchParams({ kind, value, size: String(size), rev: REVISION })}`;
 
 /** The icon Windows itself uses, at the exact pixel size of this screen. */
@@ -48,8 +55,17 @@ export function FileIcon({ icon, size = 16, loading }: { icon: Icon; size?: numb
   return (
     <span class={icon.link ? "file-icon link" : "file-icon"} style={{ width: `${size}px`, height: `${size}px` }}>
       <img src={src} alt="" loading={loading} draggable={false} onError={() => src === own && setBroken(own)} />
+      {icon.overlay && <Overlay path={icon.overlay} size={px} />}
     </span>
   );
+}
+
+/** The shell's mark over a file's icon, if it has one. */
+export function Overlay({ path, size }: { path: PathKey; size: number }) {
+  const src = source("overlay", path, size);
+  const [missing, setMissing] = useState("");
+  if (missing === src) return null;
+  return <img class="overlay" src={src} alt="" loading="lazy" draggable={false} onError={() => setMissing(src)} />;
 }
 
 const pathIcon = (path: PathKey): Icon => ({ kind: "path", value: path, folder: true });
@@ -58,7 +74,7 @@ export function rowIcon(row: Pick<Row, "kind" | "folder" | "ext" | "ownIcon" | "
   if (row.ownIcon) return { ...pathIcon(row.path), folder: row.folder };
   return row.folder
     ? { kind: "folder", link: row.kind === "link" }
-    : { kind: "file", value: row.ext, link: row.kind === "link" };
+    : { kind: "file", value: row.ext, link: row.kind === "link", overlay: row.kind === "file" ? row.path : undefined };
 }
 
 export function placeIcon({ path, known, parent }: Pick<Place, "path" | "known" | "parent">): Icon {

@@ -1515,6 +1515,99 @@ mod imp {
         }
     }
 
+    /// A handler that marks some files with a small picture over their icon,
+    /// as DRM and version control software do in Explorer.
+    struct OverlayHandler {
+        clsid: windows::core::GUID,
+        icon: (String, i32),
+    }
+
+    /// Sync providers' marks are left out: the app shows their state itself.
+    fn overlay_handlers() -> &'static [OverlayHandler] {
+        use windows::Win32::System::Registry::{RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, HKEY, KEY_READ};
+        const KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers";
+        // Explorer has room for this many, given to them in order of name.
+        const SLOTS: usize = 15;
+        static HANDLERS: std::sync::OnceLock<Vec<OverlayHandler>> = std::sync::OnceLock::new();
+        HANDLERS.get_or_init(|| {
+            let mut key = HKEY::default();
+            let path = wide(Path::new(KEY));
+            if unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(path.as_ptr()), None, KEY_READ, &mut key) } != ERROR_SUCCESS {
+                return vec![];
+            }
+            let mut names = Vec::new();
+            for i in 0.. {
+                let mut name = [0u16; 256];
+                let mut len = name.len() as u32;
+                if unsafe { RegEnumKeyExW(key, i, Some(PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None) } != ERROR_SUCCESS {
+                    break;
+                }
+                names.push(String::from_utf16_lossy(&name[..len as usize]));
+            }
+            let _ = unsafe { RegCloseKey(key) };
+            names.sort();
+            let clsids: Vec<_> = names
+                .iter()
+                .take(SLOTS)
+                .filter(|name| !name.trim().to_lowercase().starts_with("onedrive"))
+                .filter_map(|name| {
+                    let sub = wide(Path::new(&format!(r"{KEY}\{name}")));
+                    let mut buf = [0u16; 64];
+                    let mut len = size_of_val(&buf) as u32;
+                    let found = unsafe {
+                        RegGetValueW(HKEY_LOCAL_MACHINE, PCWSTR(sub.as_ptr()), None, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len))
+                    };
+                    (found == ERROR_SUCCESS).then(|| unsafe { CLSIDFromString(PCWSTR(buf.as_ptr())) }.ok())?
+                })
+                .collect();
+            on_sta(move || {
+                let mut found: Vec<(i32, OverlayHandler)> = clsids
+                    .into_iter()
+                    .filter_map(|clsid| unsafe {
+                        let handler: IShellIconOverlayIdentifier = CoCreateInstance(&clsid, None, CLSCTX_INPROC_SERVER).ok()?;
+                        let mut file = [0u16; 260];
+                        let (mut index, mut flags) = (0, 0);
+                        handler.GetOverlayInfo(&mut file, &mut index, &mut flags).ok()?;
+                        if flags & ISIOI_ICONFILE == 0 {
+                            return None;
+                        }
+                        let len = file.iter().position(|c| *c == 0)?;
+                        let index = if flags & ISIOI_ICONINDEX == 0 { 0 } else { index };
+                        let icon = (String::from_utf16_lossy(&file[..len]), index);
+                        Some((handler.GetPriority().unwrap_or(100), OverlayHandler { clsid, icon }))
+                    })
+                    .collect();
+                found.sort_by_key(|(priority, _)| *priority);
+                Ok(found.into_iter().map(|(_, h)| h).collect())
+            })
+            .unwrap_or_default()
+        })
+    }
+
+    /// The mark Explorer draws over a file's icon, such as the lock of a file
+    /// a DRM product encrypted. Only for a plain file on a local disk.
+    fn overlay_icon(path: &Path, size: u32) -> Option<Pixels> {
+        let handlers = overlay_handlers();
+        let attributes = strict_attributes(path)?;
+        if handlers.is_empty() || attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
+            return None;
+        }
+        let path = wide(path);
+        let icon = on_sta(move || {
+            let member = handlers.iter().find(|h| unsafe {
+                let Ok(handler) = CoCreateInstance::<_, IShellIconOverlayIdentifier>(&h.clsid, None, CLSCTX_INPROC_SERVER) else {
+                    return false;
+                };
+                // S_FALSE, for not a member, also counts as success.
+                let asked = (Interface::vtable(&handler).IsMemberOf)(handler.as_raw(), PCWSTR(path.as_ptr()), attributes);
+                asked == windows::Win32::Foundation::S_OK
+            });
+            member.map(|h| h.icon.clone()).ok_or_else(|| Error::from(Code::Io))
+        })
+        .ok()?;
+        first_icon(&[icon], None, size)
+    }
+
     /// The shell shows a drive with the icon named in these files, if any.
     fn is_plain_local_drive(root: &Path) -> bool {
         let missing = |name: &str| {
@@ -1540,6 +1633,7 @@ mod imp {
             Icon::Path(key) if key.0.parent().is_some() => return item_icon(&key.0, size),
             Icon::Path(key) if is_plain_local_drive(&key.0) => (key.0.clone().into_os_string(), None),
             Icon::Path(_) => return None,
+            Icon::Overlay(key) => return overlay_icon(&key.0, size),
         };
         shell_icon(Path::new(&path), attributes, size)
     }
