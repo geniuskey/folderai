@@ -154,6 +154,8 @@ try {
     await page.selectOption("#language", "en");
     await page.click("#save-settings");
     await page.getByText("Analyze size").waitFor();
+    // The text changes before saving ends, and the pane closes only then.
+    await page.locator(".settings-pane").waitFor({ state: "detached" });
     await page.click("#settings");
     for (const name of ["general", "view", "search", "ai"]) {
       await page.click(`#page-${name}`);
@@ -167,6 +169,7 @@ try {
     await page.check("#option-confirmTrash");
     await page.click("#save-settings");
     await page.getByText("용량 분석").waitFor();
+    await page.locator(".settings-pane").waitFor({ state: "detached" });
     return { firstLabel: first };
   });
 

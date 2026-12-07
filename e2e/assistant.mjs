@@ -230,9 +230,12 @@ try {
     await page.click("#agent-mode");
     await page.locator('#agent-mode[aria-pressed="true"]').waitFor();
     hang = true;
+    const sent = requests.length;
     await page.fill("#prompt", "기다려");
     await page.keyboard.press("Enter");
     await last.locator(".spinner").waitFor();
+    // Until the model has the request, it could still get the replies below.
+    while (requests.length === sent) await page.waitForTimeout(50);
     await page.fill("#prompt", "목록을 만들어줘");
     await page.keyboard.press("Enter");
     await page.locator(".queued .scope-chip", { hasText: "목록을 만들어줘" }).waitFor();
