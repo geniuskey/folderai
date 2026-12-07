@@ -67,29 +67,40 @@ export function renameAppFolder(id: string, name: string) {
   write(appTiles.peek().map((item) => item.kind === "folder" && item.id === id ? { ...item, name } : item));
 }
 
-/** Puts an app and the one it was dropped on into a new folder, where the latter was. */
-export function groupAppTiles(app: AppPin, onto: AppPin, name: string) {
+/**
+ * Puts apps into a new folder where the tile they were dropped on, or the first of them, was.
+ * Folders among them give up their apps to it.
+ */
+export function groupAppTiles(tiles: AppTile[], name: string, onto?: AppPin): string | undefined {
   const items = appTiles.peek();
-  const [key, target] = [appTileKey(app), appTileKey(onto)];
-  const keys = new Set(items.map(appTileKey));
-  if (key === target || !keys.has(key) || !keys.has(target)) return;
-  write(items.flatMap<AppTile>((item) => appTileKey(item) === key ? []
-    : appTileKey(item) === target ? [{ kind: "folder", id: crypto.randomUUID(), name, apps: [onto, app] }] : [item]));
+  const keys = new Set([...(onto ? [onto] : []), ...tiles].map(appTileKey));
+  const chosen = items.filter((item) => keys.has(appTileKey(item)));
+  const anchor = onto ? appTileKey(onto) : chosen[0] && appTileKey(chosen[0]);
+  const lead = chosen.find((item) => appTileKey(item) === anchor);
+  if (!lead) return;
+  const apps = [lead, ...chosen.filter((item) => item !== lead)].flatMap((item) => item.kind === "app" ? [item] : item.apps);
+  if (apps.length < 2) return;
+  const id = crypto.randomUUID();
+  write(items.flatMap<AppTile>((item) => item === lead ? [{ kind: "folder", id, name, apps }]
+    : keys.has(appTileKey(item)) ? [] : [item]));
+  return id;
 }
 
 /** Removing a folder puts its apps back where the folder was. */
-export function removeAppTile(tile: AppTile, folder: string | null) {
+export function removeAppTiles(tiles: AppTile[], folder: string | null) {
+  const keys = new Set(tiles.map(appTileKey));
   write(changeApps(appTiles.peek(), folder, (apps) => apps.flatMap((item) =>
-    appTileKey(item) !== appTileKey(tile) ? [item] : item.kind === "folder" ? item.apps : [])));
+    !keys.has(appTileKey(item)) ? [item] : item.kind === "folder" ? item.apps : [])));
 }
 
-/** Inserts at a given position in the resulting list, or appends. */
-export function moveAppTile(tile: AppTile, from: string | null, to: string | null, position?: number) {
+/** Keeps the tiles' order and inserts them at a given position in the resulting list, or appends; folders only go to the home screen. */
+export function moveAppTiles(tiles: AppTile[], from: string | null, to: string | null, position?: number) {
   const items = appTiles.peek();
-  if (to !== null && (tile.kind === "folder" || !items.some((item) => item.kind === "folder" && item.id === to))) return;
-  const key = appTileKey(tile);
-  const current = appsIn(items, from).find((item) => appTileKey(item) === key);
-  if (!current) return;
-  const without = changeApps(items, from, (apps) => apps.filter((item) => appTileKey(item) !== key));
-  write(changeApps(without, to, (apps) => apps.toSpliced(position ?? apps.length, 0, current)));
+  if (to !== null && !items.some((item) => item.kind === "folder" && item.id === to)) return;
+  const keys = new Set(tiles.map(appTileKey));
+  const moving = appsIn(items, from).filter((item) => keys.has(appTileKey(item)) && (to === null || item.kind === "app"));
+  if (!moving.length) return;
+  const moved = new Set(moving.map(appTileKey));
+  const without = changeApps(items, from, (apps) => apps.filter((item) => !moved.has(appTileKey(item))));
+  write(changeApps(without, to, (apps) => apps.toSpliced(position ?? apps.length, 0, ...moving)));
 }
