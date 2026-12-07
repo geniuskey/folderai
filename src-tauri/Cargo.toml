@@ -20,6 +20,7 @@ tauri-plugin-single-instance = "2"
 url = "2"
 
 [target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
 windows = { version = "0.62", features = [
   "ApplicationModel_Activation",
   "Win32_Foundation",

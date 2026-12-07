@@ -158,6 +158,8 @@ pub struct Windows {
     started: HashSet<String>,
     watched: HashMap<String, Vec<PathBuf>>,
     last_focused: String,
+    /// Minimized, so their pages were asked to use less memory.
+    trimmed: HashSet<String>,
     drags: Drags,
 }
 
@@ -287,7 +289,19 @@ pub fn on_event(app: &AppHandle, label: &str, event: &WindowEvent) {
     let shared = Arc::clone(&app.state::<Shared>());
     match event {
         WindowEvent::Focused(true) => lock(&shared.windows).last_focused = label.into(),
+        WindowEvent::Resized(_) => {
+            let Some(window) = app.get_webview_window(label) else { return };
+            let low = window.is_minimized().unwrap_or(false);
+            let changed = {
+                let trimmed = &mut lock(&shared.windows).trimmed;
+                if low { trimmed.insert(label.into()) } else { trimmed.remove(label) }
+            };
+            if changed {
+                trim(&window, low);
+            }
+        }
         WindowEvent::Destroyed => {
+            lock(&shared.windows).trimmed.remove(label);
             forget_drags(app, &shared, label);
             let label = label.to_owned();
             // A large scan takes a moment to free.
@@ -295,6 +309,25 @@ pub fn on_event(app: &AppHandle, label: &str, event: &WindowEvent) {
         }
         _ => {}
     }
+}
+
+/// A minimized window asks WebView2 to give back what memory it can, which it
+/// takes again as soon as the window is restored.
+fn trim(window: &WebviewWindow, low: bool) {
+    #[cfg(windows)]
+    let _ = window.with_webview(move |webview| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        };
+        use windows::core::Interface;
+        let level = if low { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+        // SAFETY: with_webview runs this on the thread that owns the controller.
+        unsafe {
+            if let Ok(core) = webview.controller().CoreWebView2().and_then(|core| core.cast::<ICoreWebView2_19>()) {
+                let _ = core.SetMemoryUsageTargetLevel(level);
+            }
+        }
+    });
 }
 
 /// The app was started again, so it opens another window.

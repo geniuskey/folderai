@@ -1096,6 +1096,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-single-instance",
  "url",
+ "webview2-com",
  "windows",
 ]
 
