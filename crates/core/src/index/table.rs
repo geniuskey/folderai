@@ -1,15 +1,17 @@
 //! The items of one indexed folder tree, packed tightly enough for millions.
 //!
-//! Each column is one array indexed by item id, and every name is kept twice
-//! in one shared buffer: as written and in lowercase, which is stored only
-//! when it differs. A parent always has a lower id than what is inside it.
+//! Each column is one array indexed by item id, and every name is kept once,
+//! as written, in one shared buffer; its lowercase form is worked out when
+//! asked for. Sizes take four bytes, with the rare larger ones kept aside,
+//! and times six. A parent always has a lower id than what is inside it.
 //! Removed items stay as tombstones until the table is compacted.
 
 use crate::scan::Kind;
 use crate::trend::Folder;
 use crate::search::lower;
+use std::borrow::Cow;
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 pub(super) const NO_TIME: i64 = i64::MIN;
@@ -18,6 +20,8 @@ const KIND: u8 = 3;
 const DEAD: u8 = 4;
 /// A folder whose contents are not indexed, such as a cloud placeholder.
 const SHALLOW: u8 = 8;
+/// A name that is its own lowercase.
+const LOWER: u8 = 16;
 
 const MAGIC: &[u8; 4] = b"FAIX";
 const VERSION: u8 = 1;
@@ -35,29 +39,39 @@ pub(super) struct Found {
     pub descend: bool,
 }
 
-/// What is inside a folder: one run of ids as first read, then any added later.
-#[derive(Default)]
-struct Kids {
+/// What is inside a folder as first read: one run of ids.
+#[derive(Clone, Copy)]
+struct Run {
     first: u32,
     count: u32,
-    more: Vec<u32>,
 }
+
+/// Milliseconds in 48 bits, about 4,000 years either side of 1970.
+type Time = [u8; 6];
+const TIME_MIN: i64 = -(1 << 47);
+const TIME_MAX: i64 = (1 << 47) - 1;
+
+/// Sizes from this one up are kept in `big`.
+const BIG: u32 = u32::MAX;
 
 pub(super) struct Table {
     pub root: PathBuf,
     text: Vec<u8>,
     name_at: Vec<u32>,
     name_len: Vec<u16>,
-    /// Zero when the lowercase name is the name itself.
-    lower_len: Vec<u16>,
     parent: Vec<u32>,
-    size: Vec<u64>,
-    modified: Vec<i64>,
-    created: Vec<i64>,
+    size: Vec<u32>,
+    big: HashMap<u32, u64>,
+    modified: Vec<Time>,
+    created: Vec<Time>,
     attributes: Vec<u32>,
     flags: Vec<u8>,
-    kids: HashMap<u32, Kids>,
+    kids: HashMap<u32, Run>,
+    /// Items added to a folder after its run.
+    more: HashMap<u32, Vec<u32>>,
     dead: usize,
+    /// Read in full, so it now grows by little at a time rather than doubling.
+    steady: bool,
 }
 
 impl Table {
@@ -67,15 +81,17 @@ impl Table {
             text: Vec::new(),
             name_at: Vec::new(),
             name_len: Vec::new(),
-            lower_len: Vec::new(),
             parent: Vec::new(),
             size: Vec::new(),
+            big: HashMap::new(),
             modified: Vec::new(),
             created: Vec::new(),
             attributes: Vec::new(),
             flags: Vec::new(),
             kids: HashMap::new(),
+            more: HashMap::new(),
             dead: 0,
+            steady: false,
         };
         let root = Found {
             name: String::new(),
@@ -86,8 +102,25 @@ impl Table {
             attributes: 0,
             descend: true,
         };
-        t.append(ROOT, &root, "");
+        t.push(ROOT, &root);
         t
+    }
+
+    /// Makes room for about as many items, and as much text, as `other` holds.
+    pub fn reserve_like(&mut self, other: &Table) {
+        self.reserve(other.len() + other.len() / 16, other.text.len() + other.text.len() / 16);
+    }
+
+    fn reserve(&mut self, n: usize, text: usize) {
+        self.text.reserve_exact(text);
+        self.name_at.reserve_exact(n);
+        self.name_len.reserve_exact(n);
+        self.parent.reserve_exact(n);
+        self.size.reserve_exact(n);
+        self.modified.reserve_exact(n);
+        self.created.reserve_exact(n);
+        self.attributes.reserve_exact(n);
+        self.flags.reserve_exact(n);
     }
 
     pub fn len(&self) -> usize {
@@ -105,70 +138,93 @@ impl Table {
 
     /// Adds an item inside `parent` and returns its id.
     pub fn push(&mut self, parent: u32, found: &Found) -> u32 {
-        self.append(parent, found, &lower(&found.name))
-    }
-
-    /// `push` with the lowercase name worked out already.
-    pub fn append(&mut self, parent: u32, found: &Found, low: &str) -> u32 {
-        let id = self.parent.len() as u32;
-        let name = found.name.as_str();
-        self.name_at.push(self.text.len() as u32);
-        self.name_len.push(name.len() as u16);
-        self.text.extend_from_slice(name.as_bytes());
-        if low == name {
-            self.lower_len.push(0);
-        } else {
-            self.lower_len.push(low.len() as u16);
-            self.text.extend_from_slice(low.as_bytes());
+        if self.steady && self.parent.len() == self.parent.capacity() {
+            let n = (self.len() / 64).max(1024);
+            self.reserve(n, n * (self.text.len() / self.len().max(1) + 1));
         }
+        let id = self.parent.len() as u32;
+        self.set_name(id, &found.name);
         self.parent.push(parent);
-        self.size.push(if found.kind == Kind::File { found.size } else { 0 });
-        self.modified.push(found.modified);
-        self.created.push(found.created);
+        self.size.push(0);
+        self.set_size(id, found);
+        self.modified.push(time(found.modified));
+        self.created.push(time(found.created));
         self.attributes.push(found.attributes);
         let shallow = found.kind == Kind::Dir && !found.descend;
-        self.flags.push(kind_code(found.kind) | if shallow { SHALLOW } else { 0 });
+        let low = if is_lower(&found.name) { LOWER } else { 0 };
+        self.flags.push(kind_code(found.kind) | if shallow { SHALLOW } else { 0 } | low);
         if id != ROOT {
-            let kids = self.kids.entry(parent).or_default();
-            if kids.count == 0 && kids.more.is_empty() {
-                kids.first = id;
-            }
-            if kids.more.is_empty() && kids.first + kids.count == id {
-                kids.count += 1;
+            if let Some(more) = self.more.get_mut(&parent) {
+                more.push(id);
             } else {
-                kids.more.push(id);
+                match self.kids.entry(parent).or_insert(Run { first: id, count: 0 }) {
+                    run if run.first + run.count == id => run.count += 1,
+                    _ => self.more.entry(parent).or_default().push(id),
+                }
             }
         }
         id
     }
 
+    /// Appends the name to the buffer; a new item's columns come after.
+    fn set_name(&mut self, id: u32, name: &str) {
+        if self.steady && self.text.capacity() - self.text.len() < name.len() {
+            self.text.reserve_exact((self.text.len() / 64).max(name.len() + (1 << 16)));
+        }
+        let (at, len) = (self.text.len() as u32, name.len() as u16);
+        self.text.extend_from_slice(name.as_bytes());
+        if id as usize == self.name_at.len() {
+            self.name_at.push(at);
+            self.name_len.push(len);
+        } else {
+            self.name_at[id as usize] = at;
+            self.name_len[id as usize] = len;
+        }
+    }
+
+    fn set_size(&mut self, id: u32, found: &Found) {
+        let size = if found.kind == Kind::File { found.size } else { 0 };
+        if size >= u64::from(BIG) {
+            self.size[id as usize] = BIG;
+            self.big.insert(id, size);
+        } else {
+            self.size[id as usize] = size as u32;
+            self.big.remove(&id);
+        }
+    }
+
     /// Memory held, roughly.
     #[cfg(test)]
     pub fn bytes(&self) -> usize {
-        let columns = self.name_at.capacity() * 4
-            + (self.name_len.capacity() + self.lower_len.capacity()) * 2
-            + self.parent.capacity() * 4
-            + (self.size.capacity() + self.modified.capacity() + self.created.capacity()) * 8
+        fn map<K, V>(m: &HashMap<K, V>) -> usize {
+            m.capacity() * (size_of::<(K, V)>() + 1)
+        }
+        let columns = (self.name_at.capacity() + self.parent.capacity() + self.size.capacity()) * 4
+            + self.name_len.capacity() * 2
+            + (self.modified.capacity() + self.created.capacity()) * size_of::<Time>()
             + self.attributes.capacity() * 4
             + self.flags.capacity();
-        let kids = self.kids.capacity() * (size_of::<(u32, Kids)>() + 1)
-            + self.kids.values().map(|k| k.more.capacity() * 4).sum::<usize>();
-        self.text.capacity() + columns + kids
+        let kids =
+            map(&self.kids) + map(&self.more) + self.more.values().map(|m| m.capacity() * 4).sum::<usize>();
+        self.text.capacity() + columns + kids + map(&self.big)
     }
 
-    /// Gives back what was reserved for growth, once fully read.
+    /// Gives back what was reserved for growth, once fully read. Items that
+    /// come later then each add a sixty-fourth at most.
     pub fn shrink(&mut self) {
+        self.steady = true;
         self.text.shrink_to_fit();
         self.name_at.shrink_to_fit();
         self.name_len.shrink_to_fit();
-        self.lower_len.shrink_to_fit();
         self.parent.shrink_to_fit();
         self.size.shrink_to_fit();
+        self.big.shrink_to_fit();
         self.modified.shrink_to_fit();
         self.created.shrink_to_fit();
         self.attributes.shrink_to_fit();
         self.flags.shrink_to_fit();
         self.kids.shrink_to_fit();
+        self.more.shrink_to_fit();
     }
 
     pub fn name(&self, id: u32) -> &str {
@@ -176,15 +232,15 @@ impl Table {
         text(&self.text[at..at + self.name_len[id as usize] as usize])
     }
 
-    pub fn lower(&self, id: u32) -> &str {
-        let i = id as usize;
-        match self.lower_len[i] {
-            0 => self.name(id),
-            n => {
-                let at = self.name_at[i] as usize + self.name_len[i] as usize;
-                text(&self.text[at..at + n as usize])
-            }
-        }
+    /// `search::lower` of the name.
+    pub fn lower(&self, id: u32) -> Cow<'_, str> {
+        let name = self.name(id);
+        if self.is_lower(id) { Cow::Borrowed(name) } else { Cow::Owned(lower(name)) }
+    }
+
+    /// Whether the name is its own lowercase.
+    pub fn is_lower(&self, id: u32) -> bool {
+        self.flags[id as usize] & LOWER != 0
     }
 
     pub fn parent(&self, id: u32) -> u32 {
@@ -196,15 +252,18 @@ impl Table {
     }
 
     pub fn size(&self, id: u32) -> u64 {
-        self.size[id as usize]
+        match self.size[id as usize] {
+            BIG => self.big.get(&id).copied().unwrap_or(u64::from(BIG)),
+            n => u64::from(n),
+        }
     }
 
     pub fn modified(&self, id: u32) -> i64 {
-        self.modified[id as usize]
+        ms(self.modified[id as usize])
     }
 
     pub fn created(&self, id: u32) -> i64 {
-        self.created[id as usize]
+        ms(self.created[id as usize])
     }
 
     pub fn attributes(&self, id: u32) -> u32 {
@@ -221,19 +280,19 @@ impl Table {
     }
 
     pub fn children(&self, id: u32) -> impl Iterator<Item = u32> + '_ {
-        let kids = self.kids.get(&id);
-        let run = kids.map_or(0..0, |k| k.first..k.first + k.count);
-        let more = kids.map_or(&[][..], |k| &k.more[..]);
+        let run = self.kids.get(&id).map_or(0..0, |k| k.first..k.first + k.count);
+        let more = self.more.get(&id).map_or(&[][..], |m| &m[..]);
         run.chain(more.iter().copied()).filter(|c| !self.is_dead(*c))
     }
 
     /// How many items the folder has held, removed ones too.
     pub fn held(&self, id: u32) -> usize {
-        self.kids.get(&id).map_or(0, |k| k.count as usize + k.more.len())
+        self.kids.get(&id).map_or(0, |k| k.count as usize) + self.more.get(&id).map_or(0, Vec::len)
     }
 
+    /// The item inside `id` whose name is `lower` in lowercase.
     pub fn child(&self, id: u32, lower: &str) -> Option<u32> {
-        self.children(id).find(|c| self.lower(*c) == lower)
+        self.children(id).find(|c| folds_to(self.name(*c), lower))
     }
 
     /// The item at `path`, if the table has it.
@@ -306,8 +365,8 @@ impl Table {
         let size = if found.kind == Kind::File { found.size } else { 0 };
         self.name(id) == found.name
             && self.size(id) == size
-            && self.modified(id) == found.modified
-            && self.created(id) == found.created
+            && self.modified[id as usize] == time(found.modified)
+            && self.created[id as usize] == time(found.created)
             && self.attributes(id) == found.attributes
     }
 
@@ -315,18 +374,12 @@ impl Table {
     pub fn update(&mut self, id: u32, found: &Found) {
         let i = id as usize;
         if self.name(id) != found.name {
-            let low = lower(&found.name);
-            self.name_at[i] = self.text.len() as u32;
-            self.name_len[i] = found.name.len() as u16;
-            self.text.extend_from_slice(found.name.as_bytes());
-            self.lower_len[i] = if low == found.name { 0 } else { low.len() as u16 };
-            if low != found.name {
-                self.text.extend_from_slice(low.as_bytes());
-            }
+            self.set_name(id, &found.name);
+            self.flags[i] = self.flags[i] & !LOWER | if is_lower(&found.name) { LOWER } else { 0 };
         }
-        self.size[i] = if found.kind == Kind::File { found.size } else { 0 };
-        self.modified[i] = found.modified;
-        self.created[i] = found.created;
+        self.set_size(id, found);
+        self.modified[i] = time(found.modified);
+        self.created[i] = time(found.created);
         self.attributes[i] = found.attributes;
     }
 
@@ -340,6 +393,8 @@ impl Table {
             stack.extend(self.children(at));
             self.flags[at as usize] |= DEAD;
             self.kids.remove(&at);
+            self.more.remove(&at);
+            self.big.remove(&at);
             self.dead += 1;
         }
     }
@@ -362,9 +417,10 @@ impl Table {
         let order = self.order();
         let mut new_id = vec![0u32; self.len()];
         let mut t = Table::new(self.root.clone());
+        t.reserve_like(self);
         for &old in &order[1..] {
             let found = self.found(old);
-            new_id[old as usize] = t.append(new_id[self.parent(old) as usize], &found, self.lower(old));
+            new_id[old as usize] = t.push(new_id[self.parent(old) as usize], &found);
         }
         t.shrink();
         t
@@ -383,9 +439,22 @@ impl Table {
     }
 
     /// A deflated copy with a versioned header, without tombstones.
+    #[cfg(test)]
     pub fn encode(&self) -> std::io::Result<Vec<u8>> {
+        Ok(self.encode_to(std::io::Cursor::new(Vec::new()))?.into_inner())
+    }
+
+    /// Writes the copy as it goes, so that it never needs to be in memory whole.
+    pub fn encode_to<W: Write + Seek>(&self, w: W) -> std::io::Result<W> {
+        const CHUNK: usize = 1 << 16;
         let order = self.order();
-        let mut out = Vec::with_capacity(order.len() * 32);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .large_file(self.text.len() + order.len() * 40 > u32::MAX as usize / 2);
+        let failed = |e: zip::result::ZipError| std::io::Error::other(e.to_string());
+        let mut zip = zip::ZipWriter::new(w);
+        zip.start_file("index", options).map_err(failed)?;
+        let mut out = Vec::with_capacity(CHUNK + 1024);
         out.extend_from_slice(MAGIC);
         out.push(VERSION);
         put_text(&mut out, &self.root.to_string_lossy());
@@ -396,41 +465,46 @@ impl Table {
             let i = old as usize;
             put(&mut out, u64::from(n as u32 - new_id[self.parent[i] as usize]));
             put_text(&mut out, self.name(old));
-            out.push(self.flags[i] & !DEAD);
+            out.push(self.flags[i] & !(DEAD | LOWER));
             put(&mut out, u64::from(self.attributes[i]));
             if self.kind(old) == Kind::File {
-                put(&mut out, self.size[i]);
+                put(&mut out, self.size(old));
             }
-            put_i64(&mut out, self.modified[i]);
-            put_i64(&mut out, self.created[i]);
+            put_i64(&mut out, self.modified(old));
+            put_i64(&mut out, self.created(old));
+            if out.len() >= CHUNK {
+                zip.write_all(&out)?;
+                out.clear();
+            }
         }
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated)
-            .large_file(out.len() > u32::MAX as usize / 2);
-        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        let failed = |e: zip::result::ZipError| std::io::Error::other(e.to_string());
-        zip.start_file("index", options).map_err(failed)?;
         zip.write_all(&out)?;
-        Ok(zip.finish().map_err(failed)?.into_inner())
+        zip.finish().map_err(failed)
     }
 
     /// Reads what `encode` wrote; `None` for anything damaged or older.
+    #[cfg(test)]
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
-        let mut part = zip.by_name("index").ok()?;
-        let mut raw = Vec::with_capacity(part.size().min(1 << 30) as usize);
-        part.read_to_end(&mut raw).ok()?;
-        let mut r = Reader(&raw);
+        Self::decode_from(std::io::Cursor::new(bytes))
+    }
+
+    /// Reads a copy as it goes, never holding more of it than a buffer.
+    pub fn decode_from<R: Read + Seek>(from: R) -> Option<Self> {
+        let mut zip = zip::ZipArchive::new(from).ok()?;
+        let part = zip.by_name("index").ok()?;
+        let size = part.size();
+        let mut r = Reader { from: BufReader::with_capacity(1 << 16, part), text: Vec::new() };
         if r.take(4)? != MAGIC || r.take(1)?[0] != VERSION {
             return None;
         }
         let mut t = Table::new(PathBuf::from(r.text()?));
-        let count = r.u64()? as usize;
+        let count = r.u64()?;
         // Every item takes several bytes, so a count beyond that is damage.
-        if count > raw.len() {
+        if count > size {
             return None;
         }
-        for n in 1..=count as u32 {
+        let count = u32::try_from(count).ok()?;
+        t.reserve(count as usize + 1, size as usize / 2);
+        for n in 1..=count {
             let parent = n.checked_sub(u32::try_from(r.u64()?).ok()?)?;
             let name = r.text()?.to_owned();
             let flags = r.take(1)?[0];
@@ -445,8 +519,41 @@ impl Table {
             t.push(parent, &Found { name, kind, size, modified, created, attributes, descend });
         }
         t.shrink();
-        r.0.is_empty().then_some(t)
+        r.at_end().then_some(t)
     }
+}
+
+/// Whether `search::lower` leaves the name as it is.
+fn is_lower(name: &str) -> bool {
+    if name.is_ascii() { !name.bytes().any(|b| b.is_ascii_uppercase()) } else { lower(name) == name }
+}
+
+/// Whether `search::lower(name)` is `low`, which is itself lowercase.
+fn folds_to(name: &str, low: &str) -> bool {
+    if name.is_ascii() { name.eq_ignore_ascii_case(low) } else { lower(name) == low }
+}
+
+/// `search::lower(name)` of a name that is not its own lowercase, in `buf`.
+pub(super) fn lower_in<'a>(name: &str, buf: &'a mut String) -> &'a str {
+    buf.clear();
+    if name.is_ascii() {
+        buf.push_str(name);
+        buf.make_ascii_lowercase();
+    } else {
+        buf.extend(name.chars().flat_map(char::to_lowercase));
+    }
+    buf
+}
+
+fn time(ms: i64) -> Time {
+    let v = if ms == NO_TIME { TIME_MIN } else { ms.clamp(TIME_MIN + 1, TIME_MAX) };
+    let b = v.to_le_bytes();
+    [b[0], b[1], b[2], b[3], b[4], b[5]]
+}
+
+fn ms(t: Time) -> i64 {
+    let v = i64::from_le_bytes([t[0], t[1], t[2], t[3], t[4], t[5], 0, 0]) << 16 >> 16;
+    if v == TIME_MIN { NO_TIME } else { v }
 }
 
 /// Names only ever enter the buffer as `&str`, or are checked on loading.
@@ -483,19 +590,28 @@ fn put_text(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(s.as_bytes());
 }
 
-struct Reader<'a>(&'a [u8]);
+struct Reader<R> {
+    from: R,
+    text: Vec<u8>,
+}
 
-impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
-        let (head, rest) = self.0.split_at_checked(n)?;
-        self.0 = rest;
-        Some(head)
+impl<R: BufRead> Reader<R> {
+    fn byte(&mut self) -> Option<u8> {
+        let b = *self.from.fill_buf().ok()?.first()?;
+        self.from.consume(1);
+        Some(b)
+    }
+
+    fn take(&mut self, n: usize) -> Option<&[u8]> {
+        self.text.resize(n, 0);
+        self.from.read_exact(&mut self.text).ok()?;
+        Some(&self.text)
     }
 
     fn u64(&mut self) -> Option<u64> {
         let mut v = 0u64;
         for shift in (0..64).step_by(7) {
-            let b = self.take(1)?[0];
+            let b = self.byte()?;
             v |= u64::from(b & 0x7f) << shift;
             if b < 0x80 {
                 return Some(v);
@@ -509,9 +625,14 @@ impl<'a> Reader<'a> {
         Some((v >> 1) as i64 ^ -((v & 1) as i64))
     }
 
-    fn text(&mut self) -> Option<&'a str> {
-        let len = usize::try_from(self.u64()?).ok()?;
+    fn text(&mut self) -> Option<&str> {
+        // A longer one is damage, which must not be read into memory.
+        let len = usize::try_from(self.u64()?).ok().filter(|&n| n <= 1 << 16)?;
         std::str::from_utf8(self.take(len)?).ok()
+    }
+
+    fn at_end(&mut self) -> bool {
+        self.from.fill_buf().is_ok_and(|b| b.is_empty())
     }
 }
 
@@ -535,7 +656,7 @@ mod tests {
     #[test]
     fn names_paths_and_lookups() {
         let (t, [a, f, b, g]) = sample();
-        assert_eq!((t.name(f), t.lower(f), t.lower(b)), ("Ünï.TXT", "ünï.txt", "b"));
+        assert_eq!((t.name(f), &*t.lower(f), &*t.lower(b)), ("Ünï.TXT", "ünï.txt", "b"));
         assert_eq!(t.path(g), Path::new("/r/A/b/g"));
         assert_eq!(t.locate(Path::new("/r/a/ÜNÏ.txt")), Some(f));
         assert_eq!(t.locate(Path::new("/r")), Some(ROOT));
@@ -584,8 +705,37 @@ mod tests {
     #[test]
     fn renamed_case_is_taken_in() {
         let (mut t, [_, f, ..]) = sample();
+        assert!(!t.is_lower(f));
         t.update(f, &Found { size: 9, ..item("ünï.txt", Kind::File) });
-        assert_eq!((t.name(f), t.lower(f), t.size(f)), ("ünï.txt", "ünï.txt", 9));
+        assert_eq!((t.name(f), &*t.lower(f), t.size(f)), ("ünï.txt", "ünï.txt", 9));
+        assert!(t.is_lower(f));
+        t.update(f, &item("ÜNÏ.txt", Kind::File));
+        assert_eq!((&*t.lower(f), t.is_lower(f)), ("ünï.txt", false));
+        let mut buf = String::new();
+        assert_eq!((lower_in("ÜNÏ.txt", &mut buf), t.child(1, "ünï.txt")), ("ünï.txt", Some(f)));
+        assert_eq!(lower_in("Read.ME", &mut buf), "read.me");
+    }
+
+    #[test]
+    fn large_sizes_and_far_times_are_kept() {
+        let (mut t, [a, f, ..]) = sample();
+        let huge = 5u64 << 40;
+        let g = t.push(a, &Found { size: huge, modified: NO_TIME, created: -11_644_473_600_000, ..item("g", Kind::File) });
+        t.update(f, &Found { size: u64::from(u32::MAX), modified: 1_700_000_000_123, ..item("Ünï.TXT", Kind::File) });
+        assert_eq!((t.size(g), t.modified(g), t.created(g)), (huge, NO_TIME, -11_644_473_600_000));
+        assert_eq!((t.size(f), t.modified(f)), (u64::from(u32::MAX), 1_700_000_000_123));
+        let found = Found { size: huge, modified: NO_TIME, created: -11_644_473_600_000, ..item("g", Kind::File) };
+        assert!(t.holds(g, &found));
+        // Beyond what six bytes hold, times are kept at the nearest end.
+        t.update(g, &Found { modified: i64::MAX, created: i64::MIN + 1, ..found });
+        assert_eq!((t.modified(g), t.created(g)), (TIME_MAX, TIME_MIN + 1));
+        t.update(f, &Found { size: 3, ..item("Ünï.TXT", Kind::File) });
+        assert_eq!(t.size(f), 3);
+        let back = Table::decode(&t.encode().unwrap()).unwrap();
+        let copied = back.locate(Path::new("/r/A/g")).unwrap();
+        assert_eq!((back.size(copied), back.modified(copied)), (huge, TIME_MAX));
+        t.remove(g);
+        assert!(t.big.is_empty());
     }
 
     #[test]

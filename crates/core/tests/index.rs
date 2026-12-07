@@ -235,6 +235,54 @@ fn copies_are_saved_and_damaged_ones_ignored() {
 }
 
 #[test]
+fn changes_made_while_off_are_found_on_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    tree(root);
+    let saved = tempfile::tempdir().unwrap();
+    let index = started(saved.path(), &[root]);
+    index.set_enabled(false);
+    drop(index);
+    eventually("a saved copy", || fs::read_dir(saved.path()).unwrap().count() == 1);
+    std::thread::sleep(Duration::from_millis(200));
+
+    fs::write(root.join("a/deep/new.txt"), "x").unwrap();
+    fs::remove_dir_all(root.join("b")).unwrap();
+    fs::write(root.join("b"), "now a file").unwrap();
+    fs::rename(root.join("top.txt"), root.join("Top.TXT")).unwrap();
+    fs::create_dir_all(root.join("Other/fresh/inner")).unwrap();
+    fs::write(root.join("Other/fresh/inner/five.txt"), "x").unwrap();
+    fs::write(root.join("a/one.txt"), "longer than before").unwrap();
+
+    let index = started(saved.path(), &[root]);
+    assert_eq!(
+        names(&index, &[root], true, "", root),
+        ["Other", "Other/four.txt", "Other/fresh", "Other/fresh/inner", "Other/fresh/inner/five.txt", "Top.TXT", "a", "a/deep", "a/deep/new.txt", "a/deep/two.TXT", "a/one.txt", "b"]
+    );
+    let seen = std::sync::Mutex::new(Vec::new());
+    index.find(&[root.to_path_buf()], true, &AtomicBool::new(false), usize::MAX, |e| {
+        if e.name() == "one.txt" || e.name() == "b" {
+            seen.lock().unwrap().push((e.name().to_owned(), e.kind(), e.size()));
+        }
+        false
+    });
+    let mut seen = seen.into_inner().unwrap();
+    seen.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(seen, [("b".into(), Kind::File, Some(10)), ("one.txt".into(), Kind::File, Some(18))]);
+
+    // A rule added while off leaves the folder's contents out.
+    index.set_enabled(false);
+    drop(index);
+    std::thread::sleep(Duration::from_millis(200));
+    let index = Index::for_roots(saved.path().to_path_buf(), vec![root.to_path_buf()]);
+    index.set_exclude(Exclude::new(vec![], &["fresh".into()]));
+    index.set_enabled(true);
+    eventually("ready", || index.status().drives[0].state == DriveState::Ready);
+    assert_eq!(names(&index, &[root], true, "fresh", root), ["Other/fresh"]);
+    assert_eq!(names(&index, &[root], true, "five", root), Vec::<String>::new());
+}
+
+#[test]
 fn searches_below_an_indexed_folder_are_answered_from_it() {
     use folderai_core::listing::SortBy;
     use folderai_core::search::{Options, Search};

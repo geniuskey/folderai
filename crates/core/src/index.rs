@@ -13,6 +13,7 @@ use crate::watch::{TreeChange, TreeWatcher};
 use crate::{lock, paths, platform};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
@@ -20,7 +21,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, RwLock, RwLockReadGu
 use std::time::{Duration, Instant};
 
 mod table;
-use table::{Found, Table, NO_TIME, ROOT};
+use table::{lower_in, Found, Table, NO_TIME, ROOT};
 
 /// Quiet time after a change before it is taken in.
 const SETTLE: Duration = Duration::from_millis(500);
@@ -28,6 +29,8 @@ const SETTLE: Duration = Duration::from_millis(500);
 const MOST: Duration = Duration::from_secs(3);
 /// A changed index is saved at most this often.
 const SAVE_EVERY: Duration = Duration::from_secs(5 * 60);
+/// Held while a drive is read in full.
+static READING: Mutex<()> = Mutex::new(());
 /// More changed items than this at once are read again from the root.
 const MANY: usize = 100_000;
 /// Removed items kept before the table is packed again.
@@ -150,7 +153,10 @@ impl Exclude {
 
     /// Leaves the contents of excluded folders in `dir` out.
     fn shut(&self, dir: &Path, mut found: Vec<Found>) -> Vec<Found> {
-        for f in &mut found {
+        if self.paths.is_empty() && self.names.is_empty() {
+            return found;
+        }
+        for f in found.iter_mut().filter(|f| descends(f)) {
             self.close(&dir.join(&f.name), f);
         }
         found
@@ -348,13 +354,18 @@ fn search(
             .map(|start| {
                 let end = (start + part).min(n);
                 s.spawn(move || {
-                    let mut hits = Vec::new();
+                    let (mut hits, mut buf) = (Vec::new(), String::new());
                     for id in start as u32..end as u32 {
                         let ended = || found.stop.load(Ordering::Relaxed) || found.full.load(Ordering::Relaxed);
                         if (id as usize - start).is_multiple_of(4096) && ended() {
                             break;
                         }
-                        if !wanted(id) || !visit(&Entry { table: t, id }) {
+                        if !wanted(id) {
+                            continue;
+                        }
+                        let name = t.name(id);
+                        let lower = if t.is_lower(id) { name } else { lower_in(name, &mut buf) };
+                        if !visit(&Entry { table: t, id, name, lower }) {
                             continue;
                         }
                         if found.count.fetch_add(1, Ordering::Relaxed) >= found.limit {
@@ -385,17 +396,19 @@ fn owner<'a>(drives: &'a [Arc<Drive>], path: &Path) -> Option<&'a Arc<Drive>> {
 pub struct Entry<'a> {
     table: &'a Table,
     id: u32,
+    name: &'a str,
+    lower: &'a str,
 }
 
 impl<'a> Entry<'a> {
     /// As written on disk.
     pub fn name(&self) -> &'a str {
-        self.table.name(self.id)
+        self.name
     }
 
     /// `search::lower` of the name.
     pub fn lower(&self) -> &'a str {
-        self.table.lower(self.id)
+        self.lower
     }
 
     pub fn kind(&self) -> Kind {
@@ -579,7 +592,8 @@ impl Drive {
 
     fn follow(&self) {
         platform::no_disk_prompts();
-        if let Some(mut t) = std::fs::read(&self.file).ok().and_then(|b| Table::decode(&b)) {
+        let saved = std::fs::File::open(&self.file).ok();
+        if let Some(mut t) = saved.and_then(|f| Table::decode_from(std::io::BufReader::with_capacity(1 << 16, f))) {
             if paths::same_name(t.root.as_os_str(), self.root.as_os_str()) {
                 // The drive as asked for, which may be spelled differently.
                 t.root.clone_from(&self.root);
@@ -590,14 +604,32 @@ impl Drive {
             self.set_state(DriveState::Building);
             // What changes from here on is seen by the reading itself.
             *lock(&self.changes) = Changes::default();
-            let Some(table) = build(&self.root, &self.exclude, &self.stop, &self.progress) else {
+            // A table at hand is brought up to date in place; only a first
+            // reading builds one, a drive at a time.
+            let one = lock(&READING);
+            let refreshed = self.read().as_ref().map(|t| refresh(t, &self.exclude, &self.stop));
+            let read = match refreshed {
+                Some(Some(ops)) => {
+                    self.take(ops);
+                    true
+                }
+                Some(None) => false,
+                None => match build(Table::new(self.root.clone()), &self.exclude, &self.stop, &self.progress) {
+                    Some(table) => {
+                        self.replace(Some(table));
+                        true
+                    }
+                    None => false,
+                },
+            };
+            drop(one);
+            if !read {
                 if !self.stopped() {
                     self.replace(None);
                     self.set_state(DriveState::Failed);
                 }
                 return;
-            };
-            self.replace(Some(table));
+            }
             self.set_state(DriveState::Ready);
             self.save();
             let (mut saved, mut unsaved) = (Instant::now(), false);
@@ -626,13 +658,13 @@ impl Drive {
 
     /// Writes a copy next to the old one, then puts it in its place.
     fn save(&self) {
-        let Some(Ok(bytes)) = self.read().as_ref().map(Table::encode) else { return };
+        let table = self.read();
+        let Some(table) = table.as_ref() else { return };
         let tmp = self.file.with_extension("tmp");
         let written = std::fs::create_dir_all(&self.own).and_then(|()| {
-            use std::io::Write;
-            let mut f = std::fs::File::create(&tmp)?;
-            f.write_all(&bytes)?;
-            f.sync_all()
+            let f = std::fs::File::create(&tmp)?;
+            let f = table.encode_to(std::io::BufWriter::with_capacity(1 << 16, f))?;
+            f.into_inner().map_err(std::io::IntoInnerError::into_error)?.sync_all()
         });
         if written.and_then(|()| std::fs::rename(&tmp, &self.file)).is_err() {
             let _ = std::fs::remove_file(&tmp);
@@ -649,6 +681,12 @@ impl Drive {
         if ops.is_empty() {
             return;
         }
+        self.take(ops);
+    }
+
+    /// Takes in changes under a brief lock, then packs the table if they
+    /// left too many tombstones.
+    fn take(&self, ops: Vec<Op>) {
         let mut guard = self.table.write().unwrap_or_else(PoisonError::into_inner);
         let Some(t) = guard.as_mut() else { return };
         take_in(t, ops);
@@ -775,7 +813,7 @@ const LARGE: usize = 64;
 /// Finds items in the table for one batch of changes.
 struct Lookup<'a> {
     t: &'a Table,
-    large: HashMap<u32, HashMap<&'a str, u32>>,
+    large: HashMap<u32, HashMap<Cow<'a, str>, u32>>,
 }
 
 impl<'a> Lookup<'a> {
@@ -833,7 +871,7 @@ impl Planner<'_> {
     fn reread(&mut self, dir: u32, path: &Path) {
         let t = self.t;
         let Some(found) = sys::read_dir(path) else { return };
-        let mut left: HashMap<&str, u32> = t.children(dir).map(|c| (t.lower(c), c)).collect();
+        let mut left: HashMap<Cow<'_, str>, u32> = t.children(dir).map(|c| (t.lower(c), c)).collect();
         for f in found {
             let existing = left.remove(lower(&f.name).as_str());
             let at = path.join(&f.name);
@@ -849,6 +887,27 @@ impl Planner<'_> {
                 self.judge(dir, Some(id), None, &at, key);
             }
         }
+    }
+
+    /// Like `reread`, for a whole tree read again: returns the folders that
+    /// are still there and still indexed, to be read again in turn.
+    fn again(&mut self, dir: u32, path: &Path) -> Vec<(u32, PathBuf)> {
+        let t = self.t;
+        let found = sys::read_dir(path).unwrap_or_default();
+        let mut left: HashMap<Cow<'_, str>, u32> = t.children(dir).map(|c| (t.lower(c), c)).collect();
+        let mut deeper = Vec::new();
+        for f in found {
+            let existing = left.remove(lower(&f.name).as_str());
+            let at = path.join(&f.name);
+            let before = self.ops.len();
+            self.judge(dir, existing, Some(f), &at, String::new());
+            let stays = self.ops[before..].iter().all(|op| matches!(op, Op::Update(..)));
+            if let Some(id) = existing.filter(|id| stays && t.is_whole_dir(*id)) {
+                deeper.push((id, at));
+            }
+        }
+        self.ops.extend(left.into_values().map(Op::Remove));
+        deeper
     }
 
     fn judge(&mut self, parent: u32, existing: Option<u32>, now: Option<Found>, path: &Path, key: String) {
@@ -919,26 +978,52 @@ struct Queue {
     active: usize,
 }
 
-/// Reads everything below `root` on several threads. `None` if the root
-/// cannot be read or `stop` is set.
-fn build(root: &Path, ex: &Exclude, stop: &AtomicBool, progress: &AtomicU64) -> Option<Table> {
-    let first = sys::read_dir(root)?;
-    let table = Mutex::new(Table::new(root.to_path_buf()));
-    let queue = Mutex::new(Queue { dirs: vec![], active: 0 });
-    let wake = Condvar::new();
+/// Reads everything below the root of the empty `table` on several
+/// threads. `None` if the root cannot be read or `stop` is set.
+fn build(table: Table, ex: &Exclude, stop: &AtomicBool, progress: &AtomicU64) -> Option<Table> {
+    let root = table.root.clone();
+    let first = sys::read_dir(&root)?;
+    let table = Mutex::new(table);
     let take_in = |dir: u32, path: &Path, found: Vec<Found>| {
         let found = ex.shut(path, found);
-        let lows: Vec<String> = found.iter().map(|f| lower(&f.name)).collect();
         let ids: Vec<u32> = {
             let mut t = lock(&table);
-            let ids = found.iter().zip(&lows).map(|(f, low)| t.append(dir, f, low)).collect();
+            let ids = found.iter().map(|f| t.push(dir, f)).collect();
             progress.store(t.len() as u64, Ordering::Relaxed);
             ids
         };
-        let deeper = found.iter().zip(ids).filter(|(f, _)| descends(f)).map(|(f, id)| (id, path.join(&f.name)));
-        lock(&queue).dirs.extend(deeper);
+        found.iter().zip(ids).filter(|(f, _)| descends(f)).map(|(f, id)| (id, path.join(&f.name))).collect()
     };
-    take_in(ROOT, root, first);
+    let start = take_in(ROOT, &root, first);
+    crawl(start, stop, |dir, path| take_in(dir, path, sys::read_dir(path).unwrap_or_default()));
+    progress.store(0, Ordering::Relaxed);
+    if stop.load(Ordering::Relaxed) {
+        return None;
+    }
+    let mut table = table.into_inner().unwrap_or_else(PoisonError::into_inner);
+    table.shrink();
+    Some(table)
+}
+
+/// What reading every folder again would change in the table, worked out
+/// without a second copy of it. `None` when the drive cannot be read.
+fn refresh(t: &Table, ex: &Exclude, stop: &AtomicBool) -> Option<Vec<Op>> {
+    sys::read_dir(&t.root)?;
+    let ops = Mutex::new(Vec::new());
+    crawl(vec![(ROOT, t.root.clone())], stop, |dir, path| {
+        let mut p = Planner { t, ex, stop, names: Lookup { t, large: HashMap::new() }, whole: HashSet::new(), ops: Vec::new() };
+        let deeper = p.again(dir, path);
+        lock(&ops).append(&mut p.ops);
+        deeper
+    });
+    (!stop.load(Ordering::Relaxed)).then(|| ops.into_inner().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// Reads folders on several threads, starting with `start`; `visit` reads
+/// one and returns the folders inside it to read next.
+fn crawl(start: Vec<(u32, PathBuf)>, stop: &AtomicBool, visit: impl Fn(u32, &Path) -> Vec<(u32, PathBuf)> + Sync) {
+    let queue = Mutex::new(Queue { dirs: start, active: 0 });
+    let wake = Condvar::new();
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8);
     std::thread::scope(|s| {
         for _ in 0..threads {
@@ -961,20 +1046,16 @@ fn build(root: &Path, ex: &Exclude, stop: &AtomicBool, progress: &AtomicU64) -> 
                             q = waited.unwrap_or_else(PoisonError::into_inner).0;
                         }
                     };
-                    take_in(dir, &path, sys::read_dir(&path).unwrap_or_default());
-                    lock(&queue).active -= 1;
+                    let deeper = visit(dir, &path);
+                    let mut q = lock(&queue);
+                    q.dirs.extend(deeper);
+                    q.active -= 1;
+                    drop(q);
                     wake.notify_all();
                 }
             });
         }
     });
-    progress.store(0, Ordering::Relaxed);
-    if stop.load(Ordering::Relaxed) {
-        return None;
-    }
-    let mut table = table.into_inner().unwrap_or_else(PoisonError::into_inner);
-    table.shrink();
-    Some(table)
 }
 
 /// Reading the disk. Windows gives everything needed with the listing, so
@@ -1169,7 +1250,7 @@ mod tests {
             std::fs::write(big.join(format!("old{i}.txt")), "").unwrap();
         }
         let stop = AtomicBool::new(false);
-        let mut t = build(dir.path(), &Exclude::default(), &stop, &AtomicU64::new(0)).unwrap();
+        let mut t = build(Table::new(dir.path().to_path_buf()), &Exclude::default(), &stop, &AtomicU64::new(0)).unwrap();
         let changed: Vec<PathBuf> = (0..NEW).map(|i| big.join(format!("new{i}.txt"))).collect();
         for p in &changed {
             std::fs::write(p, "").unwrap();
@@ -1215,7 +1296,7 @@ mod tests {
             return;
         }
         let stop = AtomicBool::new(false);
-        let mut t = build(root, &Exclude::default(), &stop, &AtomicU64::new(0)).unwrap();
+        let mut t = build(Table::new(root.to_path_buf()), &Exclude::default(), &stop, &AtomicU64::new(0)).unwrap();
         let changed = vec![short_below(root, &gone), short_below(root, &plain)];
         std::fs::write(&added, "").unwrap();
         let changed = [changed, vec![short_below(root, &added)]].concat();
@@ -1233,7 +1314,7 @@ mod tests {
     #[ignore = "reads all of C:"]
     fn a_whole_drive_is_read_and_searched_quickly() {
         let start = Instant::now();
-        let t = build(Path::new("C:\\"), &Exclude::default(), &AtomicBool::new(false), &AtomicU64::new(0)).unwrap();
+        let t = build(Table::new(PathBuf::from("C:\\")), &Exclude::default(), &AtomicBool::new(false), &AtomicU64::new(0)).unwrap();
         let built = start.elapsed();
         let stop = AtomicBool::new(false);
         let shared =
