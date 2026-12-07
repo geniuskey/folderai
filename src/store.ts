@@ -13,7 +13,7 @@ import type { Spot } from "./favorites";
 import type { Source } from "./batchRename";
 import { splitName } from "./format";
 import { CHANGED_QUERY } from "./git";
-import { errorText, locale, t } from "./i18n";
+import { errorText, loadLanguage, locale, t } from "./i18n";
 import { forgetAllViews, forgetView, ownView, rememberView, viewFor } from "./folderViews";
 import type { FolderView } from "./folderViews";
 import { iconSizeIn, layout, setLayout } from "./layout";
@@ -297,10 +297,13 @@ export function fail(e: unknown) {
 
 // ---- Startup and settings
 
-function applyLanguage(s: Settings) {
+/** The page says it at once, and the text follows once its language is loaded, unless another was chosen meanwhile. */
+async function applyLanguage(s: Settings) {
   const system = koreanSystem ?? navigator.language.toLowerCase().startsWith("ko");
-  locale.value = s.language === "system" ? (system ? "ko" : "en") : s.language;
-  document.documentElement.lang = locale.value;
+  const language = s.language === "system" ? (system ? "ko" : "en") : s.language;
+  document.documentElement.lang = language;
+  await loadLanguage(language);
+  if (document.documentElement.lang === language) locale.value = language;
 }
 
 /** Whether the app's own splash hides this window until `windowReady`. */
@@ -308,7 +311,7 @@ export async function start() {
   const boot = await api.boot();
   koreanSystem = boot.koreanSystem;
   home = boot.home;
-  applyLanguage(boot.settings);
+  const language = applyLanguage(boot.settings);
   if (boot.accent) {
     document.documentElement.style.setProperty("--accent-light", boot.accent.light);
     document.documentElement.style.setProperty("--accent-dark", boot.accent.dark);
@@ -321,7 +324,7 @@ export async function start() {
   });
   splashStep("places");
   void api.newTypes().then((found) => (newTypes.value = found), () => {});
-  const [places] = await Promise.all([api.places(favoritePaths(boot.settings.favorites ?? [])), followOtherWindows()]);
+  const [places] = await Promise.all([api.places(favoritePaths(boot.settings.favorites ?? [])), followOtherWindows(), language]);
   favorites.value = places;
   splashStep("tabs");
   await openFirstTabs(boot.handoff as Handoff | null, boot.settings.start);
@@ -347,7 +350,7 @@ async function useSettings(next: Settings) {
   const before = settings.peek();
   if (JSON.stringify(before) === JSON.stringify(next)) return;
   settings.value = next;
-  applyLanguage(next);
+  await applyLanguage(next);
   favorites.value = await api.places(favoritePaths(next.favorites ?? []));
   if (before && before.gitStatus !== next.gitStatus) for (const x of tabs.peek()) void refreshGit(x.id);
   if (before?.showHidden === next.showHidden && before.showSystem === next.showSystem) return;
@@ -2167,6 +2170,11 @@ export function remember({ user, reply }: Pick<Message, "user" | "reply">): Turn
 export const COMPACT_AT = 8;
 /** Exchanges that stay as they are when the rest is summed up. */
 export const KEEP_RECENT = 4;
+/**
+ * Exchanges kept in a tab. Each holds every change it suggested, and those
+ * this far back are long summed up, so the model no longer needs them.
+ */
+export const MAX_CHAT = 30;
 
 /**
  * The exchanges in `root` that the summary does not cover yet, and those of
@@ -2275,7 +2283,7 @@ export async function askAgent(id: number, text: string) {
   const { open, old } = toCompact(tab.chat, tab.summary, root);
   const message = (tab.chat.at(-1)?.id ?? 0) + 1;
   const asked: Message = { id: message, root, user, reply: null, error: null };
-  patch(id, { chat: [...tab.chat, asked], prompt: "", agent: idle });
+  patch(id, { chat: [...tab.chat, asked].slice(-MAX_CHAT), prompt: "", agent: idle });
   let timer: ReturnType<typeof setInterval> | undefined;
   let failed = false;
   // Changes already shown in the folder.
@@ -2300,25 +2308,33 @@ export async function askAgent(id: number, text: string) {
     const known = summary?.root === root ? summary : null;
     const turns = open.filter((m) => m.id > (known?.upTo ?? 0)).map(remember);
     let asking = false;
+    // Events only ever get added, so each look asks for the new ones alone.
+    let trail: AgentEvent[] = [];
     const follow = async () => {
       if (asking) return;
       asking = true;
       try {
-        const status = await api.jobStatus(job);
+        const status = await api.jobStatus(job, trail.length);
         const now = getTab(id)?.agent;
         if (!status || now?.job !== job || !current()) return;
-        const trail = status.trail ?? [];
-        show(trail);
+        if (status.trail?.length) {
+          trail = [...trail, ...status.trail];
+          show(trail);
+        }
         const deciding = !!status.pending && now.decided === decisions(trail);
         let pending = status.pending ? now.pending : null;
         if (status.pending && !pending && !deciding) pending = await api.agentPending(job);
-        if (getTab(id)?.agent?.job !== job || !current()) return;
-        patchAgent(id, {
-          current: status.current, writing: status.writing ?? "", plan: status.plan ?? [],
-          trail: sameEvents(now.trail, trail) ? now.trail : trail,
-          pending, off: pending && pending === now.pending ? getTab(id)!.agent!.off : [],
+        const agent = getTab(id)?.agent;
+        if (agent?.job !== job || !current()) return;
+        const plan = status.plan ?? [];
+        const change: Partial<Agent> = {
+          current: status.current, writing: status.writing ?? "",
+          plan: JSON.stringify(plan) === JSON.stringify(agent.plan) ? agent.plan : plan, trail, pending,
+          off: pending && pending === now.pending ? agent.off : agent.off.length ? [] : agent.off,
           decided: deciding ? now.decided : null,
-        });
+        };
+        // Most looks find nothing new, and the chat need not be drawn again for them.
+        if (Object.entries(change).some(([key, value]) => agent[key as keyof Agent] !== value)) patchAgent(id, change);
       } catch {
         // The job is over, or the next look will tell.
       } finally {
@@ -2342,12 +2358,6 @@ export async function askAgent(id: number, text: string) {
 }
 
 const decisions = (trail: AgentEvent[]) => trail.filter((e) => e.type === "changes").length;
-
-/** Events only ever get added, and the last one's count can still grow. */
-function sameEvents(a: AgentEvent[], b: AgentEvent[]) {
-  const [x, y] = [a.at(-1), b.at(-1)];
-  return a.length === b.length && (x?.type !== "look" || y?.type !== "look" || x.found === y.found);
-}
 
 /** Sends the next waiting request. After a failure they go back to where they were typed, as they would likely fail too. */
 function sendQueued(id: number, failed: boolean) {

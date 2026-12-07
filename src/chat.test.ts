@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import type { AgentReply, Batch, Step } from "./api";
-import { askAgent, COMPACT_AT, decideAgent, KEEP_RECENT, remember, stopAgent, tabs, tickAgent, toCompact } from "./store";
+import { askAgent, COMPACT_AT, decideAgent, KEEP_RECENT, MAX_CHAT, remember, stopAgent, tabs, tickAgent, toCompact } from "./store";
 import type { Message, Tab } from "./store";
 
 const reply: AgentReply = {
@@ -92,6 +92,22 @@ describe("a request to the assistant", () => {
     stopAgent(1);
     expect(tab()).toMatchObject({ agent: null, queued: [], prompt: "third" });
     expect(tab().chat[1].error?.code).toBe("cancelled");
+  });
+
+  it("keeps only the latest exchanges, and asks only for events it has not seen", async () => {
+    const { asked } = start();
+    tabs.value = [{ ...tab(), chat: chat(MAX_CHAT) }];
+    const status = vi.spyOn(api, "jobStatus").mockResolvedValue({
+      done: 0, items: 0, copied: 0, bytes: null, current: "", trail: [{ type: "say", text: "hi" }],
+    });
+    vi.spyOn(api, "agentStart").mockResolvedValue(8);
+    const seen = () => status.mock.calls.flatMap(([job, from]) => (job === 8 ? [from] : []));
+    void askAgent(1, "more");
+    expect(tab().chat.map((m) => m.id)).toEqual(Array.from({ length: MAX_CHAT }, (_, i) => i + 2));
+    await vi.waitFor(() => expect(seen().length).toBeGreaterThan(1));
+    expect(seen().slice(0, 2)).toEqual([0, 1]);
+    asked[0](reply);
+    await vi.waitFor(() => expect(tab().agent).toBeNull());
   });
 
   it("makes only the changes that stay ticked, once", async () => {

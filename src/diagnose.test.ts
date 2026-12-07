@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DiagnoseWhat, Drive, DriveReport, Finding } from "./api";
 import { driveOf, findingAbout, findingName, masked, reclaimable, shareText, sizeLeft } from "./diagnose";
-import { messages } from "./i18n";
+import ko from "./locales/ko";
 
 const finding = (what: DiagnoseWhat, safety: Finding["safety"], parts: [string, number][], more: Partial<Finding> = {}): Finding => ({
   what, label: null, safety, size: parts.reduce((a, [, s]) => a + s, 0), parts: parts.map(([path, size]) => ({ path, size })),
@@ -65,7 +65,7 @@ describe("drive diagnosis", () => {
     for (const what of all) {
       const f = finding(what, "safe", [], { label: "Edge" });
       expect(() => [findingName(f), findingAbout(f)]).not.toThrow();
-      expect(Object.keys(messages.ko)).toContain(`diag_${what}`);
+      expect(Object.keys(ko)).toContain(`diag_${what}`);
     }
     expect(findingName(finding("browser", "regenerated", [], { label: "Edge" }))).toBe("Edge cache");
   });

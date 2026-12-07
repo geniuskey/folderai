@@ -1,6 +1,7 @@
 import { h } from "preact";
 import type { ComponentType } from "preact";
 import { useEffect, useState } from "preact/hooks";
+import { loadLanguages } from "../i18n";
 import { fail } from "../store";
 
 /** A part of the window whose code is loaded the first time it is shown. */
@@ -34,6 +35,7 @@ export const Assistant = lazy(() => import("./Assistant").then((m) => m.Assistan
 export const Dialogs = lazy(() => import("./Dialogs").then((m) => m.Dialogs));
 export const SettingsPane = lazy(() => import("./Dialogs").then((m) => m.SettingsPane));
 export const Diagnosis = lazy(() => import("./Diagnosis").then((m) => m.Diagnosis));
-export const Palette = lazy(() => import("./Palette").then((m) => m.Palette));
+/** Commands are found by their names in every language, not only the one in use. */
+export const Palette = lazy(() => Promise.all([import("./Palette"), loadLanguages()]).then(([m]) => m.Palette));
 export const PreviewPane = lazy(() => import("./Preview").then((m) => m.PreviewPane));
 export const Viewer = lazy(() => import("./Preview").then((m) => m.Viewer));

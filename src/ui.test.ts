@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ArcData, ChartData } from "./api";
 import { bytes, percent, sizeCell, splitName } from "./format";
-import { errorText, locale, messages } from "./i18n";
+import { errorText, locale } from "./i18n";
+import en from "./locales/en";
+import ko from "./locales/ko";
 import { COLUMNS, moveColumn, setLayout } from "./layout";
 import { DEFAULT_TYPES, defaultsByKind, parseExtensions, previewKind, withType } from "./preview";
 import { touched } from "./ui/band";
@@ -18,11 +20,11 @@ afterEach(() => {
 
 describe("translations", () => {
   it("have the same placeholders in both languages", () => {
-    expect(Object.keys(messages.en).sort()).toEqual(Object.keys(messages.ko).sort());
+    expect(Object.keys(en).sort()).toEqual(Object.keys(ko).sort());
     const slots = (s: string) => [...new Set(s.match(/\{\d\}/g) ?? [])].sort();
-    for (const key of Object.keys(messages.ko) as (keyof typeof messages.ko)[]) {
-      expect(messages.ko[key].trim()).not.toBe("");
-      expect(slots(messages.en[key]), key).toEqual(slots(messages.ko[key]));
+    for (const key of Object.keys(ko) as (keyof typeof ko)[]) {
+      expect(ko[key].trim()).not.toBe("");
+      expect(slots(en[key]), key).toEqual(slots(ko[key]));
     }
   });
 
@@ -32,8 +34,8 @@ describe("translations", () => {
     const body = /pub enum Code \{([^}]*)\}/.exec(source)![1];
     const codes = body.match(/[A-Z]\w+/g)!;
     expect(codes.length).toBeGreaterThan(15);
-    for (const c of codes) expect(messages.ko).toHaveProperty(`err_${c[0].toLowerCase()}${c.slice(1)}`);
-    expect(errorText("unknown-code")).toBe(messages.en.err_io);
+    for (const c of codes) expect(ko).toHaveProperty(`err_${c[0].toLowerCase()}${c.slice(1)}`);
+    expect(errorText("unknown-code")).toBe(en.err_io);
   });
 });
 

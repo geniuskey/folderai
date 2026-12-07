@@ -67,6 +67,19 @@ impl Progress {
         lock(&self.status).clone()
     }
 
+    /// As `status`, with only the events after the first `seen`: the trail
+    /// only ever grows, so those who follow it need not take it all again.
+    pub fn status_from(&self, seen: usize) -> Status {
+        let status = lock(&self.status);
+        Status {
+            trail: status.trail.get(seen..).unwrap_or_default().to_vec(),
+            writing: status.writing.clone(),
+            plan: status.plan.clone(),
+            current: status.current.clone(),
+            ..*status
+        }
+    }
+
     /// What is already finished stays as it is.
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);

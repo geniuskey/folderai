@@ -733,7 +733,8 @@ export const api = {
   planSync: (id: number, direction: SyncDirection, mirror: boolean) =>
     invoke<{ token: number; plan: SyncPlan }>("plan_sync", { id, direction, mirror }),
   runSync: (token: number, picks: SyncPick[]) => invoke<Report>("run_sync", { token, picks }),
-  jobStatus: (job: number) => invoke<Status | null>("job_status", { job }),
+  /** With `from`, the trail has only the events after that many. */
+  jobStatus: (job: number, from?: number) => invoke<Status | null>("job_status", { job, from }),
   jobCancel: (job: number) => invoke<void>("job_cancel", { job }),
   historyAvailable: () => invoke<History>("history_available"),
   historyPreview: (redo: boolean) => invoke<Preview | null>("history_preview", { redo }),

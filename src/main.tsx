@@ -2,7 +2,7 @@ import { render } from "preact";
 import { api } from "./api";
 import { receiveDrops } from "./drag";
 import { hideSplash, removeSplash, splashError, splashStep } from "./splash";
-import { errorText } from "./i18n";
+import { errorText, loadLanguage, locale } from "./i18n";
 import { asError, start } from "./store";
 import "./styles.css";
 import { Shell } from "./ui/Shell";
@@ -27,7 +27,9 @@ receiveTabs().then(start).then(
     void receiveDrops();
     void followSummons();
   },
-  (e) => {
+  async (e) => {
+    // Startup may have failed before the language was loaded.
+    await loadLanguage(locale.peek()).catch(() => {});
     const { code, detail } = asError(e);
     const text = `${errorText(code)} ${detail}`;
     if (!splashError(text)) root.textContent = text;

@@ -338,10 +338,18 @@ function Playable({ row, children }: { row: Row; children: (broken: () => void) 
 }
 
 type Lane = "pane" | "quick";
-const lanes: Record<Lane, { worker: Worker | null; stop: (() => void) | null }> = {
-  pane: { worker: null, stop: null },
-  quick: { worker: null, stop: null },
+type Own = { worker: Worker | null; stop: (() => void) | null; idle: ReturnType<typeof setTimeout> | undefined };
+const lanes: Record<Lane, Own> = {
+  pane: { worker: null, stop: null, idle: undefined },
+  quick: { worker: null, stop: null, idle: undefined },
 };
+/** A worker holds every grammar, so one left unused for this long is let go. */
+const IDLE_MS = 30_000;
+
+function release(own: Own) {
+  own.worker?.terminate();
+  own.worker = null;
+}
 
 /**
  * Off the main thread, as a large file takes a while. A newer file stops the
@@ -351,13 +359,14 @@ function highlight(text: string, guess: Guess, lane: Lane): Promise<Code> {
   const own = lanes[lane];
   if (own.stop) {
     own.stop();
-    own.worker?.terminate();
-    own.worker = null;
+    release(own);
   }
+  clearTimeout(own.idle);
   const w = (own.worker ??= new Worker(new URL("../highlight.worker.ts", import.meta.url), { type: "module" }));
   return new Promise((resolve, reject) => {
     const done = () => {
       own.stop = null;
+      own.idle = setTimeout(() => release(own), IDLE_MS);
     };
     own.stop = () => {
       done();

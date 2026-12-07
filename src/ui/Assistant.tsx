@@ -88,6 +88,7 @@ function Log({ tab, on }: { tab: Tab; on: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   // Follows what is being added, unless the user has scrolled up to read.
   const follows = useRef(true);
+  const { summary } = tab;
   const last = tab.chat.at(-1);
   const examples = useStarters(tab.path, on && inFolder(tab) && !tab.chat.length);
   useLayoutEffect(() => {
@@ -122,21 +123,26 @@ function Log({ tab, on }: { tab: Tab; on: boolean }) {
           ))}
         </div>
       )}
+      {summary && !tab.chat.some((m) => m.id === summary.upTo) && <Compacted text={summary.text} />}
       {tab.chat.map((m) => (
         <Fragment key={m.id}>
           <Exchange tab={tab} message={m} on={on} last={m === last} />
-          {tab.summary?.upTo === m.id && tab.summary.root === m.root && (
-            <details class="compacted">
-              <summary class="muted">{t("agentCompacted")}</summary>
-              <p>{tab.summary.text}</p>
-            </details>
-          )}
+          {summary?.upTo === m.id && summary.root === m.root && <Compacted text={summary.text} />}
         </Fragment>
       ))}
       {tab.compacting && (last?.reply || last?.error) && (
         <p class="thinking muted"><span class="spinner" /><span class="text">{t("agentCompacting")}</span></p>
       )}
     </div>
+  );
+}
+
+function Compacted({ text }: { text: string }) {
+  return (
+    <details class="compacted">
+      <summary class="muted">{t("agentCompacted")}</summary>
+      <p>{text}</p>
+    </details>
   );
 }
 

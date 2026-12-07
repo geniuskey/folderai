@@ -1,4 +1,4 @@
-import { messages } from "../i18n";
+import { LANGUAGES, messages } from "../i18n";
 import type { Key } from "../i18n";
 
 export type Found = {
@@ -10,9 +10,9 @@ export type Found = {
   risky?: boolean;
 };
 
-/** The text in every language, so that it can be found in any of them. */
+/** The text in every language loaded, so that it can be found in any of them. */
 export const inAll = (key: Key, arg?: Key) =>
-  Object.values(messages).map((m) => m[key].replace("{0}", arg ? m[arg] : ""));
+  LANGUAGES.flatMap((language) => messages.value[language] ?? []).map((m) => m[key].replace("{0}", arg ? m[arg] : ""));
 
 const INITIALS = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
 /** Korean keyboards join some consonants typed in a row. */

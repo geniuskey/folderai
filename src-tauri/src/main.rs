@@ -1286,10 +1286,11 @@ async fn run_plan(app: State<'_, Shared>, token: u64, on_conflict: OnConflict) -
     .await
 }
 
-/// Nothing once the operation has ended.
+/// Nothing once the operation has ended. With `from`, the trail has only the
+/// events after that many.
 #[tauri::command]
-async fn job_status(app: State<'_, Shared>, job: u64) -> Result<Option<Status>> {
-    pool(app, move |app| Ok(lock(&app.jobs).get(&job).map(|progress| progress.status()))).await
+async fn job_status(app: State<'_, Shared>, job: u64, from: Option<usize>) -> Result<Option<Status>> {
+    pool(app, move |app| Ok(lock(&app.jobs).get(&job).map(|progress| progress.status_from(from.unwrap_or(0))))).await
 }
 
 #[tauri::command]
