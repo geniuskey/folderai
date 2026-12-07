@@ -64,7 +64,9 @@ pub(super) struct Table {
     big: HashMap<u32, u64>,
     modified: Vec<Time>,
     created: Vec<Time>,
-    attributes: Vec<u32>,
+    /// The low half of each item's attributes; few have any bit above it.
+    attributes: Vec<u16>,
+    high: HashMap<u32, u16>,
     flags: Vec<u8>,
     kids: HashMap<u32, Run>,
     /// Items added to a folder after its run.
@@ -87,6 +89,7 @@ impl Table {
             modified: Vec::new(),
             created: Vec::new(),
             attributes: Vec::new(),
+            high: HashMap::new(),
             flags: Vec::new(),
             kids: HashMap::new(),
             more: HashMap::new(),
@@ -149,7 +152,8 @@ impl Table {
         self.set_size(id, found);
         self.modified.push(time(found.modified));
         self.created.push(time(found.created));
-        self.attributes.push(found.attributes);
+        self.attributes.push(0);
+        self.set_attributes(id, found.attributes);
         let shallow = found.kind == Kind::Dir && !found.descend;
         let low = if is_lower(&found.name) { LOWER } else { 0 };
         self.flags.push(kind_code(found.kind) | if shallow { SHALLOW } else { 0 } | low);
@@ -182,6 +186,14 @@ impl Table {
         }
     }
 
+    fn set_attributes(&mut self, id: u32, attributes: u32) {
+        self.attributes[id as usize] = attributes as u16;
+        match (attributes >> 16) as u16 {
+            0 => self.high.remove(&id),
+            high => self.high.insert(id, high),
+        };
+    }
+
     fn set_size(&mut self, id: u32, found: &Found) {
         let size = if found.kind == Kind::File { found.size } else { 0 };
         if size >= u64::from(BIG) {
@@ -202,11 +214,11 @@ impl Table {
         let columns = (self.name_at.capacity() + self.parent.capacity() + self.size.capacity()) * 4
             + self.name_len.capacity() * 2
             + (self.modified.capacity() + self.created.capacity()) * size_of::<Time>()
-            + self.attributes.capacity() * 4
+            + self.attributes.capacity() * 2
             + self.flags.capacity();
         let kids =
             map(&self.kids) + map(&self.more) + self.more.values().map(|m| m.capacity() * 4).sum::<usize>();
-        self.text.capacity() + columns + kids + map(&self.big)
+        self.text.capacity() + columns + kids + map(&self.big) + map(&self.high)
     }
 
     /// Gives back what was reserved for growth, once fully read. Items that
@@ -222,6 +234,7 @@ impl Table {
         self.modified.shrink_to_fit();
         self.created.shrink_to_fit();
         self.attributes.shrink_to_fit();
+        self.high.shrink_to_fit();
         self.flags.shrink_to_fit();
         self.kids.shrink_to_fit();
         self.more.shrink_to_fit();
@@ -267,7 +280,7 @@ impl Table {
     }
 
     pub fn attributes(&self, id: u32) -> u32 {
-        self.attributes[id as usize]
+        u32::from(self.attributes[id as usize]) | u32::from(self.high.get(&id).copied().unwrap_or(0)) << 16
     }
 
     pub fn is_dead(&self, id: u32) -> bool {
@@ -380,7 +393,7 @@ impl Table {
         self.set_size(id, found);
         self.modified[i] = time(found.modified);
         self.created[i] = time(found.created);
-        self.attributes[i] = found.attributes;
+        self.set_attributes(id, found.attributes);
     }
 
     /// Removes an item and everything inside it.
@@ -395,6 +408,7 @@ impl Table {
             self.kids.remove(&at);
             self.more.remove(&at);
             self.big.remove(&at);
+            self.high.remove(&at);
             self.dead += 1;
         }
     }
@@ -466,7 +480,7 @@ impl Table {
             put(&mut out, u64::from(n as u32 - new_id[self.parent[i] as usize]));
             put_text(&mut out, self.name(old));
             out.push(self.flags[i] & !(DEAD | LOWER));
-            put(&mut out, u64::from(self.attributes[i]));
+            put(&mut out, u64::from(self.attributes(i as u32)));
             if self.kind(old) == Kind::File {
                 put(&mut out, self.size(old));
             }
@@ -737,6 +751,11 @@ mod tests {
         assert_eq!((back.size(copied), back.modified(copied)), (huge, TIME_MAX));
         t.remove(g);
         assert!(t.big.is_empty());
+        let pinned = t.push(ROOT, &Found { attributes: 0x8_0020, ..item("pinned", Kind::File) });
+        let back = Table::decode(&t.encode().unwrap()).unwrap();
+        assert_eq!(back.attributes(back.locate(Path::new("/r/pinned")).unwrap()), 0x8_0020);
+        t.update(pinned, &Found { attributes: 0x20, ..item("pinned", Kind::File) });
+        assert!(t.attributes(pinned) == 0x20 && t.high.is_empty());
     }
 
     #[test]
