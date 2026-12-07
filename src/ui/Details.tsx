@@ -9,9 +9,33 @@ import { inFolder, onDrives, placeName, shownDrives, tabTitle } from "../store";
 import type { Tab } from "../store";
 import { toggleDetails } from "./commands";
 import { FileIcon, Glyph, placeIcon, rowIcon } from "./Icon";
-import { useRow } from "./Preview";
 import { Splitter } from "./Splitter";
 import { RowThumb } from "./Thumb";
+
+/** Arrow keys move quickly through a list, so wait for them to settle. */
+const SETTLE = 60;
+
+/** The row at a position in a listing, once the position has settled. */
+export function useRow(listing: number | null, index: number | null): Row | null {
+  const [row, setRow] = useState<Row | null>(null);
+  useEffect(() => {
+    if (listing === null || index === null) return setRow(null);
+    let dropped = false;
+    const timer = setTimeout(() => {
+      api.listPage(listing, index, 1, null).then(
+        ([found]) => !dropped && setRow(found ?? null),
+        () => {
+          // The listing was replaced, and the new one comes with its own row.
+        },
+      );
+    }, SETTLE);
+    return () => {
+      dropped = true;
+      clearTimeout(timer);
+    };
+  }, [listing, index]);
+  return row;
+}
 
 /** At most this many selected rows are read to add up their sizes. */
 const SIZE_LIMIT = 5000;

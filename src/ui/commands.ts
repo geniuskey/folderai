@@ -1,4 +1,5 @@
-import type { GroupBy, SortBy } from "../api";
+import { signal } from "@preact/signals";
+import type { GroupBy, PathKey, SortBy } from "../api";
 import { t } from "../i18n";
 import type { Key } from "../i18n";
 import { GROUPS, layout, setLayout, stepFrom, VIEWS } from "../layout";
@@ -10,7 +11,26 @@ import {
 } from "../store";
 import type { GlyphName, Icon } from "./Icon";
 import { toggleSplit } from "../split";
-import { openDetails, openPreview } from "../store";
+import { dialog, openDetails, openPreview } from "../store";
+
+export const palette = signal(false);
+
+export function closePalette() {
+  palette.value = false;
+  document.getElementById("list")?.focus();
+}
+
+export function togglePalette() {
+  if (palette.peek()) closePalette();
+  else if (!dialog.peek()) palette.value = true;
+}
+
+/** The drive whose report is open. */
+export const diagnosing = signal<PathKey | null>(null);
+
+export function openDiagnosis(root: PathKey) {
+  diagnosing.value = root;
+}
 
 export type Item = {
   label: string;

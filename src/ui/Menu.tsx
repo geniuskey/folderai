@@ -11,10 +11,9 @@ import {
 } from "../store";
 import { groupOf, isGroup } from "../favorites";
 import type { Section } from "../store";
-import { groupItems, newItems, sortItems, viewItems } from "./commands";
+import { groupItems, newItems, openDiagnosis, sortItems, viewItems } from "./commands";
 import type { Item } from "./commands";
 import { FileIcon, Glyph, rowIcon } from "./Icon";
-import { openDiagnosis } from "./Diagnosis";
 import { openQuickLook } from "./QuickLook";
 import { ARCHIVES, imageLabel, isArchive, previewKind, previewSource } from "../preview";
 import { layout, setLayout } from "../layout";

@@ -14,6 +14,8 @@ import { openAt } from "./Menu";
 
 const LINE = 24;
 const PAGE = 100;
+/** Pages kept on each side of those in view, so that scrolling back finds them. */
+const KEEP_PAGES = 2;
 
 /** Draws only the rows that are on screen. */
 function useWindow(total: number) {
@@ -100,6 +102,7 @@ export function FolderList({ folder, tab }: { folder: Row; tab: number }) {
   const [sel, setSel] = useState<Selection>(NOTHING);
   const latest = useRef(sel);
   const asked = useRef(new Set<number>());
+  const near = useRef({ from: 0, to: 0 });
   const changed = foldersChanged.value;
   const s = settings.value;
   const shown = `${s?.showHidden}|${s?.showSystem}`;
@@ -135,11 +138,20 @@ export function FolderList({ folder, tab }: { folder: Row; tab: number }) {
 
   useEffect(() => {
     if (listing === null) return;
-    for (let at = Math.floor(start / PAGE) * PAGE; at < end; at += PAGE) {
+    const first = Math.floor(start / PAGE) * PAGE;
+    near.current = { from: first - KEEP_PAGES * PAGE, to: (Math.ceil(end / PAGE) + KEEP_PAGES) * PAGE };
+    const kept = (at: number) => at >= near.current.from && at < near.current.to;
+    for (const at of asked.current) if (!kept(at)) asked.current.delete(at);
+    for (let at = first; at < end; at += PAGE) {
       if (asked.current.has(at)) continue;
       asked.current.add(at);
       api.listPage(listing, at, PAGE, null).then(
-        (page) => setRows((before) => new Map([...before, ...page.map((r) => [r.index, r] as const)])),
+        (page) =>
+          setRows((before) => {
+            const next = new Map([...before].filter(([i]) => kept(i)));
+            for (const row of page) next.set(row.index, row);
+            return next;
+          }),
         () => asked.current.delete(at),
       );
     }

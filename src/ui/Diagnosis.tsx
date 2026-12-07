@@ -1,4 +1,3 @@
-import { signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import type { DriveReport, Finding, PathKey, Status } from "../api";
@@ -7,14 +6,8 @@ import { bytes, dateTime, number } from "../format";
 import { errorText, t } from "../i18n";
 import type { Key } from "../i18n";
 import { activeId, asError, fail, navigate, openLocation } from "../store";
+import { diagnosing } from "./commands";
 import { recycle, useGone } from "./Space";
-
-/** The drive whose report is open. */
-const diagnosing = signal<PathKey | null>(null);
-
-export function openDiagnosis(root: PathKey) {
-  diagnosing.value = root;
-}
 
 export function Diagnosis() {
   const root = diagnosing.value;

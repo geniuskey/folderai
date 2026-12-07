@@ -14,7 +14,7 @@ import type { Item } from "./commands";
 import { dropOn, FileIcon, Glyph, placeIcon } from "./Icon";
 import type { GlyphName } from "./Icon";
 import { openAt } from "./Menu";
-import { togglePalette } from "./Palette";
+import { togglePalette } from "./commands";
 
 const THRESHOLD = 5;
 /** Space at either end of the tabs, as in the stylesheet. */

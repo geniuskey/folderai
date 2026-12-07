@@ -21,7 +21,9 @@ import { Splitter } from "./Splitter";
 /** How many steps of a group show at first. */
 const SHOWN = 20;
 const EXAMPLES = ["agentExample1", "agentExample2", "agentExample3", "agentExample4"] as const;
-/** Requests that suit a folder, by language and folder. */
+/** Folders whose suggested requests are remembered. */
+const MAX_STARTERS = 50;
+/** Requests that suit a folder, by language and folder, the latest last. */
 const starters = signal<ReadonlyMap<string, string[]>>(new Map());
 
 function useStarters(path: PathKey, ready: boolean): string[] {
@@ -29,7 +31,14 @@ function useStarters(path: PathKey, ready: boolean): string[] {
   const key = `${korean ? "ko" : "en"}|${path}`;
   useEffect(() => {
     if (!ready || starters.peek().has(key)) return;
-    const keep = (list: string[]) => (starters.value = new Map(starters.peek()).set(key, list));
+    const keep = (list: string[]) => {
+      const next = new Map(starters.peek()).set(key, list);
+      for (const old of next.keys()) {
+        if (next.size <= MAX_STARTERS) break;
+        next.delete(old);
+      }
+      starters.value = next;
+    };
     api.agentSuggest(path, korean).then(keep, () => keep([]));
   }, [key, ready]);
   const found = starters.value.get(key);

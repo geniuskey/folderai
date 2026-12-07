@@ -3,11 +3,10 @@ import { t } from "../i18n";
 import { focusPane, toggleSplit } from "../split";
 import { activeId, analyzing, comparing, onAppFavorites, onDrives, tabs, tabTitle } from "../store";
 import type { Tab } from "../store";
-import { Analysis } from "./Analysis";
 import { FileList } from "./FileList";
 import { FileIcon, Glyph, placeIcon } from "./Icon";
 import { Drives } from "./Places";
-import { AppFavorites } from "./AppFavorites";
+import { Analysis, AppFavorites } from "./lazy";
 import { CompareBar } from "./FolderCompare";
 import { Splitter } from "./Splitter";
 

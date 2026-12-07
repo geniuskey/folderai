@@ -7,7 +7,7 @@ import { bytes } from "../format";
 import { t } from "../i18n";
 import { activeId, fail, getTab, navigate, portable, saveSettings, settings, toggleAnalysis, updateState } from "../store";
 import { compareDay } from "./Compare";
-import { openDiagnosis } from "./Diagnosis";
+import { openDiagnosis } from "./commands";
 
 const spaceAlerts = signal<SpaceAlert[]>([]);
 

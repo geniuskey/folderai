@@ -1,4 +1,3 @@
-import { signal } from "@preact/signals";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { t } from "../i18n";
 import type { Key } from "../i18n";
@@ -12,13 +11,12 @@ import {
   toggleFullscreen, undo, createNew, showChanged, clearChat, compactChat, openSettings, openRules,
 } from "../store";
 import type { SettingsPage, Tab } from "../store";
-import { groupItems, newItems, sortItems, viewItems } from "./commands";
+import { closePalette as close, groupItems, newItems, openDiagnosis, palette, sortItems, viewItems } from "./commands";
 import type { Item } from "./commands";
 import { find, inAll, looksLikePath, recentFirst, remember } from "./find";
 import type { Found } from "./find";
 import { FileIcon, Glyph, placeIcon } from "./Icon";
 import type { GlyphName, Icon } from "./Icon";
-import { openDiagnosis } from "./Diagnosis";
 import { driveOf } from "../diagnose";
 import { openQuickLook } from "./QuickLook";
 import { findSimilar } from "./Space";
@@ -40,18 +38,6 @@ const PAGE = 8;
 const KEY = "commands";
 /** Text editing keeps these keys. All others with Ctrl would reach WebView. */
 const EDITING = /^([acvxyz]|Arrow.+|Backspace|Delete|Home|End)$/i;
-
-export const palette = signal(false);
-
-function close() {
-  palette.value = false;
-  document.getElementById("list")?.focus();
-}
-
-export function togglePalette() {
-  if (palette.peek()) close();
-  else if (!dialog.peek()) palette.value = true;
-}
 
 function used(): string[] {
   try {

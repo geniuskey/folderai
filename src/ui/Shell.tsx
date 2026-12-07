@@ -16,21 +16,15 @@ import {
   settingsPane, toggleSettings,
 } from "../store";
 import type { Stop, Tab } from "../store";
-import { Analysis } from "./Analysis";
-import { AppFavorites } from "./AppFavorites";
-import { Assistant } from "./Assistant";
-import { moreItems, newItems, setView, toggleDetails, togglePreview } from "./commands";
-import { Dialogs, SettingsPane } from "./Dialogs";
+import { diagnosing, moreItems, newItems, palette, setView, toggleDetails, togglePalette, togglePreview } from "./commands";
 import { FileList } from "./FileList";
 import { DetailsPane, useSelectedSize } from "./Details";
 import { dropOn, FileIcon, Glyph, placeIcon, rowIcon } from "./Icon";
 import type { GlyphName } from "./Icon";
-import { Diagnosis } from "./Diagnosis";
 import { JobPanel } from "./JobPanel";
 import { dropDown, dropDownLater, Menu, openAt, openClipHistory, openSort, openView } from "./Menu";
 import type { Item } from "./commands";
-import { Palette, palette, togglePalette } from "./Palette";
-import { PreviewPane } from "./Preview";
+import { Analysis, AppFavorites, Assistant, Diagnosis, Dialogs, Palette, PreviewPane, SettingsPane } from "./lazy";
 import { QuickLook } from "./QuickLook";
 import { Drives, Sidebar } from "./Places";
 import { focusSearch, interpreting, SearchBox, SearchChips } from "./SearchBox";
@@ -112,8 +106,8 @@ export function Shell() {
       <TagPrompt />
       <MemoPrompt />
       {palette.value && <Palette key={`palette-${tab.id}`} tab={tab} />}
-      <Diagnosis />
-      <Dialogs />
+      {diagnosing.value && <Diagnosis />}
+      {dialog.value && <Dialogs />}
     </div>
   );
 }

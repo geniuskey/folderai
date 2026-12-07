@@ -1,13 +1,9 @@
-import { useState } from "preact/hooks";
-import type { CompareMark, Side, SyncDirection, SyncPlan } from "../api";
-import {
-  askSync, compareNow, confirmSync, firstChoices, picksOf, setCompareOptions, setDifferencesOnly, setMirror, stopCompare, syncTotals,
-} from "../folderCompare";
-import { bytes, number } from "../format";
+import type { CompareMark, SyncDirection } from "../api";
+import { askSync, compareNow, setCompareOptions, setDifferencesOnly, setMirror, stopCompare } from "../folderCompare";
+import { number } from "../format";
 import { errorText, t } from "../i18n";
-import { busy, compareViews, comparing, discardPlan, job, panes } from "../store";
+import { busy, compareViews, comparing, job, panes } from "../store";
 import type { Comparing } from "../store";
-import { Modal } from "./Dialogs";
 import { Glyph } from "./Icon";
 import type { GlyphName } from "./Icon";
 
@@ -99,79 +95,5 @@ export function CompareBar() {
         <Glyph name="close" />
       </button>
     </div>
-  );
-}
-
-const ARROW: Record<Side, string> = { right: "→", left: "←" };
-
-/** Every step of a sync before it runs. Conflicts wait for the user to pick a side. */
-export function SyncDialog({ token, plan }: { token: number; plan: SyncPlan }) {
-  const [choices, setChoices] = useState(() => firstChoices(plan));
-  const [limit, setLimit] = useState(200);
-  const totals = syncTotals(plan, choices);
-  const picks = picksOf(choices);
-  const conflicts = plan.steps.filter((s) => s.conflict).length;
-  const cancel = () => discardPlan(token);
-  const choose = (i: number, to: Side | null) => setChoices(choices.map((c, j) => (j === i ? to : c)));
-  const all = (on: boolean) => setChoices(plan.steps.map((s, i) => (s.conflict ? choices[i] : on ? s.to[0] : null)));
-  return (
-    <Modal
-      title={t(`sync_${plan.direction}`)}
-      class="sync-preview"
-      onCancel={cancel}
-      actions={
-        <>
-          <button class="standard" autofocus onClick={cancel}>{t("cancel")}</button>
-          <button id="confirm" class="primary" disabled={!picks.length} onClick={() => void confirmSync(token, picks)}>
-            {t("syncRun", number(picks.length))}
-          </button>
-        </>
-      }
-    >
-      <ul class="sync-totals">
-        {(["copy", "replace", "remove"] as const).map((action) => (
-          <li key={action} data-action={action}>
-            <strong>{t(`syncAction_${action}`)}</strong> {t("syncCount", number(totals[action].count), bytes(totals[action].bytes))}
-          </li>
-        ))}
-      </ul>
-      <p class="muted">{t("syncSafety")}</p>
-      {conflicts > 0 && <p>{t("syncConflicts", number(conflicts))}</p>}
-      {plan.online > 0 && <p class="muted">{t("syncOnline", number(plan.online))}</p>}
-      <p class="sync-all">
-        <button class="link" onClick={() => all(true)}>{t("selectAll")}</button>
-        <button class="link" onClick={() => all(false)}>{t("selectNone")}</button>
-      </p>
-      <ul class="targets sync-steps">
-        {plan.steps.slice(0, limit).map((step, i) => {
-          const to = choices[i];
-          const size = to ? step.sizes[step.action === "remove" ? (to === "left" ? 0 : 1) : to === "left" ? 1 : 0] : null;
-          return (
-            <li key={step.path} data-action={step.action} class={to ? "" : "off"}>
-              {step.conflict ? (
-                <select
-                  aria-label={step.path} value={to ?? ""}
-                  onChange={(e) => choose(i, (e.currentTarget.value || null) as Side | null)}
-                >
-                  <option value="">{t("syncSkip")}</option>
-                  {step.to.map((side) => <option key={side} value={side}>{t(side === "right" ? "syncUseLeft" : "syncUseRight")}</option>)}
-                </select>
-              ) : (
-                <input type="checkbox" aria-label={step.path} checked={to !== null} onChange={(e) => choose(i, e.currentTarget.checked ? step.to[0] : null)} />
-              )}
-              <span class="arrow" aria-hidden="true">{ARROW[to ?? step.to[0]]}</span>
-              <span class="path" title={step.path}>{step.path}{step.folder ? "\\" : ""}</span>
-              <span class="badge">{t(step.conflict ? "syncConflict" : `syncAction_${step.action}`)}</span>
-              <span class="muted">{size === null ? "" : bytes(size)}</span>
-            </li>
-          );
-        })}
-        {plan.steps.length > limit && (
-          <li>
-            <button class="link" onClick={() => setLimit(limit + 1000)}>{t("showMore", number(plan.steps.length - limit))}</button>
-          </li>
-        )}
-      </ul>
-    </Modal>
   );
 }

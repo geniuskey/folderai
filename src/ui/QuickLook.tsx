@@ -8,7 +8,8 @@ import { position, stepSelected, STEPS } from "../quickLook";
 import { focusPane } from "../split";
 import { dialog, onDrives, openPreview, openRow, openWith, select, tabs } from "../store";
 import { FileIcon, Glyph, rowIcon } from "./Icon";
-import { useRow, Viewer } from "./Preview";
+import { useRow } from "./Details";
+import { Viewer } from "./lazy";
 
 /** The tab whose focused item is shown, while it stays in the folder it was opened in. */
 const shown = signal<{ tab: number; path: PathKey } | null>(null);

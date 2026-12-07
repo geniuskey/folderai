@@ -320,9 +320,9 @@ export async function start() {
     drives.value = boot.drives;
   });
   splashStep("places");
-  favorites.value = await api.places(favoritePaths(boot.settings.favorites ?? []));
   void api.newTypes().then((found) => (newTypes.value = found), () => {});
-  await followOtherWindows();
+  const [places] = await Promise.all([api.places(favoritePaths(boot.settings.favorites ?? [])), followOtherWindows()]);
+  favorites.value = places;
   splashStep("tabs");
   await openFirstTabs(boot.handoff as Handoff | null, boot.settings.start);
   keepSession();
@@ -360,21 +360,23 @@ const thisWindow = () => getCurrentWindow().label;
 
 /** All windows share their settings, and see each other's changes to files. */
 async function followOtherWindows() {
-  await listen<Settings>("settings", ({ payload }) => void useSettings(payload).catch(fail));
-  await listen<Renamed>("renamed", ({ payload: { window, from, to } }) => {
-    if (window !== thisWindow()) void followRename(from, to).catch(fail);
-  });
-  // The folders follow by themselves, but what can be undone does not.
-  await listen("rules-done", () => void afterOperation());
-  await listen<McpChange>("mcp-changed", ({ payload }) => {
-    notify(mcpChangeText(payload));
-    void afterOperation();
-  });
-  await listen<string>("operated", ({ payload }) => {
-    if (payload === thisWindow()) return;
-    for (const { id, query } of tabs.peek()) if (query) outdated.add(id);
-    void afterOperation();
-  });
+  await Promise.all([
+    listen<Settings>("settings", ({ payload }) => void useSettings(payload).catch(fail)),
+    listen<Renamed>("renamed", ({ payload: { window, from, to } }) => {
+      if (window !== thisWindow()) void followRename(from, to).catch(fail);
+    }),
+    // The folders follow by themselves, but what can be undone does not.
+    listen("rules-done", () => void afterOperation()),
+    listen<McpChange>("mcp-changed", ({ payload }) => {
+      notify(mcpChangeText(payload));
+      void afterOperation();
+    }),
+    listen<string>("operated", ({ payload }) => {
+      if (payload === thisWindow()) return;
+      for (const { id, query } of tabs.peek()) if (query) outdated.add(id);
+      void afterOperation();
+    }),
+  ]);
 }
 
 /** A favorite group whose name is being edited, by its place among the favorites. */
@@ -495,6 +497,8 @@ function removeTab(id: number) {
   if (tab.listing !== null) void api.listClose(tab.listing).catch(() => {});
   if (tab.search) void api.searchRelease(tab.search.search).catch(() => {});
   if (typeof tab.agent?.job === "number") void api.jobCancel(tab.agent.job).catch(() => {});
+  outdated.delete(id);
+  for (const key of latest.keys()) if (key.startsWith(`${id}:`)) latest.delete(key);
   if (list.length === 1) return void getCurrentWindow().close().catch(fail);
   batch(() => {
     tabs.value = list.filter((x) => x.id !== id);
@@ -754,12 +758,15 @@ export function showChanged(id: number) {
   if (tab) return showSearch(id, tab.path, CHANGED_QUERY);
 }
 
+/** Places Back can return to. */
+const MAX_BACK = 100;
+
 /** Leaves the current place where Back finds it. */
 async function go(id: number, to: Stop, select?: PathKey[], keepNode?: boolean) {
   const tab = getTab(id);
   if (!tab) return;
   const { path, query } = tab;
-  if (path !== to.path || query !== to.query) patch(id, { back: [...tab.back, { path, query }], forward: [] });
+  if (path !== to.path || query !== to.query) patch(id, { back: [...tab.back, { path, query }].slice(-MAX_BACK), forward: [] });
   await load(id, to, select, keepNode);
 }
 
@@ -799,7 +806,7 @@ export async function goForward(id: number) {
   const to = tab?.forward[0];
   if (!tab || to === undefined) return;
   const { path, query } = tab;
-  patch(id, { back: [...tab.back, { path, query }], forward: tab.forward.slice(1) });
+  patch(id, { back: [...tab.back, { path, query }].slice(-MAX_BACK), forward: tab.forward.slice(1) });
   await load(id, to);
 }
 

@@ -13,15 +13,13 @@ import type { Resolved } from "../preview";
 import { asError, fail, onDrives, openRow, saveSettings, settings } from "../store";
 import type { Tab } from "../store";
 import { togglePreview } from "./commands";
+import { useRow } from "./Details";
 import { FileIcon, Glyph, rowIcon } from "./Icon";
 import { ImageEditor } from "./ImageEditor";
 import { ArchiveList, FolderList } from "./PreviewList";
 import { Splitter } from "./Splitter";
 import { endTextEdit, startTextEdit, TextEditor, textEdit } from "./TextEditor";
 import "../previewSyntax.css";
-
-/** Arrow keys move quickly through a list, so wait for them to settle. */
-const SETTLE = 60;
 
 /** Like Explorer's preview pane: shows the one selected file. Keyed by tab. */
 export function PreviewPane({ tab }: { tab: Tab }) {
@@ -68,28 +66,6 @@ export function PreviewPane({ tab }: { tab: Tab }) {
 }
 
 const bodyKey = (row: Row) => `${row.path}|${row.modified}|${row.size.state === "known" ? row.size.bytes : -1}`;
-
-/** The row at a position in a listing, once the position has settled. */
-export function useRow(listing: number | null, index: number | null): Row | null {
-  const [row, setRow] = useState<Row | null>(null);
-  useEffect(() => {
-    if (listing === null || index === null) return setRow(null);
-    let dropped = false;
-    const timer = setTimeout(() => {
-      api.listPage(listing, index, 1, null).then(
-        ([found]) => !dropped && setRow(found ?? null),
-        () => {
-          // The listing was replaced, and the new one comes with its own row.
-        },
-      );
-    }, SETTLE);
-    return () => {
-      dropped = true;
-      clearTimeout(timer);
-    };
-  }, [listing, index]);
-  return row;
-}
 
 type ViewKind = Resolved | "folder" | "archive";
 type Dimensions = { kind: "image" | "video"; pixels: [number, number] };
