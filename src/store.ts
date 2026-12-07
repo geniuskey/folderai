@@ -1693,8 +1693,33 @@ export async function endRenamePlace(name: string | null, entered = false) {
   });
 }
 
+const MAX_CLIPS = 10;
+/** Files copied or cut lately, here or in other programs, newest first. */
+export const clipHistory = signal<Clip[]>([]);
+const sameClip = (a: Clip, b: Clip) =>
+  a.mode === b.mode && a.paths.length === b.paths.length && a.paths.every((path, i) => path === b.paths[i]);
+
+export function rememberClip(clip: Clip | null) {
+  const all = clipHistory.peek();
+  if (!clip?.paths.length || (all[0] && sameClip(all[0], clip))) return;
+  clipHistory.value = [clip, ...all.filter((x) => !sameClip(x, clip))].slice(0, MAX_CLIPS);
+}
+
+/** Cut files are where they were only until they are pasted. */
+export function forgetMoved(moved: PathKey[]) {
+  const gone = new Set(moved);
+  clipHistory.value = clipHistory.peek().filter((x) => x.mode !== "move" || !x.paths.some((path) => gone.has(path)));
+}
+
 async function readClipboard() {
   clipboard.value = await api.clipboardRead().catch(() => null);
+  rememberClip(clipboard.peek());
+}
+
+/** An earlier set of copied or cut files, into the open folder unless another one is given. */
+export async function pasteClip(id: number, clip: Clip, dest = openFolder(id)) {
+  if (dest === undefined || dest === THIS_PC) return;
+  await transfer(id, clip.paths, dest, clip.mode, clip.mode === "move" ? clip.paths : null);
 }
 
 /** The selected items, unless others are given. */
@@ -1704,6 +1729,7 @@ export async function toClipboard(id: number, mode: Mode, given?: PathKey[]) {
     if (!paths.length) return;
     await api.clipboardWrite(paths, mode);
     clipboard.value = { mode, paths };
+    rememberClip(clipboard.peek());
   } catch (e) {
     fail(e);
   }
@@ -1892,6 +1918,7 @@ async function runPlan(
 ) {
   const report = await track(token, kind, () => api.runPlan(token, onConflict));
   if (cut && !report.cancelled) {
+    forgetMoved(cut);
     await api.clipboardClear(cut).catch(fail);
     await readClipboard();
   }

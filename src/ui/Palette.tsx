@@ -23,7 +23,8 @@ import { driveOf } from "../diagnose";
 import { openQuickLook } from "./QuickLook";
 import { findSimilar } from "./Space";
 import { focusSearch, smartSearch } from "./SearchBox";
-import { promptNewTag, showTag, tagList, toggleTag } from "../tags";
+import { promptMemo, promptNewTag, showMemos, showTag, tagList, toggleTag } from "../tags";
+import { openClipHistory } from "./Menu";
 import { switchPane } from "../split";
 import { comparing, panes } from "../store";
 import { askSync, toggleCompare } from "../folderCompare";
@@ -182,6 +183,9 @@ function commands(tab: Tab): Entry[] {
       names: inAll("tagSelection").map((name) => `${name}: ${tag.name}`), run: () => toggleTag(id, tag.name),
     })),
     command("newTag", "tag", "", () => promptNewTag(id), { disabled: none || pc }),
+    command("editMemo", "memo", "", () => promptMemo(id), { disabled: selected.size !== 1 || pc }),
+    command("showMemos", "memo", "", () => showMemos(id)),
+    command("clipHistory", "history", "Ctrl+Shift+V", () => openClipHistory(id), { disabled: !folder }),
   ];
 }
 

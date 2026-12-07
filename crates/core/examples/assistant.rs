@@ -38,6 +38,7 @@ fn main() {
         now_ms,
         trend: None,
         semantic: None,
+        memos: None,
         gate: None,
     };
     let started = Instant::now();

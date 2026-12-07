@@ -1022,6 +1022,8 @@ dialog .body .diag-item p { margin: 4px 0 0; }
 .row .tags { display: flex; align-items: center; gap: 10px; color: var(--muted); }
 .tag-name { display: inline-flex; align-items: center; gap: 4px; }
 .menu .mark .tag-dot { vertical-align: middle; }
+.memo-mark { flex: none; margin-left: 4px; color: var(--muted); font-size: 12px; }
+.memo-text { width: min(480px, 70vw); resize: vertical; font: inherit; white-space: pre-wrap; }
 #tags .place { padding-left: 24px; }
 #tags .tag-icon { display: grid; place-items: center; width: 16px; }
 #tags .tag-count { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }

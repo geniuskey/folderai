@@ -28,7 +28,7 @@ import { openQuickLook, quickLookOn } from "./QuickLook";
 import { Splitter } from "./Splitter";
 import { showsThumbnails } from "../thumbs";
 import { RowThumb } from "./Thumb";
-import { TagDots, TagNames } from "./Tags";
+import { MemoMark, TagDots, TagNames } from "./Tags";
 import { tagsChanged } from "../tags";
 import { colorSlots } from "./sunburst";
 
@@ -572,6 +572,7 @@ export function FileList({ tab }: { tab: Tab }) {
       ...(quiet ? [] : [`${t("size")}: ${size}`]), ...(row.cloud ? [`${t("status")}: ${t(`cloud_${row.cloud}`)}`] : []),
       ...(git ? [`${t("git")}: ${gitLabel(git)}`] : []), ...(versus ? [`${t("compareFolders")}: ${t(`compare_${versus}`)}`] : []),
       ...(row.note ? [row.note] : []),
+      ...(row.memo ? [`${t("memo")}: ${row.memo}`] : []),
     ].join("\n");
     const cells: Record<Column, ComponentChildren> = {
       name: (
@@ -589,6 +590,7 @@ export function FileList({ tab }: { tab: Tab }) {
           {gitInName && git && <GitMark {...git} />}
           {versus && <CompareBadge mark={versus} />}
           {tagDots && <TagDots names={row?.tags} />}
+          <MemoMark memo={row?.memo} />
         </span>
       ),
       status: <span key="status" class="cell status" role="gridcell">{row?.cloud && <CloudState cloud={row.cloud} named />}</span>,

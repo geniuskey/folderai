@@ -17,5 +17,8 @@ describe("tag searches", () => {
     expect(hasTagTerm("*.pdf !tag:업무")).toBe(true);
     expect(hasTagTerm("a|tag:b")).toBe(true);
     expect(hasTagTerm("nottag:x")).toBe(false);
+    expect(hasTagTerm("memo:세무")).toBe(true);
+    expect(hasTagTerm("*.pdf 메모:")).toBe(true);
+    expect(hasTagTerm("nomemo:x")).toBe(false);
   });
 });

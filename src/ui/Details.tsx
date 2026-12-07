@@ -130,6 +130,7 @@ function ItemDetails({ row }: { row: Row }) {
         <span class="muted">{typeName(row)}</span>
       </div>
       <Facts>
+        {fact("memo", row.memo)}
         {fact("modified", dateTime(row.modified))}
         {!row.folder && fact("size", sizeCell(row.size))}
         {fact("created", info && dateTime(info.created))}

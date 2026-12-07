@@ -46,6 +46,7 @@ pub fn run_folder(handle: &AppHandle, folder: &Path) -> Option<Duration> {
 fn items(app: &App, rule: &Rule) -> HashMap<Set, Vec<PathBuf>> {
     let found = |set: &Set| match set {
         Set::Tag(name) => lock(&app.tags).tagged(name, now_ms()),
+        Set::Memo(text) => lock(&app.tags).with_memo(text, now_ms()),
         Set::Recent => folderai_core::recent::items(&lock(&app.recent).items()),
         Set::About(_) | Set::Changed => Vec::new(),
     };

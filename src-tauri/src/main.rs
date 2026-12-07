@@ -50,7 +50,7 @@ use folderai_core::shell_menu::Target as MenuTarget;
 use folderai_core::shell_new::{self, NewType};
 use folderai_core::recent::RecentStore;
 use folderai_core::rules::{RuleStore, Schedule};
-use folderai_core::tags::{Color, Tag, TagCount, TagStore};
+use folderai_core::tags::{Color, Marks, Tag, TagCount, TagStore};
 use folderai_core::transfer::{self, Clip, DropZone, Dropped, Labels, Staging};
 use folderai_core::update::{self, Update};
 use folderai_core::vision;
@@ -559,8 +559,8 @@ async fn list_page(
 ) -> Result<Vec<TaggedRow>> {
     pool(app, move |app| {
         let rows = app.listing(listing)?.page(offset, limit, app.scan_if(scan).as_deref());
-        let tags = lock(&app.tags).of(&rows.iter().map(|r| r.path.0.clone()).collect::<Vec<_>>());
-        Ok(rows.into_iter().zip(tags).map(|(row, tags)| TaggedRow { row, tags }).collect())
+        let marks = lock(&app.tags).marks(&rows.iter().map(|r| r.path.0.clone()).collect::<Vec<_>>());
+        Ok(rows.into_iter().zip(marks).map(|(row, marks)| TaggedRow { row, marks }).collect())
     })
     .await
 }
@@ -569,7 +569,8 @@ async fn list_page(
 struct TaggedRow {
     #[serde(flatten)]
     row: Row,
-    tags: Vec<String>,
+    #[serde(flatten)]
+    marks: Marks,
 }
 
 #[tauri::command]
@@ -580,6 +581,16 @@ async fn tags_list(app: State<'_, Shared>) -> Result<Vec<TagCount>> {
 #[tauri::command]
 async fn tags_of(app: State<'_, Shared>, paths: Vec<PathKey>) -> Result<Vec<Vec<String>>> {
     pool(app, move |app| Ok(lock(&app.tags).of(&paths.into_iter().map(|p| p.0).collect::<Vec<_>>()))).await
+}
+
+#[tauri::command]
+async fn memo_of(app: State<'_, Shared>, path: PathKey) -> Result<Option<String>> {
+    pool(app, move |app| Ok(lock(&app.tags).marks(std::slice::from_ref(&path.0)).pop().and_then(|m| m.memo))).await
+}
+
+#[tauri::command]
+async fn memo_set(app: State<'_, Shared>, path: PathKey, text: String) -> Result<()> {
+    pool(app, move |app| lock(&app.tags).set_memo(&path, &text)).await
 }
 
 #[tauri::command]
@@ -939,6 +950,7 @@ fn start_search(app: &App, roots: &[PathKey], text: &str) -> Result<Search> {
     }
     let items = |set: &Set| match set {
         Set::Tag(name) => lock(&app.tags).tagged(name, now_ms()),
+        Set::Memo(text) => lock(&app.tags).with_memo(text, now_ms()),
         Set::Recent => {
             let own = lock(&app.recent).items();
             folderai_core::recent::items(&own)
@@ -1598,6 +1610,7 @@ async fn agent_ask(
             let settings = lock(&app.settings);
             (settings.ai.clone(), settings.shown(), settings.size_records)
         };
+        let memos = lock(&app.tags).memos(now_ms());
         let request = agent::Request {
             settings: &settings,
             root: &root.0,
@@ -1610,6 +1623,7 @@ async fn agent_ask(
             now_ms: now_ms(),
             trend: records.then(|| app.trend.store()),
             semantic: semantic::enabled(&settings).then_some(&*app.semantic),
+            memos: Some(&memos),
             gate: Some(&Asking { app, job }),
         };
         app.job(job, |progress| agent::ask(&request, progress))
@@ -2115,6 +2129,8 @@ fn main() {
             tags_list,
             tags_of,
             tags_assign,
+            memo_of,
+            memo_set,
             tag_define,
             tag_rename,
             tag_delete,

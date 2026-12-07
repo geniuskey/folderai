@@ -259,7 +259,11 @@ fn run(app: &App, settings: &Settings, reach: &Reach, call: Call) -> Answer {
             if let Some(target) = info.target.filter(|t| reach.allows(&t.0)) {
                 about["target"] = json!(at(&target.0));
             }
-            about["tags"] = json!(lock(&app.tags).of(std::slice::from_ref(&path)).pop().unwrap_or_default());
+            let marks = lock(&app.tags).marks(std::slice::from_ref(&path)).pop().unwrap_or_default();
+            about["tags"] = json!(marks.tags);
+            if let Some(memo) = marks.memo {
+                about["memo"] = json!(memo);
+            }
             if contents {
                 about["contents"] = text(settings, &path, max_chars);
             }

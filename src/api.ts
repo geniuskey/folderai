@@ -243,6 +243,8 @@ export type Row = {
   /** What a file found by meaning says where it matched best. */
   note?: string;
   tags?: string[];
+  /** What the user wrote on it. */
+  memo?: string;
 };
 export type Cloud = "online" | "local" | "pinned";
 /** From least to most worth seeing, as Git reports an item. */
@@ -793,6 +795,9 @@ export const api = {
   /** Into another tag of that name, if there is one. */
   tagRename: (from: string, to: string) => invoke<Tag>("tag_rename", { from, to }),
   tagDelete: (name: string) => invoke<void>("tag_delete", { name }),
+  memoOf: (path: PathKey) => invoke<string | null>("memo_of", { path }),
+  /** Blank text takes the memo away. */
+  memoSet: (path: PathKey, text: string) => invoke<void>("memo_set", { path, text }),
   /** The log is newest first. */
   rulesList: () => invoke<{ rules: Rule[]; log: RuleRun[] }>("rules_list"),
   /** Adds a rule, or changes the one with its id. */

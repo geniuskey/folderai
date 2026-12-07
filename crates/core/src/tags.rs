@@ -1,4 +1,4 @@
-//! Tags on files and folders, kept in a file in the app's data folder.
+//! Tags and memos on files and folders, kept in a file in the app's data folder.
 //!
 //! An item is known by its volume serial and file ID. Both stay the same when
 //! it is renamed, moved within its volume or recycled, also by other programs,
@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 /// How long an item that the app recycled may still come back.
 const RECYCLED_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const MAX_NAME: usize = 40;
+pub const MAX_MEMO: usize = 2000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -58,10 +59,27 @@ struct Item {
     path: PathKey,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<FileId>,
+    #[serde(default)]
     tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    memo: Option<String>,
     /// When the app sent it to the Recycle Bin, from where it may come back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     recycled: Option<i64>,
+}
+
+impl Item {
+    fn is_empty(&self) -> bool {
+        self.tags.is_empty() && self.memo.is_none()
+    }
+}
+
+/// What an item has: its tags and its memo.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Marks {
+    pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memo: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -190,7 +208,7 @@ impl TagStore {
         for item in &mut self.data.items {
             item.tags.retain(|t| !same(t, name));
         }
-        self.data.items.retain(|i| !i.tags.is_empty());
+        self.data.items.retain(|i| !i.is_empty());
         self.save()
     }
 
@@ -213,15 +231,55 @@ impl TagStore {
                     }
                 }
                 (None, true) if fs::symlink_metadata(paths::io(path)).is_ok() => {
-                    self.data.items.push(Item { path: PathKey(path.clone()), id, tags: vec![name.clone()], recycled: None });
+                    self.data.items.push(Item { path: PathKey(path.clone()), id, tags: vec![name.clone()], memo: None, recycled: None });
                 }
                 (None, true) => {}
                 (Some(i), false) => self.data.items[i].tags.retain(|t| !same(t, &name)),
                 (None, false) => {}
             }
         }
-        self.data.items.retain(|i| !i.tags.is_empty());
+        self.data.items.retain(|i| !i.is_empty());
         self.save()
+    }
+
+    /// Gives an item a memo, or takes it away when the text is blank.
+    pub fn set_memo(&mut self, PathKey(path): &PathKey, text: &str) -> Result<()> {
+        let text = text.trim();
+        if text.chars().count() > MAX_MEMO {
+            return Err(Code::TooLarge.into());
+        }
+        let memo = (!text.is_empty()).then(|| text.replace("\r\n", "\n"));
+        let id = file_id(path);
+        match self.find(path, id) {
+            Some(i) => {
+                let item = &mut self.data.items[i];
+                (item.path, item.id, item.recycled, item.memo) = (PathKey(path.clone()), id.or(item.id), None, memo);
+            }
+            None if memo.is_some() && fs::symlink_metadata(paths::io(path)).is_ok() => {
+                self.data.items.push(Item { path: PathKey(path.clone()), id, tags: Vec::new(), memo, recycled: None });
+            }
+            None if memo.is_some() => return Err(Code::NotFound.into()),
+            None => {}
+        }
+        self.data.items.retain(|i| !i.is_empty());
+        self.save()
+    }
+
+    /// Items with a memo that has this text, or with any memo when it is blank.
+    pub fn with_memo(&mut self, text: &str, now_ms: i64) -> Vec<PathBuf> {
+        self.prune(now_ms);
+        let text = text.to_lowercase();
+        let has = |i: &&Item| {
+            i.recycled.is_none() && i.memo.as_ref().is_some_and(|m| m.to_lowercase().contains(&text))
+        };
+        self.data.items.iter().filter(has).map(|i| i.path.0.clone()).collect()
+    }
+
+    /// Every memo, by the item's path.
+    pub fn memos(&mut self, now_ms: i64) -> HashMap<PathBuf, String> {
+        self.prune(now_ms);
+        let noted = self.data.items.iter().filter(|i| i.recycled.is_none());
+        noted.filter_map(|i| Some((i.path.0.clone(), i.memo.clone()?))).collect()
     }
 
     fn find(&self, path: &Path, id: Option<FileId>) -> Option<usize> {
@@ -229,11 +287,16 @@ impl TagStore {
         by_id.or_else(|| self.data.items.iter().position(|i| i.path.0 == path))
     }
 
-    /// The tags of each item. Items that moved without the app are found by
-    /// their ID, and their paths are updated.
+    /// The tags of each item.
     pub fn of(&mut self, items: &[PathBuf]) -> Vec<Vec<String>> {
+        self.marks(items).into_iter().map(|m| m.tags).collect()
+    }
+
+    /// The tags and memo of each item. Items that moved without the app are
+    /// found by their ID, and their paths are updated.
+    pub fn marks(&mut self, items: &[PathBuf]) -> Vec<Marks> {
         if self.data.items.is_empty() {
-            return vec![Vec::new(); items.len()];
+            return vec![Marks::default(); items.len()];
         }
         let by_id: HashMap<FileId, usize> =
             self.data.items.iter().enumerate().filter_map(|(n, i)| Some((i.id?, n))).collect();
@@ -245,14 +308,14 @@ impl TagStore {
             .map(|path| {
                 let id = file_id(path);
                 let Some(&n) = id.and_then(|id| by_id.get(&id)).or_else(|| by_path.get(path)) else {
-                    return Vec::new();
+                    return Marks::default();
                 };
                 let item = &mut self.data.items[n];
                 if item.path.0 != *path || (id.is_some() && item.id != id) || item.recycled.is_some() {
                     (item.path, item.id, item.recycled) = (PathKey(path.clone()), id.or(item.id), None);
                     changed = true;
                 }
-                item.tags.clone()
+                Marks { tags: item.tags.clone(), memo: item.memo.clone() }
             })
             .collect();
         if changed {
@@ -442,6 +505,35 @@ mod tests {
         assert_eq!(tags.of(&[file]), [Vec::<String>::new()]);
         assert!(tags.define(" ", None).is_err());
         assert_eq!(tags.define("say \"hi\"", None).unwrap_err().code, Code::InvalidName);
+    }
+
+    #[test]
+    fn memos_are_kept_found_and_follow_items() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("세금.pdf");
+        fs::write(&file, "x").unwrap();
+        let mut tags = store(dir.path());
+        tags.assign(&[key(&file)], "업무", true).unwrap();
+        tags.set_memo(&key(&file), "  2024 세무 자료\r\n5월 이후 삭제 ").unwrap();
+        tags.set_memo(&key(dir.path()), "보관").unwrap();
+        let marks = store(dir.path()).marks(std::slice::from_ref(&file));
+        assert_eq!(marks[0].memo.as_deref(), Some("2024 세무 자료\n5월 이후 삭제"));
+        assert_eq!(marks[0].tags, ["업무"]);
+        assert_eq!(tags.with_memo("세무", now_ms()), std::slice::from_ref(&file));
+        assert_eq!(tags.with_memo("", now_ms()).len(), 2);
+
+        // Without its tag the memo stays, and without its memo the tag does.
+        tags.assign(&[key(&file)], "업무", false).unwrap();
+        assert_eq!(tags.with_memo("5월", now_ms()).len(), 1);
+        let report = ops::rename(&file, "세무.pdf").unwrap();
+        tags.follow(&report.chains);
+        assert_eq!(tags.with_memo("5월", now_ms()), [dir.path().join("세무.pdf")]);
+        tags.set_memo(&key(&dir.path().join("세무.pdf")), " ").unwrap();
+        assert!(tags.with_memo("5월", now_ms()).is_empty());
+        assert_eq!(store(dir.path()).data.items.len(), 1);
+
+        assert_eq!(tags.set_memo(&key(&dir.path().join("없음")), "x").unwrap_err().code, Code::NotFound);
+        assert!(tags.set_memo(&key(dir.path()), &"가".repeat(MAX_MEMO + 1)).is_err());
     }
 
     #[test]

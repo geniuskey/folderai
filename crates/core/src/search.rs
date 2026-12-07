@@ -526,6 +526,8 @@ mod tests {
         assert!(Query::parse("about:").sets().is_empty());
         assert_eq!(Query::parse("git:changed *.rs").required_set(), Some(&Set::Changed));
         assert!(Query::parse("git:x").sets().is_empty());
+        let memo = |text: &str| Set::Memo(text.into());
+        assert_eq!(Query::parse("memo:\"세무 자료\" 메모: MEMO:Tax").sets(), [memo("세무 자료"), memo(""), memo("tax")]);
     }
 
     #[test]

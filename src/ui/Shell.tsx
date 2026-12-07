@@ -27,7 +27,7 @@ import { dropOn, FileIcon, Glyph, placeIcon, rowIcon } from "./Icon";
 import type { GlyphName } from "./Icon";
 import { Diagnosis } from "./Diagnosis";
 import { JobPanel } from "./JobPanel";
-import { dropDown, dropDownLater, Menu, openAt, openSort, openView } from "./Menu";
+import { dropDown, dropDownLater, Menu, openAt, openClipHistory, openSort, openView } from "./Menu";
 import type { Item } from "./commands";
 import { Palette, palette, togglePalette } from "./Palette";
 import { PreviewPane } from "./Preview";
@@ -35,7 +35,7 @@ import { QuickLook } from "./QuickLook";
 import { Drives, Sidebar } from "./Places";
 import { focusSearch, interpreting, SearchBox, SearchChips } from "./SearchBox";
 import { SplitView } from "./SplitView";
-import { TagPrompt } from "./Tags";
+import { MemoPrompt, TagPrompt } from "./Tags";
 import { TabBar } from "./Tabs";
 import { followSplit, switchPane, toggleSplit } from "../split";
 import { followCompare, toggleCompare } from "../folderCompare";
@@ -110,6 +110,7 @@ export function Shell() {
       <QuickLook />
       <Menu />
       <TagPrompt />
+      <MemoPrompt />
       {palette.value && <Palette key={`palette-${tab.id}`} tab={tab} />}
       <Diagnosis />
       <Dialogs />
@@ -779,6 +780,7 @@ function shortcuts(e: KeyboardEvent) {
     "C-c": () => toClipboard(id, "copy"),
     "C-x": () => toClipboard(id, "move"),
     "C-v": () => paste(id),
+    "C-S-v": () => inFolder(tab) && openClipHistory(id),
     "C-a": () => selectAll(id),
     "A-Enter": () => showProperties(id),
     "S-F10": () => {

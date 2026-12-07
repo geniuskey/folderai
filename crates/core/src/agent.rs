@@ -51,6 +51,8 @@ const MAX_SUMMARY: usize = 1500;
 /// Local models often have a small context, so lists stay short. Wildcards
 /// also reach what is not listed.
 const MAX_LISTED: usize = 120;
+/// How much of a memo the model reads.
+const MAX_MEMO_TOLD: usize = 300;
 const MAX_FOLDERS: usize = 4;
 const MAX_WALK: usize = 100_000;
 const MAX_STEPS: usize = 5000;
@@ -119,6 +121,8 @@ pub struct Request<'a> {
     pub trend: Option<&'a TrendStore>,
     /// Documents searched by meaning, if that is on.
     pub semantic: Option<&'a Semantic>,
+    /// The notes the user wrote on items, by path.
+    pub memos: Option<&'a HashMap<PathBuf, String>>,
     /// Who decides about changes while the request runs. Without one, the
     /// request ends with the first changes, for the user to decide later.
     pub gate: Option<&'a dyn Gate>,
@@ -1108,10 +1112,17 @@ impl<'a> View<'a> {
                 format!("i{id} {name} {}, {}\n", ai::format_bytes(size), date(modified))
             }
         };
+        let memo = self.req.memos.and_then(|memos| memos.get(&entry.path));
         if id == next {
             self.items.push(entry);
         }
-        line
+        match memo {
+            Some(memo) => {
+                let memo: String = memo.chars().take(MAX_MEMO_TOLD).collect::<String>().replace('\n', " ");
+                format!("{}, the user's note on it: {}\n", line.trim_end(), quoted(&memo))
+            }
+            None => line,
+        }
     }
 
     /// Lists as much as fits, and counts the rest by extension.
@@ -2436,7 +2447,7 @@ mod tests {
     }
 
     fn request<'a>(settings: &'a AiSettings, root: &'a Path, scope: &'a [PathKey]) -> Request<'a> {
-        Request { settings, root, scope, text: "정리해줘", history: &[], summary: "", shown: SHOWN, korean: true, now_ms: NOW, trend: None, semantic: None, gate: None }
+        Request { settings, root, scope, text: "정리해줘", history: &[], summary: "", shown: SHOWN, korean: true, now_ms: NOW, trend: None, semantic: None, memos: None, gate: None }
     }
 
     fn folder(files: &[&str]) -> tempfile::TempDir {
@@ -2802,6 +2813,22 @@ mod tests {
         let (settings, server) = model(vec![json!({"say":"", "do":"answer", "items":[], "pattern":"", "changes":[]}).to_string()]);
         ask(&request(&settings, tmp.path(), &[]), &Progress::default()).unwrap();
         assert!(!server.join().unwrap()[0]["messages"][0]["content"].as_str().unwrap().contains("\"trend\""));
+    }
+
+    #[test]
+    fn the_model_reads_the_users_memos() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("2024.pdf"), "x").unwrap();
+        fs::write(tmp.path().join("menu.txt"), "x").unwrap();
+        let (settings, server) =
+            model(vec![json!({"say":"보관합니다.", "do":"answer", "items":[], "pattern":"", "changes":[]}).to_string()]);
+        let memos = HashMap::from([(tmp.path().join("2024.pdf"), "세무 자료\n5년 보관".to_owned())]);
+        let req = Request { memos: Some(&memos), ..request(&settings, tmp.path(), &[]) };
+        ask(&req, &Progress::default()).unwrap();
+        let chats: Vec<Value> = server.join().unwrap().into_iter().filter(|r| r["messages"].is_array()).collect();
+        let told = chats[0]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_owned();
+        assert!(told.contains(r#"the user's note on it: "세무 자료 5년 보관""#), "{told}");
+        assert!(!told.lines().any(|l| l.contains("menu.txt") && l.contains("note")), "{told}");
     }
 
     #[test]

@@ -88,7 +88,7 @@ pub const TOOLS: &[Tool] = &[
         title: "Search files by name",
         about: "Finds files and folders by name with FolderAI's live index, in its Everything-style syntax: words must all \
                 be in the name; \"a phrase\"; *.pdf and ? wildcards; a|b either; !a not; ext:pdf;jpg; size:>100mb; \
-                dm:today, dm:lastweek, dm:2024; path:word; file: or folder:; tag:name; recent:; about:subject (by meaning, \
+                dm:today, dm:lastweek, dm:2024; path:word; file: or folder:; tag:name; memo:text (in the user's note on it); recent:; about:subject (by meaning, \
                 if that is on); git:changed. Returns path, size, modified time and kind.",
         changes: false,
         args: &[

@@ -24,8 +24,8 @@ export function tagOf(query: string): string | null {
   const found = /^tag:(?:"([^"]*)"?|(\S+))$/i.exec(query.trim());
   return found ? (found[1] ?? found[2]).trim() || null : null;
 }
-/** Whether a search has a `tag:` term, and so changes when tags do. */
-export const hasTagTerm = (query: string) => /(^|[\s|<!])tag:/i.test(query);
+/** Whether a search has a `tag:` or `memo:` term, and so changes when tags or memos do. */
+export const hasTagTerm = (query: string) => /(^|[\s|<!])(tag|memo|메모):/i.test(query);
 export const tagColor = (name: string): TagColor => tagList.value.find((x) => same(x.name, name))?.color ?? "gray";
 
 export async function loadTags() {
@@ -107,3 +107,22 @@ export function tagMenuItems(id: number, tag: TagCount): Item[] {
 export async function promptNewTag(id: number) {
   tagPrompt.value = { paths: await selectedPaths(id) };
 }
+
+export const MAX_MEMO = 2000;
+/** The item whose memo is being written, and what it said before. */
+export const memoPrompt = signal<{ path: PathKey; text: string } | null>(null);
+
+/** For the one selected item. */
+export async function promptMemo(id: number) {
+  const paths = await selectedPaths(id).catch(() => []);
+  if (paths.length !== 1) return;
+  const text = await api.memoOf(paths[0]).catch(fail);
+  if (text !== undefined) memoPrompt.value = { path: paths[0], text: text ?? "" };
+}
+
+export async function saveMemo(path: PathKey, text: string) {
+  await api.memoSet(path, text).then(refreshTags, fail);
+}
+
+/** Lists every item with a memo, wherever it is. */
+export const showMemos = (id: number) => showSearch(id, THIS_PC, "memo:");

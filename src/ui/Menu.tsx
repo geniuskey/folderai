@@ -4,8 +4,8 @@ import { api } from "../api";
 import type { ImageInfo, PathKey, Row } from "../api";
 import { t } from "../i18n";
 import {
-  askBatchRename, askClearRecent, askNetworkLocation, pinCloud, askTrash, clipboard, forgetRecent, hasRecentTerm, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
-  inFolder, isFixed, mapDrive, navigate, newTab, newWindow, openLocation, openPreview, openRow, openTargetLocation, openTerminal, openWith, paste,
+  askBatchRename, askClearRecent, askNetworkLocation, pinCloud, askTrash, clipboard, clipHistory, forgetRecent, hasRecentTerm, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
+  inFolder, isFixed, mapDrive, navigate, newTab, newWindow, openLocation, openPreview, openRow, openTargetLocation, openTerminal, openWith, paste, pasteClip,
   pasteShortcut, placeAt, saveSettings, settings, placeProperties, placeShellMenu, reload, runAsAdmin, setWallpaper, shellMenu, shortcutsHere, showProperties,
   startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo, newFavoriteGroup, placeFavorites, openRules,
 } from "../store";
@@ -18,7 +18,7 @@ import { openDiagnosis } from "./Diagnosis";
 import { openQuickLook } from "./QuickLook";
 import { ARCHIVES, imageLabel, isArchive, previewKind, previewSource } from "../preview";
 import { layout, setLayout } from "../layout";
-import { tagItems } from "../tags";
+import { promptMemo, tagItems } from "../tags";
 import { compareWith } from "../folderCompare";
 
 type Open = {
@@ -56,6 +56,26 @@ export async function dropDownLater(anchor: HTMLElement, find: () => Promise<Ite
 /** `closed` runs last, whether or not an item was chosen. */
 export function openAt(x: number, y: number, items: Item[], closed?: () => void, on?: HTMLElement) {
   menu.value = { x, y, items, closed, on };
+}
+
+const leafName = (path: PathKey) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+
+/** Earlier sets of copied or cut files, to paste again. */
+function clipItems(id: number): Item[] {
+  const clips = clipHistory.peek();
+  if (!clips.length) return [{ label: t("clipHistoryEmpty"), disabled: true, run: () => {} }];
+  return clips.map((clip) => {
+    const first = leafName(clip.paths[0]);
+    const label = clip.paths.length > 1 ? t("clipMore", first, clip.paths.length - 1) : first;
+    return { label, icon: clip.mode === "move" ? "cut" : "copy", run: () => pasteClip(id, clip) };
+  });
+}
+
+/** Near the cursor row of the list, as Shift+F10 opens its menu. */
+export function openClipHistory(id: number) {
+  const { left, bottom } = (document.querySelector("#list .row.cursor") ?? document.getElementById("list"))?.getBoundingClientRect() ??
+    { left: 40, bottom: 40 };
+  openAt(left + 40, Math.min(bottom, innerHeight), clipItems(id));
 }
 
 function historyItems(): Item[] {
@@ -235,6 +255,7 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
           ? [
             { label: t("paste"), icon: "paste" as const, keys: "Ctrl+V", run: () => paste(id), disabled: !clip, line: true },
             { label: t("pasteShortcut"), icon: "link" as const, run: () => pasteShortcut(id), disabled: !clip },
+            { label: t("clipHistory"), icon: "history" as const, keys: "Ctrl+Shift+V", sub: () => clipItems(id) },
             ...historyItems(),
             { label: t("newMenu"), icon: "add" as const, sub: () => newItems(id), line: true },
             { label: t("openTerminal"), icon: "terminal" as const, run: () => openTerminal(id), line: true },
@@ -287,6 +308,7 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
       { label: t("copyPath"), icon: "path", keys: "Ctrl+Shift+C", run: () => copyPaths(id) },
       { label: t("createShortcut"), icon: "link", run: () => shortcutsHere(id), disabled: !folder },
       { label: t("tags"), icon: "tag", run: () => tagItems(id).then((items) => openAt(at.x, at.y, items), fail) },
+      ...(one ? [{ label: t("editMemo"), icon: "memo" as const, run: () => promptMemo(id) }] : []),
       ...(row.synced ? cloudItems(id, row) : []),
       ...last,
     ],

@@ -6,7 +6,10 @@ import { isTagChange } from "../mcp";
 import type { McpChange } from "../mcp";
 import type { Tab } from "../store";
 import { fail } from "../store";
-import { loadTags, newTag, renameTag, showTag, TAG_HEX, tagColor, tagList, tagMenuItems, refreshTags, tagOf, tagPrompt } from "../tags";
+import {
+  loadTags, MAX_MEMO, memoPrompt, newTag, renameTag, saveMemo, showTag, TAG_HEX, tagColor, tagList, tagMenuItems, refreshTags, tagOf,
+  tagPrompt,
+} from "../tags";
 import { Glyph } from "./Icon";
 import { openAt } from "./Menu";
 
@@ -131,6 +134,76 @@ export function TagPrompt() {
       <div class="actions">
         <button class="standard" type="button" onClick={close}>{t("cancel")}</button>
         <button class="primary" type="submit" form="tag-form" disabled={!name.trim()}>{t("ok")}</button>
+      </div>
+    </dialog>
+  );
+}
+
+/** Marks an item that has a memo. The memo shows on hover. */
+export function MemoMark({ memo }: { memo?: string }) {
+  if (!memo) return null;
+  return <span class="memo-mark" title={memo} aria-label={t("memo")}><Glyph name="memo" /></span>;
+}
+
+/** Writes the memo of one item. Saving it blank takes it away. */
+export function MemoPrompt() {
+  const open = memoPrompt.value;
+  const ref = useRef<HTMLDialogElement>(null);
+  const [text, setText] = useState("");
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!open || !el) return;
+    setText(open.text);
+    el.showModal();
+    return () => {
+      el.close();
+      document.getElementById("list")?.focus();
+    };
+  }, [open]);
+
+  if (!open) return null;
+  const close = () => (memoPrompt.value = null);
+  const save = () => {
+    close();
+    if (text.trim() !== open.text.trim()) void saveMemo(open.path, text);
+  };
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby="memo-title"
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+          save();
+        }
+      }}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+    >
+      <h2 id="memo-title"><Glyph name="memo" /> {t("memo")}</h2>
+      <form
+        id="memo-form"
+        class="body form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <textarea
+          class="memo-text" aria-label={t("memo")} placeholder={t("memoPlaceholder")} maxLength={MAX_MEMO} rows={6} value={text}
+          autofocus onInput={(e) => setText(e.currentTarget.value)}
+        />
+      </form>
+      <div class="actions">
+        {open.text && (
+          <button class="standard" type="button" onClick={() => (close(), void saveMemo(open.path, ""))}>{t("memoDelete")}</button>
+        )}
+        <button class="standard" type="button" onClick={close}>{t("cancel")}</button>
+        <button class="primary" type="submit" form="memo-form" title="Ctrl+Enter">{t("save")}</button>
       </div>
     </dialog>
   );
