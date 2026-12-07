@@ -854,10 +854,17 @@ mod tests {
         assert_eq!(time(-1000), "1969-12-31T23:59:59Z");
     }
 
+    /// Temporary folders can be named in 8.3 form, which reaching them
+    /// resolves, and real drives never are.
+    fn real(path: &Path) -> PathBuf {
+        without_verbatim(std::fs::canonicalize(path).unwrap())
+    }
+
     #[test]
     fn agents_reach_only_what_the_index_may_hold() {
         let dir = tempfile::tempdir().unwrap();
-        let drive = dir.path().join("drive");
+        let root = real(dir.path());
+        let drive = root.join("drive");
         let own = drive.join("FolderAI data");
         for folder in [drive.join("Docs").join("node_modules").join("pkg"), drive.join("Private"), own.clone()] {
             std::fs::create_dir_all(&folder).unwrap();
@@ -873,7 +880,7 @@ mod tests {
             drive.join("Docs").join("node_modules").join("pkg"),
             drive.join("Private").join("a.txt"),
             own.join("settings.json"),
-            dir.path().join("elsewhere"),
+            root.join("elsewhere"),
         ] {
             assert!(at(&refused).is_err(), "{}", refused.display());
             assert!(!reach.allows(&refused));
@@ -897,7 +904,8 @@ mod tests {
     #[test]
     fn a_junction_cannot_lead_out_of_reach() {
         let dir = tempfile::tempdir().unwrap();
-        let (drive, outside) = (dir.path().join("drive"), dir.path().join("outside"));
+        let root = real(dir.path());
+        let (drive, outside) = (root.join("drive"), root.join("outside"));
         std::fs::create_dir_all(&drive).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
         let link = drive.join("link");
