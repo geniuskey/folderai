@@ -503,7 +503,8 @@ impl Table {
             return None;
         }
         let count = u32::try_from(count).ok()?;
-        t.reserve(count as usize + 1, size as usize / 2);
+        // Names make up most of what was written.
+        t.reserve(count as usize + 1, size as usize / 4 * 3);
         for n in 1..=count {
             let parent = n.checked_sub(u32::try_from(r.u64()?).ok()?)?;
             let name = r.text()?.to_owned();
