@@ -379,6 +379,7 @@ export type PlanItem = {
   size: number | null;
   conflict: boolean;
   replaceable: boolean;
+  merges: boolean;
 };
 export type PastePlan = {
   mode: Mode;
@@ -386,6 +387,7 @@ export type PastePlan = {
   items: PlanItem[];
   rejected: Failure[];
   recyclesSources: boolean;
+  replacedInside: PlanItem[];
 };
 export type TrashPlan = { items: PlanItem[]; rejected: Failure[] };
 export type Change = Action | "rename" | "create" | "trash" | "organize" | "rule" | "compress" | "extract" | "edit" | "sync";

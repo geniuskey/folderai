@@ -99,7 +99,7 @@ function Items({ items }: { items: PlanItem[] }) {
         <li key={i.path}>
           <span class="path" title={shown(i.path)}>{i.path.startsWith("\0") ? i.name : i.path}</span>
           <span class="muted">{i.size === null ? t(i.kind === "link" ? "link" : "folder") : bytes(i.size)}</span>
-          {i.conflict && !i.replaceable && <span class="badge">{t("folderConflict")}</span>}
+          {i.conflict && !i.replaceable && <span class="badge">{t(i.merges ? "folderMerge" : "folderConflict")}</span>}
         </li>
       ))}
       {items.length > limit && (
@@ -204,8 +204,10 @@ function PasteDialog({ d }: { d: Of<"paste"> }) {
             <button class="standard" autofocus onClick={cancel}>{t("cancel")}</button>
             <button id="skip" class="standard" onClick={() => run("skip")}>{t("skipConflicts")}</button>
             <button id="keep-both" class="standard" onClick={() => run("keepBoth")}>{t("keepBoth")}</button>
-            {conflicts.some((i) => i.replaceable) && (
-              <button id="replace" class="danger" onClick={() => run("replace")}>{t("replaceFiles")}</button>
+            {conflicts.some((i) => i.replaceable || i.merges) && (
+              <button id="replace" class="danger" onClick={() => run("replace")}>
+                {t(conflicts.some((i) => i.merges) ? "replaceAndMerge" : "replaceFiles")}
+              </button>
             )}
           </>
         ) : (
@@ -226,6 +228,12 @@ function PasteDialog({ d }: { d: Of<"paste"> }) {
         <>
           <p>{t("conflictText", number(conflicts.length))}</p>
           <Items items={conflicts} />
+          {plan.replacedInside.length > 0 && (
+            <>
+              <p>{t("mergeText", number(plan.replacedInside.length))}</p>
+              <Items items={plan.replacedInside} />
+            </>
+          )}
           <p class="muted">{t("replaceHelp")}</p>
         </>
       )}

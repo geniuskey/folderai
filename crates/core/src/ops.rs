@@ -93,12 +93,23 @@ pub struct PlanItem {
     pub size: Option<u64>,
     /// The destination already has this name.
     pub conflict: bool,
-    /// Only a file over a file can be replaced. Folders are never merged.
+    /// Only a file over a file can be replaced.
     pub replaceable: bool,
+    /// A folder over a folder is merged when the user picks replace.
+    pub merges: bool,
     #[serde(skip)]
     stamp: Stamp,
     #[serde(skip)]
     target: Option<(PathBuf, Option<FileState>)>,
+    /// Files inside the target folder that a merge replaces, as the user saw them.
+    #[serde(skip)]
+    inside: Vec<Inside>,
+}
+
+#[derive(Clone, Debug)]
+struct Inside {
+    target: PathBuf,
+    state: FileState,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -110,6 +121,8 @@ pub struct PastePlan {
     pub rejected: Vec<Failure>,
     /// A move to another volume copies, then recycles the originals.
     pub recycles_sources: bool,
+    /// Files that merging folders would replace, listed by their source.
+    pub replaced_inside: Vec<PlanItem>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -186,8 +199,10 @@ fn plan_item(path: &Path) -> Result<PlanItem> {
         size: (stamp.kind == Kind::File).then_some(stamp.size),
         conflict: false,
         replaceable: false,
+        merges: false,
         stamp,
         target: None,
+        inside: vec![],
     })
 }
 
@@ -417,9 +432,10 @@ pub fn plan_paste(sources: &[PathKey], dest: &Path, mode: Mode) -> Result<PasteP
         items: vec![],
         rejected: vec![],
         recycles_sources: false,
+        replaced_inside: vec![],
     };
     for PathKey(source) in sources {
-        match plan_paste_item(source, dest, &real_dest, mode) {
+        match plan_paste_item(source, dest, &real_dest, mode, &mut plan.replaced_inside) {
             Ok(Some(item)) => {
                 plan.recycles_sources |= mode == Mode::Move && !platform::same_volume(source, dest);
                 plan.items.push(item);
@@ -431,7 +447,13 @@ pub fn plan_paste(sources: &[PathKey], dest: &Path, mode: Mode) -> Result<PasteP
     Ok(plan)
 }
 
-fn plan_paste_item(source: &Path, dest: &Path, real_dest: &Path, mode: Mode) -> Result<Option<PlanItem>> {
+fn plan_paste_item(
+    source: &Path,
+    dest: &Path,
+    real_dest: &Path,
+    mode: Mode,
+    replaced_inside: &mut Vec<PlanItem>,
+) -> Result<Option<PlanItem>> {
     let mut item = plan_item(source)?;
     if item.kind == Kind::Link {
         return Err(Error::new(Code::LinkUnsupported, source.display().to_string()));
@@ -462,8 +484,47 @@ fn plan_paste_item(source: &Path, dest: &Path, real_dest: &Path, mode: Mode) -> 
         && existing.is_some_and(|s| s.kind == Kind::File)
         // Two hard links to one file would otherwise replace each other.
         && fs::canonicalize(paths::io(source)).ok() != fs::canonicalize(paths::io(&target)).ok();
+    if item.kind == Kind::Dir && existing.is_some_and(|s| s.kind == Kind::Dir) && !overlaps(source, &target)? {
+        let mut shown = Vec::new();
+        plan_merge(source, &target, &mut item.inside, &mut shown)?;
+        item.merges = true;
+        replaced_inside.extend(shown);
+    }
     item.target = Some((target, existing));
     Ok(Some(item))
+}
+
+/// One folder holds the other, so merging would move items into themselves.
+fn overlaps(a: &Path, b: &Path) -> Result<bool> {
+    let (a, b) = (fs::canonicalize(paths::io(a))?, fs::canonicalize(paths::io(b))?);
+    Ok(paths::is_within(&a, &b) || paths::is_within(&b, &a))
+}
+
+/// Finds the files a merge would replace. Folders that both sides have are
+/// merged in turn; any other clash is left as it is and reported when it runs.
+fn plan_merge(source: &Path, target: &Path, inside: &mut Vec<Inside>, shown: &mut Vec<PlanItem>) -> Result<()> {
+    for entry in fs::read_dir(paths::io(source))? {
+        let name = entry?.file_name();
+        let (from, to) = (source.join(&name), target.join(&name));
+        let existing = match FileState::read(&to) {
+            Ok(s) => s,
+            Err(e) if e.code == Code::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        let mut item = plan_item(&from)?;
+        match (item.kind, existing.kind) {
+            (Kind::Dir, Kind::Dir) => plan_merge(&from, &to, inside, shown)?,
+            (Kind::File, Kind::File)
+                if fs::canonicalize(paths::io(&from)).ok() != fs::canonicalize(paths::io(&to)).ok() =>
+            {
+                inside.push(Inside { target: to, state: existing });
+                (item.conflict, item.replaceable) = (true, true);
+                shown.push(item);
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// First unused `name (2).ext` style sibling.
@@ -512,9 +573,13 @@ pub fn run_paste(plan: PastePlan, on_conflict: OnConflict, progress: &Progress) 
     for item in &plan.items {
         let before = report.failures.len();
         progress.working_on(&item.path.0);
-        let pasted = progress
-            .check()
-            .and_then(|()| paste_one(item, plan.mode, plan.recycles_sources, on_conflict, &mut report, progress));
+        let pasted = progress.check().and_then(|()| {
+            if item.merges && on_conflict == OnConflict::Replace {
+                merge_one(item, plan.mode, plan.recycles_sources, &mut report, progress)
+            } else {
+                paste_one(item, plan.mode, plan.recycles_sources, on_conflict, &mut report, progress)
+            }
+        });
         match pasted {
             Ok(Some(created)) => {
                 report.touch(&created);
@@ -540,7 +605,7 @@ fn will_copy(item: &PlanItem, plan: &PastePlan, on_conflict: OnConflict) -> bool
         || match on_conflict {
             OnConflict::Skip => false,
             OnConflict::KeepBoth => true,
-            OnConflict::Replace => item.replaceable,
+            OnConflict::Replace => item.replaceable || item.merges,
         };
     pasted && (plan.mode == Mode::Copy || !platform::same_volume(&item.path.0, &plan.dest.0))
 }
@@ -717,6 +782,81 @@ fn paste_one(
         report.chains.push(chain);
     }
     Ok(Some(target))
+}
+
+/// Merges a folder into the folder of the same name. Each item goes where the
+/// target has nothing yet; folders both have are merged in turn, and only the
+/// files the user confirmed are replaced. A moved folder that ends up empty is
+/// removed, so that undo puts it back first.
+fn merge_one(item: &PlanItem, mode: Mode, may_recycle: bool, report: &mut Report, progress: &Progress) -> Result<Option<PathBuf>> {
+    let source = &item.path.0;
+    let (target, _) = item.target.as_ref().ok_or(Code::Expired)?;
+    if !stamp(source)?.is_still(&item.stamp) {
+        return Err(Error::new(Code::Changed, source.display().to_string()));
+    }
+    if stamp(target)?.kind != Kind::Dir {
+        return Err(Error::new(Code::Changed, target.display().to_string()));
+    }
+    let confirmed: HashMap<&Path, FileState> = item.inside.iter().map(|i| (i.target.as_path(), i.state)).collect();
+    merge_dir(source, target, &confirmed, (mode, may_recycle), report, progress)?;
+    Ok(Some(target.clone()))
+}
+
+fn merge_dir(
+    source: &Path,
+    target: &Path,
+    confirmed: &HashMap<&Path, FileState>,
+    how: (Mode, bool),
+    report: &mut Report,
+    progress: &Progress,
+) -> Result<()> {
+    progress.check()?;
+    let names = fs::read_dir(paths::io(source))?.map(|e| e.map(|e| e.file_name())).collect::<std::io::Result<Vec<_>>>()?;
+    for name in names {
+        let (from, to) = (source.join(&name), target.join(&name));
+        match merge_child(&from, to, confirmed, how, report, progress) {
+            Err(e) if e.code == Code::Cancelled => return Err(e),
+            Err(e) => report.fail(&from, e),
+            Ok(()) => {}
+        }
+    }
+    if how.0 == Mode::Move && fs::remove_dir(paths::io(source)).is_ok() {
+        report.touch(source);
+        report.chains.push(vec![Change::RemovedDir(source.to_path_buf())]);
+    }
+    Ok(())
+}
+
+fn merge_child(
+    from: &Path,
+    to: PathBuf,
+    confirmed: &HashMap<&Path, FileState>,
+    (mode, may_recycle): (Mode, bool),
+    report: &mut Report,
+    progress: &Progress,
+) -> Result<()> {
+    let existing = match FileState::read(&to) {
+        Ok(s) => Some(s),
+        Err(e) if e.code == Code::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let item = plan_item(from)?;
+    let seen = match existing {
+        Some(s) if s.kind == Kind::Dir && item.kind == Kind::Dir => {
+            return merge_dir(from, &to, confirmed, (mode, may_recycle), report, progress);
+        }
+        Some(_) => match confirmed.get(to.as_path()) {
+            Some(seen) if item.kind == Kind::File => Some(*seen),
+            _ => return Err(Error::new(Code::AlreadyExists, to.display().to_string())),
+        },
+        None => None,
+    };
+    let item = PlanItem { conflict: seen.is_some(), replaceable: seen.is_some(), target: Some((to, seen)), ..item };
+    let how = if seen.is_some() { OnConflict::Replace } else { OnConflict::Skip };
+    if let Some(created) = paste_one(&item, mode, may_recycle, how, report, progress)? {
+        report.touch(&created);
+    }
+    Ok(())
 }
 
 /// Whether this is an unfinished copy of this very process. What an earlier
@@ -1213,7 +1353,7 @@ mod tests {
     }
 
     #[test]
-    fn folders_are_never_merged_or_copied_into_themselves() {
+    fn folders_are_merged_only_on_replace_and_never_copied_into_themselves() {
         let f = fixture();
         for p in [&f.a, &f.b] {
             fs::create_dir(p.join("dir")).unwrap();
@@ -1221,9 +1361,10 @@ mod tests {
         }
         let before = read(&f.b.join("dir").join("x"));
         let plan = plan_paste(&[key(&f.a.join("dir"))], &f.b, Mode::Copy).unwrap();
-        assert!(plan.items[0].conflict && !plan.items[0].replaceable);
-        let r = run_paste(plan, OnConflict::Replace, &Progress::default());
-        assert_eq!(r.failures[0].error.code, Code::AlreadyExists);
+        assert!(plan.items[0].conflict && !plan.items[0].replaceable && plan.items[0].merges);
+        assert_eq!(plan.replaced_inside.len(), 1);
+        let r = run_paste(plan, OnConflict::Skip, &Progress::default());
+        assert_eq!(r.skipped, 1);
         assert_eq!(read(&f.b.join("dir").join("x")), before);
 
         for mode in [Mode::Copy, Mode::Move] {
@@ -1231,6 +1372,85 @@ mod tests {
             assert!(plan.items.is_empty());
             assert_eq!(plan.rejected[0].error.code, Code::IntoItself);
         }
+    }
+
+    /// a/dir: x (new), keep/y, only/z, clash (a file)   b/dir: x (old), keep/w, clash/ (a folder)
+    fn merge_fixture() -> Fixture {
+        let f = fixture();
+        let (src, dst) = (f.a.join("dir"), f.b.join("dir"));
+        fs::create_dir_all(src.join("keep")).unwrap();
+        fs::create_dir_all(src.join("only")).unwrap();
+        fs::create_dir_all(dst.join("keep")).unwrap();
+        fs::create_dir_all(dst.join("clash")).unwrap();
+        fs::write(src.join("x"), "new").unwrap();
+        fs::write(src.join("keep").join("y"), "y").unwrap();
+        fs::write(src.join("only").join("z"), "z").unwrap();
+        fs::write(src.join("clash"), "file").unwrap();
+        fs::write(dst.join("x"), "old").unwrap();
+        fs::write(dst.join("keep").join("w"), "w").unwrap();
+        f
+    }
+
+    #[test]
+    fn merging_replaces_only_listed_files_and_keeps_clashes() {
+        for mode in [Mode::Copy, Mode::Move] {
+            let f = merge_fixture();
+            let (src, dst) = (f.a.join("dir"), f.b.join("dir"));
+            let plan = plan_paste(&[key(&src)], &f.b, mode).unwrap();
+            assert_eq!(plan.replaced_inside.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["x"]);
+            let r = run_paste(plan, OnConflict::Replace, &Progress::default());
+            assert_eq!(r.failures.len(), 1, "{r:?}");
+            assert_eq!(r.failures[0].error.code, Code::AlreadyExists);
+            assert_eq!(read(&dst.join("x")), "new");
+            assert_eq!(read(&dst.join("keep").join("w")), "w");
+            assert_eq!(read(&dst.join("keep").join("y")), "y");
+            assert_eq!(read(&dst.join("only").join("z")), "z");
+            assert!(dst.join("clash").is_dir());
+            assert_eq!(read(&src.join("clash")), "file");
+            assert_eq!(src.join("only").exists(), mode == Mode::Copy);
+            // Kept because the clash is still in it.
+            assert!(src.exists());
+        }
+    }
+
+    #[test]
+    fn merging_never_replaces_a_file_that_changed_or_appeared() {
+        let f = merge_fixture();
+        let (src, dst) = (f.a.join("dir"), f.b.join("dir"));
+        fs::remove_file(src.join("clash")).unwrap();
+        let plan = plan_paste(&[key(&src)], &f.b, Mode::Copy).unwrap();
+        fs::write(dst.join("x"), "edited since").unwrap();
+        fs::write(dst.join("keep").join("y"), "appeared").unwrap();
+        let r = run_paste(plan, OnConflict::Replace, &Progress::default());
+        let mut codes: Vec<_> = r.failures.iter().map(|f| f.error.code).collect();
+        codes.sort_by_key(|c| format!("{c:?}"));
+        assert_eq!(codes, [Code::AlreadyExists, Code::Changed]);
+        assert_eq!(read(&dst.join("x")), "edited since");
+        assert_eq!(read(&dst.join("keep").join("y")), "appeared");
+        assert_eq!(read(&dst.join("only").join("z")), "z");
+    }
+
+    #[test]
+    fn undoing_a_merged_move_puts_everything_back() {
+        use crate::history::{History, Kind as HistoryKind};
+        let f = merge_fixture();
+        let (src, dst) = (f.a.join("dir"), f.b.join("dir"));
+        fs::remove_file(src.join("clash")).unwrap();
+        fs::remove_file(src.join("x")).unwrap();
+        let plan = plan_paste(&[key(&src)], &f.b, Mode::Move).unwrap();
+        assert!(plan.replaced_inside.is_empty());
+        let mut report = run_paste(plan, OnConflict::Replace, &Progress::default());
+        assert!(report.failures.is_empty(), "{report:?}");
+        assert!(!src.exists());
+        let mut history = History::default();
+        history.record(1, HistoryKind::Move, &mut report);
+        let entry = history.take(1, false).unwrap();
+        let (r, _) = crate::history::reverse(entry, &Progress::default());
+        assert!(r.failures.is_empty(), "{r:?}");
+        assert_eq!(read(&src.join("keep").join("y")), "y");
+        assert_eq!(read(&src.join("only").join("z")), "z");
+        assert!(!dst.join("only").exists() && !dst.join("keep").join("y").exists());
+        assert_eq!(read(&dst.join("keep").join("w")), "w");
     }
 
     #[test]
