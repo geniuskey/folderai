@@ -297,8 +297,11 @@ try {
     await page.keyboard.press("Control+k");
     await page.fill("#palette-input", at("기존 폴더"));
     await page.keyboard.press("Enter");
+    // The folder holds a file of the same name, so the address tells when it has moved.
+    await page.waitForFunction((want) => document.querySelector("#address")?.title === want, at("기존 폴더"));
     await row("보고서.pdf").waitFor();
     await page.keyboard.press("Alt+ArrowLeft");
+    await page.waitForFunction((want) => document.querySelector("#address")?.title === want, root);
     await row("메모.txt").waitFor();
     replies = [reply("네, 파일이 있습니다.", "answer")];
     await page.keyboard.press("Control+k");
