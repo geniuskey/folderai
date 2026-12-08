@@ -100,6 +100,9 @@ fn follow(scan: &Arc<Scan>, cache: &ScanCache, restored: bool) {
             d.add(change);
         }
     });
+    // Live from the start: whoever sees the reading end must also see that
+    // the results go on being kept up to date, or never look again.
+    scan.set_live(watcher.is_some());
     let read = if restored {
         scan.refresh(&scan.root, true) == Refresh::Done
     } else {
@@ -107,12 +110,12 @@ fn follow(scan: &Arc<Scan>, cache: &ScanCache, restored: bool) {
         true
     };
     if !read || scan.closed() || scan.status() != Status::Done {
+        scan.set_live(false);
         return;
     }
     scan.mark_current();
     let _ = cache.save(&scan.export(now_ms()));
     let Some(_watcher) = watcher else { return };
-    scan.set_live(true);
     let mut unsaved = false;
     while let Some((overflow, dirs)) = dirty.next(&|| scan.closed()) {
         apply(scan, overflow, dirs);
