@@ -1767,6 +1767,12 @@ impl<'a> View<'a> {
     fn existing(&self, spec: &str) -> Result<Entry> {
         let missing = || Error::from(Code::NotFound);
         let mut parts = spec.split(['/', '\\']).filter(|p| !p.is_empty() && *p != ".").peekable();
+        // The open folder by its own name, as models often call it, unless
+        // something in it has that name.
+        let own = paths::display_name(self.req.root);
+        if parts.peek().is_some_and(|part| *part == own && fs::symlink_metadata(paths::io(&self.req.root.join(part))).is_err()) {
+            parts.next();
+        }
         let mut entry = None;
         if let Some(i) = parts.peek().and_then(|part| self.by_id(part)) {
             parts.next();
@@ -1794,7 +1800,12 @@ impl<'a> View<'a> {
         if matches!(spec, "" | "." | "./") {
             return Ok(self.req.root.to_path_buf());
         }
-        let entry = self.existing(spec)?;
+        let entry = match self.existing(spec) {
+            Err(e) if e.code == Code::NotFound && spec.trim_matches(['/', '\\']) == paths::display_name(self.req.root) => {
+                return Ok(self.req.root.to_path_buf());
+            }
+            found => found?,
+        };
         if entry.enterable() { Ok(entry.path) } else { Err(Code::NotADirectory.into()) }
     }
 
@@ -2097,7 +2108,12 @@ impl<'a> View<'a> {
     /// in one by one, so that nothing filled in can add another level.
     fn place(&self, folder: &str, fill: &dyn Fn(&str) -> Result<String>) -> Result<PathBuf> {
         let mut dir = self.req.root.to_path_buf();
-        let parts: Vec<_> = folder.split(['/', '\\']).map(str::trim).filter(|p| !p.is_empty() && *p != ".").collect();
+        let mut parts: Vec<_> = folder.split(['/', '\\']).map(str::trim).filter(|p| !p.is_empty() && *p != ".").collect();
+        // "Docs/Taxes" for "Taxes" in the open folder Docs, unless Docs has a Docs.
+        let own = paths::display_name(self.req.root);
+        if parts.first().is_some_and(|part| *part == own && fs::symlink_metadata(paths::io(&dir.join(part))).is_err()) {
+            parts.remove(0);
+        }
         if parts.len() > MAX_DEPTH {
             return Err(Error::new(Code::InvalidName, folder));
         }
@@ -3034,6 +3050,26 @@ mod tests {
         let reply = ask(&request(&settings, tmp.path(), &[]), &Progress::default()).unwrap();
         assert_eq!(reply.text, "x");
         assert_eq!(server.join().unwrap().len(), MAX_FIXES + 1);
+    }
+
+    #[test]
+    fn the_open_folder_can_be_named_by_its_own_name() {
+        let tmp = folder(&["docs/a.txt"]);
+        let root = tmp.path().join("docs");
+        let (settings, server) = model(vec![
+            json!({"say":"", "do":"list", "items":["docs"]}).to_string(),
+            json!({"say":"", "do":"propose", "changes":[{"op":"move", "items":["docs/*.txt"], "folder":"docs/글", "name":"", "text":""}]}).to_string(),
+        ]);
+        let reply = ask(&request(&settings, &root, &[]), &Progress::default()).unwrap();
+        assert_eq!(steps(&reply.draft.unwrap()), ["a.txt > 글/a.txt"]);
+        let requests = server.join().unwrap();
+        assert!(told_after(&requests, 1).contains(r#"Folder "docs" has 1 items"#));
+        // Something in it by that name comes first.
+        let tmp = folder(&["docs/docs/b.txt"]);
+        let (root, progress) = (tmp.path().join("docs"), Progress::default());
+        let req = request(&settings, &root, &[]);
+        let view = View::new(&req, &progress).unwrap();
+        assert_eq!(view.folder("docs").unwrap(), root.join("docs"));
     }
 
     #[test]

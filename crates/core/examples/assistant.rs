@@ -2,6 +2,7 @@
 //! what it suggests. Changes nothing.
 //! Usage: cargo run --release -p folderai-core --example assistant -- <endpoint> <model> <folder> <request>
 //! `VISION_MODEL` names another model for pictures. `IMAGES=0` keeps them unseen.
+//! `CONTENTS=1` lets it read parts of file contents.
 
 use folderai_core::agent::{self, Op, Request};
 use folderai_core::listing::Shown;
@@ -21,6 +22,7 @@ fn main() {
         endpoint: endpoint.clone(),
         model: model.clone(),
         send_images: std::env::var("IMAGES").as_deref() != Ok("0"),
+        send_contents: std::env::var("CONTENTS").as_deref() == Ok("1"),
         vision_model: std::env::var("VISION_MODEL").unwrap_or_default(),
         ..AiSettings::default()
     };
