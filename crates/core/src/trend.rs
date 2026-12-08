@@ -191,6 +191,8 @@ pub struct Recent {
     pub name: String,
     /// One for each point; `None` where it was not recorded.
     pub sizes: Vec<Option<u64>>,
+    /// The day of each point, as `2026-12-01`.
+    pub days: Vec<String>,
     /// Since the newest record a week or more before the last one.
     pub week: Option<i64>,
 }
@@ -202,12 +204,13 @@ pub fn recent(points: &[Point]) -> Vec<Recent> {
     let week_ago = points.iter().rposition(|p| p.day <= last.day.plus(-7));
     let size_in = |p: &Point, key: &str| p.children.iter().find(|c| lower(&c.name) == key).map(|c| c.size);
     let live = last.children.iter().filter(|c| !c.ended);
+    let days: Vec<String> = points.iter().map(|p| p.day.to_string()).collect();
     live.map(|c| {
         let key = lower(&c.name);
         let sizes: Vec<Option<u64>> = points.iter().map(|p| size_in(p, &key)).collect();
         let then = week_ago.and_then(|i| sizes[i]);
         let week = then.map(|t| i64::try_from(c.size).unwrap_or(i64::MAX) - i64::try_from(t).unwrap_or(i64::MAX));
-        Recent { name: c.name.clone(), sizes, week }
+        Recent { name: c.name.clone(), sizes, days: days.clone(), week }
     })
     .collect()
 }
@@ -924,6 +927,7 @@ mod tests {
         let rows = recent(&all);
         assert_eq!(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["me"], "what went is left out");
         assert_eq!(rows[0].sizes, [Some(600), Some(700), Some(900)]);
+        assert_eq!(rows[0].days, ["2026-12-01", "2026-12-02", "2026-12-03"]);
         assert_eq!(rows[0].week, None, "no record a week before");
         let mut weekly = all.clone();
         weekly[0].day = day("2026-11-20");

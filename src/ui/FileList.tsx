@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import type { Cloud, GitState, RecentSize, Row } from "../api";
-import { bytes, dateTime, percent, sizeCell, splitName, typeName } from "../format";
+import { dateTime, percent, signedBytes, sizeCell, splitName, typeName } from "../format";
 import { dragFiles, follow, scrollNear } from "../drag";
 import { GIT_LETTERS, gitMark } from "../git";
 import { errorText, t } from "../i18n";
@@ -25,6 +25,7 @@ import { dropOn, FileIcon, Glyph, rowIcon } from "./Icon";
 import { openAt, openMenu } from "./Menu";
 import { NameEditor } from "./NameEditor";
 import { openQuickLook, quickLookOn } from "./QuickLook";
+import { Spark } from "./Spark";
 import { Splitter } from "./Splitter";
 import { showsThumbnails } from "../thumbs";
 import { RowThumb } from "./Thumb";
@@ -626,8 +627,8 @@ export function FileList({ tab }: { tab: Tab }) {
         key="trend" class={`cell trend${week === null ? "" : week > 0 ? " up" : week < 0 ? " down" : ""}`} role="gridcell"
         title={week === null ? undefined : t("weekChange", signedBytes(week))}
       >
-        {change && <Spark sizes={change.sizes} />}
-        {week !== null && <span class="delta">{signedBytes(week)}</span>}
+        {change && <Spark sizes={change.sizes} days={change.days} />}
+        {change && <span class="delta">{week !== null && signedBytes(week)}</span>}
       </span>
     );
     rows.push(
@@ -764,26 +765,6 @@ export function FileList({ tab }: { tab: Tab }) {
       </div>
       {analysis && panes.value && <Splitter size="files" />}
     </section>
-  );
-}
-
-function signedBytes(n: number): string {
-  return `${n > 0 ? "+" : n < 0 ? "−" : "±"}${bytes(Math.abs(n))}`;
-}
-
-/** A month of daily sizes as a line, with gaps where a size was not recorded. */
-function Spark({ sizes }: { sizes: (number | null)[] }) {
-  const known = sizes.filter((s): s is number => s !== null);
-  if (known.length < 2) return <span class="spark" />;
-  const [low, high] = [Math.min(...known), Math.max(...known)];
-  const [w, h] = [36, 12];
-  const x = (i: number) => (sizes.length === 1 ? w / 2 : (i * w) / (sizes.length - 1));
-  const y = (s: number) => (high === low ? h / 2 : h - ((s - low) / (high - low)) * h);
-  const path = sizes.map((s, i) => (s === null ? "" : `${i === 0 || sizes[i - 1] === null ? "M" : "L"}${x(i).toFixed(1)} ${y(s).toFixed(1)}`)).join("");
-  return (
-    <svg class="spark" width={w} height={h + 2} viewBox={`0 -1 ${w} ${h + 2}`} role="img" aria-label={t("monthTrend")}>
-      <path d={path} />
-    </svg>
   );
 }
 

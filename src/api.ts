@@ -313,7 +313,12 @@ export type Summary = {
 };
 /** An earlier analysis, or with `day` a daily size record that holds the folder. */
 /** A folder's sizes in the last month of daily records, oldest first, and its change in a week. */
-export type RecentSize = { name: string; sizes: (number | null)[]; week: number | null };
+export type RecentSize = {
+  name: string; sizes: (number | null)[];
+  /** The day of each size, as `2026-12-01`. */
+  days: string[];
+  week: number | null;
+};
 /** Free space that went fast within a week, measured from the record of `since`. */
 export type SpaceAlert = { root: PathKey; since: string; lost: number; free: number; total: number; cause: PathKey | null };
 export type SavedScan = { savedMs: number; size: number; files: number; dirs: number; day: string | null };

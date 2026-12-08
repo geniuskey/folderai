@@ -399,13 +399,31 @@ dialog.app-picker { height: min(560px, 86vh); }
 .row .share { display: flex; align-items: center; gap: 8px; }
 .row .share .bar { flex: 1; }
 .row .share .pct { width: 44px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
-.split .list.trended .head, .split .list.trended .row { grid-template-columns: minmax(80px, 1fr) 150px 128px 116px; }
+.split .list.trended .head, .split .list.trended .row { grid-template-columns: minmax(80px, 1fr) 150px 128px 148px; }
 .head .trend { align-items: center; padding: 4px 8px 0; color: var(--header); }
 .row .trend { display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.row .trend .delta { min-width: 62px; text-align: right; }
+.row .trend.up .spark { color: var(--danger); }
+.row .trend.down .spark { color: var(--good); }
 .row .trend.up .delta { color: var(--danger); }
 .row .trend.down .delta { color: var(--good); }
-.spark { flex: none; width: 36px; }
-.spark path { fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linejoin: round; stroke-linecap: round; }
+.spark { flex: none; width: 62px; overflow: visible; cursor: crosshair; }
+.spark .line { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.spark .base { stroke: var(--line); stroke-width: 1; }
+.spark .gap { fill: none; stroke: currentColor; stroke-width: 1; stroke-dasharray: 1.5 2; opacity: 0.5; }
+.spark .guide { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 2; }
+.spark .dot { fill: currentColor; stroke: var(--surface); stroke-width: 1.5; }
+.spark .end { fill: currentColor; }
+.spark-tip {
+  gap: 1px; min-width: 128px; justify-items: center; text-align: center; font-variant-numeric: tabular-nums;
+  transform: translate(-50%, calc(-100% - 6px));
+}
+.spark-tip.below { transform: translate(-50%, 6px); }
+.spark-tip .day { color: var(--muted); font-size: 12px; }
+.spark-tip .size { font-size: 15px; }
+.spark-tip small { color: var(--muted); }
+.spark-tip small.up { color: var(--danger); }
+.spark-tip small.down { color: var(--good); }
 @container (max-width: 430px) {
   .split .list .head, .split .list .row, .split .list.trended .head, .split .list.trended .row { grid-template-columns: minmax(70px, 1fr) 74px 84px; }
   .split .list .trend { display: none; }

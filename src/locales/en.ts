@@ -75,7 +75,7 @@ const en: Record<Key, string> = {
   reason_temp: "Old item in a temporary folder ({0})", reason_cache: "Cache the app fills again ({0})",
   issue_denied: "No access", issue_vanished: "Disappeared during scan", issue_link: "Skipped link",
   issue_cloud: "Skipped cloud folder", issue_other: "Read error", showMore: "Show more ({0} left)",
-  shareColumn: "Share", trendColumn: "Recent change", weekChange: "{0} in the last 7 days", monthTrend: "Records of the last month", chart: "Sunburst chart", treemap: "Treemap chart", chartHelp: "With the keyboard, use the file list to reach the same locations.",
+  shareColumn: "Share", trendColumn: "Recent change", weekChange: "{0} in the last 7 days", monthTrend: "Records of the last month", sparkSince: "{0} since the record before", sparkFirst: "First record of this period", sparkSame: "Same as the record before", chart: "Sunburst chart", treemap: "Treemap chart", chartHelp: "With the keyboard, use the file list to reach the same locations.",
   chartUp: "Go up one folder", otherItems: "{0} other items", noSize: "There is no size to show.", share: "{0} of parent",
   files: "{0} files", nothingSelected: "Select an item in the list or chart.", goToItem: "Go to this location",
   ask: "Ask about this folder", askPlaceholder: "Example: Show the 5 largest subfolders", send: "Ask", thinking: "Waiting for an answer…",

@@ -37,6 +37,11 @@ export function dateTime(ms: number | null): string {
   return `${day} ${date.toLocaleTimeString(locale.value, { timeStyle: "short" })}`;
 }
 
+/** A change in size with its sign, such as "+1.2 GB" or "−300 KB". */
+export function signedBytes(n: number): string {
+  return `${n > 0 ? "+" : n < 0 ? "−" : "±"}${bytes(Math.abs(n))}`;
+}
+
 /** Never shows an unknown size as zero. */
 export function sizeCell(s: SizeCell): string {
   switch (s.state) {
