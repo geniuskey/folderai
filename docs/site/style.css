@@ -43,10 +43,11 @@ code, pre, .mono { font-family: var(--mono); font-size: 0.88em; }
 
 /* Hero */
 .hero { background: var(--mint); padding-bottom: 56px; overflow: clip; }
-.top { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding-block: 18px; }
+/* The menu moves below the logo when the two do not fit on one line. */
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; padding-block: 18px; }
 .brand { display: flex; align-items: center; gap: 10px; color: inherit; font: 750 1.3rem/1 var(--display); text-decoration: none; }
-.top nav { display: flex; gap: 24px; }
-.top nav a { color: var(--ink); text-decoration: none; }
+.top nav { display: flex; flex-wrap: wrap; gap: 4px 24px; }
+.top nav a { color: var(--ink); text-decoration: none; white-space: nowrap; }
 .top nav a:hover { text-decoration: underline; }
 .stage { display: grid; grid-template: "pitch rings" auto "files rings" 1fr / minmax(0, 0.92fr) minmax(0, 1.08fr); gap: 34px 48px; padding-top: 20px; }
 .pitch { grid-area: pitch; display: grid; gap: 22px; }
@@ -152,6 +153,7 @@ footer { border-top: 1px solid var(--line); padding-block: 28px; color: var(--so
 footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 32px; }
 
 @media (max-width: 860px) {
+  .top nav { column-gap: 20px; }
   .stage { grid-template: "pitch" "rings" "files" / minmax(0, 1fr); gap: 28px; }
   .ringbox { margin-inline: auto; width: min(100%, 560px); }
   .ask, .blank, .flow, .safe, .start { grid-template-columns: minmax(0, 1fr); gap: 32px; }
@@ -159,7 +161,7 @@ footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; g
   .blank { padding-top: 0; }
 }
 @media (max-width: 480px) {
-  .top nav { gap: 16px; }
+  .top nav { column-gap: 16px; }
   .top nav .opt { display: none; }
   .row { grid-template-columns: 11px minmax(0, 1fr) 52px 74px; gap: 9px; }
   .row .bar { display: none; }
