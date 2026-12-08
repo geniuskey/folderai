@@ -3,10 +3,10 @@ import { api } from "./api";
 import { receiveDrops } from "./drag";
 import { hideSplash, removeSplash, splashError, splashStep } from "./splash";
 import { errorText, loadLanguage, locale } from "./i18n";
-import { asError, start } from "./store";
+import { asError, start, summonedAtStart } from "./store";
 import "./styles.css";
 import { Shell } from "./ui/Shell";
-import { followSummons } from "./ui/SearchBox";
+import { focusSearch, followSummons } from "./ui/SearchBox";
 import { receiveTabs } from "./ui/Tabs";
 
 const root = document.getElementById("app")!;
@@ -26,6 +26,7 @@ receiveTabs().then(start).then(
     void api.windowReady();
     void receiveDrops();
     void followSummons();
+    if (summonedAtStart) focusSearch();
   },
   async (e) => {
     // Startup may have failed before the language was loaded.

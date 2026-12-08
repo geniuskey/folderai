@@ -439,7 +439,7 @@ pub fn on_launch(app: &AppHandle) {
 
 /// Opens another window, beside the one used last if there is one.
 pub fn open_new(app: &AppHandle) {
-    later(app, |app, shared, last| match last {
+    later(app, false, |app, shared, last| match last {
         Some(from) => drop(open(shared, &from, None, None, None)),
         None => drop(open_main(app)),
     });
@@ -448,7 +448,7 @@ pub fn open_new(app: &AppHandle) {
 /// Brings back the window used last with its search box ready, or opens one
 /// if none is left.
 pub fn summon(app: &AppHandle) {
-    later(app, |app, _, last| match last {
+    later(app, true, |app, _, last| match last {
         Some(window) => {
             let _ = window.unminimize();
             let _ = window.show();
@@ -461,7 +461,7 @@ pub fn summon(app: &AppHandle) {
 
 /// Brings back the window used last, or opens one if none is left.
 pub fn reveal(app: &AppHandle) {
-    later(app, |app, _, last| match last {
+    later(app, false, |app, _, last| match last {
         Some(window) => {
             let _ = window.unminimize();
             let _ = window.show();
@@ -473,7 +473,9 @@ pub fn reveal(app: &AppHandle) {
 
 /// No window can be created while Windows waits for an event handler to
 /// return, so this runs on its own thread once the app is up.
-fn later(app: &AppHandle, f: impl FnOnce(&AppHandle, &App, Option<WebviewWindow>) + Send + 'static) {
+/// A parked window is brought back as it is, its new page told whether to
+/// `summon` its search box.
+fn later(app: &AppHandle, summon: bool, f: impl FnOnce(&AppHandle, &App, Option<WebviewWindow>) + Send + 'static) {
     let app = app.clone();
     std::thread::spawn(move || {
         let (ready, wait) = std::sync::mpsc::channel::<()>();
@@ -491,7 +493,10 @@ fn later(app: &AppHandle, f: impl FnOnce(&AppHandle, &App, Option<WebviewWindow>
         // rather than another one opened.
         let open = app.webview_windows();
         let back = if parked.contains(&last) { Some(last.clone()) } else { open.is_empty().then(|| parked.first().cloned()).flatten() };
-        if let Some(window) = back.and_then(|label| app.get_window(&label)) {
+        if let Some((label, window)) = back.and_then(|label| Some((label.clone(), app.get_window(&label)?))) {
+            if let Some(tabs) = lock(&shared.windows).parked.get_mut(&label) {
+                tabs["summon"] = summon.into();
+            }
             let _ = window.unminimize();
             let _ = window.show();
             let _ = window.set_focus();

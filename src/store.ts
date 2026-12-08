@@ -624,11 +624,15 @@ export const receiveTab = (handoff: unknown, index: number) => addTab(handoff as
 const SESSION = "session";
 
 /** What a page left when its minimized window let it go. */
-type Parked = { tabs: Handoff[]; active: number };
+type Parked = { tabs: Handoff[]; active: number; summon?: boolean };
+
+/** The window was brought back to search in, so its page was made for that. */
+export let summonedAtStart = false;
 
 async function openFirstTabs(handoff: Handoff | { parked: Parked } | null, start: Settings["start"]) {
   if (handoff && "parked" in handoff) {
-    const { tabs: kept, active } = handoff.parked;
+    const { tabs: kept, active, summon } = handoff.parked;
+    summonedAtStart = summon ?? false;
     // Each tab is placed at once, so they keep their order while they load.
     const loading = Promise.all(kept.map((tab) => addTab(tab)));
     activeId.value = tabs.peek()[active]?.id ?? activeId.peek();
