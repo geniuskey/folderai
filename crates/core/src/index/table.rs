@@ -121,6 +121,8 @@ pub(super) fn kept_time(ms: i64, exact: bool) -> i64 {
 const BIG: u32 = u32::MAX;
 /// Comes before the two bytes of a name's length when one does not do.
 const LONG_NAME: u8 = u8::MAX;
+/// Stands for attributes kept with their item.
+const RARE: u8 = u8::MAX;
 
 pub(super) struct Table {
     pub root: PathBuf,
@@ -133,9 +135,12 @@ pub(super) struct Table {
     big: HashMap<u32, u64>,
     modified: Times,
     created: Times,
-    /// The low half of each item's attributes; few have any bit above it.
-    attributes: Vec<u16>,
-    high: HashMap<u32, u16>,
+    /// Which of `looks` each item's attributes are. Few sets of them are
+    /// ever seen; items with one past the first `RARE` are kept in `rare`.
+    attributes: Vec<u8>,
+    looks: Vec<u32>,
+    look_of: HashMap<u32, u8>,
+    rare: HashMap<u32, u32>,
     flags: Vec<u8>,
     kids: HashMap<u32, Run>,
     /// Items added to a folder after its run.
@@ -160,7 +165,9 @@ impl Table {
             modified: Times::default(),
             created: Times::default(),
             attributes: Vec::new(),
-            high: HashMap::new(),
+            looks: Vec::new(),
+            look_of: HashMap::new(),
+            rare: HashMap::new(),
             same: HashMap::new(),
             flags: Vec::new(),
             kids: HashMap::new(),
@@ -289,11 +296,22 @@ impl Table {
     }
 
     fn set_attributes(&mut self, id: u32, attributes: u32) {
-        self.attributes[id as usize] = attributes as u16;
-        match (attributes >> 16) as u16 {
-            0 => self.high.remove(&id),
-            high => self.high.insert(id, high),
+        let look = match self.look_of.get(&attributes) {
+            Some(&look) => look,
+            None if self.looks.len() < usize::from(RARE) => {
+                let look = self.looks.len() as u8;
+                self.looks.push(attributes);
+                self.look_of.insert(attributes, look);
+                look
+            }
+            None => RARE,
         };
+        self.attributes[id as usize] = look;
+        if look == RARE {
+            self.rare.insert(id, attributes);
+        } else {
+            self.rare.remove(&id);
+        }
     }
 
     /// A folder has no size of its own, so its place holds the milliseconds
@@ -323,12 +341,12 @@ impl Table {
         }
         let columns = (self.name_at.capacity() + self.parent.capacity() + self.size.capacity()) * 4
             + (self.modified.secs.capacity() + self.created.secs.capacity()) * 4
-            + self.attributes.capacity() * 2
+            + self.attributes.capacity()
             + self.flags.capacity();
         let kids =
             map(&self.kids) + map(&self.more) + self.more.values().map(|m| m.capacity() * 4).sum::<usize>();
         let times = map(&self.modified.odd) + map(&self.created.odd);
-        self.text.capacity() + columns + kids + map(&self.big) + map(&self.high) + times
+        self.text.capacity() + columns + kids + map(&self.big) + map(&self.rare) + times
     }
 
     /// Gives back what was reserved for growth, once fully read. Items that
@@ -344,7 +362,7 @@ impl Table {
         self.modified.shrink();
         self.created.shrink();
         self.attributes.shrink_to_fit();
-        self.high.shrink_to_fit();
+        self.rare.shrink_to_fit();
         self.flags.shrink_to_fit();
         self.kids.shrink_to_fit();
         self.more.shrink_to_fit();
@@ -393,7 +411,10 @@ impl Table {
     }
 
     pub fn attributes(&self, id: u32) -> u32 {
-        u32::from(self.attributes[id as usize]) | u32::from(self.high.get(&id).copied().unwrap_or(0)) << 16
+        match self.attributes[id as usize] {
+            RARE => self.rare.get(&id).copied().unwrap_or(0),
+            look => self.looks[usize::from(look)],
+        }
     }
 
     pub fn is_dead(&self, id: u32) -> bool {
@@ -521,7 +542,7 @@ impl Table {
             self.kids.remove(&at);
             self.more.remove(&at);
             self.big.remove(&at);
-            self.high.remove(&at);
+            self.rare.remove(&at);
             self.modified.odd.remove(&at);
             self.created.odd.remove(&at);
             self.dead += 1;
@@ -892,7 +913,15 @@ mod tests {
         let back = Table::decode(&t.encode().unwrap()).unwrap();
         assert_eq!(back.attributes(back.locate(Path::new("/r/pinned")).unwrap()), 0x8_0020);
         t.update(pinned, &Found { attributes: 0x20, ..item("pinned", Kind::File) });
-        assert!(t.attributes(pinned) == 0x20 && t.high.is_empty());
+        assert!(t.attributes(pinned) == 0x20 && t.rare.is_empty());
+        // Past the sets kept by number, each is kept with its item.
+        let many: Vec<u32> = (0..300).map(|i| t.push(ROOT, &Found { attributes: 0x1000 + i, ..item(&format!("m{i}"), Kind::File) })).collect();
+        assert!(!t.rare.is_empty());
+        let back = Table::decode(&t.encode().unwrap()).unwrap();
+        for (i, id) in many.into_iter().enumerate() {
+            assert_eq!(t.attributes(id), 0x1000 + i as u32);
+            assert_eq!(back.attributes(back.locate(&Path::new("/r").join(format!("m{i}"))).unwrap()), 0x1000 + i as u32);
+        }
     }
 
     #[test]
