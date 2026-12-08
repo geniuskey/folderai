@@ -273,7 +273,7 @@ const en: Record<Key, string> = {
   agentCompacted: "The chat up to here is remembered as a summary",
   agentNothingToCompact: "There is no earlier chat to sum up.", agentCompactFailed: "The chat could not be summed up. Only the recent part is remembered.",
   agentThinking: "Thinking…", agentLooking: "Looking at: {0}",
-  look_list: "Listed: {0}", look_find: "Searched: {0}", look_peek: "Read: {0}", look_survey: "Surveyed: {0}", look_view: "Viewed: {0}", viewedPictures: "{0} pictures", look_trend: "Size records: {0}", trendRecords: "{0} records", look_read: "Read file: {0}", look_grep: "Searched contents: {0}", look_about: "Searched by meaning: {0}",
+  look_list: "Listed: {0}", look_find: "Searched: {0}", look_peek: "Read: {0}", look_survey: "Surveyed: {0}", look_view: "Viewed: {0}", viewedPictures: "{0} pictures", look_trend: "Size records: {0}", trendRecords: "{0} records", look_read: "Read file: {0}", look_grep: "Searched contents: {0}", look_about: "Searched by meaning: {0}", look_skim: "Skimmed: {0}",
   agentPlan: "Plan", agentNext: "Suggested requests",
   agentChanges: "{0} suggested changes", agentApply: "Apply {0}", agentApplyTrash: "Apply {0} ({1} to the Recycle Bin)",
   agentDismiss: "Don't apply", agentDeclined: "{0} changes were not made.", agentFailed: "{0} failed",

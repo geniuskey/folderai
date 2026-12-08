@@ -418,7 +418,7 @@ export type AgentEvent =
   | { type: "say"; text: string }
   /** A tool it used. An empty target is the open folder. `found` counts what it listed, found, read or surveyed. */
   | {
-    type: "look"; action: "list" | "find" | "peek" | "survey" | "view" | "trend" | "read" | "grep" | "about"; target: string;
+    type: "look"; action: "list" | "find" | "peek" | "survey" | "view" | "trend" | "read" | "grep" | "about" | "skim"; target: string;
     found: number | null;
   }
   /** Changes that were decided on. `batch` is their place in `AgentReply.batches`. `moved` has only folders that went elsewhere. */

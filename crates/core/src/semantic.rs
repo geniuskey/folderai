@@ -99,7 +99,7 @@ pub fn folders(settings: &AiSettings) -> Vec<PathBuf> {
 
 /// The text of a file, without markup, as far as it is used. `None` for
 /// kinds that are not read, files only in the cloud, and what is not text.
-fn read(path: &Path) -> Option<String> {
+pub(crate) fn read(path: &Path) -> Option<String> {
     let ext = extension(path);
     if !reads(&ext) {
         return None;

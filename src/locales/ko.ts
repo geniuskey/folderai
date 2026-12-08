@@ -271,7 +271,7 @@ export default {
   agentCompacted: "여기까지의 대화는 요약해서 기억합니다",
   agentNothingToCompact: "요약할 이전 대화가 없습니다.", agentCompactFailed: "대화를 요약하지 못했습니다. 최근 대화만 기억합니다.",
   agentThinking: "생각하는 중…", agentLooking: "살펴보는 중: {0}",
-  look_list: "폴더 살펴봄: {0}", look_find: "검색: {0}", look_peek: "내용 확인: {0}", look_survey: "통계: {0}", look_view: "사진 확인: {0}", viewedPictures: "사진 {0}장", look_trend: "용량 기록: {0}", trendRecords: "기록 {0}개", look_read: "파일 읽음: {0}", look_grep: "내용 검색: {0}", look_about: "의미로 찾음: {0}",
+  look_list: "폴더 살펴봄: {0}", look_find: "검색: {0}", look_peek: "내용 확인: {0}", look_survey: "통계: {0}", look_view: "사진 확인: {0}", viewedPictures: "사진 {0}장", look_trend: "용량 기록: {0}", trendRecords: "기록 {0}개", look_read: "파일 읽음: {0}", look_grep: "내용 검색: {0}", look_about: "의미로 찾음: {0}", look_skim: "내용 훑어봄: {0}",
   agentPlan: "계획", agentNext: "이어서 요청할 만한 일",
   agentChanges: "변경 제안 {0}개", agentApply: "{0}개 적용", agentApplyTrash: "{0}개 적용 (휴지통으로 {1}개)",
   agentDismiss: "적용 안 함", agentDeclined: "변경 {0}개를 적용하지 않았습니다.", agentFailed: "{0}개 실패",
