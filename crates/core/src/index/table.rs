@@ -3,13 +3,15 @@
 //! Each column is one array indexed by item id, and every name is kept once,
 //! as written, in one shared buffer; its lowercase form is worked out when
 //! asked for. Sizes take four bytes, with the rare larger ones kept aside,
-//! and times six. A parent always has a lower id than what is inside it.
+//! and times four. A parent always has a lower id than what is inside it,
+//! and is kept once for each run of items added to it one after another.
 //! Removed items stay as tombstones until the table is compacted.
 
 use crate::scan::Kind;
 use crate::trend::Folder;
 use crate::search::lower;
 use std::borrow::Cow;
+use std::ops::Range;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -119,6 +121,22 @@ pub(super) fn kept_time(ms: i64, exact: bool) -> i64 {
 
 /// Sizes from this one up are kept in `big`.
 const BIG: u32 = u32::MAX;
+pub(super) struct Parents<'a> {
+    table: &'a Table,
+    run: usize,
+}
+
+impl Parents<'_> {
+    /// The parent of `id`, which is no lower than the last one asked about.
+    pub fn of(&mut self, id: u32) -> u32 {
+        let firsts = &self.table.firsts;
+        while self.run + 1 < firsts.len() && firsts[self.run + 1] <= id {
+            self.run += 1;
+        }
+        self.table.owners[self.run]
+    }
+}
+
 /// Comes before the two bytes of a name's length when one does not do.
 const LONG_NAME: u8 = u8::MAX;
 /// Stands for attributes kept with their item.
@@ -130,7 +148,10 @@ pub(super) struct Table {
     text: Vec<u8>,
     /// Where each item's name is in `text`, which keeps its length first.
     name_at: Vec<u32>,
-    parent: Vec<u32>,
+    /// The first id of each run of items with the same parent, in order,
+    /// and that parent.
+    firsts: Vec<u32>,
+    owners: Vec<u32>,
     size: Vec<u32>,
     big: HashMap<u32, u64>,
     modified: Times,
@@ -159,7 +180,8 @@ impl Table {
             root,
             text: Vec::new(),
             name_at: Vec::new(),
-            parent: Vec::new(),
+            firsts: Vec::new(),
+            owners: Vec::new(),
             size: Vec::new(),
             big: HashMap::new(),
             modified: Times::default(),
@@ -196,7 +218,9 @@ impl Table {
     fn reserve(&mut self, n: usize, text: usize) {
         self.text.reserve_exact(text);
         self.name_at.reserve_exact(n);
-        self.parent.reserve_exact(n);
+        // Runs are about a tenth as many as items.
+        self.firsts.reserve_exact(n / 8);
+        self.owners.reserve_exact(n / 8);
         self.size.reserve_exact(n);
         self.modified.reserve(n);
         self.created.reserve(n);
@@ -205,7 +229,7 @@ impl Table {
     }
 
     pub fn len(&self) -> usize {
-        self.parent.len()
+        self.name_at.len()
     }
 
     /// Items other than the root that are still there.
@@ -219,13 +243,18 @@ impl Table {
 
     /// Adds an item inside `parent` and returns its id.
     pub fn push(&mut self, parent: u32, found: &Found) -> u32 {
-        if self.steady && self.parent.len() == self.parent.capacity() {
+        if self.steady && (self.name_at.len() == self.name_at.capacity() || self.firsts.len() == self.firsts.capacity()) {
             let n = (self.len() / 64).max(1024);
             self.reserve(n, n * (self.text.len() / self.len().max(1) + 1));
+            self.firsts.reserve_exact(n);
+            self.owners.reserve_exact(n);
         }
-        let id = self.parent.len() as u32;
+        let id = self.len() as u32;
         self.set_name(id, &found.name);
-        self.parent.push(parent);
+        if self.owners.last() != Some(&parent) {
+            self.firsts.push(id);
+            self.owners.push(parent);
+        }
         self.size.push(0);
         self.modified.push(found.modified);
         self.created.push(found.created);
@@ -339,7 +368,7 @@ impl Table {
         fn map<K, V>(m: &HashMap<K, V>) -> usize {
             m.capacity() * (size_of::<(K, V)>() + 1)
         }
-        let columns = (self.name_at.capacity() + self.parent.capacity() + self.size.capacity()) * 4
+        let columns = (self.name_at.capacity() + self.firsts.capacity() + self.owners.capacity() + self.size.capacity()) * 4
             + (self.modified.secs.capacity() + self.created.secs.capacity()) * 4
             + self.attributes.capacity()
             + self.flags.capacity();
@@ -356,7 +385,8 @@ impl Table {
         self.same = HashMap::new();
         self.text.shrink_to_fit();
         self.name_at.shrink_to_fit();
-        self.parent.shrink_to_fit();
+        self.firsts.shrink_to_fit();
+        self.owners.shrink_to_fit();
         self.size.shrink_to_fit();
         self.big.shrink_to_fit();
         self.modified.shrink();
@@ -384,7 +414,25 @@ impl Table {
     }
 
     pub fn parent(&self, id: u32) -> u32 {
-        self.parent[id as usize]
+        self.owners[self.firsts.partition_point(|&f| f <= id) - 1]
+    }
+
+    /// Each run of ids with the same parent among `ids`, in order, with
+    /// that parent.
+    pub fn runs(&self, ids: Range<usize>) -> impl Iterator<Item = (Range<usize>, u32)> + '_ {
+        let from = self.firsts.partition_point(|&f| f as usize <= ids.start).saturating_sub(1);
+        (from..self.firsts.len())
+            .map(move |i| {
+                let to = self.firsts.get(i + 1).map_or(self.len(), |&f| f as usize);
+                ((self.firsts[i] as usize).max(ids.start)..to.min(ids.end), self.owners[i])
+            })
+            .take_while(move |(run, _)| run.start < ids.end)
+    }
+
+    /// Parents of ids asked for in rising order, from `id` on, found
+    /// without a search each.
+    pub fn parents_from(&self, id: u32) -> Parents<'_> {
+        Parents { table: self, run: self.firsts.partition_point(|&f| f <= id).saturating_sub(1) }
     }
 
     pub fn kind(&self, id: u32) -> Kind {
@@ -473,12 +521,13 @@ impl Table {
         // The nearest folder at or above each item that is counted.
         let mut owner = vec![0u32; n];
         let mut out = vec![Folder { parent: 0, name: String::new(), size: 0, files: 0, partial: false, ended: false }];
+        let mut parents = self.parents_from(1);
         for id in 1..n as u32 {
             let i = id as usize;
             if self.is_dead(id) {
                 continue;
             }
-            let p = self.parent(id) as usize;
+            let p = parents.of(id) as usize;
             level[i] = level[p].saturating_add(1);
             owner[i] = owner[p];
             match self.kind(id) {
@@ -613,7 +662,7 @@ impl Table {
         for (n, &old) in order.iter().enumerate().skip(1) {
             new_id[old as usize] = n as u32;
             let i = old as usize;
-            put(&mut out, u64::from(n as u32 - new_id[self.parent[i] as usize]));
+            put(&mut out, u64::from(n as u32 - new_id[self.parent(old) as usize]));
             put_text(&mut out, self.name(old));
             out.push(self.flags[i] & !(DEAD | LOWER));
             put(&mut out, u64::from(self.attributes(i as u32)));
@@ -865,6 +914,25 @@ mod tests {
         let mut buf = String::new();
         assert_eq!((lower_in("ÜNÏ.txt", &mut buf), t.child(1, "ünï.txt")), ("ünï.txt", Some(f)));
         assert_eq!(lower_in("Read.ME", &mut buf), "read.me");
+    }
+
+    #[test]
+    fn parents_are_kept_for_items_added_in_any_order() {
+        let mut t = Table::new(PathBuf::from("/r"));
+        let (a, b) = (t.push(ROOT, &item("a", Kind::Dir)), t.push(ROOT, &item("b", Kind::Dir)));
+        let kids: Vec<(u32, u32)> = (0..6).map(|i| {
+            let up = if i % 3 == 0 { a } else { b };
+            (t.push(up, &item(&format!("k{i}"), Kind::File)), up)
+        }).collect();
+        let late = t.push(ROOT, &item("late", Kind::File));
+        let mut parents = t.parents_from(a);
+        for &(id, up) in &kids {
+            assert_eq!((t.parent(id), parents.of(id)), (up, up));
+        }
+        assert_eq!((t.parent(a), t.parent(late), t.parents_from(late).of(late)), (ROOT, ROOT, ROOT));
+        let back = Table::decode(&t.encode().unwrap()).unwrap();
+        assert_eq!(back.path(back.locate(Path::new("/r/b/k4")).unwrap()), Path::new("/r/b/k4"));
+        assert!(back.firsts.len() < back.len());
     }
 
     #[test]

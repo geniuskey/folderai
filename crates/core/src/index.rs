@@ -338,14 +338,14 @@ fn search(
         }
         if subfolders {
             // Parents come before what is inside them.
-            for id in 1..n {
-                if inside[t.parent(id as u32) as usize] {
-                    inside[id] = true;
+            for (ids, up) in t.runs(0..n) {
+                if inside[up as usize] {
+                    inside[ids.start.max(1)..ids.end].fill(true);
                 }
             }
         }
     }
-    let wanted = |id: u32| !t.is_dead(id) && (everything || inside[t.parent(id) as usize]);
+    let inside = &inside;
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 16);
     let part = (n - 1).div_ceil(threads).max(4096);
     std::thread::scope(|s| {
@@ -355,24 +355,32 @@ fn search(
                 let end = (start + part).min(n);
                 s.spawn(move || {
                     let (mut hits, mut buf) = (Vec::new(), String::new());
-                    for id in start as u32..end as u32 {
-                        let ended = || found.stop.load(Ordering::Relaxed) || found.full.load(Ordering::Relaxed);
-                        if (id as usize - start).is_multiple_of(4096) && ended() {
-                            break;
-                        }
-                        if !wanted(id) {
+                    let ended = || found.stop.load(Ordering::Relaxed) || found.full.load(Ordering::Relaxed);
+                    let mut seen = 0usize;
+                    // Runs outside the chosen folders are passed over whole.
+                    'runs: for (ids, up) in t.runs(start..end) {
+                        if !everything && !inside[up as usize] {
                             continue;
                         }
-                        let name = t.name(id);
-                        let lower = if t.is_lower(id) { name } else { lower_in(name, &mut buf) };
-                        if !visit(&Entry { table: t, id, name, lower }) {
-                            continue;
+                        for id in ids.start as u32..ids.end as u32 {
+                            if seen.is_multiple_of(4096) && ended() {
+                                break 'runs;
+                            }
+                            seen += 1;
+                            if t.is_dead(id) {
+                                continue;
+                            }
+                            let name = t.name(id);
+                            let lower = if t.is_lower(id) { name } else { lower_in(name, &mut buf) };
+                            if !visit(&Entry { table: t, id, name, lower }) {
+                                continue;
+                            }
+                            if found.count.fetch_add(1, Ordering::Relaxed) >= found.limit {
+                                found.full.store(true, Ordering::Relaxed);
+                                break 'runs;
+                            }
+                            hits.push(Hit { path: t.path(id), kind: t.kind(id), order: 0 });
                         }
-                        if found.count.fetch_add(1, Ordering::Relaxed) >= found.limit {
-                            found.full.store(true, Ordering::Relaxed);
-                            break;
-                        }
-                        hits.push(Hit { path: t.path(id), kind: t.kind(id), order: 0 });
                     }
                     hits
                 })
