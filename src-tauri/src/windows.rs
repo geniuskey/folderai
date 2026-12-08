@@ -14,9 +14,11 @@ use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tauri::utils::config::{Color, WindowConfig};
+use tauri::webview::WebviewBuilder;
 use tauri::{
-    AppHandle, Emitter, EventTarget, Manager, PhysicalPosition, PhysicalSize, State, Theme, WebviewWindow,
+    AppHandle, Emitter, EventTarget, Manager, PhysicalPosition, PhysicalSize, State, Theme, Webview, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
 
@@ -27,6 +29,9 @@ const STRIP: f64 = 40.0;
 /// of the strip also stays on the screen.
 const GRIP: (f64, f64) = (120.0, 20.0);
 const STEP: f64 = 32.0;
+/// How long a window stays minimized before its page is let go. WebView2
+/// keeps about 200 MB for each page, and takes half a second to make one.
+const PARK_AFTER: Duration = Duration::from_secs(30);
 
 /// Physical pixels, either on the screen or in a page.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
@@ -160,6 +165,10 @@ pub struct Windows {
     last_focused: String,
     /// Minimized, so their pages were asked to use less memory.
     trimmed: HashSet<String>,
+    /// When each was minimized, which a later restore makes stale.
+    minimized: HashMap<String, Instant>,
+    /// Windows without a page, with the tabs to give the next one.
+    parked: HashMap<String, Value>,
     drags: Drags,
 }
 
@@ -211,27 +220,34 @@ impl App {
 
     /// A command can finish after its window has closed.
     fn check(&self, window: &WebviewWindow) {
-        if window.get_webview_window(window.label()).is_none() {
-            self.release(window.label());
+        let label = window.label();
+        if window.get_webview_window(label).is_none() && !lock(&self.windows).parked.contains_key(label) {
+            self.release(label);
         }
     }
 
     /// Frees what a window that has closed leaves behind. Plans and running
     /// operations belong to no window.
     fn release(&self, label: &str) {
-        let mut ids = Vec::new();
-        lock(&self.owners).retain(|id, owner| {
-            let keep = owner != label;
-            if !keep {
-                ids.push(*id);
-            }
-            keep
-        });
-        ids.into_iter().for_each(|id| self.close(id));
-        self.set_watched(label, Vec::new());
+        self.let_go(label, &HashSet::new());
         let mut windows = lock(&self.windows);
         windows.handoffs.remove(label);
         windows.started.remove(label);
+        windows.parked.remove(label);
+    }
+
+    /// Closes the handles of a window's page, but those in `keep`.
+    fn let_go(&self, label: &str, keep: &HashSet<u64>) {
+        let mut ids = Vec::new();
+        lock(&self.owners).retain(|id, owner| {
+            let stays = owner != label || keep.contains(id);
+            if !stays {
+                ids.push(*id);
+            }
+            stays
+        });
+        ids.into_iter().for_each(|id| self.close(id));
+        self.set_watched(label, Vec::new());
     }
 }
 
@@ -288,20 +304,39 @@ fn receive_drops(window: &WebviewWindow, drops: &Arc<DropZone>) {
 pub fn on_event(app: &AppHandle, label: &str, event: &WindowEvent) {
     let shared = Arc::clone(&app.state::<Shared>());
     match event {
-        WindowEvent::Focused(true) => lock(&shared.windows).last_focused = label.into(),
+        WindowEvent::Focused(true) => {
+            lock(&shared.windows).last_focused = label.into();
+            unpark(app, label);
+        }
         WindowEvent::Resized(_) => {
-            let Some(window) = app.get_webview_window(label) else { return };
+            let Some(window) = app.get_webview_window(label) else {
+                if app.get_window(label).is_some_and(|w| !w.is_minimized().unwrap_or(true)) {
+                    unpark(app, label);
+                }
+                return;
+            };
             let low = window.is_minimized().unwrap_or(false);
             let changed = {
-                let trimmed = &mut lock(&shared.windows).trimmed;
-                if low { trimmed.insert(label.into()) } else { trimmed.remove(label) }
+                let mut windows = lock(&shared.windows);
+                if low {
+                    windows.minimized.insert(label.into(), Instant::now());
+                } else {
+                    windows.minimized.remove(label);
+                }
+                if low { windows.trimmed.insert(label.into()) } else { windows.trimmed.remove(label) }
             };
             if changed {
                 trim(&window, low);
+                if low {
+                    ask_to_park(app, label);
+                }
             }
         }
         WindowEvent::Destroyed => {
-            lock(&shared.windows).trimmed.remove(label);
+            let mut windows = lock(&shared.windows);
+            windows.trimmed.remove(label);
+            windows.minimized.remove(label);
+            drop(windows);
             forget_drags(app, &shared, label);
             let label = label.to_owned();
             // A large scan takes a moment to free.
@@ -326,6 +361,73 @@ fn trim(window: &WebviewWindow, low: bool) {
             if let Ok(core) = webview.controller().CoreWebView2().and_then(|core| core.cast::<ICoreWebView2_19>()) {
                 let _ = core.SetMemoryUsageTargetLevel(level);
             }
+        }
+    });
+}
+
+/// Once the window has stayed minimized a while, its page is asked to hand
+/// over its tabs, which it does unless something is under way.
+fn ask_to_park(app: &AppHandle, label: &str) {
+    let (app, label) = (app.clone(), label.to_owned());
+    std::thread::spawn(move || {
+        let since = lock(&app.state::<Shared>().windows).minimized.get(&label).copied();
+        std::thread::sleep(PARK_AFTER);
+        let still = lock(&app.state::<Shared>().windows).minimized.get(&label).copied();
+        if still.is_some() && still == since {
+            let _ = app.emit_to(to(&label), "park", ());
+        }
+    });
+}
+
+/// The page of a minimized window gives itself up, leaving its tabs for the
+/// page that the window gets once restored. Returns whether it is let go.
+#[tauri::command]
+pub async fn window_park(window: WebviewWindow, tabs: Value) -> Result<bool> {
+    on_main(&window, move |window, app| {
+        let label = window.label();
+        // Restored meanwhile.
+        if !window.is_minimized().map_err(failed)? {
+            return Ok(false);
+        }
+        // Their analyses go with the tabs; lists and searches are made again.
+        let scans = tabs["tabs"].as_array().into_iter().flatten().filter_map(|tab| tab["scan"]["scan"].as_u64());
+        app.let_go(label, &scans.collect());
+        {
+            let mut windows = lock(&app.windows);
+            windows.parked.insert(label.into(), tabs);
+            windows.started.remove(label);
+            windows.trimmed.remove(label);
+            windows.minimized.remove(label);
+        }
+        forget_drags(window.app_handle(), app, label);
+        let page: Webview = window.as_ref().clone();
+        // Once this reply is on its way.
+        let _ = window.run_on_main_thread(move || drop(page.close()));
+        Ok(true)
+    })
+    .await
+}
+
+/// A parked window that is shown again gets a new page, which takes back
+/// its tabs.
+fn unpark(app: &AppHandle, label: &str) {
+    let shared = Arc::clone(&app.state::<Shared>());
+    let Some(tabs) = lock(&shared.windows).parked.remove(label) else { return };
+    let Some(window) = app.get_window(label) else { return };
+    lock(&shared.windows).handoffs.insert(label.into(), json!({ "parked": tabs }));
+    let (app, label) = (app.clone(), label.to_owned());
+    // Making a page waits for the event loop, which this may be running on.
+    std::thread::spawn(move || {
+        let made = window.inner_size().and_then(|size| {
+            let mut page = WebviewBuilder::from_config(&config(&app, &label, true)).auto_resize();
+            if let Some(dir) = crate::local_data(&app)? {
+                page = page.data_directory(dir.join("webview"));
+            }
+            window.add_child(page, PhysicalPosition::new(0, 0), size)
+        });
+        if made.is_err() {
+            // The window is no use without a page.
+            let _ = window.destroy();
         }
     });
 }
@@ -381,8 +483,21 @@ fn later(app: &AppHandle, f: impl FnOnce(&AppHandle, &App, Option<WebviewWindow>
         }
         let _ = wait.recv();
         let shared = Arc::clone(&app.state::<Shared>());
-        let last = lock(&shared.windows).last_focused.clone();
-        let window = app.get_webview_window(&last).or_else(|| app.webview_windows().into_values().next());
+        let (last, parked) = {
+            let windows = lock(&shared.windows);
+            (windows.last_focused.clone(), windows.parked.keys().cloned().collect::<Vec<_>>())
+        };
+        // A parked window used last, or the only kind left, is shown again
+        // rather than another one opened.
+        let open = app.webview_windows();
+        let back = if parked.contains(&last) { Some(last.clone()) } else { open.is_empty().then(|| parked.first().cloned()).flatten() };
+        if let Some(window) = back.and_then(|label| app.get_window(&label)) {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+            return;
+        }
+        let window = app.get_webview_window(&last).or_else(|| open.into_values().next());
         f(&app, &shared, window);
     });
 }
@@ -445,19 +560,22 @@ pub fn open_main(app: &AppHandle) -> tauri::Result<()> {
 /// Until its page paints, a window shows the color of the tab strip
 /// (`--strip` in the styles) rather than white.
 fn build(app: &AppHandle, label: &str, visible: bool) -> tauri::Result<WebviewWindow> {
+    let mut builder = WebviewWindowBuilder::from_config(app, &config(app, label, visible))?;
+    if let Some(dir) = crate::local_data(app)? {
+        builder = builder.data_directory(dir.join("webview"));
+    }
+    builder.build()
+}
+
+fn config(app: &AppHandle, label: &str, visible: bool) -> WindowConfig {
     let background = if platform::is_dark() == Some(true) { Color(0x20, 0x20, 0x20, 0xff) } else { Color(0xe8, 0xe8, 0xe8, 0xff) };
-    let config = WindowConfig {
+    WindowConfig {
         label: label.into(),
         visible,
         create: true,
         background_color: Some(background),
         ..app.config().app.windows[0].clone()
-    };
-    let mut builder = WebviewWindowBuilder::from_config(app, &config)?;
-    if let Some(dir) = crate::local_data(app)? {
-        builder = builder.data_directory(dir.join("webview"));
     }
-    builder.build()
 }
 
 fn create(from: &WebviewWindow, label: &str, at: Option<Point>) -> tauri::Result<()> {

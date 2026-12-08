@@ -4,7 +4,7 @@ import { api } from "../api";
 import type { Row } from "../api";
 import { t } from "../i18n";
 import type { Key } from "../i18n";
-import { notify, saveEditedImage } from "../store";
+import { keepPageWhile, notify, saveEditedImage } from "../store";
 import { Glyph } from "./Icon";
 import type { GlyphName } from "./Icon";
 
@@ -233,6 +233,7 @@ function Editor({ tab, row, start, onClose }: {
   const [width, setWidth] = useState(WIDTHS[1]);
   const [ops, setOps] = useState<Op[]>(start.turn ? [{ type: "rotate", turn: start.turn }] : []);
   const [undone, setUndone] = useState<Op[]>([]);
+  useEffect(() => keepPageWhile(() => true), []);
   const [image, setImage] = useState<HTMLCanvasElement | null>(null);
   const [fit, setFit] = useState<[number, number]>([0, 0]);
   const [crop, setCrop] = useState<{ from: Point; to: Point } | null>(null);

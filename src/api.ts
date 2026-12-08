@@ -756,6 +756,7 @@ export const api = {
   watch: (folders: PathKey[]) => invoke<void>("watch", { folders }),
   windowOpen: (handoff: unknown, scan: number | null, at: Point | null) =>
     invoke<void>("window_open", { handoff, scan, at }),
+  windowPark: (tabs: unknown) => invoke<boolean>("window_park", { tabs }),
   tabHover: (drag: number, step: number, at: Point, title: string) =>
     invoke<void>("tab_hover", { drag, step, at, title }),
   tabDrop: (drag: number, step: number, at: Point, handoff: unknown, scan: number | null, alone: boolean) =>

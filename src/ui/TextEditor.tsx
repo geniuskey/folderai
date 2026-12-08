@@ -5,7 +5,7 @@ import { api } from "../api";
 import type { Row, TextEncoding } from "../api";
 import { errorText, t } from "../i18n";
 import { layout, setLayout } from "../layout";
-import { activeId, asError, getTab, holdTabs, notify, openPreview, reload } from "../store";
+import { activeId, asError, getTab, holdTabs, keepPageWhile, notify, openPreview, reload } from "../store";
 import { Glyph } from "./Icon";
 import type { createEditor } from "./TextEditorEngine";
 
@@ -67,6 +67,8 @@ function ask(tab: number, then: NonNullable<TextEdit["confirm"]>) {
   if (!layout.peek().previewPane) openPreview();
   patchEdit({ confirm: then });
 }
+
+keepPageWhile(() => textEdit.peek() !== null);
 
 holdTabs((id, then) => {
   const edit = live();

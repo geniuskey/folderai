@@ -2110,6 +2110,7 @@ fn main() {
             drag_release,
             watch,
             windows::window_open,
+            windows::window_park,
             splash::window_ready,
             windows::tab_hover,
             windows::tab_drop,

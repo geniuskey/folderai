@@ -327,7 +327,7 @@ export async function start() {
   const [places] = await Promise.all([api.places(favoritePaths(boot.settings.favorites ?? [])), followOtherWindows(), language]);
   favorites.value = places;
   splashStep("tabs");
-  await openFirstTabs(boot.handoff as Handoff | null, boot.settings.start);
+  await openFirstTabs(boot.handoff as Handoff | { parked: Parked } | null, boot.settings.start);
   keepSession();
   keepOnePanel();
   await watchFolders();
@@ -370,6 +370,7 @@ async function followOtherWindows() {
     }),
     // The folders follow by themselves, but what can be undone does not.
     listen("rules-done", () => void afterOperation()),
+    listen("park", () => void park().catch(() => {})),
     listen<McpChange>("mcp-changed", ({ payload }) => {
       notify(mcpChangeText(payload));
       void afterOperation();
@@ -593,12 +594,46 @@ export async function dropTab(id: number, drag: number, step: number, x: number,
   return null;
 }
 
+/** Parts of the page that would lose work along with it, such as an edit. */
+const keepers = new Set<() => boolean>();
+
+/** Keeps the page while `busy` says so. Returns what ends that. */
+export function keepPageWhile(busy: () => boolean) {
+  keepers.add(busy);
+  return () => void keepers.delete(busy);
+}
+
+/**
+ * The window has stayed minimized a while, so the page hands its tabs over
+ * and is let go, unless something is under way that it would lose.
+ */
+async function park() {
+  const list = tabs.peek();
+  const working = busy.peek() || job.peek() || dialog.peek() || renaming.peek() || renamingPlace.peek() || held.peek()
+    || panes.peek() || comparing.peek() || [...keepers].some((busy) => busy())
+    || list.some((x) => x.agent || x.compacting || x.asking || x.queued.length);
+  if (working) return;
+  const packed = await Promise.all(list.map((x) => pack(x.id)));
+  if (packed.some((x) => !x)) return;
+  await api.windowPark({ tabs: packed, active: list.findIndex((x) => x.id === activeId.peek()) });
+}
+
 /** Takes over a tab from another window. */
 export const receiveTab = (handoff: unknown, index: number) => addTab(handoff as Handoff, index);
 
 const SESSION = "session";
 
-async function openFirstTabs(handoff: Handoff | null, start: Settings["start"]) {
+/** What a page left when its minimized window let it go. */
+type Parked = { tabs: Handoff[]; active: number };
+
+async function openFirstTabs(handoff: Handoff | { parked: Parked } | null, start: Settings["start"]) {
+  if (handoff && "parked" in handoff) {
+    const { tabs: kept, active } = handoff.parked;
+    // Each tab is placed at once, so they keep their order while they load.
+    const loading = Promise.all(kept.map((tab) => addTab(tab)));
+    activeId.value = tabs.peek()[active]?.id ?? activeId.peek();
+    return void (await loading);
+  }
   if (handoff) return addTab(handoff);
   if (start === "computer") return newTab(THIS_PC);
   if (start === "restore" && thisWindow() === "main") {

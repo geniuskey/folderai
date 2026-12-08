@@ -13,7 +13,8 @@ folderai-core = { path = "../crates/core" }
 ico = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri = { version = "2", features = ["tray-icon"] }
+# `unstable` lets a window give up its page and take a new one.
+tauri = { version = "2", features = ["tray-icon", "unstable"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
