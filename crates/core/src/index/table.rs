@@ -119,13 +119,15 @@ pub(super) fn kept_time(ms: i64, exact: bool) -> i64 {
 
 /// Sizes from this one up are kept in `big`.
 const BIG: u32 = u32::MAX;
+/// Comes before the two bytes of a name's length when one does not do.
+const LONG_NAME: u8 = u8::MAX;
 
 pub(super) struct Table {
     pub root: PathBuf,
     /// Names, each kept once however many items share it.
     text: Vec<u8>,
+    /// Where each item's name is in `text`, which keeps its length first.
     name_at: Vec<u32>,
-    name_len: Vec<u16>,
     parent: Vec<u32>,
     size: Vec<u32>,
     big: HashMap<u32, u64>,
@@ -152,7 +154,6 @@ impl Table {
             root,
             text: Vec::new(),
             name_at: Vec::new(),
-            name_len: Vec::new(),
             parent: Vec::new(),
             size: Vec::new(),
             big: HashMap::new(),
@@ -188,7 +189,6 @@ impl Table {
     fn reserve(&mut self, n: usize, text: usize) {
         self.text.reserve_exact(text);
         self.name_at.reserve_exact(n);
-        self.name_len.reserve_exact(n);
         self.parent.reserve_exact(n);
         self.size.reserve_exact(n);
         self.modified.reserve(n);
@@ -243,36 +243,49 @@ impl Table {
 
     /// Appends the name to the buffer; a new item's columns come after.
     fn set_name(&mut self, id: u32, name: &str) {
-        if self.steady && self.text.capacity() - self.text.len() < name.len() {
+        if self.steady && self.text.capacity() - self.text.len() < name.len() + 3 {
             self.text.reserve_exact((self.text.len() / 64).max(name.len() + (1 << 16)));
         }
-        let len = name.len() as u16;
         let at = self.place_name(name);
         if id as usize == self.name_at.len() {
             self.name_at.push(at);
-            self.name_len.push(len);
         } else {
             self.name_at[id as usize] = at;
-            self.name_len[id as usize] = len;
         }
     }
 
     /// Where the name is in the buffer, added unless it is there already.
     fn place_name(&mut self, name: &str) -> u32 {
         let at = self.text.len() as u32;
-        if self.steady {
-            self.text.extend_from_slice(name.as_bytes());
-            return at;
+        if !self.steady {
+            let key = fx(name.as_bytes());
+            if let Some(&was) = self.same.get(&key) {
+                if self.stored(was) == name.as_bytes() {
+                    return was;
+                }
+            }
+            self.same.insert(key, at);
         }
-        let key = fx(name.as_bytes());
-        if let Some(&was) = self.same.get(&key) {
-            if self.text.get(was as usize..was as usize + name.len()) == Some(name.as_bytes()) {
-                return was;
+        // Few names are longer than a byte can say.
+        match u8::try_from(name.len()) {
+            Ok(n) if n < LONG_NAME => self.text.push(n),
+            _ => {
+                self.text.push(LONG_NAME);
+                self.text.extend_from_slice(&(name.len() as u16).to_le_bytes());
             }
         }
-        self.same.insert(key, at);
         self.text.extend_from_slice(name.as_bytes());
         at
+    }
+
+    /// The name whose length is at `at`.
+    fn stored(&self, at: u32) -> &[u8] {
+        let at = at as usize;
+        let (from, len) = match self.text[at] {
+            LONG_NAME => (at + 3, usize::from(u16::from_le_bytes([self.text[at + 1], self.text[at + 2]]))),
+            n => (at + 1, usize::from(n)),
+        };
+        &self.text[from..from + len]
     }
 
     fn set_attributes(&mut self, id: u32, attributes: u32) {
@@ -309,7 +322,6 @@ impl Table {
             m.capacity() * (size_of::<(K, V)>() + 1)
         }
         let columns = (self.name_at.capacity() + self.parent.capacity() + self.size.capacity()) * 4
-            + self.name_len.capacity() * 2
             + (self.modified.secs.capacity() + self.created.secs.capacity()) * 4
             + self.attributes.capacity() * 2
             + self.flags.capacity();
@@ -326,7 +338,6 @@ impl Table {
         self.same = HashMap::new();
         self.text.shrink_to_fit();
         self.name_at.shrink_to_fit();
-        self.name_len.shrink_to_fit();
         self.parent.shrink_to_fit();
         self.size.shrink_to_fit();
         self.big.shrink_to_fit();
@@ -340,8 +351,7 @@ impl Table {
     }
 
     pub fn name(&self, id: u32) -> &str {
-        let at = self.name_at[id as usize] as usize;
-        text(&self.text[at..at + self.name_len[id as usize] as usize])
+        text(self.stored(self.name_at[id as usize]))
     }
 
     /// `search::lower` of the name.
@@ -841,11 +851,17 @@ mod tests {
         let mut t = Table::new(PathBuf::from("/r"));
         let (a, b) = (t.push(ROOT, &item("a", Kind::Dir)), t.push(ROOT, &item("b", Kind::Dir)));
         let (x, y) = (t.push(a, &item("index.js", Kind::File)), t.push(b, &item("index.js", Kind::File)));
-        assert_eq!(t.text.len(), "abindex.js".len());
+        // Each name is kept after its length, the root's empty one too.
+        assert_eq!(t.text.len(), "abindex.js".len() + 4);
         t.update(y, &item("main.js", Kind::File));
         assert_eq!((t.name(x), t.name(y)), ("index.js", "main.js"));
         let back = Table::decode(&t.encode().unwrap()).unwrap();
-        assert_eq!(back.text.len(), "abindex.jsmain.js".len());
+        assert_eq!(back.text.len(), "abindex.jsmain.js".len() + 5);
+        let long = "n".repeat(300);
+        let z = t.push(a, &item(&long, Kind::File));
+        assert_eq!((t.name(z), t.name(x)), (long.as_str(), "index.js"));
+        let back = Table::decode(&t.encode().unwrap()).unwrap();
+        assert_eq!(back.name(back.locate(&Path::new("/r/a").join(&long)).unwrap()), long);
         assert_eq!(back.path(back.locate(Path::new("/r/b/main.js")).unwrap()), Path::new("/r/b/main.js"));
         assert!(back.same.is_empty());
     }
