@@ -46,10 +46,76 @@ struct Run {
     count: u32,
 }
 
-/// Milliseconds in 48 bits, about 4,000 years either side of 1970.
-type Time = [u8; 6];
-const TIME_MIN: i64 = -(1 << 47);
-const TIME_MAX: i64 = (1 << 47) - 1;
+/// Times to the second from 1970, which is as much as anyone reads of them.
+/// Those that do not fit are kept exactly on the side, as are times within
+/// the first second, since 0 stands for none.
+#[derive(Default)]
+struct Times {
+    secs: Vec<u32>,
+    odd: HashMap<u32, i64>,
+}
+
+const ODD: u32 = u32::MAX;
+
+impl Times {
+    fn push(&mut self, ms: i64) {
+        self.secs.push(0);
+        self.set(self.secs.len() as u32 - 1, ms);
+    }
+
+    fn set(&mut self, id: u32, ms: i64) {
+        match secs(ms) {
+            Some(s) => {
+                self.secs[id as usize] = s;
+                self.odd.remove(&id);
+            }
+            None => {
+                self.secs[id as usize] = ODD;
+                self.odd.insert(id, ms);
+            }
+        }
+    }
+
+    fn get(&self, id: u32) -> i64 {
+        match self.secs[id as usize] {
+            0 => NO_TIME,
+            ODD => self.odd.get(&id).copied().unwrap_or(NO_TIME),
+            s => i64::from(s) * 1000,
+        }
+    }
+
+    /// Whether the time is kept in seconds, and not on the side.
+    fn in_secs(&self, id: u32) -> bool {
+        !matches!(self.secs[id as usize], 0 | ODD)
+    }
+
+    fn reserve(&mut self, n: usize) {
+        self.secs.reserve_exact(n);
+    }
+
+    fn shrink(&mut self) {
+        self.secs.shrink_to_fit();
+        self.odd.shrink_to_fit();
+    }
+}
+
+fn secs(ms: i64) -> Option<u32> {
+    if ms == NO_TIME {
+        return Some(0);
+    }
+    let s = ms.div_euclid(1000);
+    (1..i64::from(ODD)).contains(&s).then_some(s as u32)
+}
+
+/// The time as the table keeps it, which is `exact` for when folders were made.
+pub(super) fn kept_time(ms: i64, exact: bool) -> i64 {
+    match secs(ms) {
+        Some(0) => NO_TIME,
+        Some(_) if exact => ms,
+        Some(s) => i64::from(s) * 1000,
+        None => ms,
+    }
+}
 
 /// Sizes from this one up are kept in `big`.
 const BIG: u32 = u32::MAX;
@@ -63,8 +129,8 @@ pub(super) struct Table {
     parent: Vec<u32>,
     size: Vec<u32>,
     big: HashMap<u32, u64>,
-    modified: Vec<Time>,
-    created: Vec<Time>,
+    modified: Times,
+    created: Times,
     /// The low half of each item's attributes; few have any bit above it.
     attributes: Vec<u16>,
     high: HashMap<u32, u16>,
@@ -90,8 +156,8 @@ impl Table {
             parent: Vec::new(),
             size: Vec::new(),
             big: HashMap::new(),
-            modified: Vec::new(),
-            created: Vec::new(),
+            modified: Times::default(),
+            created: Times::default(),
             attributes: Vec::new(),
             high: HashMap::new(),
             same: HashMap::new(),
@@ -125,8 +191,8 @@ impl Table {
         self.name_len.reserve_exact(n);
         self.parent.reserve_exact(n);
         self.size.reserve_exact(n);
-        self.modified.reserve_exact(n);
-        self.created.reserve_exact(n);
+        self.modified.reserve(n);
+        self.created.reserve(n);
         self.attributes.reserve_exact(n);
         self.flags.reserve_exact(n);
     }
@@ -154,9 +220,9 @@ impl Table {
         self.set_name(id, &found.name);
         self.parent.push(parent);
         self.size.push(0);
+        self.modified.push(found.modified);
+        self.created.push(found.created);
         self.set_size(id, found);
-        self.modified.push(time(found.modified));
-        self.created.push(time(found.created));
         self.attributes.push(0);
         self.set_attributes(id, found.attributes);
         let shallow = found.kind == Kind::Dir && !found.descend;
@@ -217,7 +283,15 @@ impl Table {
         };
     }
 
+    /// A folder has no size of its own, so its place holds the milliseconds
+    /// of when it was made, which tell apart folders made in the same second.
     fn set_size(&mut self, id: u32, found: &Found) {
+        if found.kind == Kind::Dir {
+            let ms = if self.created.in_secs(id) { found.created.rem_euclid(1000) as u32 } else { 0 };
+            self.size[id as usize] = ms;
+            self.big.remove(&id);
+            return;
+        }
         let size = if found.kind == Kind::File { found.size } else { 0 };
         if size >= u64::from(BIG) {
             self.size[id as usize] = BIG;
@@ -236,12 +310,13 @@ impl Table {
         }
         let columns = (self.name_at.capacity() + self.parent.capacity() + self.size.capacity()) * 4
             + self.name_len.capacity() * 2
-            + (self.modified.capacity() + self.created.capacity()) * size_of::<Time>()
+            + (self.modified.secs.capacity() + self.created.secs.capacity()) * 4
             + self.attributes.capacity() * 2
             + self.flags.capacity();
         let kids =
             map(&self.kids) + map(&self.more) + self.more.values().map(|m| m.capacity() * 4).sum::<usize>();
-        self.text.capacity() + columns + kids + map(&self.big) + map(&self.high)
+        let times = map(&self.modified.odd) + map(&self.created.odd);
+        self.text.capacity() + columns + kids + map(&self.big) + map(&self.high) + times
     }
 
     /// Gives back what was reserved for growth, once fully read. Items that
@@ -255,8 +330,8 @@ impl Table {
         self.parent.shrink_to_fit();
         self.size.shrink_to_fit();
         self.big.shrink_to_fit();
-        self.modified.shrink_to_fit();
-        self.created.shrink_to_fit();
+        self.modified.shrink();
+        self.created.shrink();
         self.attributes.shrink_to_fit();
         self.high.shrink_to_fit();
         self.flags.shrink_to_fit();
@@ -289,6 +364,9 @@ impl Table {
     }
 
     pub fn size(&self, id: u32) -> u64 {
+        if self.kind(id) == Kind::Dir {
+            return 0;
+        }
         match self.size[id as usize] {
             BIG => self.big.get(&id).copied().unwrap_or(u64::from(BIG)),
             n => u64::from(n),
@@ -296,11 +374,12 @@ impl Table {
     }
 
     pub fn modified(&self, id: u32) -> i64 {
-        ms(self.modified[id as usize])
+        self.modified.get(id)
     }
 
     pub fn created(&self, id: u32) -> i64 {
-        ms(self.created[id as usize])
+        let t = self.created.get(id);
+        if self.kind(id) == Kind::Dir && self.created.in_secs(id) { t + i64::from(self.size[id as usize]) } else { t }
     }
 
     pub fn attributes(&self, id: u32) -> u32 {
@@ -402,8 +481,8 @@ impl Table {
         let size = if found.kind == Kind::File { found.size } else { 0 };
         self.name(id) == found.name
             && self.size(id) == size
-            && self.modified[id as usize] == time(found.modified)
-            && self.created[id as usize] == time(found.created)
+            && self.modified(id) == kept_time(found.modified, false)
+            && self.created(id) == kept_time(found.created, self.kind(id) == Kind::Dir)
             && self.attributes(id) == found.attributes
     }
 
@@ -414,9 +493,9 @@ impl Table {
             self.set_name(id, &found.name);
             self.flags[i] = self.flags[i] & !LOWER | if is_lower(&found.name) { LOWER } else { 0 };
         }
+        self.modified.set(id, found.modified);
+        self.created.set(id, found.created);
         self.set_size(id, found);
-        self.modified[i] = time(found.modified);
-        self.created[i] = time(found.created);
         self.set_attributes(id, found.attributes);
     }
 
@@ -433,6 +512,8 @@ impl Table {
             self.more.remove(&at);
             self.big.remove(&at);
             self.high.remove(&at);
+            self.modified.odd.remove(&at);
+            self.created.odd.remove(&at);
             self.dead += 1;
         }
     }
@@ -593,17 +674,6 @@ pub(super) fn lower_in<'a>(name: &str, buf: &'a mut String) -> &'a str {
         buf.extend(name.chars().flat_map(char::to_lowercase));
     }
     buf
-}
-
-fn time(ms: i64) -> Time {
-    let v = if ms == NO_TIME { TIME_MIN } else { ms.clamp(TIME_MIN + 1, TIME_MAX) };
-    let b = v.to_le_bytes();
-    [b[0], b[1], b[2], b[3], b[4], b[5]]
-}
-
-fn ms(t: Time) -> i64 {
-    let v = i64::from_le_bytes([t[0], t[1], t[2], t[3], t[4], t[5], 0, 0]) << 16 >> 16;
-    if v == TIME_MIN { NO_TIME } else { v }
 }
 
 /// Names only ever enter the buffer as `&str`, or are checked on loading.
@@ -787,19 +857,21 @@ mod tests {
         let g = t.push(a, &Found { size: huge, modified: NO_TIME, created: -11_644_473_600_000, ..item("g", Kind::File) });
         t.update(f, &Found { size: u64::from(u32::MAX), modified: 1_700_000_000_123, ..item("Ünï.TXT", Kind::File) });
         assert_eq!((t.size(g), t.modified(g), t.created(g)), (huge, NO_TIME, -11_644_473_600_000));
-        assert_eq!((t.size(f), t.modified(f)), (u64::from(u32::MAX), 1_700_000_000_123));
+        // Times are kept to the second.
+        assert_eq!((t.size(f), t.modified(f)), (u64::from(u32::MAX), 1_700_000_000_000));
+        assert!(t.holds(f, &Found { size: u64::from(u32::MAX), modified: 1_700_000_000_999, ..item("Ünï.TXT", Kind::File) }));
         let found = Found { size: huge, modified: NO_TIME, created: -11_644_473_600_000, ..item("g", Kind::File) };
         assert!(t.holds(g, &found));
-        // Beyond what six bytes hold, times are kept at the nearest end.
+        // Far times are kept as they are.
         t.update(g, &Found { modified: i64::MAX, created: i64::MIN + 1, ..found });
-        assert_eq!((t.modified(g), t.created(g)), (TIME_MAX, TIME_MIN + 1));
+        assert_eq!((t.modified(g), t.created(g)), (i64::MAX, i64::MIN + 1));
         t.update(f, &Found { size: 3, ..item("Ünï.TXT", Kind::File) });
         assert_eq!(t.size(f), 3);
         let back = Table::decode(&t.encode().unwrap()).unwrap();
         let copied = back.locate(Path::new("/r/A/g")).unwrap();
-        assert_eq!((back.size(copied), back.modified(copied)), (huge, TIME_MAX));
+        assert_eq!((back.size(copied), back.modified(copied)), (huge, i64::MAX));
         t.remove(g);
-        assert!(t.big.is_empty());
+        assert!(t.big.is_empty() && !t.modified.odd.contains_key(&g) && !t.created.odd.contains_key(&g));
         let pinned = t.push(ROOT, &Found { attributes: 0x8_0020, ..item("pinned", Kind::File) });
         let back = Table::decode(&t.encode().unwrap()).unwrap();
         assert_eq!(back.attributes(back.locate(Path::new("/r/pinned")).unwrap()), 0x8_0020);

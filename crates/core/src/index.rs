@@ -21,7 +21,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, RwLock, RwLockReadGu
 use std::time::{Duration, Instant};
 
 mod table;
-use table::{lower_in, Found, Table, NO_TIME, ROOT};
+use table::{kept_time, lower_in, Found, Table, NO_TIME, ROOT};
 
 /// Quiet time after a change before it is taken in.
 const SETTLE: Duration = Duration::from_millis(500);
@@ -942,7 +942,7 @@ impl Planner<'_> {
 /// things; Windows carries creation times over to files that replace
 /// others, but not to folders.
 fn same(t: &Table, id: u32, f: &Found) -> bool {
-    let (was, now) = (t.created(id), f.created);
+    let (was, now) = (t.created(id), kept_time(f.created, f.kind == Kind::Dir));
     t.kind(id) == f.kind
         && t.is_whole_dir(id) == descends(f)
         && (!descends(f) || was == now || was == NO_TIME || now == NO_TIME)
