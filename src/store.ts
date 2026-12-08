@@ -2383,7 +2383,8 @@ export async function askAgent(id: number, text: string) {
     timer = setInterval(() => void follow(), 120);
     const reply = await api.agentAsk(job, root, scope, user, locale.peek() === "ko", turns, known?.text ?? null);
     show(reply.trail);
-    if (current()) patchMessage(id, message, { reply });
+    failed = !!reply.stopped;
+    if (current()) patchMessage(id, message, { reply, error: reply.stopped ?? null });
   } catch (e) {
     failed = true;
     if (current()) patchMessage(id, message, { error: asError(e) });

@@ -231,12 +231,26 @@ pub struct Reply {
     pub links: Vec<Link>,
     /// A rule that it suggests, for the user to look at before it is saved.
     pub rule: Option<Rule>,
+    /// Why it stopped before it was done. What it saw and did before stays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<Error>,
 }
 
 /// Works as the model asks: looks around, and with a `Gate` makes the
 /// changes that the user accepts, until the model answers.
 pub fn ask(req: &Request<'_>, progress: &Progress) -> Result<Reply> {
     let mut view = View::new(req, progress)?;
+    match converse(req, progress, &mut view) {
+        // What was seen and done so far stays in front of the person, with
+        // why it stopped.
+        Err(e) if e.code != Code::Cancelled && !view.trail.is_empty() => {
+            Ok(Reply { stopped: Some(e), ..view.reply(String::new(), None, false, vec![], &Value::Null, &[]) })
+        }
+        replied => replied,
+    }
+}
+
+fn converse(req: &Request<'_>, progress: &Progress, view: &mut View<'_>) -> Result<Reply> {
     let sees = Sees {
         contents: req.settings.send_contents,
         images: req.settings.send_images,
@@ -258,7 +272,6 @@ pub fn ask(req: &Request<'_>, progress: &Progress) -> Result<Reply> {
     let asked = messages.len();
 
     let mut fixes = 0;
-    let mut plan = Vec::new();
     // Looks already taken. Their results do not change until something is
     // changed, but small models sometimes ask for them again and again.
     let mut taken = HashSet::new();
@@ -285,29 +298,22 @@ pub fn ask(req: &Request<'_>, progress: &Progress) -> Result<Reply> {
                 let wanted = strings(&reply["items"]);
                 let steps = plan_of(&reply["plan"]);
                 if !steps.is_empty() {
-                    plan = steps;
-                    progress.planned(&plan);
+                    view.plan = steps;
+                    progress.planned(&view.plan);
                 }
-                let done = |view: View<'_>, text: String, plan: Vec<PlanStep>, draft: Option<Draft>, proposed: bool, rejected: Vec<Failure>| {
-                    let choices = if reply["do"] == "ask" { short(&reply["choices"], MAX_CHOICES) } else { vec![] };
-                    let next = short(&reply["next"], MAX_NEXT);
-                    let links = if reply["do"] == "answer" { view.links(&wanted) } else { vec![] };
-                    let View { looked, trail, batches, mut turned_down, .. } = view;
-                    turned_down.extend(rejected);
-                    Reply { text, looked, trail, batches, draft, proposed, rejected: turned_down, plan, choices, next, links, rule: None }
-                };
                 let action = reply["do"].as_str().unwrap_or("propose");
                 let pattern = reply["pattern"].as_str().unwrap_or("").trim();
                 // Viewing the same pictures again goes on with the next ones.
                 let repeated = matches!(action, "list" | "find" | "peek" | "survey" | "trend" | "read" | "grep" | "about")
                     && !taken.insert(format!("{action}\n{pattern}\n{}", wanted.join("\n")));
+                // Looks without items are at the open folder, except at single files.
                 let looks = match action {
-                    "list" | "peek" | "view" => !wanted.is_empty(),
+                    "peek" => !wanted.is_empty(),
                     "read" => !wanted.is_empty() && sees.contents,
                     "grep" | "skim" => sees.contents,
                     "trend" => sees.trend,
                     "about" => sees.meaning,
-                    "find" | "survey" => true,
+                    "list" | "view" | "find" | "survey" => true,
                     _ => false,
                 };
                 if looks {
@@ -317,23 +323,23 @@ pub fn ask(req: &Request<'_>, progress: &Progress) -> Result<Reply> {
                     _ if repeated => {
                         again.push_str("You did exactly this already, and its result is above. Do not repeat it: look at something else, or use propose, ask or answer.");
                     }
-                    ("list", _) if looks => again = view.list(&wanted),
+                    ("list", _) => again = view.list(&wanted),
                     ("find", _) => again = view.find(pattern)?,
                     ("peek", _) if looks => again = view.peek(&wanted)?,
                     ("read", _) if looks => again = view.read(&wanted, pattern)?,
                     ("grep", _) if looks => again = view.grep(&wanted, pattern)?,
-                    ("view", _) if looks => again = view.view(&wanted)?,
+                    ("view", _) => again = view.view(&wanted)?,
                     ("skim", _) if looks => again = view.skim(&wanted)?,
                     ("survey", _) => again = view.survey(&wanted)?,
                     ("trend", _) if looks => again = view.trend(&wanted, pattern),
                     ("about", _) if looks => again = view.about(pattern)?,
                     ("rule", changes) => match rule_of(req, pattern, changes) {
-                        Ok(rule) => return Ok(Reply { rule: Some(rule), ..done(view, text, plan, None, false, vec![]) }),
+                        Ok(rule) => return Ok(Reply { rule: Some(rule), ..view.reply(text, None, false, vec![], &reply, &wanted) }),
                         Err(e) if may_fix => {
                             fixes += 1;
                             again = explain(&[ops::failure(Path::new(pattern), e)]);
                         }
-                        Err(e) => return Ok(done(view, text, plan, None, false, vec![ops::failure(Path::new(pattern), e)])),
+                        Err(e) => return Ok(view.reply(text, None, false, vec![ops::failure(Path::new(pattern), e)], &reply, &wanted)),
                     },
                     ("propose", Some(changes)) => {
                         let (draft, rejected) = view.draft(changes)?;
@@ -341,12 +347,12 @@ pub fn ask(req: &Request<'_>, progress: &Progress) -> Result<Reply> {
                             fixes += 1;
                             again = explain(&rejected);
                         } else if draft.steps.is_empty() {
-                            return Ok(done(view, text, plan, None, true, rejected));
+                            return Ok(view.reply(text, None, true, rejected, &reply, &wanted));
                         } else if let Some(gate) = req.gate {
                             view.say(&text);
                             let Some(picked) = gate.decide(&draft, progress)? else {
                                 view.declined(draft);
-                                return Ok(done(view, String::new(), plan, None, false, rejected));
+                                return Ok(view.reply(String::new(), None, false, rejected, &reply, &wanted));
                             };
                             let (report, moved) = run(&draft, &picked, progress);
                             let report = gate.record(report);
@@ -360,10 +366,17 @@ pub fn ask(req: &Request<'_>, progress: &Progress) -> Result<Reply> {
                             taken.clear();
                             fixes = 0;
                         } else {
-                            return Ok(done(view, text, plan, Some(draft), true, rejected));
+                            return Ok(view.reply(text, Some(draft), true, rejected, &reply, &wanted));
                         }
                     }
-                    _ => return Ok(done(view, text, plan, None, false, vec![])),
+                    ("answer" | "ask", _) => return Ok(view.reply(text, None, false, vec![], &reply, &wanted)),
+                    // A look it cannot take, or changes it left out: it is
+                    // told why, rather than its words taken as the answer.
+                    _ if may_fix => {
+                        fixes += 1;
+                        again = unusable(action, !wanted.is_empty(), sees);
+                    }
+                    _ => return Ok(view.reply(text, None, false, vec![], &reply, &wanted)),
                 }
             }
         }
@@ -378,8 +391,29 @@ pub fn ask(req: &Request<'_>, progress: &Progress) -> Result<Reply> {
     Err(Error::new(Code::AiResponse, "The model kept looking without an answer."))
 }
 
+/// Why a reply was not acted on, and what can be done instead.
+fn unusable(action: &str, items: bool, sees: Sees) -> String {
+    let actions = actions(sees);
+    let why = if action == "propose" {
+        "there were no \"changes\""
+    } else if !actions.contains(&action) {
+        "it cannot be used here"
+    } else if !items {
+        "it needs files in \"items\""
+    } else {
+        "it cannot be used like that"
+    };
+    let action: String = action.chars().take(40).collect();
+    format!(
+        "{} was not done, as {why}. Use one of {} with what it needs, or answer if nothing is left to do.",
+        quoted(&action),
+        actions.join(", ")
+    )
+}
+
 /// Makes room in a long run by leaving out the oldest results after the
-/// request. Whether any were left out.
+/// request, and the changes and texts in the model's oldest replies.
+/// Whether any were left out.
 fn trim(messages: &mut [Value], asked: usize) -> bool {
     let size = |m: &Value| m["content"].as_str().map_or(0, str::len);
     let mut total: usize = messages.iter().map(size).sum();
@@ -389,13 +423,35 @@ fn trim(messages: &mut [Value], asked: usize) -> bool {
             break;
         }
         let before = size(&messages[i]);
-        if messages[i]["role"] == "user" && before > LEFT_OUT.len() {
-            messages[i]["content"] = json!(LEFT_OUT);
-            total -= before - LEFT_OUT.len();
+        let shorter = if messages[i]["role"] == "user" {
+            LEFT_OUT.to_owned()
+        } else {
+            brief(messages[i]["content"].as_str().unwrap_or(""))
+        };
+        // Short replies stay as they are, as their plan and items still help.
+        if shorter.len() + 200 < before || (messages[i]["role"] == "user" && shorter.len() < before) {
+            messages[i]["content"] = json!(shorter);
+            total -= before - shorter.len();
             trimmed = true;
         }
     }
     trimmed
+}
+
+/// An earlier reply of the model, without the changes and texts it held.
+fn brief(content: &str) -> String {
+    let Ok(reply) = ai::object(content) else {
+        return json!({ "say": "", "note": "This reply was left out to save room." }).to_string();
+    };
+    let say: String = reply["say"].as_str().unwrap_or("").chars().take(300).collect();
+    let items: Vec<String> = strings(&reply["items"]).iter().take(20).map(|s| s.chars().take(100).collect()).collect();
+    let pattern: String = reply["pattern"].as_str().unwrap_or("").chars().take(100).collect();
+    let mut brief = json!({ "say": say, "do": reply["do"], "items": items, "pattern": pattern });
+    let changes = reply["changes"].as_array().map_or(0, Vec::len);
+    if changes > 0 {
+        brief["note"] = json!(format!("Its {changes} changes were left out to save room."));
+    }
+    brief.to_string()
 }
 
 /// What the model says in a reply that is still coming in.
@@ -483,7 +539,7 @@ fn instructions(korean: bool, Sees { contents, images, trend, meaning }: Sees) -
     }
     if images {
         sees.push_str(" You can also view pictures: the app shows photos, screenshots, scans and video frames to a model that describes each in a few words.");
-        peek.push_str(&format!("\n- \"view\": see what the pictures in \"items\" show: photos, screenshots, scans and videos. Each comes back with its kind (photo, screenshot, document, graphic or other), a short description, whether it looks poor (blurred, dark or taken by accident), and when a photo was taken. Use it to sort, name or clean up pictures by what they show, such as people, places, occasions, screenshots, documents and receipts. Wildcards such as \"*.jpg\" or \"Photos/**/*\" and folders reach many at once. Up to {MAX_VIEW} are seen at a time: view the same items again for the next ones. Then move them by id into folders named after what they have in common."));
+        peek.push_str(&format!("\n- \"view\": see what the pictures in \"items\" show: photos, screenshots, scans and videos. Each comes back with its kind (photo, screenshot, document, graphic or other), a short description, whether it looks poor (blurred, dark or taken by accident), and when a photo was taken. Use it to sort, name or clean up pictures by what they show, such as people, places, occasions, screenshots, documents and receipts. Wildcards such as \"*.jpg\" or \"Photos/**/*\" and folders reach many at once, and no items the open folder. Up to {MAX_VIEW} are seen at a time: view the same items again for the next ones. Then move them by id into folders named after what they have in common."));
     }
     if meaning {
         peek.push_str(&format!("\n- \"about\": find files below the open folder by what their text is about, also when their names do not say it. \"pattern\" describes the subject in a few words, such as \"tax returns\" or \"meeting notes about the budget\". Up to {MAX_ABOUT} documents come back, closest first. Only documents in folders that the person chose for this are found, so use find for anything else."));
@@ -507,7 +563,7 @@ Always reply with exactly one JSON object:
 {{"say": "short text in {language}", "do": "answer", "items": [], "pattern": "", "changes": [], "plan": [], "choices": [], "next": []}}
 
 "do" is one of:
-- "list": look inside folders first. "items" has up to {MAX_FOLDERS} folders.
+- "list": look inside folders first. "items" has up to {MAX_FOLDERS} folders, or none for the open folder.
 - "find": search all subfolders by name. "pattern" has words or a wildcard such as *.pdf.
 - "survey": totals for whole folders with everything below them: kinds of files, sizes, years, the largest files, empty folders and copies. "items" has up to {MAX_FOLDERS} folders, or none for the open folder. Use it first for large or deep folders and for questions about what takes up space.{peek}
 - "propose": suggest "changes". Use it whenever the person wants anything renamed, moved, sorted, cleaned up, restructured or written, also if they only ask for a suggestion. The app answers with what was done and how the folder looks now.
@@ -543,7 +599,8 @@ Base changes on what you have seen. Look into a folder before you change what is
     )
 }
 
-fn body(messages: &[Value], sees: Sees) -> Value {
+/// What the model may do, as far as the settings let it see.
+fn actions(sees: Sees) -> Vec<&'static str> {
     let mut actions = vec!["list", "find", "survey"];
     if sees.trend {
         actions.push("trend");
@@ -558,6 +615,11 @@ fn body(messages: &[Value], sees: Sees) -> Value {
         actions.push("view");
     }
     actions.extend(["propose", "rule", "ask", "answer"]);
+    actions
+}
+
+fn body(messages: &[Value], sees: Sees) -> Value {
+    let actions = actions(sees);
     let text = json!({ "type": "string" });
     let list = json!({ "type": "array", "items": { "type": "string" } });
     let step = json!({
@@ -884,6 +946,8 @@ struct View<'a> {
     views_left: usize,
     /// Why pictures cannot be seen, once that is clear.
     blind: Option<String>,
+    /// What the model means to do, step by step.
+    plan: Vec<PlanStep>,
 }
 
 impl<'a> View<'a> {
@@ -913,6 +977,7 @@ impl<'a> View<'a> {
             viewed: HashSet::new(),
             views_left: MAX_VIEWS,
             blind: None,
+            plan: vec![],
         })
     }
 
@@ -934,6 +999,39 @@ impl<'a> View<'a> {
         let said = self.trail.iter().rev().find_map(|e| if let Event::Say { text } = e { Some(text.as_str()) } else { None });
         if !text.is_empty() && said != Some(text) {
             self.happened(Event::Say { text: text.to_owned() });
+        }
+    }
+
+    /// The reply to the person, with what was seen and done so far. `reply`
+    /// is the model's last one, and `wanted` its items.
+    fn reply(
+        &mut self,
+        text: String,
+        draft: Option<Draft>,
+        proposed: bool,
+        rejected: Vec<Failure>,
+        reply: &Value,
+        wanted: &[&str],
+    ) -> Reply {
+        let choices = if reply["do"] == "ask" { short(&reply["choices"], MAX_CHOICES) } else { vec![] };
+        let next = short(&reply["next"], MAX_NEXT);
+        let links = if reply["do"] == "answer" { self.links(wanted) } else { vec![] };
+        let mut turned_down = std::mem::take(&mut self.turned_down);
+        turned_down.extend(rejected);
+        Reply {
+            text,
+            looked: std::mem::take(&mut self.looked),
+            trail: std::mem::take(&mut self.trail),
+            batches: std::mem::take(&mut self.batches),
+            draft,
+            proposed,
+            rejected: turned_down,
+            plan: std::mem::take(&mut self.plan),
+            choices,
+            next,
+            links,
+            rule: None,
+            stopped: None,
         }
     }
 
@@ -1205,6 +1303,7 @@ impl<'a> View<'a> {
     }
 
     fn list(&mut self, wanted: &[&str]) -> String {
+        let wanted = if wanted.is_empty() { &[""][..] } else { wanted };
         let mut text = String::new();
         for spec in wanted.iter().take(MAX_FOLDERS) {
             let listed = self.folder(spec).and_then(|dir| {
@@ -1215,7 +1314,7 @@ impl<'a> View<'a> {
                 Ok((entries, dir)) => {
                     self.looked.push(self.relative(&dir));
                     self.note("list", self.told_dir(&dir), Some(entries.len()));
-                    let name = quoted(&self.told(&dir));
+                    let name = quoted(&self.named(&dir));
                     text.push_str(&format!("Folder {name} has {} items:\n", entries.len()));
                     text.push_str(&self.lines(entries, |_, e| e.name().to_string_lossy().into_owned()));
                 }
@@ -1527,6 +1626,7 @@ impl<'a> View<'a> {
         if let Some(why) = &self.blind {
             return Ok(format!("Pictures cannot be seen: {why}\n"));
         }
+        let wanted = if wanted.is_empty() { &[""][..] } else { wanted };
         let mut text = String::new();
         let (mut pictures, mut seen) = (Vec::new(), HashSet::new());
         let (mut more, mut cloud) = (0, 0);
@@ -2852,6 +2952,66 @@ mod tests {
         let kept: Vec<bool> = messages.iter().map(|m| m["content"] != LEFT_OUT).collect();
         assert_eq!(kept, [true, true, true, false, true, false, true, true, true, true]);
         assert!(!trim(&mut messages, 2));
+
+        // A reply that held a long text keeps what it did, without the text.
+        let write = json!({"say":"목록을 씁니다.", "do":"propose", "items":[], "pattern":"", "plan":[], "changes":[
+            {"op":"write", "items":[], "folder":"", "name":"목록.md", "text": "가".repeat(MAX_CONTEXT)}]});
+        let mut messages = vec![message("system", "s"), message("user", "request"), message("assistant", &write.to_string())];
+        for _ in 0..2 {
+            messages.push(message("user", "결과"));
+            messages.push(message("assistant", "{}"));
+        }
+        assert!(trim(&mut messages, 2));
+        let brief: Value = serde_json::from_str(messages[2]["content"].as_str().unwrap()).unwrap();
+        assert_eq!((brief["say"].as_str(), brief["do"].as_str()), (Some("목록을 씁니다."), Some("propose")));
+        assert!(brief["note"].as_str().unwrap().contains("1 changes were left out"));
+        assert!(messages.iter().map(|m| m["content"].as_str().unwrap().len()).sum::<usize>() < 1000);
+    }
+
+    #[test]
+    fn looks_it_cannot_take_are_explained_not_taken_as_the_answer() {
+        let tmp = folder(&["a.txt", "b.txt"]);
+        let (settings, server) = model(vec![
+            json!({"say":"폴더를 살펴봅니다.", "do":"list", "items":[]}).to_string(),
+            json!({"say":"읽어 봅니다.", "do":"read", "items":["a.txt"]}).to_string(),
+            json!({"say":"정리합니다.", "do":"propose", "changes":[]}).to_string(),
+            json!({"say":"파일이 두 개 있습니다.", "do":"answer"}).to_string(),
+        ]);
+        let reply = ask(&request(&settings, tmp.path(), &[]), &Progress::default()).unwrap();
+        assert_eq!(reply.text, "파일이 두 개 있습니다.");
+        assert!(reply.stopped.is_none() && !reply.proposed);
+        let requests = server.join().unwrap();
+        let listed = told_after(&requests, 1);
+        assert!(listed.contains("has 2 items") && listed.contains(r#""a.txt""#), "no items list the open folder: {listed}");
+        let read = told_after(&requests, 2);
+        assert!(read.starts_with(r#""read" was not done, as it cannot be used here"#) && !read.contains("1: a.txt"), "{read}");
+        assert!(told_after(&requests, 3).contains("there were no \"changes\""));
+
+        // Past the corrections it may make, its words end the turn as before.
+        let (settings, server) = model(vec![json!({"say":"x", "do":"skim", "items":[]}).to_string(); MAX_FIXES + 1]);
+        let reply = ask(&request(&settings, tmp.path(), &[]), &Progress::default()).unwrap();
+        assert_eq!(reply.text, "x");
+        assert_eq!(server.join().unwrap().len(), MAX_FIXES + 1);
+    }
+
+    #[test]
+    fn what_was_done_stays_when_the_model_fails_later() {
+        let tmp = folder(&["a.jpg"]);
+        let mut replies = vec![json!({"say":"모읍니다.", "do":"propose", "items":[], "pattern":"", "changes":[
+            {"op":"move", "items":["a.jpg"], "folder":"사진", "name":"", "text":""}]}).to_string()];
+        replies.extend(vec!["not json".to_owned(); MAX_FIXES + 1]);
+        let (settings, server) = model(replies);
+        let gate = Picks::new(vec![Some(vec![])]);
+        let reply = ask(&Request { gate: Some(&gate), ..request(&settings, tmp.path(), &[]) }, &Progress::default()).unwrap();
+        assert_eq!(reply.stopped.map(|e| e.code), Some(Code::AiResponse));
+        assert_eq!((reply.batches.len(), reply.batches[0].done), (1, 1));
+        assert_eq!(tree(tmp.path()), ["사진/a.jpg"]);
+        server.join().unwrap();
+
+        // Nothing seen or done yet: the request just fails.
+        let (settings, server) = model(vec!["not json".to_owned(); MAX_FIXES + 1]);
+        assert_eq!(ask(&request(&settings, tmp.path(), &[]), &Progress::default()).unwrap_err().code, Code::AiResponse);
+        server.join().unwrap();
     }
 
     #[test]
@@ -3008,8 +3168,9 @@ mod tests {
 
         let look = json!({"say":"", "do":"find", "pattern":"a"}).to_string();
         let (settings, server) = model(vec![look; MAX_ROUNDS]);
-        let error = ask(&request(&settings, tmp.path(), &[]), &Progress::default()).unwrap_err();
-        assert_eq!(error.code, Code::AiResponse);
+        let reply = ask(&request(&settings, tmp.path(), &[]), &Progress::default()).unwrap();
+        assert_eq!(reply.stopped.map(|e| e.code), Some(Code::AiResponse));
+        assert!(reply.text.is_empty() && !reply.trail.is_empty(), "what it looked at stays");
         let requests = server.join().unwrap();
         assert!(requests.last().unwrap().to_string().contains("Do not look any further"));
         // The same look again only gets a reminder, not the same result.

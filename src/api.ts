@@ -515,6 +515,8 @@ export type AgentReply = {
   links: Link[];
   /** A folder rule it suggests, which is not saved yet. */
   rule: Rule | null;
+  /** Why it stopped before it was done. What it saw and did until then is kept. */
+  stopped?: AppError;
 };
 /** What a folder rule does to the files that match its search. */
 export type RuleAct = "move" | "rename" | "tag";
