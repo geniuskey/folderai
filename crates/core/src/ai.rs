@@ -178,6 +178,7 @@ fn read_stream(
     let reader = BufReader::new(response.body_mut().with_config().limit(8 * MAX_RESPONSE).reader());
     let (mut whole, mut streamed) = (String::new(), false);
     let (mut content, mut reasoning) = (String::new(), String::new());
+    let mut finish = Value::Null;
     for line in reader.lines() {
         progress.check()?;
         let line = line.map_err(connection)?;
@@ -197,11 +198,15 @@ fn read_stream(
             watch(&content);
         }
         reasoning.push_str(delta["reasoning_content"].as_str().unwrap_or(""));
+        if part["choices"][0]["finish_reason"].is_string() {
+            finish = part["choices"][0]["finish_reason"].clone();
+        }
     }
     if !streamed {
         return Ok((status, serde_json::from_str(&whole).unwrap_or(Value::Null)));
     }
-    Ok((status, json!({ "choices": [{ "message": { "content": content, "reasoning_content": reasoning } }] })))
+    let message = json!({ "content": content, "reasoning_content": reasoning });
+    Ok((status, json!({ "choices": [{ "message": message, "finish_reason": finish }] })))
 }
 
 pub(crate) fn error_message(reply: &Value) -> Option<String> {
@@ -228,7 +233,14 @@ pub(crate) fn complete(
     timeout: Duration,
     progress: Option<&Progress>,
 ) -> Result<String> {
-    complete_watched(settings, body, timeout, progress, None)
+    Ok(complete_watched(settings, body, timeout, progress, None)?.content)
+}
+
+/// The text of a reply.
+pub(crate) struct Completion {
+    pub content: String,
+    /// It reached `max_tokens` before it was done, so it is incomplete.
+    pub cut_off: bool,
 }
 
 /// Like `complete`. `watch` gets the reply so far, each time more of it comes.
@@ -238,7 +250,7 @@ pub(crate) fn complete_watched(
     timeout: Duration,
     progress: Option<&Progress>,
     watch: Option<&dyn Fn(&str)>,
-) -> Result<String> {
+) -> Result<Completion> {
     if !settings.enabled {
         return Err(Code::AiDisabled.into());
     }
@@ -270,11 +282,17 @@ pub(crate) fn complete_watched(
     if status != 200 {
         return Err(connection(format!("HTTP {status} {}", error_message(&reply).unwrap_or_default())));
     }
-    let message = &reply["choices"][0]["message"];
+    let choice = &reply["choices"][0];
+    let cut_off = choice["finish_reason"] == "length";
+    let message = &choice["message"];
     let content = message["content"].as_str().unwrap_or("").trim();
     // LM Studio can put a reasoning model's structured reply here instead.
-    let content = if content.is_empty() { message["reasoning_content"].as_str().unwrap_or("") } else { content };
-    Ok(content.to_owned())
+    // Unless the reply was cut off: then that is only unfinished thinking.
+    let content = match message["reasoning_content"].as_str() {
+        Some(reasoning) if content.is_empty() && !cut_off => reasoning,
+        _ => content,
+    };
+    Ok(Completion { content: content.to_owned(), cut_off })
 }
 
 /// The JSON object in a reply, without any reasoning or text around it.
@@ -758,6 +776,22 @@ mod tests {
         assert_eq!(ask(&scan, ROOT, &request(&s, "x")).unwrap_err().code, Code::AiResponse);
         server.join().unwrap();
         assert_eq!(scan.summary().size, 11_000);
+    }
+
+    #[test]
+    fn unfinished_thinking_is_not_taken_for_a_reply() {
+        let reply = |finish: &str| {
+            let thinking = json!({"answer": "x", "items": []}).to_string();
+            let message = json!({"content": "", "reasoning_content": thinking});
+            http("200 OK", &json!({"choices":[{"message": message, "finish_reason": finish}]}).to_string())
+        };
+        let (endpoint, server) = serve(vec![reply("length"), reply("stop")]);
+        let s = settings(&endpoint);
+        let cut = complete_watched(&s, json!({}), Duration::from_secs(5), None, None).unwrap();
+        assert!(cut.cut_off && cut.content.is_empty());
+        let done = complete_watched(&s, json!({}), Duration::from_secs(5), None, None).unwrap();
+        assert!(!done.cut_off && done.content.contains("answer"));
+        server.join().unwrap();
     }
 
     #[test]
