@@ -2,6 +2,10 @@
 
 **폴더 크기를 한눈에 보고, 파일은 말로 찾는 윈도우 탐색기.**
 
+![디스크 공간이 부족해지고, 탐색기에서는 폴더 크기가 비어 있다. FolderAI는 폴더를 크기순으로 정렬해 선버스트 차트로 보여 주고, 오래된 대용량 파일이 어디 있는지 묻자 답변에 나온 두 파일을 차트에 표시한다. 이어서 실제 앱에서 10GB 넘는 동영상을 검색하고, AI 도우미가 다운로드 폴더의 파일을 새 폴더 두 개로 정리한다](docs/images/intro-ko.gif)
+
+<sub>검색과 AI 도우미 장면은 실제 앱 화면이고, 나머지는 같은 예시 폴더로 그린 장면입니다. 파일과 드라이브, AI 답변은 예시입니다.</sub>
+
 FolderAI는 Windows 11 x64용 오픈소스 파일 탐색기이며, Windows 10 버전 1809 이상에서도 실행됩니다. 탭과 즐겨찾기로 폴더를 탐색하다가, 같은 창에서 항목별 용량 비율과 선버스트 차트를 볼 수 있습니다. 원하면 이 컴퓨터에서 실행 중인 AI 모델에 현재 폴더에 대해 질문하거나, 파일 이름 변경과 폴더 정리를 맡길 수도 있습니다. 탐색과 용량 분석은 인터넷 연결 없이 동작하고, AI는 기본으로 꺼져 있습니다.
 
 [Windows 11·10용 다운로드 (x64)](https://github.com/geniuskey/folderai/releases/latest) · 설치 후 폴더를 열고 **분석**을 눌러 어떤 항목이 공간을 많이 차지하는지 확인하세요.
@@ -173,6 +177,7 @@ node e2e/app.mjs $exe     # E2E
 node e2e/assistant.mjs $exe   # AI 도우미, 명령 팔레트, 탭 메뉴. 휴지통과 클립보드는 쓰지 않음
 node e2e/perf.mjs $exe    # 파일 12만 개로 성능 측정
 node e2e/shots.mjs $exe   # 예시 데이터로 문서의 스크린샷과 GIF 갱신. GIF에는 ffmpeg 필요
+node scripts/intro.mjs    # 그 GIF로 README와 소개 페이지 맨 위의 소개 GIF 갱신. ffmpeg 필요
 $env:FOLDERAI_REAL_MOUSE = 1
 node e2e/drag.mjs $exe    # 실제 마우스와 키보드로 파일과 탭 끌기, Windows 메뉴 확인. 해상도 1920x1080 필요
 ```
