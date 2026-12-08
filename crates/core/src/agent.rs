@@ -87,6 +87,8 @@ const MAX_VIEWS: usize = 400;
 /// Pictures described at the same time. Servers that take one request at a
 /// time just queue them.
 const VIEWERS: usize = 3;
+/// Tokens of one reply, thinking included.
+const MAX_REPLY_TOKENS: usize = 16_000;
 const MAX_CHOICES: usize = 4;
 const MAX_NEXT: usize = 3;
 const MAX_PLAN: usize = 12;
@@ -368,7 +370,9 @@ pub fn ask(req: &Request<'_>, progress: &Progress) -> Result<Reply> {
         if round + 1 == MAX_ROUNDS {
             again.push_str("\nDo not look any further. Use propose or answer now.");
         }
-        messages.push(json!({ "role": "assistant", "content": content }));
+        // Its thinking is not sent back: it would only fill the context.
+        let replied = content.rsplit("</think>").next().unwrap_or(&content).trim();
+        messages.push(json!({ "role": "assistant", "content": replied }));
         messages.push(json!({ "role": "user", "content": again }));
     }
     Err(Error::new(Code::AiResponse, "The model kept looking without an answer."))
@@ -560,10 +564,14 @@ fn body(messages: &[Value], sees: Sees) -> Value {
         "type": "object", "additionalProperties": false, "required": ["step", "done"],
         "properties": { "step": text, "done": { "type": "boolean" } },
     });
+    // The model thinks before each reply, which helps with designing folders
+    // and sorting by topic. Thinking needs room, and greedy decoding makes
+    // reasoning models repeat themselves.
     json!({
-        "temperature": 0,
-        "max_tokens": 8000,
-        "reasoning_effort": "none",
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "max_tokens": MAX_REPLY_TOKENS,
+        "reasoning_effort": "medium",
         "messages": messages,
         "response_format": { "type": "json_schema", "json_schema": { "name": "reply", "strict": true, "schema": {
             "type": "object", "additionalProperties": false, "required": ["say", "do", "items", "pattern", "changes", "plan", "choices", "next"],
@@ -2650,7 +2658,7 @@ mod tests {
         let tmp = folder(&["사진 1.jpg", "사진 2.jpg", "자료/보고서.pdf"]);
         let before = tree(tmp.path());
         let (settings, server) = model(vec![
-            json!({"say":"", "do":"list", "items":["i1"], "pattern":"", "changes":[]}).to_string(),
+            format!("<think>자료 폴더부터 보자</think>{}", json!({"say":"", "do":"list", "items":["i1"], "pattern":"", "changes":[]})),
             "not json".into(),
             json!({"say":"", "do":"propose", "items":[], "pattern":"", "changes":[
                 {"op":"move", "items":["i99"], "folder":"a", "name":""}]}).to_string(),
@@ -2675,6 +2683,9 @@ mod tests {
         let seen = server.join().unwrap();
         let sent = seen.last().unwrap().to_string();
         assert_eq!((seen.len(), &seen[0]["stream"]), (4, &json!(true)));
+        // It thinks, but its thinking is not sent back.
+        assert_eq!(seen[0]["reasoning_effort"], "medium");
+        assert!(!sent.contains("자료 폴더부터 보자") && !seen[1].to_string().contains("<think>"));
         assert!(sent.contains("보고서.pdf") && sent.contains("a > b") && sent.contains("no such item"));
         let root = json!(tmp.path().to_str().unwrap()).to_string();
         assert!(!sent.contains(root.trim_matches('"')), "the absolute path was sent");
