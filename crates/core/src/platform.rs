@@ -1,6 +1,7 @@
 //! Operating system calls. Windows is the product target; the other branch
 //! exists so the app can be developed elsewhere.
 
+#[cfg_attr(target_os = "macos", allow(unused_imports))]
 use crate::icon::{Icon, Pixels};
 use crate::listing::{Cloud, Mark};
 use crate::progress::Progress;
@@ -52,6 +53,11 @@ pub struct InstalledApp {
 }
 
 pub use imp::*;
+
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(not(windows))]
+mod mounts;
 
 #[cfg(windows)]
 mod imp {
@@ -1902,6 +1908,10 @@ mod imp {
         Ok(())
     }
 
+    #[cfg(target_os = "macos")]
+    pub use super::mac::{icon, thumbnail};
+
+    #[cfg(not(target_os = "macos"))]
     pub fn icon(_icon: &Icon, _size: u32) -> Option<Pixels> {
         None
     }
@@ -1910,6 +1920,7 @@ mod imp {
         None
     }
 
+    #[cfg(not(target_os = "macos"))]
     pub fn thumbnail(_path: &Path, _size: u32) -> Option<Pixels> {
         None
     }
@@ -2059,9 +2070,7 @@ mod imp {
         Err(Code::Unsupported.into())
     }
 
-    pub fn disk_space(_path: &Path) -> Option<(u64, u64)> {
-        None
-    }
+    pub use super::mounts::disk_space;
 
     pub fn recycle_bin(_root: &Path) -> Option<(u64, u64)> {
         None
@@ -2084,8 +2093,7 @@ mod imp {
     }
 
     pub fn drives() -> Vec<Drive> {
-        let path = crate::PathKey("/".into());
-        vec![Drive { path, label: String::new(), total: None, free: None, empty: false, kind: DriveKind::Fixed }]
+        super::mounts::drives_from(super::mounts::mounts())
     }
 
     pub fn home() -> Option<PathBuf> {
