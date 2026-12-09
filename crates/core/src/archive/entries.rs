@@ -478,7 +478,8 @@ mod tests {
         assert!(list(&zip).unwrap().entries[0].encrypted);
         let out = dir.path().join("out");
         fs::create_dir(&out).unwrap();
-        for bad in ["../x", "a/../../x", "C:/x", ""] {
+        let drive = if cfg!(windows) { "C:/x" } else { "../../x" };
+        for bad in ["../x", "a/../../x", drive, ""] {
             let picked = extract_entries(&zip, &[bad.to_owned()], &out, &Progress::default());
             assert_eq!(picked.unwrap_err().code, Code::InvalidName, "{bad}");
         }

@@ -227,9 +227,14 @@ mod tests {
     fn names_never_lead_out_of_the_folder() {
         assert_eq!(entries::safe_parts("a/b.txt"), Some(vec!["a", "b.txt"]));
         assert_eq!(entries::safe_parts("./a\\b"), Some(vec!["a", "b"]));
-        for bad in ["../x", "a/../../x", "C:/x", "", "/", "a/b:c"] {
+        for bad in ["../x", "a/../../x", "", "/"] {
             assert_eq!(entries::safe_parts(bad), None, "{bad}");
         }
+        // Windows takes these for a drive and a stream; elsewhere they are names.
+        for name in ["C:/x", "a/b:c"] {
+            assert_eq!(entries::safe_parts(name).is_none(), cfg!(windows), "{name}");
+        }
+        assert_eq!(entries::safe_parts("/etc/x"), Some(vec!["etc", "x"]), "inside the folder");
     }
 
     /// A ZIP whose second entry says it unpacks to far more than it takes up.
