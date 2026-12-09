@@ -1514,7 +1514,9 @@ mod tests {
         assert_eq!(fs::read_dir(&f.b).unwrap().count(), before, "something was left behind");
     }
 
+    /// Not on macOS, where a copy on one APFS volume is a clone, done at once.
     #[test]
+    #[cfg(not(target_os = "macos"))]
     fn stopping_in_the_middle_of_a_file_keeps_what_is_finished() {
         let f = fixture();
         fs::write(f.a.join("first"), "done").unwrap();

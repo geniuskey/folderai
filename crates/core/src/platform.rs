@@ -3,6 +3,7 @@
 #[cfg_attr(any(target_os = "macos", target_os = "linux"), allow(unused_imports))]
 use crate::icon::{Icon, Pixels};
 use crate::listing::{Cloud, Mark};
+#[cfg(windows)]
 use crate::progress::Progress;
 use crate::{Code, Error, Result};
 use serde::Serialize;
@@ -57,6 +58,8 @@ pub use imp::*;
 mod mac;
 #[cfg(not(windows))]
 mod bin;
+#[cfg(not(windows))]
+mod copy;
 #[cfg(not(windows))]
 mod mounts;
 #[cfg(not(windows))]
@@ -1959,10 +1962,7 @@ mod imp {
         if rc == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
     }
 
-    pub(crate) fn copy_file(from: &Path, to: &Path, progress: &Progress) -> std::io::Result<()> {
-        progress.copied(std::fs::copy(from, to)?);
-        Ok(())
-    }
+    pub(crate) use super::copy::copy_file;
 
     pub fn is_cross_device(e: &std::io::Error) -> bool {
         e.raw_os_error() == Some(libc::EXDEV)
