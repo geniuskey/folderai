@@ -111,7 +111,7 @@ jobs:
           tag="v$(jq -r .version src-tauri/tauri.conf.json)"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           for _ in $(seq 140); do
-            sha=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha 2>/dev/null || true)
+            if ! sha=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha 2>/dev/null); then sha=; fi
             if [ -n "$sha" ] && [ "$sha" != "$GITHUB_SHA" ]; then
               echo "$tag was released from another commit"; exit 0
             fi

@@ -84,7 +84,9 @@ async function ask(text, ...answers) {
   await page.keyboard.press("Enter");
   await last.locator(".asked", { hasText: text }).waitFor();
   // The one that loses the race times out later, which is fine.
-  const either = [last.locator('.proposal[data-state="open"]').waitFor(), page.locator("#agent-stop").waitFor({ state: "detached" })];
+  const timeout = 30_000;
+  const either = [last.locator('.proposal[data-state="open"]').waitFor({ timeout }),
+    page.locator("#agent-stop").waitFor({ state: "detached", timeout })];
   await Promise.any(either);
   for (const waited of either) waited.catch(() => {});
 }

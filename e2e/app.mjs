@@ -967,6 +967,7 @@ try {
     await page.waitForFunction(() => document.querySelectorAll(".row.selected").length === 1);
     await sleep(600);
     assert.equal(await page.locator("#name-input").count(), 0);
+    await page.locator("#list").focus();
     await row("file2.txt").locator(".name .text").click();
     await page.locator("#name-input").fill("file2 renamed.txt");
     await row("file5.txt").click();
@@ -1033,10 +1034,14 @@ try {
   });
 
   await step("a long copy shows its progress and can be cancelled", async () => {
+    const size = 4096 * MB;
     const big = fs.openSync(at("큰 파일.bin"), "w");
-    const chunk = Buffer.alloc(64 * MB, 3);
-    for (let i = 0; i < 64; i++) fs.writeSync(big, chunk);
-    fs.closeSync(big);
+    try {
+      // Reserve a regular file without writing gigabytes before the test starts.
+      fs.ftruncateSync(big, size);
+    } finally {
+      fs.closeSync(big);
+    }
     await go(root);
     await choose("큰 파일.bin");
     await page.focus("#list");
@@ -1053,7 +1058,7 @@ try {
     await page.locator("#job").waitFor({ state: "detached" });
     await page.locator(".toast").waitFor();
     assert.deepEqual(fs.readdirSync(at("빈 폴더")).filter((n) => n !== "메모 (2).txt"), []);
-    assert.equal(fs.statSync(at("큰 파일.bin")).size, 4096 * MB);
+    assert.equal(fs.statSync(at("큰 파일.bin")).size, size);
     fs.rmSync(at("큰 파일.bin"));
   });
 

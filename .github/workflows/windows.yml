@@ -128,6 +128,10 @@ jobs:
         shell: pwsh
         timeout-minutes: 8
         run: |
+          # A timed-out E2E can leave the single-instance app running.
+          $exe = (Resolve-Path target/release/folderai.exe).Path
+          Get-Process folderai -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -eq $exe } | Stop-Process -Force
           $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
           New-Item $key -Force | Out-Null
           Set-ItemProperty $key folderai.exe '--remote-debugging-port=9666'
