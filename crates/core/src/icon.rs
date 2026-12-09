@@ -65,6 +65,7 @@ pub fn load(icon: &Icon, size: u32) -> Option<Arc<Vec<u8>>> {
 }
 
 /// 32-bit BGRA rows, bottom row first, as both GDI and BMP files store them.
+#[derive(Clone)]
 pub struct Pixels {
     pub width: u32,
     pub height: u32,

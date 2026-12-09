@@ -1,7 +1,6 @@
-//! Operating system calls. Windows is the product target; the other branch
-//! exists so the app can be developed elsewhere.
+//! Operating system calls: Windows, and macOS and Linux in the other branch.
 
-#[cfg_attr(target_os = "macos", allow(unused_imports))]
+#[cfg_attr(any(target_os = "macos", target_os = "linux"), allow(unused_imports))]
 use crate::icon::{Icon, Pixels};
 use crate::listing::{Cloud, Mark};
 use crate::progress::Progress;
@@ -60,6 +59,8 @@ mod mac;
 mod bin;
 #[cfg(not(windows))]
 mod mounts;
+#[cfg(not(windows))]
+mod xdg_icons;
 
 #[cfg(windows)]
 mod imp {
@@ -1913,7 +1914,10 @@ mod imp {
     #[cfg(target_os = "macos")]
     pub use super::mac::{icon, thumbnail};
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    pub use super::xdg_icons::icon;
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     pub fn icon(_icon: &Icon, _size: u32) -> Option<Pixels> {
         None
     }

@@ -71,10 +71,17 @@ export function FileIcon({ icon, size = 16, loading }: { icon: Icon; size?: numb
   const [broken, setBroken] = useState("");
   const px = Math.round(size * devicePixelRatio);
   const own = source(icon.kind, icon.value ?? "", px);
-  const src = own === broken ? source(icon.folder ? "folder" : "file", "", px) : own;
+  const generic = source(icon.folder || icon.kind === "folder" ? "folder" : "file", "", px);
+  const src = own === broken ? generic : own;
+  // A desktop whose theme has no icon the system can read, as on Linux.
+  const none = broken === generic;
   return (
-    <span class={icon.link ? "file-icon link" : "file-icon"} style={{ width: `${size}px`, height: `${size}px` }}>
-      <img src={src} alt="" loading={loading} draggable={false} onError={() => src === own && setBroken(own)} />
+    <span class={icon.link ? "file-icon link" : "file-icon"} style={{ width: `${size}px`, height: `${size}px`, fontSize: `${size}px` }}>
+      {none ? (
+        <Glyph name={icon.folder || icon.kind === "folder" ? "folder" : "textFile"} />
+      ) : (
+        <img src={src} alt="" loading={loading} draggable={false} onError={() => setBroken(src)} />
+      )}
       {icon.overlay && <Overlay path={icon.overlay} size={px} />}
     </span>
   );

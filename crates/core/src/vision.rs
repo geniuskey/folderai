@@ -65,7 +65,7 @@ pub(crate) fn pixels(path: &Path, size: u32) -> Option<Pixels> {
 }
 
 /// What Windows does not make, where it does not run: PNG files.
-fn png(path: &Path, len: u64) -> Option<Pixels> {
+pub(crate) fn png(path: &Path, len: u64) -> Option<Pixels> {
     if len > MAX_DECODE || !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) {
         return None;
     }
