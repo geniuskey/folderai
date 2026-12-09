@@ -179,10 +179,49 @@ pub fn installed(name: &str) -> Option<PathBuf> {
 
 /// Like Explorer's "Open in Terminal": Windows Terminal if it is installed,
 /// otherwise PowerShell, otherwise the command prompt.
+#[cfg(windows)]
 pub fn open_terminal(dir: &Path) -> Result<()> {
     for command in ["wt -d .", "powershell", "cmd"] {
         if run(command, dir)? {
             return Ok(());
+        }
+    }
+    Err(Error::new(Code::OpenFailed, dir.display().to_string()))
+}
+
+/// The Terminal app, in `dir`.
+#[cfg(target_os = "macos")]
+pub fn open_terminal(dir: &Path) -> Result<()> {
+    match std::process::Command::new("open").args(["-a", "Terminal"]).arg(dir).status() {
+        Ok(s) if s.success() => Ok(()),
+        _ => Err(Error::new(Code::OpenFailed, dir.display().to_string())),
+    }
+}
+
+/// The terminal the system names as its own, else the first one installed
+/// of those desktops come with, in `dir`.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn open_terminal(dir: &Path) -> Result<()> {
+    let flag = format!("--working-directory={}", dir.display());
+    let terminals: [(&str, Vec<&OsStr>); 8] = [
+        ("x-terminal-emulator", vec![]),
+        ("gnome-terminal", vec![flag.as_ref()]),
+        ("ptyxis", vec![flag.as_ref()]),
+        ("kgx", vec![flag.as_ref()]),
+        ("konsole", vec!["--workdir".as_ref(), dir.as_os_str()]),
+        ("xfce4-terminal", vec![flag.as_ref()]),
+        ("mate-terminal", vec![flag.as_ref()]),
+        ("xterm", vec![]),
+    ];
+    for (program, args) in terminals {
+        match std::process::Command::new(program).args(args).current_dir(dir).spawn() {
+            Ok(mut child) => {
+                // Waited for, so that it leaves nothing behind when it closes.
+                std::thread::spawn(move || child.wait());
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
         }
     }
     Err(Error::new(Code::OpenFailed, dir.display().to_string()))

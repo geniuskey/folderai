@@ -193,6 +193,7 @@ export type SemanticStatus = {
 };
 export type Known = "profile" | "desktop" | "documents" | "downloads" | "pictures" | "music" | "videos";
 export type Crumb = { name: string; path: PathKey; known: Known | null };
+export type OpenApp = { name: string; path: PathKey; default: boolean };
 export type Boot = {
   portable: boolean;
   /** The Microsoft Store edition, which the Store updates. */
@@ -702,6 +703,11 @@ export const api = {
   createNew: (parent: PathKey, ext: string, label: string) => invoke<Report>("create_new", { parent, ext, label }),
   completePath: (text: string, dir: PathKey | null) => invoke<Completion[]>("complete_path", { text, dir }),
   openWith: (path: PathKey) => invoke<unknown>("open_with", { path }),
+  /** In Finder, or the desktop's file manager, with these items selected. */
+  reveal: (paths: PathKey[]) => invoke<void>("reveal", { paths }),
+  /** The apps that can open it, the default one first. Only on macOS. */
+  appsFor: (path: PathKey) => invoke<OpenApp[]>("apps_for", { path }),
+  openWithApp: (path: PathKey, app: PathKey) => invoke<void>("open_with_app", { path, with: app }),
   runAsAdmin: (path: PathKey) => invoke<void>("run_as_admin", { path }),
   setWallpaper: (path: PathKey) => invoke<void>("set_wallpaper", { path }),
   /** Only `eject`, for removable drives. */

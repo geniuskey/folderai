@@ -5,7 +5,7 @@ import { layout } from "../layout";
 import {
   activeId, analyzing, askBatchRename, askTrash, busy, canReopenTab, closedTabs, cancelScan, clipboard, clearSelection, closeOtherTabs, compress, closeTab, copyPath,
   copyPaths, createFolder, createTextFile, dialog, driveName, drives, duplicateTab, editAddress, fail, favorites, goBack, goForward, goToText, goUp,
-  history, inFolder, invertSelection, mapDrive, askNetworkLocation, pinCloud, navigate, newTab, newTypes, newWindow, onDrives, openAssistant, openHelp, openTerminal, openWith, paste,
+  history, inFolder, invertSelection, mapDrive, askNetworkLocation, pinCloud, navigate, newTab, newTypes, newWindow, onDrives, openAssistant, openHelp, openInFileManager, openTerminal, paste, showInFileManager,
   pasteShortcut, placeName, reload, reopenTab, revealInTree, runAsAdmin, search, selectAll, settings, setWallpaper, shortcutsHere, shownDrives,
   showProperties, startRename, startScan, tabs, tabTitle, tabToNewWindow, THIS_PC, toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite,
   toggleFullscreen, undo, createNew, showChanged, clearChat, compactChat, openSettings, openRules,
@@ -22,12 +22,12 @@ import { openQuickLook } from "./QuickLook";
 import { findSimilar } from "./Space";
 import { focusSearch, smartSearch } from "./SearchBox";
 import { promptMemo, promptNewTag, showMemos, showTag, tagList, toggleTag } from "../tags";
-import { openClipHistory } from "./Menu";
+import { openClipHistory, openWithAt } from "./Menu";
 import { switchPane } from "../split";
 import { comparing, panes } from "../store";
 import { askSync, toggleCompare } from "../folderCompare";
 import { shortcut } from "../os";
-import { WINDOWS } from "../os";
+import { fileManager, MAC, WINDOWS } from "../os";
 
 type Entry = Item & Found & {
   /** Windows' own icon, instead of a glyph. */
@@ -73,7 +73,7 @@ function commands(tab: Tab): Entry[] {
   const drive = driveOf(tab.path, drives.peek()) ?? drives.peek().find((d) => d.kind === "fixed")?.path ?? null;
 
   /** Commands that only Windows carries out. */
-  const windowsOnly = new Set<string>(["openWith", "runAsAdmin", "setWallpaper", "mapDrive", "disconnectDrive", "addNetworkLocation", "keepOnDevice", "freeUpSpace"]);
+  const windowsOnly = new Set<string>([...(MAC ? [] : ["openWith"]), "runAsAdmin", "setWallpaper", "mapDrive", "disconnectDrive", "addNetworkLocation", "keepOnDevice", "freeUpSpace"]);
   const command = (key: Key, icon: GlyphName, keys: string, run: () => unknown, more: Partial<Entry> = {}): Entry =>
     ({ id: key, label: t(key), names: inAll(key), icon, keys, run, ...more, ...(!WINDOWS && windowsOnly.has(key) ? { disabled: true } : {}) });
   const change = (key: "undoOf" | "redoOf", of: Key, icon: GlyphName, keys: string, run: () => unknown) =>
@@ -113,7 +113,13 @@ function commands(tab: Tab): Entry[] {
     })),
     command("pasteShortcut", "link", "", () => pasteShortcut(id), { disabled: !folder || !clipboard.peek() || busy.peek() }),
     command("createShortcut", "link", "", () => shortcutsHere(id), { disabled: !folder || none || busy.peek() }),
-    command("openWith", "openWith", "", () => openWith(id), { disabled: selected.size !== 1 }),
+    command("openWith", "openWith", "", () => openWithAt(id, innerWidth / 2, innerHeight / 3), {
+      disabled: selected.size !== 1, ...(MAC ? { label: t("openWithMac"), names: inAll("openWithMac") } : {}),
+    }),
+    ...(WINDOWS ? [] : [
+      command(fileManager(true), "location", "", () => showInFileManager(id), { disabled: none && !folder }),
+      command(fileManager(false), "open", "", () => openInFileManager(id), { disabled: !folder }),
+    ]),
     command("quickLook", "preview", settings.peek()?.spaceQuickLook ? "Space" : "", () => openQuickLook(id), { disabled: pc || tab.total === 0 }),
     command("runAsAdmin", "shield", "", () => runAsAdmin(id), { disabled: selected.size !== 1 }),
     command("setWallpaper", "picture", "", () => setWallpaper(id), { disabled: selected.size !== 1 }),

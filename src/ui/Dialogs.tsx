@@ -22,7 +22,7 @@ import { Splitter } from "./Splitter";
 import { UpdateSection } from "./Update";
 import {
   active, addNetworkLocation, analyzing, applyViewToAll, drives, asError, clearRecent, closeSettings, confirmBatchRename, confirmPlan, confirmUndo, dialog, discardPlan,
-  fail, inFolder, portable, resetFolderView, ruleDraft, saveSettings, settings, storeEdition, tabTitle, undoRuleRun,
+  fail, flatpakEdition, inFolder, portable, resetFolderView, ruleDraft, saveSettings, settings, storeEdition, tabTitle, undoRuleRun,
 } from "../store";
 import type { Dialog, SettingsPage } from "../store";
 import { WINDOWS } from "../os";
@@ -736,6 +736,7 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
             <SettingsCard title={WINDOWS ? "groupWindowsIntegration" : "groupSystemIntegration"} icon="monitor">
               {option("tray")}
               <small>{t("trayHelp")}</small>
+              {!WINDOWS && !import.meta.env.DEV && !flatpakEdition.value && option("autostart", "autostartUnix")}
               {WINDOWS && !import.meta.env.DEV && !portable.value && (
                 <>
                   {option("autostart")}

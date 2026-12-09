@@ -5,7 +5,7 @@ import type { ImageInfo, PathKey, Row } from "../api";
 import { t } from "../i18n";
 import {
   askBatchRename, askClearRecent, askNetworkLocation, pinCloud, askTrash, clipboard, clipHistory, forgetRecent, hasRecentTerm, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
-  inFolder, isFixed, mapDrive, navigate, newTab, newWindow, openLocation, openPreview, openRow, openTargetLocation, openTerminal, openWith, paste, pasteClip,
+  inFolder, isFixed, mapDrive, navigate, newTab, newWindow, openInFileManager, openLocation, selectedPaths, showInFileManager, openPreview, openRow, openTargetLocation, openTerminal, openWith, paste, pasteClip,
   pasteShortcut, placeAt, saveSettings, settings, placeProperties, placeShellMenu, reload, runAsAdmin, setWallpaper, shellMenu, shortcutsHere, showProperties,
   startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo, newFavoriteGroup, placeFavorites, openRules,
 } from "../store";
@@ -20,7 +20,7 @@ import { layout, setLayout } from "../layout";
 import { promptMemo, tagItems } from "../tags";
 import { compareWith } from "../folderCompare";
 import { shortcut } from "../os";
-import { WINDOWS } from "../os";
+import { fileManager, MAC, WINDOWS } from "../os";
 
 type Open = {
   x: number;
@@ -57,6 +57,23 @@ export async function dropDownLater(anchor: HTMLElement, find: () => Promise<Ite
 /** `closed` runs last, whether or not an item was chosen. */
 export function openAt(x: number, y: number, items: Item[], closed?: () => void, on?: HTMLElement) {
   menu.value = { x, y, items, closed, on };
+}
+
+/** The apps that can open a file, as Finder's "Open With" lists them; Windows asks with its own dialog. */
+export async function openWithAt(id: number, x: number, y: number, path?: PathKey) {
+  if (WINDOWS) return openWith(id, path);
+  const paths = path === undefined ? await selectedPaths(id).catch(() => []) : [path];
+  if (paths.length !== 1) return;
+  const file = paths[0];
+  const apps = await api.appsFor(file).catch((e) => (fail(e), null));
+  if (!apps) return;
+  const items: Item[] = apps.map((app, i) => ({
+    label: app.default ? t("defaultApp", app.name) : app.name,
+    file: { kind: "path", value: app.path },
+    run: () => api.openWithApp(file, app.path).catch(fail),
+    line: i === 1 && apps[0].default,
+  }));
+  openAt(x, y, items.length ? items : [{ label: t("noApps"), disabled: true }]);
 }
 
 const leafName = (path: PathKey) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
@@ -261,6 +278,7 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
             ...historyItems(),
             { label: t("newMenu"), icon: "add" as const, sub: () => newItems(id), line: true },
             { label: t("openTerminal"), icon: "terminal" as const, run: () => openTerminal(id), line: true },
+            ...(WINDOWS ? [] : [{ label: t(fileManager(false)), icon: "open" as const, run: () => openInFileManager(id) }]),
             { label: t("ruleForFolder"), icon: "list" as const, run: () => openRules({ folder: tab.path }) },
             ...last,
           ]
@@ -273,10 +291,13 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
   const open: Item[] = [{ label: t("open"), icon: "open", keys: "Enter", run: () => openRow(id, row), main: true }];
   if (tab?.query && one) open.push({ label: t("openLocation"), icon: "location", run: () => openLocation(id, row.path).catch(fail) });
   if (file && row.ext === "lnk") open.push({ label: t("openTargetLocation"), icon: "location", run: () => openTargetLocation(id, row.path) });
-  if (file && WINDOWS) open.push({ label: t("openWith"), icon: "openWith", run: () => openWith(id, row.path) });
+  if (file && (WINDOWS || MAC)) {
+    open.push({ label: t(MAC ? "openWithMac" : "openWith"), icon: "openWith", run: () => openWithAt(id, at.x, at.y, row.path) });
+  }
   open.push({
     label: t("quickLook"), icon: "preview", keys: settings.peek()?.spaceQuickLook ? "Space" : undefined, run: () => openQuickLook(id),
   });
+  if (!WINDOWS) open.push({ label: t(fileManager(true)), icon: "location", run: () => showInFileManager(id) });
   if (file && WINDOWS && RUNNABLE.has(row.ext)) open.push({ label: t("runAsAdmin"), icon: "shield", run: () => runAsAdmin(id, row.path) });
   if (tab && hasRecentTerm(tab.query)) {
     open.push({ label: t("removeRecent"), icon: "history", run: () => forgetRecent(id).catch(fail), line: true });

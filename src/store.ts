@@ -1865,6 +1865,19 @@ function unlessCancelled(e: unknown) {
   if (asError(e).code !== "cancelled") fail(e);
 }
 
+/** The selected items in Finder or the desktop's file manager, or else the open folder. */
+export async function showInFileManager(id: number) {
+  const paths = await selectedPaths(id).catch(() => []);
+  const folder = openFolder(id);
+  const shown = paths.length ? paths : folder !== undefined ? [folder] : [];
+  if (shown.length) await api.reveal(shown).catch(fail);
+}
+
+export async function openInFileManager(id: number) {
+  const folder = openFolder(id);
+  if (folder !== undefined) await api.openFile(folder).catch(fail);
+}
+
 export async function openWith(id: number, path?: PathKey) {
   const item = await oneItem(id, path);
   if (item !== undefined) await api.openWith(item).catch(unlessCancelled);

@@ -52,10 +52,20 @@ pub struct InstalledApp {
     pub name: String,
 }
 
+/// An app that can open a file, as the system knows it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct OpenApp {
+    pub name: String,
+    pub path: crate::PathKey,
+    pub default: bool,
+}
+
 pub use imp::*;
 
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(not(windows))]
+mod desktop;
 #[cfg(not(windows))]
 mod bin;
 #[cfg(not(windows))]
@@ -1179,6 +1189,19 @@ mod imp {
     }
 
     /// Runs this command when the user signs in, or no longer does.
+    /// This app is the file manager here, and Explorer's own dialog opens files with another app.
+    pub fn reveal(_paths: &[PathBuf]) -> Result<()> {
+        Err(Code::Unsupported.into())
+    }
+
+    pub fn apps_for(_path: &Path) -> Vec<super::OpenApp> {
+        Vec::new()
+    }
+
+    pub fn open_with_app(_path: &Path, _app: &Path) -> Result<()> {
+        Err(Code::Unsupported.into())
+    }
+
     pub fn run_at_login(name: &str, command: Option<&str>) -> Result<()> {
         let (key, name) = (wide(Path::new(r"Software\Microsoft\Windows\CurrentVersion\Run")), wide(Path::new(name)));
         let done = match command {
@@ -1906,9 +1929,7 @@ mod imp {
         None
     }
 
-    pub fn run_at_login(_name: &str, _command: Option<&str>) -> Result<()> {
-        Ok(())
-    }
+    pub use super::desktop::{apps_for, open_with_app, reveal, run_at_login};
 
     pub fn take_explorer(_command: Option<&str>) -> Result<()> {
         Ok(())

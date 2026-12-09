@@ -16,9 +16,22 @@ pub const BACKGROUND: &str = "--background";
 
 /// Starts the app in the notification area when the user signs in, or no
 /// longer does. Written at every start, so that it follows the app if it moves.
+#[cfg(windows)]
 pub fn run_at_login(on: bool) -> folderai_core::Result<()> {
     let command = std::env::current_exe().map(|exe| format!("\"{}\" {BACKGROUND}", exe.display()))?;
     platform::run_at_login("FolderAI", on.then_some(&*command))
+}
+
+/// A launch agent on macOS, an autostart entry on Linux. An AppImage is
+/// started from its own file, as what runs is a copy mounted for the session.
+#[cfg(not(windows))]
+pub fn run_at_login(on: bool) -> folderai_core::Result<()> {
+    let exe = std::env::var_os("APPIMAGE").map(std::path::PathBuf::from).filter(|p| p.is_absolute());
+    let exe = match exe {
+        Some(image) => image,
+        None => std::env::current_exe()?,
+    };
+    platform::run_at_login("FolderAI", on.then_some((exe.as_path(), BACKGROUND)))
 }
 
 /// Makes Win+E and the taskbar's File Explorer open this app, or gives them

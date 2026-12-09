@@ -1079,6 +1079,28 @@ async fn complete_path(app: State<'_, Shared>, text: String, dir: Option<PathKey
     .await
 }
 
+/// Shows the items selected in Finder, or the desktop's file manager.
+#[tauri::command]
+async fn reveal(app: State<'_, Shared>, paths: Vec<PathKey>) -> Result<()> {
+    pool(app, move |_| platform::reveal(&paths.into_iter().map(|p| p.0).collect::<Vec<_>>())).await
+}
+
+/// The apps that can open a file, where the app lists them itself.
+#[tauri::command]
+async fn apps_for(app: State<'_, Shared>, path: PathKey) -> Result<Vec<platform::OpenApp>> {
+    pool(app, move |_| Ok(platform::apps_for(&path.0))).await
+}
+
+#[tauri::command]
+async fn open_with_app(app: State<'_, Shared>, path: PathKey, with: PathKey) -> Result<()> {
+    pool(app, move |app| {
+        platform::open_with_app(&path.0, &with.0)?;
+        let _ = lock(&app.recent).add(&path.0, now_ms());
+        Ok(())
+    })
+    .await
+}
+
 #[tauri::command]
 async fn run_as_admin(app: State<'_, Shared>, path: PathKey) -> Result<()> {
     pool(app, move |_| {
@@ -2085,6 +2107,9 @@ fn main() {
             create_new,
             complete_path,
             run_as_admin,
+            reveal,
+            apps_for,
+            open_with_app,
             set_wallpaper,
             item_info,
             item_properties,
