@@ -30,13 +30,20 @@ pub fn resolve(
         }
         Err(e) => e,
     };
+    let relative = || dir.and_then(|dir| relative(text, dir)).and_then(|path| target(path).ok());
+    // So many small commands are named like folders, such as `test` or
+    // `install`, that what is in the folder comes first there.
+    if !cfg!(windows) {
+        if let Some(found) = relative() {
+            return Ok(Some(found));
+        }
+    }
     if let Some(start) = dir.map(Path::to_path_buf).or_else(platform::home) {
         if run(text, &start)? {
             return Ok(None);
         }
     }
-    let relative = dir.and_then(|dir| relative(text, dir));
-    relative.and_then(|path| target(path).ok()).map(Some).ok_or(error)
+    relative().map(Some).ok_or(error)
 }
 
 fn target(path: PathBuf) -> Result<Target> {
@@ -76,6 +83,14 @@ impl Sources<'_> {
         self.pathext.split(';').map(str::trim).filter(|e| e.len() > 1 && e.starts_with('.'))
     }
 
+    /// Elsewhere than Windows, a file that may be run.
+    #[cfg(not(windows))]
+    fn is_program(&self, path: &Path) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+
+    #[cfg(windows)]
     fn is_program(&self, path: &Path) -> bool {
         let Some(name) = path.file_name().and_then(OsStr::to_str) else { return false };
         let ext = name.rfind('.').map_or("", |dot| &name[dot..]);
@@ -102,7 +117,10 @@ impl Sources<'_> {
     fn in_path(&self, name: &str) -> Option<PathBuf> {
         let dirs = std::env::split_paths(self.path).filter_map(|dir| PathKey::decode(dir.to_str()?).ok());
         let dirs = dirs.filter_map(|dir| std::path::absolute(dir.0).ok());
-        dirs.into_iter().find_map(|dir| self.in_folder(&dir, name))
+        // An app started from the Dock gets the system's short PATH, without
+        // where Homebrew and installers such as VS Code's put commands.
+        let more = if cfg!(target_os = "macos") { ["/opt/homebrew/bin", "/usr/local/bin"].as_slice() } else { &[] };
+        dirs.chain(more.iter().map(PathBuf::from)).find_map(|dir| self.in_folder(&dir, name))
     }
 }
 
@@ -138,7 +156,7 @@ fn is_uri(text: &str) -> bool {
     let Some((scheme, rest)) = text.split_once(':') else { return false };
     match scheme.to_ascii_lowercase().as_str() {
         "http" | "https" => rest.starts_with("//"),
-        "ms-settings" | "shell" => !rest.is_empty(),
+        "ms-settings" | "shell" => cfg!(windows) && !rest.is_empty(),
         _ => false,
     }
 }
@@ -161,20 +179,133 @@ pub fn run(text: &str, dir: &Path) -> Result<bool> {
     start(text, dir, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL)
 }
 
+/// Starts the program or opens the web page that `text` names, if any. The
+/// arguments are split as a shell would, but no shell runs them.
 #[cfg(not(windows))]
-pub fn run(_text: &str, _dir: &Path) -> Result<bool> {
-    Ok(false)
+pub fn run(text: &str, dir: &Path) -> Result<bool> {
+    use std::process::{Command, Stdio};
+    let text = text.trim();
+    if text.contains('\0') {
+        return Ok(false);
+    }
+    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let mut command = if is_uri(text) {
+        let mut command = Command::new(opener);
+        command.arg(text);
+        command
+    } else if let Some((program, args)) = find(text, dir, &unix_sources()) {
+        let args = words(args).ok_or_else(|| Error::new(Code::InvalidName, text.to_owned()))?;
+        let mut command = Command::new(program);
+        command.args(args).current_dir(dir);
+        command
+    } else if let Some(app) = mac_app(text) {
+        let mut command = Command::new(opener);
+        command.arg("-a").arg(app);
+        command
+    } else {
+        return Ok(false);
+    };
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    // Waited for, so that it leaves nothing behind when it ends.
+    std::thread::spawn(move || child.wait());
+    Ok(true)
+}
+
+#[cfg(not(windows))]
+fn unix_sources() -> Sources<'static> {
+    static PATH: std::sync::OnceLock<std::ffi::OsString> = std::sync::OnceLock::new();
+    Sources { path: PATH.get_or_init(|| std::env::var_os("PATH").unwrap_or_default()), pathext: "", app_paths: &|_| Vec::new() }
+}
+
+/// An app in the Applications folders, by its name as Finder shows it,
+/// as Spotlight finds "Safari" or "Visual Studio Code".
+#[cfg(not(windows))]
+fn mac_app(name: &str) -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") || paths::validate_name(name).is_err() {
+        return None;
+    }
+    let wanted = format!("{name}.app").to_lowercase();
+    let home = platform::home().map(|h| h.join("Applications"));
+    let dirs = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities"];
+    let dirs = dirs.iter().map(PathBuf::from).chain(home);
+    dirs.filter_map(|dir| std::fs::read_dir(dir).ok()).flatten().flatten().map(|entry| entry.path()).find(|path| {
+        path.file_name().and_then(OsStr::to_str).is_some_and(|n| n.to_lowercase() == wanted) && path.is_dir()
+    })
+}
+
+/// Arguments as a POSIX shell splits them, with `~/` at the start of one
+/// for the home folder. `None` if a quote is left open.
+#[cfg(any(not(windows), test))]
+fn words(text: &str) -> Option<Vec<String>> {
+    let mut words = Vec::new();
+    let mut chars = text.chars().peekable();
+    loop {
+        while chars.next_if(|c| c.is_whitespace()).is_some() {}
+        if chars.peek().is_none() {
+            return Some(words);
+        }
+        let mut word = String::new();
+        // Only a `~` that is neither quoted nor escaped stands for home.
+        let tilde = chars.peek() == Some(&'~');
+        while let Some(c) = chars.next_if(|c| !c.is_whitespace()) {
+            match c {
+                '\'' => {
+                    loop {
+                        match chars.next()? {
+                            '\'' => break,
+                            c => word.push(c),
+                        }
+                    }
+                }
+                '"' => {
+                    loop {
+                        match chars.next()? {
+                            '"' => break,
+                            '\\' if chars.peek().is_some_and(|c| "\"\\$`".contains(*c)) => word.extend(chars.next()),
+                            c => word.push(c),
+                        }
+                    }
+                }
+                '\\' => word.extend(chars.next()),
+                c => word.push(c),
+            }
+        }
+        let home = (tilde && (word == "~" || word.starts_with("~/"))).then(platform::home).flatten();
+        match home.as_ref().and_then(|h| h.to_str()) {
+            Some(home) => words.push(format!("{home}{}", &word[1..])),
+            None => words.push(word),
+        }
+    }
 }
 
 /// Where a program such as `git` is on PATH, so that it is never one that
 /// happens to be in the folder it runs in.
 pub fn installed(name: &str) -> Option<PathBuf> {
+    #[cfg(windows)]
     let sources = Sources {
         path: &std::env::var_os("PATH").unwrap_or_default(),
         pathext: &std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into()),
         app_paths: &|_| Vec::new(),
     };
-    sources.in_path(name)
+    #[cfg(not(windows))]
+    let sources = unix_sources();
+    sources.in_path(name).filter(|program| !is_developer_stub(program))
+}
+
+/// macOS's `/usr/bin/git` and the like only ask to install Apple's
+/// developer tools until they are.
+fn is_developer_stub(program: &Path) -> bool {
+    if !cfg!(target_os = "macos") || !program.starts_with("/usr/bin") {
+        return false;
+    }
+    static TOOLS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let tools = TOOLS.get_or_init(|| {
+        let found = std::process::Command::new("/usr/bin/xcode-select").arg("-p").output();
+        found.is_ok_and(|out| out.status.success() && Path::new(String::from_utf8_lossy(&out.stdout).trim()).is_dir())
+    });
+    // Only the stubs need the tools; others there are the system's own.
+    let stubs = ["git", "make", "clang", "gcc", "python3", "swift", "xcrun"];
+    !tools && program.file_name().and_then(OsStr::to_str).is_some_and(|name| stubs.contains(&name))
 }
 
 /// Like Explorer's "Open in Terminal": Windows Terminal if it is installed,
@@ -274,10 +405,21 @@ mod tests {
             calls.borrow_mut().push((text.to_owned(), dir.to_path_buf()));
             Ok(true)
         };
-        assert_eq!(resolve("파일.txt", Some(&dir), run).unwrap(), None);
+        // Explorer runs a command before it looks in the folder; elsewhere
+        // the folder comes first.
+        if cfg!(windows) {
+            assert_eq!(resolve("파일.txt", Some(&dir), run).unwrap(), None);
+        } else {
+            assert_eq!(resolve("파일.txt", Some(&dir), run).unwrap(), in_dir);
+        }
         assert_eq!(resolve("cmd /k", None, run).unwrap(), None);
+        assert_eq!(resolve("cmd /k", Some(&dir), run).unwrap(), None);
         let home = platform::home().unwrap();
-        assert_eq!(calls.take(), [("파일.txt".into(), dir.clone()), ("cmd /k".into(), home)]);
+        let mut ran = vec![("cmd /k".into(), home), ("cmd /k".into(), dir.clone())];
+        if cfg!(windows) {
+            ran.insert(0, ("파일.txt".into(), dir.clone()));
+        }
+        assert_eq!(calls.take(), ran);
 
         for (text, from, want) in [
             ("파일.txt", &dir, &in_dir),
@@ -296,17 +438,68 @@ mod tests {
         let gone = dir.join("gone");
         assert_eq!(resolve(gone.to_str().unwrap(), Some(&dir), none).unwrap_err().code, Code::NotFound);
         let failed = |_: &str, _: &Path| Err(Code::OpenFailed.into());
-        assert_eq!(resolve("파일.txt", Some(&dir), failed).unwrap_err().code, Code::OpenFailed);
+        assert_eq!(resolve("cmd", Some(&dir), failed).unwrap_err().code, Code::OpenFailed);
     }
 
     #[test]
     fn only_some_uris_are_handed_over() {
-        for text in ["https://example.com/a b", "HTTP://x", "ms-settings:display", "shell:startup", "shell:::{0}"] {
+        for text in ["https://example.com/a b", "HTTP://x"] {
             assert!(is_uri(text), "{text}");
+        }
+        for text in ["ms-settings:display", "shell:startup", "shell:::{0}"] {
+            assert_eq!(is_uri(text), cfg!(windows), "{text}");
         }
         for text in ["file:///C:/x", "http:x", "javascript:x", "C:", "shell:", "a shell:x", "search-ms:x", "cmd"] {
             assert!(!is_uri(text), "{text}");
         }
+    }
+
+    #[test]
+    fn arguments_are_split_as_a_shell_splits_them() {
+        let home = platform::home().unwrap().to_str().unwrap().to_owned();
+        let split = |text| words(text).map(|w| w.iter().map(String::as_str).map(str::to_owned).collect::<Vec<_>>());
+        assert_eq!(split(r#"  . -n "a b" 'c "d"' e\ f "g\"h" 한글  "#).unwrap(), [".", "-n", "a b", r#"c "d""#, "e f", r#"g"h"#, "한글"]);
+        assert_eq!(split(r#"x"y"'z' "$HOME" '\n'"#).unwrap(), ["xyz", "$HOME", r"\n"]);
+        assert_eq!(split("~ ~/a '~/b' \\~/c ~c").unwrap(), [home.clone(), format!("{home}/a"), "~/b".into(), "~/c".into(), "~c".into()]);
+        assert_eq!(split("").unwrap(), Vec::<String>::new());
+        assert_eq!(split(r#"a "b"#), None);
+        assert_eq!(split("a 'b"), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn apps_are_found_by_the_name_finder_shows() {
+        assert_eq!(mac_app("calculator"), Some(PathBuf::from("/System/Applications/Calculator.app")));
+        assert_eq!(mac_app("Calculator.app"), None);
+        assert_eq!(mac_app("../Calculator"), None);
+        assert_eq!(mac_app("No Such App"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn programs_on_path_need_to_be_executable() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        let program = |dir: &Path, mode| {
+            let path = dir.join("tool");
+            fs::write(&path, "#!/bin/sh\n").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            path
+        };
+        program(&a, 0o644);
+        let wanted = program(&b, 0o755);
+        fs::create_dir(a.join("folder")).unwrap();
+        let path = std::env::join_paths([&a, &b]).unwrap();
+        let sources = Sources { path: &path, pathext: "", app_paths: &|_| Vec::new() };
+        assert_eq!(find("tool --x", tmp.path(), &sources), Some((wanted.clone(), "--x")));
+        assert_eq!(find("folder", tmp.path(), &sources), None);
+        assert_eq!(find(wanted.to_str().unwrap(), tmp.path(), &sources), Some((wanted.clone(), "")));
+        // Never the one in the folder, unless it says so.
+        assert_eq!(find("./tool", &b, &sources), Some((wanted, "")));
+        assert_eq!(find("tool", &a, &Sources { path: "".as_ref(), pathext: "", app_paths: &|_| Vec::new() }), None);
     }
 
     #[cfg(windows)]
