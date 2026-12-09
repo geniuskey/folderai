@@ -23,6 +23,10 @@ url = "2"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The window that dragging starts from.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+gtk = "0.19"
+
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows = { version = "0.62", features = [

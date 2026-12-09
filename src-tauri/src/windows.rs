@@ -3,7 +3,9 @@
 //! is handled on the main thread, where no window can close in between.
 
 use crate::preview::{Look, Preview};
-use crate::{failed, handle, pool, splash, App, Shared};
+#[cfg(windows)]
+use crate::handle;
+use crate::{failed, pool, splash, App, Shared};
 use folderai_core::transfer::{self, DropZone};
 use folderai_core::settings::Language;
 use folderai_core::{lock, platform, Code, PathKey, Result};
@@ -288,6 +290,7 @@ pub fn on_load(app: &AppHandle, label: &str) {
 
 /// Tauri's own drop handler cannot tell a move from a copy, so this replaces
 /// it. It must stay enabled: that also turns off the browser's handling.
+#[cfg(windows)]
 fn receive_drops(window: &WebviewWindow, drops: &Arc<DropZone>) {
     let (app, label) = (window.app_handle().clone(), window.label().to_owned());
     transfer::attach(handle(window), Arc::clone(drops), move |event| {
@@ -299,6 +302,42 @@ fn receive_drops(window: &WebviewWindow, drops: &Arc<DropZone>) {
         }
         let _ = app.emit_to(to(&label), "drag", event);
     });
+}
+
+/// Elsewhere the webview's own handler reports drops, as `on_event` passes on.
+#[cfg(not(windows))]
+fn receive_drops(_: &WebviewWindow, _: &Arc<DropZone>) {}
+
+/// The webview reports files dragged over it in CSS pixels, where the page
+/// expects physical ones like Windows gives.
+#[cfg(not(windows))]
+fn dropped(app: &AppHandle, drops: &DropZone, label: &str, event: &tauri::DragDropEvent) {
+    use tauri::DragDropEvent;
+    use transfer::Native;
+    let Some(window) = app.get_webview_window(label) else { return };
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let at = |p: &PhysicalPosition<f64>| ((p.x * scale).round() as i32, (p.y * scale).round() as i32);
+    let native = match event {
+        DragDropEvent::Enter { paths, position } => {
+            let (x, y) = at(position);
+            Native::Enter { paths: paths.clone(), x, y }
+        }
+        DragDropEvent::Over { position } => {
+            let (x, y) = at(position);
+            Native::Over { x, y }
+        }
+        DragDropEvent::Drop { position, .. } => {
+            let (x, y) = at(position);
+            Native::Drop { x, y }
+        }
+        _ => Native::Leave,
+    };
+    let Some(event) = drops.native(native) else { return };
+    if matches!(event, transfer::Event::Drop { .. }) {
+        // The user may have to confirm something.
+        let _ = window.set_focus();
+    }
+    let _ = app.emit_to(to(label), "drag", event);
 }
 
 pub fn on_event(app: &AppHandle, label: &str, event: &WindowEvent) {
@@ -332,6 +371,8 @@ pub fn on_event(app: &AppHandle, label: &str, event: &WindowEvent) {
                 }
             }
         }
+        #[cfg(not(windows))]
+        WindowEvent::DragDrop(event) => dropped(app, &shared.drops, label, event),
         WindowEvent::Destroyed => {
             let mut windows = lock(&shared.windows);
             windows.trimmed.remove(label);

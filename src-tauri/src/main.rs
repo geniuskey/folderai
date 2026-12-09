@@ -1442,7 +1442,7 @@ async fn drag_start(app: State<'_, Shared>, window: WebviewWindow, paths: Vec<Pa
         let (done, result) = std::sync::mpsc::channel();
         let handle = handle(&window);
         // Not from a WebView2 callback, where dragging would block the page.
-        let drag = move || drop(done.send(transfer::drag(handle, &items)));
+        let drag = move || transfer::drag(handle, items, move |accepted| drop(done.send(accepted)));
         window.run_on_main_thread(drag).map_err(failed)?;
         let accepted = result.recv().unwrap_or(Ok(false))?;
         if accepted && app.drops.drops() == drops {
@@ -1799,9 +1799,17 @@ fn handle(window: &WebviewWindow) -> isize {
     window.hwnd().map_or(0, |h| h.0 as isize)
 }
 
-#[cfg(not(windows))]
-fn handle(_: &WebviewWindow) -> isize {
-    0
+/// The `NSWindow`, which AppKit drags from.
+#[cfg(target_os = "macos")]
+fn handle(window: &WebviewWindow) -> isize {
+    window.ns_window().map_or(0, |w| w as isize)
+}
+
+/// The `GtkWindow`, which GTK drags from.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn handle(window: &WebviewWindow) -> isize {
+    use gtk::glib::object::ObjectType;
+    window.gtk_window().map_or(0, |w| w.as_ptr() as isize)
 }
 
 fn icon_response(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {

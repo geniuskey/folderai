@@ -119,7 +119,6 @@ fn choose(keys: u32, allowed: u32, same_volume: bool) -> Option<Action> {
 }
 
 #[derive(Debug)]
-#[cfg_attr(not(windows), allow(dead_code))]
 enum Target {
     /// The page has not answered yet. A quick drop must still arrive.
     Unknown,
@@ -157,7 +156,6 @@ impl Drag {
     }
 
     /// What dropping here would do, and the folder to name next to the pointer.
-    #[cfg_attr(not(windows), allow(dead_code))]
     fn outcome(&self) -> (Option<Action>, Option<&Spot>) {
         match &self.target {
             Target::Unknown => (permitted(self.allowed).first().copied(), None),
@@ -174,7 +172,6 @@ impl Drag {
 }
 
 #[derive(Default)]
-#[cfg_attr(not(windows), allow(dead_code))]
 struct Zone {
     sessions: u64,
     drops: u64,
@@ -283,7 +280,6 @@ impl DropZone {
     }
 }
 
-#[cfg(any(windows, test))]
 impl DropZone {
     fn enter(&self, sources: Vec<PathBuf>, allowed: u32, keys: u32) {
         let mut zone = lock(&self.0);
@@ -661,10 +657,14 @@ mod imp {
         }
     }
 
-    /// Drags files until the mouse button is released, and returns whether
-    /// anything accepted them. Must run on the UI thread, which keeps
-    /// handling window messages meanwhile.
-    pub fn drag(window: isize, items: &Items) -> Result<bool> {
+    /// Drags files until the mouse button is released, and tells `done`
+    /// whether anything accepted them. Must run on the UI thread, which
+    /// keeps handling window messages meanwhile.
+    pub fn drag(window: isize, items: Items, done: impl FnOnce(Result<bool>)) {
+        done(drag_now(window, &items));
+    }
+
+    fn drag_now(window: isize, items: &Items) -> Result<bool> {
         unsafe {
             // If it was released already, dragging would drop at once.
             let held = [VK_LBUTTON, VK_RBUTTON].iter().any(|key| GetAsyncKeyState(i32::from(key.0)) < 0);
@@ -781,33 +781,89 @@ mod imp {
     }
 }
 
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(target_os = "macos")]
+use mac as imp;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod gtk;
+#[cfg(all(unix, not(target_os = "macos")))]
+use gtk as imp;
+
+/// Files to drag out of the app.
 #[cfg(not(windows))]
-mod imp {
-    use super::*;
+pub struct Items(Vec<PathBuf>);
 
-    static CLIPBOARD: Mutex<Option<(Vec<PathKey>, Mode)>> = Mutex::new(None);
-
-    pub struct Items;
-
-    impl Items {
-        pub fn find(_files: &[PathKey]) -> Result<Self> {
-            Ok(Self)
+#[cfg(not(windows))]
+impl Items {
+    pub fn find(files: &[PathKey]) -> Result<Self> {
+        for PathKey(path) in files {
+            std::fs::symlink_metadata(path).map_err(|e| Error::new(Code::NotFound, format!("{}: {e}", path.display())))?;
         }
+        Ok(Self(files.iter().map(|f| f.0.clone()).collect()))
+    }
+}
+
+/// GNOME's list of copied or cut files, which most Linux file managers read.
+#[cfg(all(unix, any(test, not(target_os = "macos"))))]
+fn gnome_files(uris: &[String], mode: Mode) -> String {
+    let verb = if mode == Mode::Move { "cut" } else { "copy" };
+    std::iter::once(verb).chain(uris.iter().map(String::as_str)).collect::<Vec<_>>().join("\n")
+}
+
+#[cfg(all(unix, any(test, not(target_os = "macos"))))]
+fn read_gnome_files(list: &[u8]) -> Option<Clip> {
+    let list = std::str::from_utf8(list).ok()?;
+    let mut lines = list.lines();
+    let mode = match lines.next()?.trim() {
+        "cut" => Mode::Move,
+        "copy" => Mode::Copy,
+        _ => return None,
+    };
+    let paths: Vec<PathKey> = lines.filter_map(|uri| uri_path(uri.trim())).map(PathKey).collect();
+    (!paths.is_empty()).then_some(Clip { mode, paths })
+}
+
+/// The file a `file://` URI names on this computer.
+#[cfg(all(unix, any(test, not(target_os = "macos"))))]
+fn uri_path(uri: &str) -> Option<PathBuf> {
+    url::Url::parse(uri).ok().filter(|url| url.scheme() == "file")?.to_file_path().ok()
+}
+
+/// Where the webview takes drops itself, it reports them like this.
+/// Positions are physical pixels within the page.
+#[cfg(not(windows))]
+#[derive(Debug)]
+pub enum Native {
+    Enter { paths: Vec<PathBuf>, x: i32, y: i32 },
+    Over { x: i32, y: i32 },
+    Drop { x: i32, y: i32 },
+    Leave,
+}
+
+#[cfg(not(windows))]
+impl DropZone {
+    /// What to tell the page about a drop the webview has reported. Must
+    /// run on the UI thread, which knows the modifier keys.
+    pub fn native(&self, event: Native) -> Option<Event> {
+        self.received(event, imp::keys())
     }
 
-    pub fn attach(_parent: isize, _zone: Arc<DropZone>, _notify: impl Fn(Event) + 'static) {}
-
-    pub fn drag(_window: isize, _items: &Items) -> Result<bool> {
-        Ok(false)
-    }
-
-    pub fn read_clipboard() -> Result<Option<Clip>> {
-        Ok(lock(&CLIPBOARD).clone().map(|(paths, mode)| Clip { mode, paths }))
-    }
-
-    pub fn write_clipboard(_window: isize, files: &[PathKey], mode: Mode) -> Result<()> {
-        *lock(&CLIPBOARD) = (!files.is_empty()).then(|| (files.to_vec(), mode));
-        Ok(())
+    fn received(&self, event: Native, keys: u32) -> Option<Event> {
+        match event {
+            // Only files arrive, never contents to be saved first.
+            Native::Enter { paths, .. } if paths.is_empty() => None,
+            Native::Enter { paths, x, y } => {
+                #[cfg(target_os = "macos")]
+                let paths = paths.iter().map(|path| mac::stored(path)).collect();
+                // The source never changes the files: `ops` copies or moves them.
+                self.enter(paths, bit(Action::Copy) | bit(Action::Move) | bit(Action::Link), keys);
+                self.over(keys).map(|(session, ..)| Event::Over { session, x, y })
+            }
+            Native::Over { x, y } => self.over(keys).map(|(session, ..)| Event::Over { session, x, y }),
+            Native::Leave => self.leave().map(|session| Event::Leave { session }),
+            Native::Drop { x, y } => self.finish(keys).map(|(session, _)| Event::Drop { session, x, y }),
+        }
     }
 }
 
@@ -831,6 +887,52 @@ mod tests {
         assert_eq!(choose(0, bit(Action::Copy), true), Some(Action::Copy));
         assert_eq!(choose(SHIFT, bit(Action::Copy), true), None);
         assert_eq!(choose(0, 0, true), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gnome_lists_round_trip() {
+        let uris = ["/tmp/a b/한글.txt", "/tmp/100%"].map(|p| url::Url::from_file_path(p).unwrap().to_string());
+        let list = gnome_files(&uris, Mode::Move);
+        assert_eq!(list, "cut\nfile:///tmp/a%20b/%ED%95%9C%EA%B8%80.txt\nfile:///tmp/100%25");
+        let clip = read_gnome_files(list.as_bytes()).unwrap();
+        assert_eq!(clip.mode, Mode::Move);
+        assert_eq!(clip.paths, [PathKey("/tmp/a b/한글.txt".into()), PathKey("/tmp/100%".into())]);
+        // Some programs end it with a newline, or name only other things.
+        assert_eq!(read_gnome_files(b"copy\nfile:///tmp/a\n").unwrap().mode, Mode::Copy);
+        assert!(read_gnome_files(b"copy\nhttps://example.com/a").is_none());
+        assert!(read_gnome_files(b"file:///tmp/a").is_none());
+        assert_eq!(uri_path("file://localhost/tmp/a"), Some("/tmp/a".into()));
+        assert_eq!(uri_path("file://elsewhere/tmp/a"), None);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn the_webview_reports_drops_like_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let zone = DropZone::default();
+        // Text or pictures from a browser are not files.
+        assert_eq!(zone.received(Native::Enter { paths: vec![], x: 1, y: 2 }, 0), None);
+        assert_eq!(zone.received(Native::Over { x: 1, y: 2 }, 0), None);
+        let paths = vec![dir.path().join("a")];
+        let Some(Event::Over { session, x: 1, y: 2 }) = zone.received(Native::Enter { paths, x: 1, y: 2 }, 0) else {
+            panic!("not over")
+        };
+        assert_eq!(zone.received(Native::Over { x: 3, y: 4 }, 0), Some(Event::Over { session, x: 3, y: 4 }));
+        assert_eq!(zone.received(Native::Leave, 0), Some(Event::Leave { session }));
+        assert_eq!(zone.received(Native::Leave, 0), None);
+
+        let paths = vec![dir.path().join("folder").join("a")];
+        let Some(Event::Over { session, .. }) = zone.received(Native::Enter { paths, x: 0, y: 0 }, 0) else {
+            panic!("not over")
+        };
+        zone.hover(session, 1, Some((dir.path().into(), "dir".into())), Labels::default());
+        assert_eq!(zone.received(Native::Drop { x: 5, y: 6 }, CONTROL), Some(Event::Drop { session, x: 5, y: 6 }));
+        let dropped = zone.take(session, dir.path()).unwrap().unwrap();
+        assert_eq!(dropped.action, Action::Copy);
+        assert_eq!(dropped.sources, [PathKey(dir.path().join("folder").join("a"))]);
+        assert!(!dropped.ask);
+        assert_eq!(zone.drops(), 1);
     }
 
     fn drag(zone: &DropZone, dir: &Path) -> u64 {
