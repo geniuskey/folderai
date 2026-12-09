@@ -125,6 +125,7 @@ It uses WebKit, which macOS includes.
 | objc2-exception-helper | 0.1.1 | Zlib OR Apache-2.0 OR MIT | Rust | https://github.com/madsmtm/objc2 |
 | objc2-foundation | 0.3.2 | MIT | Rust | https://github.com/madsmtm/objc2 |
 | objc2-quartz-core | 0.3.2 | Zlib OR Apache-2.0 OR MIT | Rust | https://github.com/madsmtm/objc2 |
+| objc2-quick-look-thumbnailing | 0.3.2 | Zlib OR Apache-2.0 OR MIT | Rust | https://github.com/madsmtm/objc2 |
 | objc2-uniform-type-identifiers | 0.3.2 | Zlib OR Apache-2.0 OR MIT | Rust | https://github.com/madsmtm/objc2 |
 | objc2-web-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT | Rust | https://github.com/madsmtm/objc2 |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 | Rust | https://github.com/matklad/once_cell |
@@ -237,6 +238,7 @@ These packages declare the license shown above but do not include its text in th
 - objc2-exception-helper 0.1.1: Zlib OR Apache-2.0 OR MIT
 - objc2-foundation 0.3.2: MIT
 - objc2-quartz-core 0.3.2: Zlib OR Apache-2.0 OR MIT
+- objc2-quick-look-thumbnailing 0.3.2: Zlib OR Apache-2.0 OR MIT
 - objc2-uniform-type-identifiers 0.3.2: Zlib OR Apache-2.0 OR MIT
 - objc2-web-kit 0.3.2: Zlib OR Apache-2.0 OR MIT
 

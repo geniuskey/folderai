@@ -9,9 +9,16 @@ use objc2_core_graphics::{
     CGBitmapContextCreate, CGBitmapContextGetData, CGColorSpace, CGContext, CGImageAlphaInfo, CGImageByteOrderInfo,
     CGInterpolationQuality,
 };
-use objc2_foundation::{NSRect, NSString};
-use objc2_uniform_type_identifiers::{UTType, UTTypeData, UTTypeFolder, UTTypeImage, UTTypePDF};
+use objc2_core_graphics::CGImage;
+use objc2_foundation::{NSRect, NSString, NSURL};
+use objc2_quick_look_thumbnailing::{
+    QLThumbnailGenerationRequest, QLThumbnailGenerationRequestRepresentationTypes, QLThumbnailGenerator,
+    QLThumbnailRepresentation,
+};
+use objc2_uniform_type_identifiers::{UTType, UTTypeData, UTTypeFolder};
 use std::path::Path;
+use std::sync::mpsc;
+use std::time::Duration;
 
 pub fn icon(icon: &Icon, size: u32) -> Option<Pixels> {
     let workspace = NSWorkspace::sharedWorkspace();
@@ -29,21 +36,58 @@ pub fn icon(icon: &Icon, size: u32) -> Option<Pixels> {
     draw(&image, size, size)
 }
 
-/// A picture or PDF file, fitted into `size` × `size`; other files have none,
-/// since AppKit would read them whole. QuickLook could add videos and documents.
+/// How long QuickLook may take, as a slow disk or a stuck extension must
+/// not hold up the list.
+const QUICK_LOOK: Duration = Duration::from_secs(8);
+
+/// The thumbnail Finder shows for a file, which QuickLook makes from its
+/// contents: pictures, PDFs, videos, documents and whatever else an app
+/// adds a QuickLook extension for. None where only its icon would be shown.
 pub fn thumbnail(path: &Path, size: u32) -> Option<Pixels> {
-    let ext = path.extension()?.to_str()?;
-    let kind = UTType::typeWithFilenameExtension(&NSString::from_str(ext))?;
-    if !kind.conformsToType(unsafe { UTTypeImage }) && !kind.conformsToType(unsafe { UTTypePDF }) {
-        return None;
-    }
     if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
         return None;
     }
-    picture(path, size)
+    let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?));
+    let side = f64::from(size);
+    let request = unsafe {
+        QLThumbnailGenerationRequest::initWithFileAtURL_size_scale_representationTypes(
+            QLThumbnailGenerationRequest::alloc(),
+            &url,
+            CGSize::new(side, side),
+            1.0,
+            QLThumbnailGenerationRequestRepresentationTypes::Thumbnail,
+        )
+    };
+    let (send, made) = mpsc::sync_channel::<Option<Retained<CGImage>>>(1);
+    let done = block2::RcBlock::new(move |shown: *mut QLThumbnailRepresentation, _error| {
+        // Called once, on a queue of QuickLook's own.
+        let image = unsafe { shown.as_ref() }.map(|shown| unsafe { shown.CGImage() });
+        let _ = send.try_send(image);
+    });
+    let generator = unsafe { QLThumbnailGenerator::sharedGenerator() };
+    unsafe { generator.generateBestRepresentationForRequest_completionHandler(&request, &done) };
+    match made.recv_timeout(QUICK_LOOK) {
+        Ok(image) => fitted(&*image?, size),
+        Err(_) => {
+            unsafe { generator.cancelRequest(&request) };
+            None
+        }
+    }
+}
+
+/// `image` fitted into `size` × `size`, never larger than it is.
+fn fitted(image: &CGImage, size: u32) -> Option<Pixels> {
+    let (w, h) = (CGImage::width(Some(image)) as f64, CGImage::height(Some(image)) as f64);
+    if w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    let scale = (f64::from(size) / w.max(h)).min(1.0);
+    let (w, h) = ((w * scale).round().max(1.0) as u32, (h * scale).round().max(1.0) as u32);
+    draw_image(image, w, h)
 }
 
 /// A picture that AppKit can read, fitted into `size` × `size`.
+#[cfg(test)]
 fn picture(path: &Path, size: u32) -> Option<Pixels> {
     let image = NSImage::initWithContentsOfFile(NSImage::alloc(), &NSString::from_str(path.to_str()?))?;
     let natural = image.size();
@@ -58,16 +102,20 @@ fn picture(path: &Path, size: u32) -> Option<Pixels> {
 /// Draws the image's best representation for this size, with straight alpha
 /// and the bottom row first, as `Pixels` holds them.
 fn draw(image: &Retained<NSImage>, width: u32, height: u32) -> Option<Pixels> {
-    let (w, h) = (width as usize, height as usize);
     let mut rect = NSRect::new(CGPoint::ZERO, CGSize::new(width.into(), height.into()));
     let cg = unsafe { image.CGImageForProposedRect_context_hints(&mut rect, None, None) }?;
+    draw_image(&cg, width, height)
+}
+
+fn draw_image(cg: &CGImage, width: u32, height: u32) -> Option<Pixels> {
+    let (w, h) = (width as usize, height as usize);
     let space = CGColorSpace::new_device_rgb()?;
     // B, G, R, A in memory, premultiplied.
     let info = CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0;
     let context = unsafe { CGBitmapContextCreate(std::ptr::null_mut(), w, h, 8, w * 4, Some(&space), info) }?;
     CGContext::set_interpolation_quality(Some(&context), CGInterpolationQuality::High);
     let target = CGRect::new(CGPoint::ZERO, CGSize::new(width.into(), height.into()));
-    CGContext::draw_image(Some(&context), target, Some(&cg));
+    CGContext::draw_image(Some(&context), target, Some(cg));
     let data = CGBitmapContextGetData(Some(&context)).cast::<u8>();
     if data.is_null() {
         return None;
@@ -123,9 +171,24 @@ mod tests {
         let same = picture(&file, 256).unwrap();
         assert_eq!((same.width, same.height), (40, 10));
         assert!(picture(&tmp.path().join("missing.png"), 64).is_none());
-        assert!(thumbnail(&file, 20).is_some());
-        let text = tmp.path().join("a.txt");
-        std::fs::write(&text, "x").unwrap();
-        assert!(thumbnail(&text, 20).is_none(), "only pictures");
+    }
+
+    #[test]
+    fn quick_look_draws_what_is_in_a_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("wide.png");
+        let mut encoder = png::Encoder::new(std::fs::File::create(&file).unwrap(), 400, 100);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.write_header().unwrap().write_image_data(&[255, 0, 0, 255].repeat(40_000)).unwrap();
+        let shown = thumbnail(&file, 64).expect("a thumbnail of a picture");
+        assert!(shown.width <= 64 && shown.height <= 64 && shown.width > shown.height, "{}x{}", shown.width, shown.height);
+        let middle = ((shown.height / 2 * shown.width + shown.width / 2) * 4) as usize;
+        assert_eq!(&shown.bgra[middle..middle + 4], &[0, 0, 255, 255], "red, opaque");
+
+        let none = tmp.path().join("blob.unknown-kind");
+        std::fs::write(&none, [0u8, 1, 2, 3]).unwrap();
+        assert!(thumbnail(&none, 64).is_none(), "only its icon");
+        assert!(thumbnail(tmp.path(), 64).is_none(), "not a folder");
+        assert!(thumbnail(&tmp.path().join("missing.png"), 64).is_none());
     }
 }
