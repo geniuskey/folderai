@@ -8,6 +8,12 @@
   <developer id="com.euiyun">
     <name>Euiyun Lab</name>
   </developer>
+  <description>
+    <p>
+      FolderAI is a file manager that shows how much space each folder takes,
+      finds files from a description in your own words, and helps tidy them.
+    </p>
+  </description>
   <url type="homepage">https://github.com/geniuskey/folderai</url>
   <launchable type="desktop-id">com.euiyun.folderai.desktop</launchable>
   <content_rating type="oars-1.1"/>
