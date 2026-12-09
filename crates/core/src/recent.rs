@@ -28,8 +28,10 @@ pub struct RecentStore {
     items: Vec<Opened>,
 }
 
+/// Names differ only in case on Windows alone, as in `paths::same_name`.
 fn key(path: &Path) -> String {
-    path.to_string_lossy().to_lowercase()
+    let text = path.to_string_lossy();
+    if cfg!(windows) { text.to_lowercase() } else { text.into_owned() }
 }
 
 impl RecentStore {
@@ -240,7 +242,9 @@ mod tests {
         store.add(&a, 1).unwrap();
         store.add(&b, 2).unwrap();
         store.add(&gone, 3).unwrap();
-        store.add(&PathBuf::from(a.to_string_lossy().to_uppercase()), 4).unwrap();
+        // The same file on Windows; another one, and not there, elsewhere.
+        let upper = |p: &Path| if cfg!(windows) { PathBuf::from(p.to_string_lossy().to_uppercase()) } else { p.to_path_buf() };
+        store.add(&upper(&a), 4).unwrap();
         let store = RecentStore::load(&file);
         let own = store.items();
         assert_eq!(own.len(), 3);
@@ -252,7 +256,7 @@ mod tests {
         assert_eq!(names(1), [key(&c)]);
 
         let mut store = RecentStore::load(&file);
-        store.forget(&[PathBuf::from(b.to_string_lossy().to_uppercase())]).unwrap();
+        store.forget(&[upper(&b)]).unwrap();
         let own = RecentStore::load(&file).items();
         assert_eq!(own.iter().map(|o| key(&o.path)).collect::<Vec<_>>(), [key(&a), key(&gone)]);
 
