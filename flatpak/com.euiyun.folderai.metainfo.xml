@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.euiyun.folderai</id>
+  <name>FolderAI</name>
+  <summary>See folder sizes at a glance and find files by asking</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="com.euiyun">
+    <name>Euiyun Lab</name>
+  </developer>
+  <url type="homepage">https://github.com/geniuskey/folderai</url>
+  <launchable type="desktop-id">com.euiyun.folderai.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=FolderAI
+Comment=See folder sizes at a glance and find files by asking
+Exec=folderai %U
+Icon=com.euiyun.folderai
+Terminal=false
+Categories=Utility;FileManager;
+MimeType=inode/directory;

@@ -1,0 +1,48 @@
+# Flatpak for distributions whose own WebKitGTK is too old for Tauri 2, such
+# as RHEL 8: the GNOME runtime brings WebKitGTK 4.1. Built by
+# .github/workflows/unix.yml from a checkout whose dist/ is already built
+# (pnpm build), with the network allowed for cargo.
+id: com.euiyun.folderai
+runtime: org.gnome.Platform
+runtime-version: "48"
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: folderai
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  - --share=network
+  # A file manager works on the user's files and disks, wherever they are.
+  - --filesystem=host
+  - --filesystem=xdg-data/Trash
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  build-args:
+    - --share=network
+  env:
+    CARGO_HOME: /run/build/folderai/cargo
+modules:
+  - name: folderai
+    buildsystem: simple
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - target
+          - node_modules
+          - .git
+    build-commands:
+      # As `tauri build` does: the page comes from dist/, not a dev server.
+      - cargo build --release --locked -p folderai --features tauri/custom-protocol
+      - install -Dm755 target/release/folderai /app/bin/folderai
+      - install -Dm644 flatpak/com.euiyun.folderai.desktop /app/share/applications/com.euiyun.folderai.desktop
+      - install -Dm644 flatpak/com.euiyun.folderai.metainfo.xml /app/share/metainfo/com.euiyun.folderai.metainfo.xml
+      - install -Dm644 src-tauri/icons/128x128.png /app/share/icons/hicolor/128x128/apps/com.euiyun.folderai.png
+      - install -Dm644 src-tauri/icons/32x32.png /app/share/icons/hicolor/32x32/apps/com.euiyun.folderai.png
+      - install -Dm644 LICENSE /app/share/licenses/com.euiyun.folderai/LICENSE
+      - install -Dm644 THIRD_PARTY_LICENSES-linux.md /app/share/licenses/com.euiyun.folderai/THIRD_PARTY_LICENSES.md

@@ -1,0 +1,85 @@
+name: macOS and Linux
+# Tests and packages for macOS and Linux. Nothing is released from here yet:
+# the packages are artifacts of the run, for trying out.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            name: macos-arm64
+            files: |
+              target/release/bundle/dmg/*.dmg
+          # The oldest supported Ubuntu, so that the AppImage runs on newer ones.
+          - os: ubuntu-22.04
+            name: linux-x64
+            files: |
+              target/release/bundle/deb/*.deb
+              target/release/bundle/appimage/*.AppImage
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install WebKitGTK and the build tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: npm install -g pnpm@12.6.0
+      - run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      # Only the code written for these systems so far: the rest was written
+      # for Windows, and its tests there say what it does.
+      - run: cargo test -p folderai-core --lib -- --test-threads=1 platform:: watch:: archive::
+      - run: pnpm tauri build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: folderai-${{ matrix.name }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          retention-days: 14
+
+  # For RHEL 8 and other systems whose WebKitGTK is too old for Tauri 2.
+  flatpak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: npm install -g pnpm@12.6.0
+      - run: pnpm install --frozen-lockfile
+      - run: TAURI_ENV_PLATFORM=linux pnpm build
+      - name: Install flatpak-builder and the GNOME SDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub org.gnome.Platform//48 org.gnome.Sdk//48 org.freedesktop.Sdk.Extension.rust-stable//24.08
+      - name: Build the Flatpak bundle
+        run: |
+          flatpak-builder --user --force-clean --repo=repo build flatpak/com.euiyun.folderai.yml
+          flatpak build-bundle repo FolderAI_x86_64.flatpak com.euiyun.folderai --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+      - uses: actions/upload-artifact@v7
+        with:
+          name: folderai-flatpak-x64
+          path: FolderAI_x86_64.flatpak
+          if-no-files-found: error
+          retention-days: 14

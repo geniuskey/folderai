@@ -1,0 +1,14 @@
+{
+  "bundle": {
+    "targets": ["deb", "appimage"],
+    "resources": {
+      "../THIRD_PARTY_LICENSES.md": null,
+      "../THIRD_PARTY_LICENSES-linux.md": "THIRD_PARTY_LICENSES.md"
+    },
+    "linux": {
+      "deb": {
+        "section": "utils"
+      }
+    }
+  }
+}
