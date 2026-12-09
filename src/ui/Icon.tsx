@@ -1,6 +1,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useState } from "preact/hooks";
 import type { PathKey, Place, Row } from "../api";
+import { OS } from "../os";
 import { THIS_PC } from "../store";
 
 /** Code points shared by Segoe Fluent Icons and Segoe MDL2 Assets. */
@@ -23,15 +24,14 @@ const GLYPHS = {
 
 export type GlyphName = keyof typeof GLYPHS;
 
-declare const __PLATFORM__: string;
-
 /** Paths of the glyphs where Segoe Fluent Icons is missing; null on Windows. */
 let paths: Record<GlyphName, string> | null = null;
 
 /** Before the first render: outside Windows, loads the glyphs drawn as paths.
  * A Windows build leaves them out altogether. */
 export async function loadGlyphs() {
-  if (__PLATFORM__ ? __PLATFORM__ === "windows" : navigator.userAgent.includes("Windows")) return;
+  // The literal check lets a Windows build drop the paths.
+  if (__PLATFORM__ === "windows" || OS === "windows") return;
   paths = (await import("./glyphPaths")).GLYPH_PATHS;
   document.documentElement.dataset.glyphs = "paths";
 }

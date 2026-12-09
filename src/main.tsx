@@ -7,10 +7,12 @@ import { asError, start, summonedAtStart } from "./store";
 import "./styles.css";
 import { Shell } from "./ui/Shell";
 import { focusSearch, followSummons } from "./ui/SearchBox";
+import { OS } from "./os";
 import { loadGlyphs } from "./ui/Icon";
 import { receiveTabs } from "./ui/Tabs";
 
 const root = document.getElementById("app")!;
+document.documentElement.dataset.os = OS;
 splashStep("boot");
 
 // Other windows can hand over tabs as soon as this one has started.

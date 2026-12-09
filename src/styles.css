@@ -129,6 +129,8 @@ small { font-size: 12px; }
 #new-tab .glyph { font-size: 12px; }
 .drag { flex: 1; align-self: stretch; min-width: 40px; }
 .window-buttons { display: flex; align-self: start; }
+/* macOS draws its window buttons over the strip's left end. */
+[data-os="macos"] .tabs { padding-left: 72px; }
 .window-button { display: grid; place-items: center; width: 46px; height: 32px; border: 0; border-radius: 0; padding: 0; }
 .window-button .glyph { font-size: 10px; }
 .window-button.chromeClose:hover:not(:disabled) { background: #c42b1c; color: #fff; }

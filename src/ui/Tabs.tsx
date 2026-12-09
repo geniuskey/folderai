@@ -3,6 +3,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
+import { OS } from "../os";
 import { t } from "../i18n";
 import {
   activeId, panes, canReopenTab, closeOtherTabs, closeTab, copyPath, dropTab, duplicateTab, fail, favorites, inFolder, moveTab,
@@ -307,7 +308,7 @@ export function TabBar() {
         <Glyph name="add" />
       </button>
       <div class="drag" data-tauri-drag-region />
-      <WindowButtons />
+      {OS === "windows" && <WindowButtons />}
     </div>
   );
 }

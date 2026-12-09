@@ -574,13 +574,32 @@ fn build(app: &AppHandle, label: &str, visible: bool) -> tauri::Result<WebviewWi
 
 fn config(app: &AppHandle, label: &str, visible: bool) -> WindowConfig {
     let background = if platform::is_dark() == Some(true) { Color(0x20, 0x20, 0x20, 0xff) } else { Color(0xe8, 0xe8, 0xe8, 0xff) };
-    WindowConfig {
+    chrome(WindowConfig {
         label: label.into(),
         visible,
         create: true,
         background_color: Some(background),
         ..app.config().app.windows[0].clone()
-    }
+    })
+}
+
+/// Windows draws its buttons in the tab strip. macOS keeps its own, over the
+/// strip's left end, and Linux its desktop's title bar, which also gives the
+/// borders that resize the window.
+fn chrome(config: WindowConfig) -> WindowConfig {
+    #[cfg(target_os = "macos")]
+    return WindowConfig {
+        decorations: true,
+        title_bar_style: tauri::TitleBarStyle::Overlay,
+        hidden_title: true,
+        // Level with the tabs, as `[data-os="macos"] .tabs` leaves room for them.
+        traffic_light_position: Some(tauri::utils::config::LogicalPosition { x: 14.0, y: 20.0 }),
+        ..config
+    };
+    #[cfg(target_os = "linux")]
+    return WindowConfig { decorations: true, ..config };
+    #[cfg(windows)]
+    config
 }
 
 fn create(from: &WebviewWindow, label: &str, at: Option<Point>) -> tauri::Result<()> {
