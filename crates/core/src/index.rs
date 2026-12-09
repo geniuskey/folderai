@@ -1214,7 +1214,7 @@ mod sys {
         let name = name.to_str()?.to_owned();
         let kind = kind_of(meta.file_type());
         let created = meta.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
-        let attributes = u32::from(name.starts_with('.')) * super::ATTR_HIDDEN | u32::from(kind == Kind::Dir) * 0x10;
+        let attributes = (u32::from(name.starts_with('.')) * super::ATTR_HIDDEN) | (u32::from(kind == Kind::Dir) * 0x10);
         Some(Found {
             kind,
             size: meta.len(),

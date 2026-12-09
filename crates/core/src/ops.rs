@@ -1256,6 +1256,7 @@ mod tests {
         fs::create_dir_all(dir.join("안")).unwrap();
         fs::write(dir.join("안").join("x.txt"), "x").unwrap();
         let file = f.a.join("문서.txt");
+        #[cfg_attr(not(windows), allow(unused_mut))]
         let mut targets = vec![key(&dir), key(&file)];
         #[cfg(windows)]
         let link = {

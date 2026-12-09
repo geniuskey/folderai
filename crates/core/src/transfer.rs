@@ -75,7 +75,9 @@ fn permitted(allowed: u32) -> Vec<Action> {
 }
 
 /// A folder under the pointer, compared with what is being dragged.
+/// Elsewhere than Windows the webview takes drops itself, and reads little of this.
 #[derive(Clone, Debug)]
+#[cfg_attr(not(windows), allow(dead_code))]
 struct Spot {
     name: String,
     labels: Labels,
@@ -117,6 +119,7 @@ fn choose(keys: u32, allowed: u32, same_volume: bool) -> Option<Action> {
 }
 
 #[derive(Debug)]
+#[cfg_attr(not(windows), allow(dead_code))]
 enum Target {
     /// The page has not answered yet. A quick drop must still arrive.
     Unknown,
@@ -154,6 +157,7 @@ impl Drag {
     }
 
     /// What dropping here would do, and the folder to name next to the pointer.
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn outcome(&self) -> (Option<Action>, Option<&Spot>) {
         match &self.target {
             Target::Unknown => (permitted(self.allowed).first().copied(), None),
@@ -170,6 +174,7 @@ impl Drag {
 }
 
 #[derive(Default)]
+#[cfg_attr(not(windows), allow(dead_code))]
 struct Zone {
     sessions: u64,
     drops: u64,

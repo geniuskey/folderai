@@ -1088,6 +1088,7 @@ version = "0.4.6"
 dependencies = [
  "folderai-core",
  "ico",
+ "libc",
  "serde",
  "serde_json",
  "tauri",
@@ -1095,6 +1096,7 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-notification",
  "tauri-plugin-single-instance",
+ "tempfile",
  "url",
  "webview2-com",
  "windows",

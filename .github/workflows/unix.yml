@@ -45,6 +45,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+      # Also creates dist/, which the Tauri crate needs to compile.
+      - run: pnpm build
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test -p folderai mcp::pipe
       # Only the code written for these systems so far: the rest was written
       # for Windows, and its tests there say what it does.
       - run: "cargo test -p folderai-core --lib -- --test-threads=1 platform:: watch:: archive::"

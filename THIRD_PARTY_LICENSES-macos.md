@@ -189,7 +189,6 @@ It uses WebKit, which macOS includes.
 | toml_writer | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | Rust | https://github.com/toml-rs/toml |
 | tracing | 0.1.44 | MIT | Rust | https://github.com/tokio-rs/tracing |
 | tracing-core | 0.1.36 | MIT | Rust | https://github.com/tokio-rs/tracing |
-| trash | 5.4.0 | MIT | Rust | https://github.com/ArturKovacs/trash |
 | tray-icon | 0.27.0 | MIT OR Apache-2.0 | Rust | https://github.com/tauri-apps/tray-icon |
 | typed-path | 0.13.0 | MIT OR Apache-2.0 | Rust | https://github.com/chipsenkbeil/typed-path |
 | typeid | 1.0.3 | MIT OR Apache-2.0 | Rust | https://github.com/dtolnay/typeid |
@@ -8871,27 +8870,6 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-~~~
-
-### trash 5.4.0
-
-~~~text
-Copyright 2019 Artúr Barnabás Kovács
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-associated documentation files (the "Software"), to deal in the Software without restriction,
-including without limitation the rights to use, copy, modify, merge, publish, distribute,
-sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or
-substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
-NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
-OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ~~~
 
 ### tray-icon 0.27.0

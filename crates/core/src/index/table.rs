@@ -364,6 +364,7 @@ impl Table {
 
     /// Memory held, roughly.
     #[cfg(test)]
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn bytes(&self) -> usize {
         fn map<K, V>(m: &HashMap<K, V>) -> usize {
             m.capacity() * (size_of::<(K, V)>() + 1)

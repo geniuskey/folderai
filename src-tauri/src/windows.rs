@@ -349,6 +349,8 @@ pub fn on_event(app: &AppHandle, label: &str, event: &WindowEvent) {
 /// A minimized window asks WebView2 to give back what memory it can, which it
 /// takes again as soon as the window is restored.
 fn trim(window: &WebviewWindow, low: bool) {
+    #[cfg(not(windows))]
+    let _ = (window, low);
     #[cfg(windows)]
     let _ = window.with_webview(move |webview| {
         use webview2_com::Microsoft::Web::WebView2::Win32::{

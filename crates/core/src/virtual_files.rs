@@ -3,11 +3,14 @@
 //! folder first, and `ops` then copies them from there like any other files.
 
 use crate::ops::Failure;
-use crate::{lock, paths, platform, Code, Error, PathKey, Result};
+#[cfg(windows)]
+use crate::Error;
+use crate::{lock, paths, platform, Code, PathKey, Result};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
+#[cfg_attr(not(windows), allow(unused_imports))]
 pub use imp::*;
 
 const PREFIX: &str = "folderai-drop-";
