@@ -1968,9 +1968,14 @@ mod imp {
         e.raw_os_error() == Some(libc::EXDEV)
     }
 
+    /// By the device of each path, or of the nearest folder above it that
+    /// exists, as Windows goes by the drive a path names.
     pub fn same_volume(a: &Path, b: &Path) -> bool {
-        match (a.symlink_metadata(), b.metadata()) {
-            (Ok(a), Ok(b)) => a.dev() == b.dev(),
+        let device = |p: &Path, first: fn(&Path) -> std::io::Result<std::fs::Metadata>| {
+            first(p).ok().or_else(|| p.ancestors().skip(1).find_map(|up| up.metadata().ok())).map(|m| m.dev())
+        };
+        match (device(a, |p| p.symlink_metadata()), device(b, |p| p.metadata())) {
+            (Some(a), Some(b)) => a == b,
             _ => false,
         }
     }
