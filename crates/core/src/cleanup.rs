@@ -192,14 +192,28 @@ fn ends_with(path: &Path, tail: &[&str]) -> bool {
     parts.len() >= tail.len() && parts[parts.len() - tail.len()..].iter().zip(tail).all(|(a, b)| a == b)
 }
 
+/// Folders of the system and of installed programs. On macOS and Linux,
+/// tools installed for everyone also live here, such as global npm packages
+/// under /usr/local/lib, which deleting would break.
 fn system_folders() -> Vec<PathBuf> {
-    ["SystemRoot", "windir", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"]
+    let mut out: Vec<PathBuf> = ["SystemRoot", "windir", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"]
         .iter()
         .filter_map(std::env::var_os)
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .collect()
+        .collect();
+    if cfg!(not(windows)) {
+        out.extend(UNIX_SYSTEM.iter().map(PathBuf::from));
+    }
+    out
 }
+
+/// Everything at the root but the users' folders, mounted disks and the
+/// temporary folder, which hold the user's own files.
+const UNIX_SYSTEM: &[&str] = &[
+    "/System", "/Library", "/Applications", "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/opt",
+    "/etc", "/var", "/private", "/boot", "/root", "/snap", "/nix", "/srv", "/proc", "/sys", "/dev", "/run",
+];
 
 fn is_protected(path: &Path, system: &[PathBuf]) -> bool {
     let parts = lower_parts(path);
@@ -325,8 +339,16 @@ mod tests {
         write(&d.join("ProgramData/Tool/__pycache__/m.pyc"), b"abcd", 0);
         write(&d.join("ProgramData/Downloads/setup.msi"), b"abcd", 60);
         assert!(found(d).items.is_empty());
-        assert!(is_protected(Path::new(r"C:\Windows\Temp\x"), &[]));
-        assert!(!is_protected(Path::new(r"C:\Users\me\Windows\x"), &[]));
+        if cfg!(windows) {
+            assert!(is_protected(Path::new(r"C:\Windows\Temp\x"), &[]));
+            assert!(!is_protected(Path::new(r"C:\Users\me\Windows\x"), &[]));
+        } else {
+            let system = system_folders();
+            assert!(is_protected(Path::new("/usr/local/lib/node_modules/npm"), &system));
+            assert!(is_protected(Path::new("/Library/Caches/x"), &system));
+            assert!(!is_protected(Path::new("/Users/me/Library/Caches/x"), &system), "the user's own");
+            assert!(!is_protected(Path::new("/home/me/project/node_modules"), &system));
+        }
         let system = [d.join("sys")];
         assert!(is_protected(&d.join("sys").join("node_modules"), &system));
     }
