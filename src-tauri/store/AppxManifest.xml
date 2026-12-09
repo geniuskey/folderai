@@ -35,7 +35,7 @@
         <desktop:Extension Category="windows.startupTask" Executable="folderai.exe" EntryPoint="Windows.FullTrustApplication">
           <desktop:StartupTask TaskId="FolderAIStartup" Enabled="false" DisplayName="FolderAI" />
         </desktop:Extension>
-        <!-- Lets agents start `folderai.exe --mcp`, as the package's own folder cannot be run from outside. -->
+        <!-- Exposes the executable so external agents can start the MCP server. -->
         <uap3:Extension Category="windows.appExecutionAlias" Executable="folderai.exe" EntryPoint="Windows.FullTrustApplication">
           <uap3:AppExecutionAlias>
             <desktop:ExecutionAlias Alias="folderai.exe" />

@@ -2,7 +2,8 @@
 // It is left unsigned, as the Store signs what it publishes, so it cannot be
 // installed from here. The identity comes from Partner Center's Product identity
 // page into src-tauri/store/identity.json, or from FOLDERAI_MSIX_IDENTITY (the same
-// JSON). Exits with SKIP while it is not filled in or the app is still 0.x, which CI skips.
+// JSON). Set FOLDERAI_MSIX_VERSION to assign a Store package version independently.
+// Exits with SKIP if identity is missing or a 0.x app has no Store version.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -27,7 +28,13 @@ if (!identity.publisher.startsWith("CN=")) throw new Error(`identity.publisher m
 // The Store wants four parts, the first not 0 and the last 0.
 const { version } = JSON.parse(fs.readFileSync(path.join(root, "src-tauri/tauri.conf.json"), "utf8"));
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`Version must be x.y.z for MSIX: ${version}`);
-if (version.startsWith("0.")) skip(`the Store does not take version ${version}.0, whose first part is 0.`);
+const storeVersion = process.env.FOLDERAI_MSIX_VERSION;
+if (!storeVersion && version.startsWith("0.")) skip(`set FOLDERAI_MSIX_VERSION to package the ${version} app for the Store.`);
+const packageVersion = storeVersion || `${version}.0`;
+if (!/^[1-9]\d*\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.0$/.test(packageVersion) ||
+    packageVersion.split(".").some((part) => Number(part) > 65535)) {
+  throw new Error(`Invalid Store package version: ${packageVersion}. Use x.y.z.0 with x ≥ 1 and each part ≤ 65535.`);
+}
 
 const exe = path.join(root, "target/release/folderai.exe");
 if (!fs.existsSync(exe)) throw new Error(`${exe} not found: run \`pnpm tauri build\` first.`);
@@ -37,7 +44,7 @@ const manifest = fs.readFileSync(path.join(store, "AppxManifest.xml"), "utf8")
   .replace("{{NAME}}", xml(identity.name.trim()))
   .replace("{{PUBLISHER}}", xml(identity.publisher.trim()))
   .replace("{{PUBLISHER_DISPLAY_NAME}}", xml(identity.publisherDisplayName.trim()))
-  .replace("{{VERSION}}", `${version}.0`);
+  .replace("{{VERSION}}", packageVersion);
 
 fs.rmSync(stage, { recursive: true, force: true });
 fs.mkdirSync(path.join(stage, "Assets"), { recursive: true });
@@ -61,6 +68,6 @@ function makeappx() {
   return path.join(bin, found.at(-1), "x64/makeappx.exe");
 }
 
-const msix = path.join(out, `FolderAI_${version}_x64.msix`);
+const msix = path.join(out, `FolderAI_${packageVersion.slice(0, -2)}_x64.msix`);
 execFileSync(makeappx(), ["pack", "/o", "/d", stage, "/p", msix], { stdio: "inherit" });
 console.log(msix);
