@@ -215,6 +215,8 @@ export type Place = {
   parent: PathKey | null;
   known: Known | null;
   crumbs: Crumb[];
+  /** A local folder that may have an icon of its own. */
+  ownIcon?: boolean;
 };
 export type SizeCell =
   | { state: "known" | "partial" | "computing"; bytes: number }

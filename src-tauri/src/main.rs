@@ -284,6 +284,7 @@ struct Crumb {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Place {
     path: PathKey,
     display: String,
@@ -291,6 +292,9 @@ struct Place {
     parent: Option<PathKey>,
     crumbs: Vec<Crumb>,
     known: Option<&'static str>,
+    /// A folder that may have an icon of its own (desktop.ini). Only asked of
+    /// a folder on a local disk, so that no network or download is waited on.
+    own_icon: bool,
 }
 
 fn place(path: &Path, folders: &[(&'static str, PathBuf)]) -> Place {
@@ -310,6 +314,9 @@ fn place(path: &Path, folders: &[(&'static str, PathBuf)]) -> Place {
         parent: path.parent().map(|p| PathKey(p.into())),
         crumbs,
         known: known(path),
+        own_icon: platform::is_local(path)
+            && std::fs::metadata(path)
+                .is_ok_and(|m| m.is_dir() && !platform::needs_recall(&m) && platform::may_be_customized(&m)),
     }
 }
 

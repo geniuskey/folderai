@@ -77,9 +77,9 @@ export function rowIcon(row: Pick<Row, "kind" | "folder" | "ext" | "ownIcon" | "
     : { kind: "file", value: row.ext, link: row.kind === "link", overlay: row.kind === "file" ? row.path : undefined };
 }
 
-export function placeIcon({ path, known, parent }: Pick<Place, "path" | "known" | "parent">): Icon {
+export function placeIcon({ path, known, parent, ownIcon }: Pick<Place, "path" | "known" | "parent" | "ownIcon">): Icon {
   if (path === THIS_PC) return { kind: "pc", folder: true };
-  // Only special folders and drives: asking the shell about any other place
-  // could wait for a network that is not there.
-  return known || parent === null ? pathIcon(path) : { kind: "folder" };
+  // Only special folders, drives and local folders with an icon of their own:
+  // asking the shell about any other place could wait for a network that is not there.
+  return known || parent === null || ownIcon ? pathIcon(path) : { kind: "folder" };
 }
