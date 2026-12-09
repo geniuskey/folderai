@@ -320,6 +320,7 @@ export async function start() {
   batch(() => {
     portable.value = boot.portable;
     storeEdition.value = boot.store;
+    flatpakEdition.value = boot.flatpak;
     settings.value = boot.settings;
     drives.value = boot.drives;
   });
@@ -2477,6 +2478,7 @@ export type UpdateState =
 export const updateState = signal<UpdateState>({ state: "idle" });
 export const portable = signal(false);
 export const storeEdition = signal(false);
+export const flatpakEdition = signal(false);
 export const appVersion = signal("");
 
 /** At startup, `quiet` ignores failures and shows a found release as a notice. */

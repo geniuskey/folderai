@@ -197,6 +197,8 @@ export type Boot = {
   portable: boolean;
   /** The Microsoft Store edition, which the Store updates. */
   store: boolean;
+  /** Installed with Flatpak, which updates it. */
+  flatpak: boolean;
   settings: Settings;
   drives: Drive[];
   koreanSystem: boolean | null;

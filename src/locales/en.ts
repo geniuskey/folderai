@@ -330,6 +330,8 @@ const en: Record<Key, string> = {
   err_startupBlocked: "Windows Settings or a policy decides whether FolderAI starts at sign-in, so it wasn't changed. Check FolderAI in Settings > Apps > Startup.",
   portableUpdate: "To update the portable edition, download the latest ZIP.",
   storeUpdate: "Updated by the Microsoft Store.",
+  flatpakUpdate: "Updated by Flatpak.",
+  updatePageHelp: "FolderAI tells you when a new version is out; download it from its GitHub Releases page.",
   autoUpdate: "Check for updates at startup", updates: "Updates", currentVersion: "Current version {0}",
   checkUpdate: "Check for updates", updateChecking: "Checking…", updateCurrent: "You have the latest version.",
   updateAvailable: "Version {0} is available.", updateInstall: "Install and restart",

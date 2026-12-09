@@ -270,6 +270,8 @@ struct Boot {
     portable: bool,
     /// The Microsoft Store edition, which the Store updates.
     store: bool,
+    /// Installed with Flatpak, which updates it.
+    flatpak: bool,
     /// From the page that opened this window. Only its first page gets it.
     handoff: Option<Value>,
     /// Whether the window is hidden under the splash until `window_ready`.
@@ -356,7 +358,8 @@ async fn boot(app: State<'_, Shared>, window: WebviewWindow) -> Result<Boot> {
         let handoff = app.start(&window);
         let (portable, store) = (is_portable(window.app_handle()), package::is_packaged());
         let splash = splash::covers(window.label());
-        Ok(Boot { portable, store, settings, drives, korean_system, home, accent, version, handoff, splash })
+        let flatpak = is_flatpak();
+        Ok(Boot { portable, store, flatpak, settings, drives, korean_system, home, accent, version, handoff, splash })
     })
     .await
 }
@@ -1687,7 +1690,8 @@ async fn update_check(app: State<'_, Shared>, handle: AppHandle) -> Result<Optio
 /// the release that `update_check` found is installed.
 #[tauri::command]
 async fn update_install(app: State<'_, Shared>, handle: AppHandle, job: u64, update: Update) -> Result<()> {
-    if !is_installed(&handle) { return Err(Code::Unsupported.into()); }
+    // Only the Windows installer updates in place; elsewhere the page is opened.
+    if !is_installed(&handle) || cfg!(not(windows)) { return Err(Code::Unsupported.into()); }
     let current = handle.package_info().version.to_string();
     pool(app, move |app| {
         if lock(&app.update).as_ref() != Some(&update) {
@@ -1736,7 +1740,12 @@ fn is_portable(app: &AppHandle) -> bool {
 /// The edition from the installer, which updates itself and writes its
 /// place in the registry.
 fn is_installed(app: &AppHandle) -> bool {
-    !tauri::is_dev() && !is_portable(app) && !package::is_packaged()
+    !tauri::is_dev() && !is_portable(app) && !package::is_packaged() && !is_flatpak()
+}
+
+/// Flatpak sets this in every app it runs.
+fn is_flatpak() -> bool {
+    cfg!(target_os = "linux") && std::env::var_os("FLATPAK_ID").is_some()
 }
 
 fn local_data(app: &AppHandle) -> std::io::Result<Option<PathBuf>> {

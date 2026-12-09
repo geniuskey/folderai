@@ -2,9 +2,10 @@ import type { ComponentChildren } from "preact";
 import type { Status } from "../api";
 import { bytes } from "../format";
 import { errorText, t } from "../i18n";
+import { WINDOWS } from "../os";
 import {
-  appVersion, checkUpdate, copyUpdateDiagnosis, diagnosingUpdate, dismissUpdate, installUpdate, portable, storeEdition,
-  updateInBrowser, updateState,
+  appVersion, checkUpdate, copyUpdateDiagnosis, diagnosingUpdate, dismissUpdate, flatpakEdition, installUpdate, portable,
+  storeEdition, updateInBrowser, updateState,
 } from "../store";
 
 function DiagnoseButton() {
@@ -35,7 +36,7 @@ function Downloading({ status }: { status: Status | null }) {
 /** A release found at startup, and its download. */
 export function UpdateNotice() {
   const now = updateState.value;
-  if (storeEdition.value) return null;
+  if (storeEdition.value || flatpakEdition.value) return null;
   if (now.state === "installing") {
     return (
       <section id="update-notice" class="job" aria-label={t("updates")}>
@@ -64,9 +65,13 @@ export function UpdateNotice() {
       <strong>{t("updateAvailable", now.update.version)}</strong>
       <header style={{ justifyContent: "flex-end" }}>
         <button class="standard" onClick={dismissUpdate}>{t("updateLater")}</button>
-        <button id="notice-install-update" class="primary" onClick={() => void installUpdate()}>
-          {t("updateInstall")}
-        </button>
+        {WINDOWS ? (
+          <button id="notice-install-update" class="primary" onClick={() => void installUpdate()}>
+            {t("updateInstall")}
+          </button>
+        ) : (
+          <button id="notice-open-update" class="primary" onClick={updateInBrowser}>{t("updateInBrowser")}</button>
+        )}
       </header>
     </section>
   );
@@ -78,6 +83,7 @@ export function UpdateSection({ children }: { children: ComponentChildren }) {
   if (import.meta.env.DEV) return <p>{t("currentVersion", appVersion.value)} · FolderAI Dev</p>;
   if (portable.value) return <p>{t("currentVersion", appVersion.value)} · {t("portableUpdate")}</p>;
   if (storeEdition.value) return <p>{t("currentVersion", appVersion.value)} · {t("storeUpdate")}</p>;
+  if (flatpakEdition.value) return <p>{t("currentVersion", appVersion.value)} · {t("flatpakUpdate")}</p>;
   const message = {
     idle: "",
     checking: t("updateChecking"),
@@ -97,7 +103,7 @@ export function UpdateSection({ children }: { children: ComponentChildren }) {
         >
           {t("checkUpdate")}
         </button>
-        {now.state === "available" && (
+        {now.state === "available" && WINDOWS && (
           <button id="install-update" class="primary" onClick={() => void installUpdate()}>{t("updateInstall")}</button>
         )}
         {(now.state === "available" || now.state === "failed") && (
@@ -114,7 +120,7 @@ export function UpdateSection({ children }: { children: ComponentChildren }) {
           <small style={{ whiteSpace: "pre-wrap" }}>{now.update.notes}</small>
         </details>
       )}
-      <small class="muted">{t("updateHelp")}</small>
+      <small class="muted">{t(WINDOWS ? "updateHelp" : "updatePageHelp")}</small>
     </>
   );
 }

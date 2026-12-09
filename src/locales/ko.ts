@@ -328,6 +328,8 @@ export default {
   err_startupBlocked: "Windows 설정이나 조직 정책이 로그인할 때 시작할지 정하고 있어 바꾸지 못했습니다. Windows 설정 > 앱 > 시작 프로그램에서 FolderAI를 확인하세요.",
   portableUpdate: "포터블 버전은 최신 ZIP 파일로 업데이트하세요.",
   storeUpdate: "Microsoft Store에서 업데이트됩니다.",
+  flatpakUpdate: "Flatpak으로 업데이트됩니다.",
+  updatePageHelp: "새 버전이 나오면 알려 드립니다. GitHub 릴리스 페이지에서 받아 설치하세요.",
   autoUpdate: "시작할 때 업데이트 확인", updates: "업데이트", currentVersion: "현재 버전 {0}",
   checkUpdate: "업데이트 확인", updateChecking: "확인하는 중…", updateCurrent: "최신 버전입니다.",
   updateAvailable: "새 버전 {0}을(를) 사용할 수 있습니다.", updateInstall: "설치 후 다시 시작",

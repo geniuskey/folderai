@@ -92,13 +92,22 @@ fn installer_name(name: &str) -> bool {
     lower.ends_with("_x64-setup.exe") && !name.contains(['/', '\\', ':']) && !name.starts_with('.')
 }
 
-/// The release, if it is newer than `current`. A newer one without an
-/// installer, its digest and its signature fails, so that the user gets it by hand.
-fn newer(release: &Value, current: &str) -> Result<Option<Update>> {
+/// The release, if it is newer than `current`. Where the app installs it
+/// (`installer`), a newer one without an installer, its digest and its
+/// signature fails, so that the user gets it by hand. Elsewhere it is only
+/// pointed to, and its page has what to download.
+fn newer(release: &Value, current: &str, installer: bool) -> Result<Option<Update>> {
     if release["draft"].as_bool() == Some(true) || release["prerelease"].as_bool() == Some(true) {
         return Ok(None);
     }
     let Some(tag) = release["tag_name"].as_str().filter(|tag| newer_version(tag, current)) else { return Ok(None) };
+    let version = tag.trim_start_matches(['v', 'V']).to_string();
+    let notes: String = release["body"].as_str().unwrap_or("").chars().take(MAX_NOTES).collect();
+    let page = release["html_url"].as_str().filter(|p| release_url(p, "").is_ok());
+    if !installer {
+        let page = page.ok_or_else(|| failed(format!("{tag} has no release page")))?;
+        return Ok(Some(Update { version, notes, page: page.into(), url: String::new(), name: String::new(), size: 0, sha256: None }));
+    }
     let update = || {
         let asset = release["assets"].as_array()?.iter().find(|a| a["name"].as_str().is_some_and(installer_name))?;
         let url = asset["browser_download_url"].as_str()?;
@@ -107,9 +116,9 @@ fn newer(release: &Value, current: &str) -> Result<Option<Update>> {
         release["assets"].as_array()?.iter().find(|a| a["browser_download_url"].as_str() == Some(&signed))?;
         let sha256 = Some(asset["digest"].as_str()?.strip_prefix("sha256:")?.to_ascii_lowercase()).filter(|d| sha256_hex(d))?;
         Some(Update {
-            version: tag.trim_start_matches(['v', 'V']).into(),
-            notes: release["body"].as_str().unwrap_or("").chars().take(MAX_NOTES).collect(),
-            page: release["html_url"].as_str().filter(|p| release_url(p, "").is_ok()).unwrap_or("").into(),
+            version: version.clone(),
+            notes: notes.clone(),
+            page: page.unwrap_or("").into(),
             url: url.into(),
             name: asset["name"].as_str()?.into(),
             size: asset["size"].as_u64()?,
@@ -466,7 +475,7 @@ pub fn check(current: &str) -> Result<Option<Update>> {
         .read_to_string(&mut text)
         .map_err(failed)?;
     let release: Value = serde_json::from_str(&text).map_err(failed)?;
-    newer(&release, current)
+    newer(&release, current, cfg!(windows))
 }
 
 /// Downloads the installer of a release newer than `current` into `dir`, and
@@ -593,23 +602,35 @@ mod tests {
 
     #[test]
     fn only_a_newer_release_with_an_installer_is_offered() {
-        let found = newer(&release("v0.3.0"), "0.2.0").unwrap().unwrap();
+        let found = newer(&release("v0.3.0"), "0.2.0", true).unwrap().unwrap();
         assert_eq!((found.version.as_str(), found.size), ("0.3.0", 1234));
         assert_eq!(found.name, "Folderai_0.3.0_x64-setup.exe");
         assert_eq!(found.sha256, Some("ab".repeat(32)));
-        assert!(newer(&release("v0.2.0"), "0.2.0").unwrap().is_none());
-        assert!(newer(&release("v0.1.9"), "0.2.0").unwrap().is_none());
+        assert!(newer(&release("v0.2.0"), "0.2.0", true).unwrap().is_none());
+        assert!(newer(&release("v0.1.9"), "0.2.0", true).unwrap().is_none());
         let mut draft = release("v0.3.0");
         draft["prerelease"] = json!(true);
-        assert!(newer(&draft, "0.2.0").unwrap().is_none());
+        assert!(newer(&draft, "0.2.0", true).unwrap().is_none());
         let mut elsewhere = release("v0.3.0");
         elsewhere["assets"][1]["browser_download_url"] = json!("http://github.com/a_x64-setup.exe");
-        assert!(newer(&elsewhere, "0.2.0").is_err());
+        assert!(newer(&elsewhere, "0.2.0", true).is_err());
         elsewhere["assets"][1]["browser_download_url"] = json!("https://example.com/a_x64-setup.exe");
-        assert!(newer(&elsewhere, "0.2.0").is_err());
+        assert!(newer(&elsewhere, "0.2.0", true).is_err());
         elsewhere["assets"][1]["browser_download_url"] =
             json!("https://github.com/someone/else/releases/download/v0.3.0/Folderai_0.3.0_x64-setup.exe");
-        assert!(newer(&elsewhere, "0.2.0").is_err());
+        assert!(newer(&elsewhere, "0.2.0", true).is_err());
+    }
+
+    #[test]
+    fn where_the_app_cannot_install_the_page_is_offered() {
+        let mut bare = release("v0.3.0");
+        bare["assets"] = json!([]);
+        let found = newer(&bare, "0.2.0", false).unwrap().unwrap();
+        assert_eq!((found.version.as_str(), found.page.as_str()), ("0.3.0", "https://github.com/geniuskey/folderai/releases/tag/v0.3.0"));
+        assert!(found.url.is_empty() && found.sha256.is_none());
+        assert!(newer(&bare, "0.3.0", false).unwrap().is_none());
+        bare["html_url"] = json!("https://example.com/releases/tag/v0.3.0");
+        assert!(newer(&bare, "0.2.0", false).is_err(), "a page elsewhere is not opened");
     }
 
     #[test]
@@ -617,7 +638,7 @@ mod tests {
         for digest in [json!(null), json!("sha256:abcd"), json!("sha1:".to_owned() + &"a".repeat(40))] {
             let mut release = release("v0.3.0");
             release["assets"][1]["digest"] = digest;
-            assert_eq!(newer(&release, "0.2.0").unwrap_err().code, Code::Update);
+            assert_eq!(newer(&release, "0.2.0", true).unwrap_err().code, Code::Update);
         }
     }
 
@@ -625,7 +646,7 @@ mod tests {
     fn an_installer_without_a_signature_is_not_offered() {
         let mut release = release("v0.3.0");
         release["assets"].as_array_mut().unwrap().pop();
-        assert_eq!(newer(&release, "0.2.0").unwrap_err().code, Code::Update);
+        assert_eq!(newer(&release, "0.2.0", true).unwrap_err().code, Code::Update);
     }
 
     /// Made with `tauri signer` and a key for these tests only.
@@ -693,7 +714,7 @@ mod tests {
     fn odd_installers_are_not_downloaded() {
         let dir = tempfile::tempdir().unwrap();
         let refused = |update: &Update| download(update, "0.2.0", dir.path(), &Progress::default()).unwrap_err().code;
-        let good = newer(&release("v0.3.0"), "0.2.0").unwrap().unwrap();
+        let good = newer(&release("v0.3.0"), "0.2.0", true).unwrap().unwrap();
         let mut update = good.clone();
         update.name = "..\\evil_x64-setup.exe".into();
         assert_eq!(refused(&update), Code::Update);
