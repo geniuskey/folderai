@@ -7,13 +7,14 @@ import { asError, start, summonedAtStart } from "./store";
 import "./styles.css";
 import { Shell } from "./ui/Shell";
 import { focusSearch, followSummons } from "./ui/SearchBox";
+import { loadGlyphs } from "./ui/Icon";
 import { receiveTabs } from "./ui/Tabs";
 
 const root = document.getElementById("app")!;
 splashStep("boot");
 
 // Other windows can hand over tabs as soon as this one has started.
-receiveTabs().then(start).then(
+Promise.all([receiveTabs().then(start), loadGlyphs()]).then(([covered]) => covered).then(
   (covered) => {
     render(<Shell />, root);
     if (covered) {

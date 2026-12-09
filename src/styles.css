@@ -64,6 +64,9 @@ small { font-size: 12px; }
 .warning { margin: 4px 0; border-radius: 4px; padding: 7px 10px; background: var(--warn-bg); color: var(--warn-ink); }
 .warning small { color: inherit; }
 .glyph { font: 16px/1 "Segoe Fluent Icons", "Segoe MDL2 Assets"; flex: none; }
+/* Outside Windows: the same glyphs as paths, sized and coloured like the font. */
+.glyph.drawn { display: inline-block; width: 1em; height: 1em; vertical-align: -0.125em; }
+.glyph.drawn svg { display: block; width: 100%; height: 100%; fill: currentColor; }
 .file-icon { position: relative; display: block; flex: none; }
 .file-icon img { display: block; width: 100%; height: 100%; }
 .file-icon.thumb img { object-fit: contain; }
@@ -73,6 +76,9 @@ small { font-size: 12px; }
   content: "\e8ad"; position: absolute; bottom: -1px; left: -1px; width: 45%; max-width: 24px; aspect-ratio: 1;
   display: grid; place-items: center; border: 1px solid #8a8a8a; border-radius: 2px; background: #fff; color: #0067c0;
   font: 6px/1 "Segoe Fluent Icons", "Segoe MDL2 Assets";
+}
+[data-glyphs="paths"] .file-icon.link::after {
+  content: ""; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%230067c0' d='M8.5 4a.5.5 0 1 1 0-1h8c.28 0 .5.22.5.5v8a.5.5 0 0 1-1 0V4.7L3.85 16.86a.5.5 0 0 1-.7-.7L15.29 4z'/%3E%3C/svg%3E") center / 75% no-repeat;
 }
 .splitter.splitter.left { right: auto; left: -3px; }
 .splitter { position: absolute; z-index: 3; top: 0; right: -3px; bottom: 0; width: 7px; cursor: col-resize; touch-action: none; }

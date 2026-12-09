@@ -23,7 +23,27 @@ const GLYPHS = {
 
 export type GlyphName = keyof typeof GLYPHS;
 
+declare const __PLATFORM__: string;
+
+/** Paths of the glyphs where Segoe Fluent Icons is missing; null on Windows. */
+let paths: Record<GlyphName, string> | null = null;
+
+/** Before the first render: outside Windows, loads the glyphs drawn as paths.
+ * A Windows build leaves them out altogether. */
+export async function loadGlyphs() {
+  if (__PLATFORM__ ? __PLATFORM__ === "windows" : navigator.userAgent.includes("Windows")) return;
+  paths = (await import("./glyphPaths")).GLYPH_PATHS;
+  document.documentElement.dataset.glyphs = "paths";
+}
+
 export function Glyph({ name }: { name: GlyphName }) {
+  if (paths) {
+    return (
+      <span class="glyph drawn" aria-hidden="true">
+        <svg viewBox="0 0 20 20"><path d={paths[name]} /></svg>
+      </span>
+    );
+  }
   return <span class="glyph" aria-hidden="true">{String.fromCharCode(GLYPHS[name])}</span>;
 }
 
