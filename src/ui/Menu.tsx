@@ -20,6 +20,7 @@ import { layout, setLayout } from "../layout";
 import { promptMemo, tagItems } from "../tags";
 import { compareWith } from "../folderCompare";
 import { shortcut } from "../os";
+import { WINDOWS } from "../os";
 
 type Open = {
   x: number;
@@ -125,6 +126,7 @@ const ejectable = (path: PathKey) => drives.peek().some((d) => d.path === path &
 
 /** For This PC, where Explorer offers network drives. */
 function computerItems(): Item[] {
+  if (!WINDOWS) return [];
   return [
     { label: t("mapDrive"), icon: "network", run: () => mapDrive(), line: true },
     { label: t("disconnectDrive"), icon: "disconnect", run: () => mapDrive(true) },
@@ -162,10 +164,10 @@ export async function openPlaceMenu(
   const on = target.querySelector<HTMLElement>(".place") ?? target;
   const place = await placeAt(path).catch(fail);
   if (!place) return;
-  if (shiftKey) return placeShellMenu(id, place, section, x, y, true);
+  if (shiftKey && WINDOWS) return placeShellMenu(id, place, section, x, y, true);
   const last: Item[] = [
     { label: t("properties"), icon: "wrench", run: () => placeProperties(place), line: true },
-    { label: t("moreOptions"), icon: "more", run: () => placeShellMenu(id, place, section, x, y), line: true },
+    ...(WINDOWS ? [{ label: t("moreOptions"), icon: "more" as const, run: () => placeShellMenu(id, place, section, x, y), line: true }] : []),
   ];
   const first: Item[] = [{ label: t("open"), icon: "open", run: () => navigate(id, path), main: true }];
   if (branch) {
@@ -236,10 +238,10 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
   const picture = kind === "image";
   const canPreview = file && !layout.peek().previewPane && (picture || kind === "text" || isArchive(row.ext, preview));
   // As in Explorer, Shift goes straight to the full menu.
-  if (e.shiftKey) return void shellMenu(id, at.x, at.y, true, canPreview ? t("preview") : undefined);
+  if (e.shiftKey && WINDOWS) return void shellMenu(id, at.x, at.y, true, canPreview ? t("preview") : undefined);
   const last: Item[] = [
     { label: t("properties"), icon: "wrench", keys: "Alt+Enter", run: () => showProperties(id), line: true },
-    { label: t("moreOptions"), icon: "more", keys: "Shift+F10", run: () => shellMenu(id, at.x, at.y), line: true },
+    ...(WINDOWS ? [{ label: t("moreOptions"), icon: "more" as const, keys: "Shift+F10", run: () => shellMenu(id, at.x, at.y), line: true }] : []),
   ];
   const folder = tab !== undefined && inFolder(tab);
   if (!row) {
@@ -271,11 +273,11 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
   const open: Item[] = [{ label: t("open"), icon: "open", keys: "Enter", run: () => openRow(id, row), main: true }];
   if (tab?.query && one) open.push({ label: t("openLocation"), icon: "location", run: () => openLocation(id, row.path).catch(fail) });
   if (file && row.ext === "lnk") open.push({ label: t("openTargetLocation"), icon: "location", run: () => openTargetLocation(id, row.path) });
-  if (file) open.push({ label: t("openWith"), icon: "openWith", run: () => openWith(id, row.path) });
+  if (file && WINDOWS) open.push({ label: t("openWith"), icon: "openWith", run: () => openWith(id, row.path) });
   open.push({
     label: t("quickLook"), icon: "preview", keys: settings.peek()?.spaceQuickLook ? "Space" : undefined, run: () => openQuickLook(id),
   });
-  if (file && RUNNABLE.has(row.ext)) open.push({ label: t("runAsAdmin"), icon: "shield", run: () => runAsAdmin(id, row.path) });
+  if (file && WINDOWS && RUNNABLE.has(row.ext)) open.push({ label: t("runAsAdmin"), icon: "shield", run: () => runAsAdmin(id, row.path) });
   if (tab && hasRecentTerm(tab.query)) {
     open.push({ label: t("removeRecent"), icon: "history", run: () => forgetRecent(id).catch(fail), line: true });
   }
@@ -297,7 +299,7 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
     items: [
       ...open,
       ...(row.folder ? folderItems(row.path, id) : []),
-      ...(file && PICTURES.has(row.ext)
+      ...(file && WINDOWS && PICTURES.has(row.ext)
         ? [{ label: t("setWallpaper"), icon: "picture" as const, run: () => setWallpaper(id, row.path), line: true }]
         : []),
       ...(file && ARCHIVES.has(row.ext)

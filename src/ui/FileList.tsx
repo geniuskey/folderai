@@ -32,6 +32,7 @@ import { RowThumb } from "./Thumb";
 import { MemoMark, TagDots, TagNames } from "./Tags";
 import { tagsChanged } from "../tags";
 import { colorSlots } from "./sunburst";
+import { WINDOWS } from "../os";
 
 const ROW = 28;
 const COMPACT_ROW = 22;
@@ -723,10 +724,12 @@ export function FileList({ tab }: { tab: Tab }) {
         ) : total === 0 && isRecent(tab.query) && !tab.search?.running && !tab.loading ? (
           <div class="empty" role="status">
             <p>{t("noRecent")}</p>
-            <small>{t("noRecentHelp")}</small>
-            <button id="recent-settings" class="standard" onClick={() => void api.openRecentSettings().catch(fail)}>
-              {t("openRecentSettings")}
-            </button>
+            <small>{t(WINDOWS ? "noRecentHelp" : "noRecentHelpApp")}</small>
+            {WINDOWS && (
+              <button id="recent-settings" class="standard" onClick={() => void api.openRecentSettings().catch(fail)}>
+                {t("openRecentSettings")}
+              </button>
+            )}
           </div>
         ) : total === 0 ? (
           <p class="empty">

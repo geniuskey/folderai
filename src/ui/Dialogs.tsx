@@ -25,6 +25,7 @@ import {
   fail, inFolder, portable, resetFolderView, ruleDraft, saveSettings, settings, storeEdition, tabTitle, undoRuleRun,
 } from "../store";
 import type { Dialog, SettingsPage } from "../store";
+import { WINDOWS } from "../os";
 
 type Of<T extends Dialog["type"]> = Extract<Dialog, { type: T }>;
 const close = () => (dialog.value = null);
@@ -732,10 +733,10 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
               {choice("singleClick", "clickItems", "doubleClick", "singleClick")}
               {option("confirmTrash")}
             </SettingsCard>
-            <SettingsCard title="groupWindowsIntegration" icon="monitor">
+            <SettingsCard title={WINDOWS ? "groupWindowsIntegration" : "groupSystemIntegration"} icon="monitor">
               {option("tray")}
               <small>{t("trayHelp")}</small>
-              {!import.meta.env.DEV && !portable.value && (
+              {WINDOWS && !import.meta.env.DEV && !portable.value && (
                 <>
                   {option("autostart")}
                   {!storeEdition.value && (

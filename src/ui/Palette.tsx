@@ -27,6 +27,7 @@ import { switchPane } from "../split";
 import { comparing, panes } from "../store";
 import { askSync, toggleCompare } from "../folderCompare";
 import { shortcut } from "../os";
+import { WINDOWS } from "../os";
 
 type Entry = Item & Found & {
   /** Windows' own icon, instead of a glyph. */
@@ -71,8 +72,10 @@ function commands(tab: Tab): Entry[] {
   const syncable = (comparing.peek()?.id ?? null) !== null && !busy.peek();
   const drive = driveOf(tab.path, drives.peek()) ?? drives.peek().find((d) => d.kind === "fixed")?.path ?? null;
 
+  /** Commands that only Windows carries out. */
+  const windowsOnly = new Set<string>(["openWith", "runAsAdmin", "setWallpaper", "mapDrive", "disconnectDrive", "addNetworkLocation", "keepOnDevice", "freeUpSpace"]);
   const command = (key: Key, icon: GlyphName, keys: string, run: () => unknown, more: Partial<Entry> = {}): Entry =>
-    ({ id: key, label: t(key), names: inAll(key), icon, keys, run, ...more });
+    ({ id: key, label: t(key), names: inAll(key), icon, keys, run, ...more, ...(!WINDOWS && windowsOnly.has(key) ? { disabled: true } : {}) });
   const change = (key: "undoOf" | "redoOf", of: Key, icon: GlyphName, keys: string, run: () => unknown) =>
     command(key, icon, keys, run, { label: t(key, t(of)), names: inAll(key, of), risky: true });
   const group = (key: Key, icon: GlyphName, items: Item[]): Entry[] =>

@@ -12,6 +12,7 @@ import {
 import type { GlyphName, Icon } from "./Icon";
 import { toggleSplit } from "../split";
 import { dialog, openDetails, openPreview } from "../store";
+import { WINDOWS } from "../os";
 
 export const palette = signal(false);
 
@@ -210,7 +211,7 @@ export function moreItems(id: number): Item[] {
     { label: t("selectAll"), icon: "checkboxes", keys: "Ctrl+A", disabled: !list, run: () => selectAll(id), line: true },
     { label: t("selectNone"), icon: "selectNone", disabled: tab.selected.size === 0, run: () => clearSelection(id) },
     { label: t("invertSelection"), icon: "invert", disabled: !list, run: () => invertSelection(id) },
-    ...(pc
+    ...(pc && WINDOWS
       ? [
         { label: t("mapDrive"), icon: "network" as const, run: () => mapDrive(), line: true },
         { label: t("disconnectDrive"), icon: "disconnect" as const, run: () => mapDrive(true) },

@@ -23,6 +23,7 @@ import type { Layout, View } from "./layout";
 import { splashStep } from "./splash";
 import { describeStep } from "./ui/proposal";
 import { dateGroupStarts } from "./ui/groups";
+import { WINDOWS } from "./os";
 
 /** The "This PC" page. It holds no files, so no file command accepts it. */
 export const THIS_PC: PathKey = "";
@@ -2020,7 +2021,9 @@ async function menuTarget(id: number): Promise<ListTarget | null> {
   return inFolder(tab) ? { background: tab.path } : null;
 }
 
+/** Outside Windows, the details pane stands in for the properties dialog. */
 export async function showProperties(id: number) {
+  if (!WINDOWS) return openDetails();
   try {
     const target = await menuTarget(id);
     if (target) await api.properties(target);
@@ -2036,6 +2039,7 @@ export const physical = (x: number, y: number) => ({
 
 /** The position is in the page. `extended` adds what Explorer shows with Shift. */
 export async function shellMenu(id: number, x: number, y: number, extended = false, preview?: string) {
+  if (!WINDOWS) return;
   try {
     const target = await menuTarget(id);
     if (!target) return;
@@ -2095,7 +2099,7 @@ export async function placeAt(path: PathKey): Promise<Place> {
 
 const placeTarget = ({ path }: Place): MenuTarget => (path === THIS_PC ? "computer" : { items: [path] });
 
-export const placeProperties = (place: Place) => api.properties(placeTarget(place)).catch(fail);
+export const placeProperties = (place: Place) => (WINDOWS ? api.properties(placeTarget(place)).catch(fail) : openDetails());
 
 /** Opens the folder first, so that the new one can be named in the list. */
 export async function createFolderIn(id: number, path: PathKey) {
