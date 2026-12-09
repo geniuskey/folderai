@@ -4,10 +4,8 @@
 # (pnpm build), with the network allowed for cargo.
 id: com.euiyun.folderai
 runtime: org.gnome.Platform
-runtime-version: "48"
+runtime-version: "51"
 sdk: org.gnome.Sdk
-sdk-extensions:
-  - org.freedesktop.Sdk.Extension.rust-stable
 command: folderai
 finish-args:
   - --socket=wayland
@@ -20,12 +18,15 @@ finish-args:
   - --filesystem=xdg-data/Trash
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.kde.StatusNotifierWatcher
+# The SDK's Rust extension lags behind what Tauri needs, so the build
+# fetches the current stable one.
 build-options:
-  append-path: /usr/lib/sdk/rust-stable/bin
+  append-path: /run/build/folderai/cargo/bin
   build-args:
     - --share=network
   env:
     CARGO_HOME: /run/build/folderai/cargo
+    RUSTUP_HOME: /run/build/folderai/rustup
 modules:
   - name: folderai
     buildsystem: simple
@@ -37,6 +38,7 @@ modules:
           - node_modules
           - .git
     build-commands:
+      - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
       # As `tauri build` does: the page comes from dist/, not a dev server.
       - cargo build --release --locked -p folderai --features tauri/custom-protocol
       - install -Dm755 target/release/folderai /app/bin/folderai
