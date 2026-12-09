@@ -264,17 +264,118 @@ mod imp {
     }
 }
 
+/// FSEvents on macOS and inotify on Linux, through `notify`. Neither keeps a
+/// folder from being renamed, unlike handles on Windows.
 #[cfg(not(windows))]
 mod imp {
     use super::*;
+    use crate::lock;
+    use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
+    use std::path::Path;
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
 
-    pub struct Watcher;
+    /// Changes this close together are reported as one.
+    const PAUSE: Duration = Duration::from_millis(300);
+
+    /// Reports changes directly inside the watched folders.
+    pub struct Watcher {
+        watcher: Mutex<Option<RecommendedWatcher>>,
+        /// The folders exactly as given to `set`.
+        folders: Arc<Mutex<Vec<PathBuf>>>,
+    }
 
     impl Watcher {
-        pub fn new(_changed: impl Fn(Vec<PathBuf>) + Send + Sync + 'static) -> Self {
-            Self
+        /// `changed` runs on a background thread, with the folders exactly as
+        /// given to `set`. A call already under way may outlast `set` or a drop.
+        pub fn new(changed: impl Fn(Vec<PathBuf>) + Send + Sync + 'static) -> Self {
+            let folders: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
+            let (events, received) = channel::<Vec<PathBuf>>();
+            let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+                if let Ok(event) = event {
+                    let _ = events.send(event.paths);
+                }
+            })
+            .ok();
+            let shared = folders.clone();
+            std::thread::spawn(move || {
+                while let Ok(first) = received.recv() {
+                    let mut touched = first;
+                    let until = Instant::now() + PAUSE;
+                    loop {
+                        match received.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                            Ok(more) => touched.extend(more),
+                            Err(RecvTimeoutError::Timeout) => break,
+                            Err(RecvTimeoutError::Disconnected) => return,
+                        }
+                    }
+                    let paths: Vec<PathBuf> = lock(&shared)
+                        .iter()
+                        .filter(|folder| touched.iter().any(|p| is_in(p, folder)))
+                        .cloned()
+                        .collect();
+                    if !paths.is_empty() {
+                        changed(paths);
+                    }
+                }
+            });
+            Self { watcher: Mutex::new(watcher), folders }
         }
 
-        pub fn set(&self, _paths: Vec<PathBuf>) {}
+        /// Replaces the set of watched folders.
+        pub fn set(&self, paths: Vec<PathBuf>) {
+            let mut folders = lock(&self.folders);
+            let mut watcher = lock(&self.watcher);
+            let Some(watcher) = watcher.as_mut() else { return };
+            for old in folders.iter().filter(|f| !paths.contains(f)) {
+                let _ = watcher.unwatch(old);
+            }
+            for path in paths.iter().filter(|p| !folders.contains(p)) {
+                let _ = watcher.watch(path, RecursiveMode::NonRecursive);
+            }
+            *folders = paths;
+        }
+    }
+
+    /// The folder itself, or an item directly inside it. FSEvents reports
+    /// resolved paths, such as /private/tmp for /tmp.
+    fn is_in(path: &Path, folder: &Path) -> bool {
+        let same = |a: &Path, b: &Path| a == b || a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a == b);
+        path == folder || path.parent().is_some_and(|parent| same(parent, folder)) || same(path, folder)
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use super::Watcher;
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    #[test]
+    fn reports_a_change_inside_a_watched_folder_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (watched, other) = (tmp.path().join("watched"), tmp.path().join("other"));
+        std::fs::create_dir_all(watched.join("deeper")).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        let (sent, reports) = channel();
+        let watcher = Watcher::new(move |paths| sent.send(paths).unwrap());
+        watcher.set(vec![watched.clone()]);
+        // FSEvents may still pass on the folders' own creation.
+        while reports.recv_timeout(Duration::from_secs(1)).is_ok() {}
+
+        std::fs::write(other.join("a.txt"), "x").unwrap();
+        std::fs::write(watched.join("deeper/b.txt"), "x").unwrap();
+        let early = reports.recv_timeout(Duration::from_secs(2));
+        assert!(early.is_err(), "only direct changes count: {early:?}");
+
+        std::fs::write(watched.join("c.txt"), "x").unwrap();
+        assert_eq!(reports.recv_timeout(Duration::from_secs(5)).unwrap(), vec![watched.clone()]);
+
+        watcher.set(vec![]);
+        std::thread::sleep(Duration::from_millis(500));
+        while reports.try_recv().is_ok() {}
+        std::fs::write(watched.join("d.txt"), "x").unwrap();
+        assert!(reports.recv_timeout(Duration::from_secs(2)).is_err(), "no longer watched");
     }
 }

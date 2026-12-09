@@ -60,6 +60,7 @@ windows = { version = "0.62", features = [
 [target.'cfg(not(windows))'.dependencies]
 trash = "5"
 libc = "0.2"
+notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 
 # Mostly waits for quiet, so CI runs it on its own, in parallel: the rest
 # runs one test at a time. `cargo test --test watch` still runs it.
