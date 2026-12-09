@@ -1086,7 +1086,7 @@ mod sys {
 
 #[cfg(not(windows))]
 mod sys {
-    use super::{kind_of, modified_ms, platform, Batch, Found, Issue, Kind, NO_TIME};
+    use super::{ident, kind_of, modified_ms, platform, Batch, Found, Issue, Kind, NO_TIME};
     use std::path::Path;
 
     pub(super) fn list(
@@ -1124,9 +1124,19 @@ mod sys {
         };
         let size = if kind == Kind::File { meta.len() } else { 0 };
         let online = kind == Kind::File && !platform::is_present(&meta);
-        let ident = std::os::unix::fs::MetadataExt::ino(&meta);
+        let ident = ident(&meta);
         Found { name: (0, 0), kind, online, size, modified: modified_ms(&meta), ident, issue }
     }
+}
+
+/// Which folder this is. Linux hands a freed inode number straight to the
+/// next new folder, so its creation time, as Windows goes by, tells the two
+/// apart where the file system keeps one.
+#[cfg(not(windows))]
+fn ident(meta: &std::fs::Metadata) -> u64 {
+    let born = meta.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    let born = born.map_or(0, |d| d.as_secs().wrapping_mul(1_000_000_000).wrapping_add(u64::from(d.subsec_nanos())));
+    std::os::unix::fs::MetadataExt::ino(meta) ^ born.rotate_left(32)
 }
 
 /// `path` with 8.3 short names below its first `depth` components spelled
