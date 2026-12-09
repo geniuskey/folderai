@@ -179,6 +179,8 @@ export type Settings = {
   /** Looks for a new release at startup. */
   autoUpdate: boolean;
   favorites: Favorite[] | null;
+  /** Shared folders and WebDAV sites in the navigation pane, as UNC paths. */
+  network: PathKey[];
   ai: AiSettings;
   mcp: McpSettings;
   preview: PreviewSettings;

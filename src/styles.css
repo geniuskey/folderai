@@ -216,6 +216,9 @@ small { font-size: 12px; }
   border-radius: 1px; background: var(--accent); pointer-events: none;
 }
 #recent .glyph-icon { display: grid; place-items: center; width: 16px; color: var(--accent); }
+#network .glyph-icon { display: grid; place-items: center; width: 16px; color: var(--accent); }
+#network .add .glyph { color: var(--muted); }
+#network .add:hover .glyph { color: var(--accent); }
 .expand, .pin { display: grid; place-items: center; width: 22px; height: 100%; padding: 0; flex: none; color: var(--muted); }
 .expand .glyph { font-size: 10px; }
 .expand:hover:not(:disabled) { color: var(--ink); }

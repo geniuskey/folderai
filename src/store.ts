@@ -18,6 +18,7 @@ import { forgetAllViews, forgetView, ownView, rememberView, viewFor } from "./fo
 import type { FolderView } from "./folderViews";
 import { iconSizeIn, layout, setLayout } from "./layout";
 import { mcpChangeText } from "./mcp";
+import { sameNetworkPath } from "./network";
 import type { McpChange } from "./mcp";
 import type { Layout, View } from "./layout";
 import { splashStep } from "./splash";
@@ -176,7 +177,7 @@ export const clipboard = signal<Clip | null>(null);
  */
 export const renaming = signal<{ tab: number; row: Row; text: string; hidden: string } | null>(null);
 /** The parts of the navigation pane. The same folder can be in both. */
-export type Section = "favorites" | "tree";
+export type Section = "favorites" | "network" | "tree";
 /** The same as `renaming`, for the navigation pane. */
 export const renamingPlace = signal<{ place: Place; section: Section; text: string } | null>(null);
 /** The mouse is dragging something, so the list must not change beneath it. */
@@ -1787,7 +1788,7 @@ export async function toClipboard(id: number, mode: Mode, given?: PathKey[]) {
 }
 
 /** As text, in quotes like Explorer's "Copy as path". */
-export async function copyPath({ display }: Place) {
+export async function copyPath({ display }: Pick<Place, "display">) {
   try {
     await navigator.clipboard.writeText(`"${display}"`);
     await readClipboard();
@@ -1934,14 +1935,29 @@ export const askNetworkLocation = () => void (dialog.value = { type: "networkLoc
 
 /**
  * Connects a shared folder or WebDAV site and opens it. Without a drive letter
- * it becomes a favorite, so it can be found again. Failures are for the dialog to show.
+ * it goes under Network in the navigation pane, so it can be found again.
+ * Failures are for the dialog to show.
  */
 export async function addNetworkLocation(input: string, letter: string | null) {
   const path = await api.addNetworkLocation(input, letter);
   dialog.value = null;
-  if (letter === null && !favoritePaths(settings.peek()?.favorites ?? []).includes(path)) await toggleFavorite(path);
+  if (letter === null) {
+    await changeNetwork((list) => (list.some((p) => sameNetworkPath(p, path)) ? list : [...list, path]));
+    if (!layout.peek().showNetwork) setLayout({ showNetwork: true });
+  }
   await refreshDrives();
   await navigate(activeId.peek(), path);
+}
+
+/** Takes a location off Network. Windows keeps any password it was given. */
+export const removeNetworkLocation = (path: PathKey) => changeNetwork((list) => list.filter((p) => p !== path));
+
+async function changeNetwork(change: (list: PathKey[]) => PathKey[]) {
+  const s = settings.peek();
+  if (!s) return;
+  const list = s.network ?? [];
+  const next = change(list);
+  if (JSON.stringify(next) !== JSON.stringify(list)) await saveSettings({ ...s, network: next }).catch(fail);
 }
 
 /**

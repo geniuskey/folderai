@@ -175,6 +175,10 @@ pub struct Settings {
     /// every favorite stays removed.
     #[serde(deserialize_with = "lenient_some")]
     pub favorites: Option<Vec<Favorite>>,
+    /// Shared folders and WebDAV sites in the navigation pane, as UNC paths,
+    /// as Explorer keeps its network locations apart from the favorites.
+    #[serde(deserialize_with = "lenient")]
+    pub network: Vec<PathKey>,
     pub ai: AiSettings,
     pub mcp: McpSettings,
     pub preview: PreviewSettings,
@@ -215,6 +219,7 @@ impl Default for Settings {
             hotkey: "Alt+Space".into(),
             auto_update: true,
             favorites: None,
+            network: Vec::new(),
             ai: AiSettings::default(),
             mcp: McpSettings::default(),
             preview: PreviewSettings::default(),
@@ -305,7 +310,7 @@ mod tests {
             "singleClick": false, "fullPathTitle": false, "expandToFolder": false,
             "driveLetters": true, "hideEmptyDrives": true, "colorSpecial": false,
             "tooltips": true, "iconsOnly": false, "statusBar": true, "gitStatus": true, "typeToSearch": false, "spaceQuickLook": true, "confirmTrash": false,
-            "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "sizeRecords": true, "sizeAlerts": true, "ruleAlerts": true, "tray": true, "autostart": false, "autostartAsked": false, "winE": false, "hotkey": "Alt+Space", "autoUpdate": true, "favorites": ["D:/Work"],
+            "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "sizeRecords": true, "sizeAlerts": true, "ruleAlerts": true, "tray": true, "autostart": false, "autostartAsked": false, "winE": false, "hotkey": "Alt+Space", "autoUpdate": true, "favorites": ["D:/Work"], "network": [],
             "preview": { "types": {}, "sniffText": true },
             "mcp": { "enabled": false, "allowChanges": false, "sendContents": false },
         });

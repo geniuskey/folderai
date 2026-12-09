@@ -59,6 +59,8 @@ export type Layout = Widths & {
   showAppFavoritesShortcut: boolean;
   /** This PC and its drives, and the tags, in the navigation pane. */
   showThisPc: boolean;
+  /** Shared folders and WebDAV sites, on Windows. */
+  showNetwork: boolean;
   showTags: boolean;
   /** Shows the tags column in the details view. */
   tagColumn: boolean;
@@ -82,7 +84,7 @@ export const DEFAULTS: Layout = {
   side: 250, files: 540, aside: 380, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, status: 150, git: 80, columns: COLUMNS, view: "details", sort: "name", desc: false, group: null,
   iconSize: null, hiddenColumns: ["created", "status", "git"], chart: "sunburst",
   compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, explorerPane: false, wrap: false, tagColumn: false, trendColumn: true,
-  showRecentShortcut: true, showAppFavoritesShortcut: true, showThisPc: true, showTags: true,
+  showRecentShortcut: true, showAppFavoritesShortcut: true, showThisPc: true, showNetwork: true, showTags: true,
   hiddenToolGroups: [], twoLineToolbar: true,
 };
 

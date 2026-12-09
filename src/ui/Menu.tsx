@@ -7,7 +7,7 @@ import {
   askBatchRename, askClearRecent, askNetworkLocation, pinCloud, askTrash, clipboard, clipHistory, forgetRecent, hasRecentTerm, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
   inFolder, isFixed, mapDrive, navigate, newTab, newWindow, openInFileManager, openLocation, selectedPaths, showInFileManager, openPreview, openRow, openTargetLocation, openTerminal, openWith, paste, pasteClip,
   pasteShortcut, placeAt, saveSettings, settings, placeProperties, placeShellMenu, reload, runAsAdmin, setWallpaper, shellMenu, shortcutsHere, showProperties,
-  startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo, newFavoriteGroup, placeFavorites, openRules,
+  startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo, newFavoriteGroup, placeFavorites, openRules, removeNetworkLocation,
 } from "../store";
 import { groupOf, isGroup } from "../favorites";
 import type { Section } from "../store";
@@ -151,13 +151,43 @@ function computerItems(): Item[] {
   ];
 }
 
+/**
+ * For a location under Network. It asks nothing of the location itself, so a
+ * server that is off cannot keep the menu waiting.
+ */
+export function openNetworkMenu(e: MouseEvent, id: number, path: PathKey, branch?: { open: boolean; toggle: () => void }) {
+  e.preventDefault();
+  e.stopPropagation();
+  const target = e.currentTarget as HTMLElement;
+  openAt(e.clientX, e.clientY, [
+    ...(branch ? [{ label: t(branch.open ? "collapse" : "expand"), icon: branch.open ? "up" as const : "down" as const, run: branch.toggle }] : []),
+    { label: t("open"), icon: "open", run: () => navigate(id, path), main: true },
+    { label: t("openNewTab"), icon: "newTab", run: () => newTab(path) },
+    { label: t("openNewWindow"), icon: "newWindow", run: () => newWindow(path) },
+    { label: t("copyPath"), icon: "path", run: () => copyPath({ display: path }), line: true },
+    { label: t("removeNetworkLocation"), icon: "unpin", run: () => removeNetworkLocation(path) },
+    { label: t("addNetworkLocation"), icon: "add", run: askNetworkLocation, line: true },
+  ], undefined, target.querySelector<HTMLElement>(".place") ?? target);
+}
+
+/** For Network itself, at the bottom of the navigation pane. */
+export function networkItems(branch?: { open: boolean; toggle: () => void }): Item[] {
+  return [
+    ...(branch ? [{ label: t(branch.open ? "collapse" : "expand"), icon: branch.open ? "up" as const : "down" as const, run: branch.toggle }] : []),
+    { label: t("addNetworkLocation"), icon: "add", run: askNetworkLocation },
+    { label: t("mapDrive"), icon: "network", run: () => mapDrive(), line: true },
+    { label: t("disconnectDrive"), icon: "disconnect", run: () => mapDrive(true) },
+  ];
+}
+
 export function sidebarVisibilityItems(): Item[] {
-  const { showRecentShortcut, showAppFavoritesShortcut, showThisPc, showTags } = layout.peek();
+  const { showRecentShortcut, showAppFavoritesShortcut, showThisPc, showNetwork, showTags } = layout.peek();
   const current = settings.peek();
   return [
     { label: t("recentItems"), checked: showRecentShortcut, run: () => setLayout({ showRecentShortcut: !showRecentShortcut }) },
     { label: t("appFavorites"), checked: showAppFavoritesShortcut, run: () => setLayout({ showAppFavoritesShortcut: !showAppFavoritesShortcut }) },
     { label: t("thisPc"), checked: showThisPc, run: () => setLayout({ showThisPc: !showThisPc }) },
+    ...(WINDOWS ? [{ label: t("network"), checked: showNetwork, run: () => setLayout({ showNetwork: !showNetwork }) }] : []),
     { label: t("tags"), checked: showTags, run: () => setLayout({ showTags: !showTags }) },
     {
       label: t("expandToOpenFolder"), checked: current?.expandToFolder ?? false, disabled: !current, line: true,

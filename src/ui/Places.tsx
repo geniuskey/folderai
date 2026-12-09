@@ -6,14 +6,16 @@ import type { Spot } from "../favorites";
 import { bytes } from "../format";
 import { t } from "../i18n";
 import { layout } from "../layout";
+import { networkName } from "../network";
+import { WINDOWS } from "../os";
 import {
-  activeId, askClearRecent, askTrash, driveName, endRenameGroup, endRenamePlace, favorites, foldersChanged, goBack, moveFavoriteGroup, navigate, newFavoriteGroup,
+  activeId, askClearRecent, askNetworkLocation, askTrash, driveName, endRenameGroup, endRenamePlace, favorites, foldersChanged, goBack, moveFavoriteGroup, navigate, newFavoriteGroup,
   newTab, placeFavorites, placeName, renamingGroup, renamingPlace, ungroupFavorites, fail, isFixed, isRecent, onAppFavorites, showAppFavorites, showRecent, newWindow, notify, placeAt, placeProperties, reveal, settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
 } from "../store";
 import type { Section, Tab } from "../store";
 import { dropOn, FileIcon, Glyph, placeIcon, rowIcon } from "./Icon";
 import type { Icon } from "./Icon";
-import { openAt, openComputerMenu, openPlaceMenu, sidebarVisibilityItems } from "./Menu";
+import { networkItems, openAt, openComputerMenu, openNetworkMenu, openPlaceMenu, sidebarVisibilityItems } from "./Menu";
 import { NameEditor } from "./NameEditor";
 import { Splitter } from "./Splitter";
 import { removeItem, savedItems } from "../savedItems";
@@ -56,7 +58,7 @@ function SavedSearch({ item, tab }: { item: Extract<typeof savedItems.value[numb
 }
 
 export function Sidebar({ tab }: { tab: Tab }) {
-  const { showRecentShortcut, showAppFavoritesShortcut, showThisPc, showTags } = layout.value;
+  const { showRecentShortcut, showAppFavoritesShortcut, showThisPc, showNetwork, showTags } = layout.value;
   return (
     <div class="sidebar">
       <nav
@@ -126,6 +128,7 @@ export function Sidebar({ tab }: { tab: Tab }) {
             <Branch tab={tab} path={THIS_PC} name={t("thisPc")} icon={{ kind: "pc", folder: true }} level={0} />
           </ul>
         </>}
+        {WINDOWS && showNetwork && <NetworkSection tab={tab} />}
         {showTags && <TagsSection tab={tab} />}
       </nav>
       <Splitter size="side" />
@@ -242,6 +245,64 @@ function GroupBranch({ tab, group, at }: { tab: Tab; group: FavoriteGroup; at: n
   );
 }
 
+/**
+ * Shared folders and WebDAV sites reached by their own paths, such as
+ * `\\192.168.0.10\share`, kept apart from the favorites as Explorer keeps
+ * its network locations. Nothing here is asked of a server until it is opened.
+ */
+function NetworkSection({ tab }: { tab: Tab }) {
+  const [open, setOpen] = useState(true);
+  const places = settings.value?.network ?? [];
+  const expandable = places.length > 0;
+  const shown = open && expandable;
+  const branch = expandable ? { open: shown, toggle: () => setOpen(!shown) } : undefined;
+  return (
+    <>
+      <hr />
+      <ul id="network" aria-label={t("network")}>
+        <li>
+          <div class="entry" onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openAt(e.clientX, e.clientY, networkItems(branch), undefined, e.currentTarget.querySelector<HTMLElement>(".place") ?? undefined);
+          }}>
+            <button class="expand" tabIndex={-1} disabled={!expandable} aria-label={`${t(shown ? "collapse" : "expand")}: ${t("network")}`}
+              onClick={() => setOpen(!shown)}>
+              {expandable && <Glyph name={shown ? "down" : "right"} />}
+            </button>
+            <button class="place" title={t("network")} aria-expanded={expandable ? shown : undefined}
+              onClick={() => (expandable ? setOpen(!shown) : askNetworkLocation())}
+              onKeyDown={(e) => {
+                if (e.altKey || e.ctrlKey) return;
+                if (e.key === "ArrowRight" && expandable) {
+                  if (!shown) setOpen(true);
+                  else e.currentTarget.closest("li")!.querySelector<HTMLElement>(":scope > ul > li > .entry button.place")?.focus();
+                } else if (e.key === "ArrowLeft" && shown) setOpen(false);
+                else return;
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+            >
+              <span class="glyph-icon"><Glyph name="network" /></span>
+              <span class="text">{t("network")}</span>
+            </button>
+            <button class="pin add" title={t("addNetworkLocation")} aria-label={t("addNetworkLocation")} onClick={askNetworkLocation}>
+              <Glyph name="add" />
+            </button>
+          </div>
+          {shown && (
+            <ul>
+              {places.map((path) => (
+                <Branch key={path} tab={tab} path={path} name={networkName(path)} icon={{ kind: "folder" }} level={1} section="network" title={path} network />
+              ))}
+            </ul>
+          )}
+        </li>
+      </ul>
+    </>
+  );
+}
+
 async function trashPlace(id: number, path: PathKey, permanent: boolean) {
   const place = await placeAt(path).catch(fail);
   if (!place) return;
@@ -255,9 +316,11 @@ type BranchProps = {
   title?: string;
   /** Its place among the favorites, when it is one rather than a folder inside one. */
   favorite?: Spot;
+  /** A location under Network itself, rather than a folder inside one. */
+  network?: boolean;
 };
 
-function Branch({ tab, path, name, icon, level, drive, section = "tree", favorite, title = name }: BranchProps) {
+function Branch({ tab, path, name, icon, level, drive, section = "tree", favorite, network = false, title = name }: BranchProps) {
   const used = drive?.total && drive.free !== null ? 1 - drive.free / drive.total : null;
   const pc = path === THIS_PC;
   const [open, setOpen] = useState(pc);
@@ -270,8 +333,8 @@ function Branch({ tab, path, name, icon, level, drive, section = "tree", favorit
   // Only the tree under This PC follows the folder that is open.
   const tree = section === "tree";
   const follows = tree && (settings.value?.expandToFolder ?? false);
-  // Drives stay put, and so do favorites.
-  const movable = favorite === undefined && level >= (tree ? 2 : 1);
+  // Drives stay put, and so do favorites and network locations.
+  const movable = favorite === undefined && !network && level >= (tree ? 2 : 1);
   const above = !here && (pc || (tab.place?.crumbs.some((c) => c.path === path) ?? false));
   const asked = reveal.value;
 
@@ -317,7 +380,8 @@ function Branch({ tab, path, name, icon, level, drive, section = "tree", favorit
         style={{ paddingLeft: `${level * 14}px` }}
         onContextMenu={(e) => {
           const branch = expandable ? { open, toggle: () => setOpen(!open) } : undefined;
-          void openPlaceMenu(e, tab.id, path, section, branch);
+          if (network) openNetworkMenu(e, tab.id, path, branch);
+          else void openPlaceMenu(e, tab.id, path, section, branch);
         }}
         {...dropOn(path, name)}
       >
@@ -378,7 +442,7 @@ ${t("freeOf", bytes(drive!.free!), bytes(drive!.total!))}`}
               }
             }}
           >
-            <FileIcon icon={icon} />
+            {network ? <span class="glyph-icon"><Glyph name="network" /></span> : <FileIcon icon={icon} />}
             <span class="text">{name}</span>
             {used !== null && (
               <span class={used > 0.9 ? "usage side full" : "usage side"} aria-hidden="true">
