@@ -888,7 +888,8 @@ mod tests {
         for written in ["Docs", "relative\\path", "", "C:Docs"] {
             assert!(reach.path(written).is_err(), "{written}");
         }
-        assert!(reach.path(&format!("{}\\..\\Private", drive.join("Docs").display())).is_err());
+        let up = if cfg!(windows) { "\\..\\" } else { "/../" };
+        assert!(reach.path(&format!("{}{up}Private", drive.join("Docs").display())).is_err());
         if cfg!(windows) {
             assert!(reach.path(&format!(r"\\?\{}", drive.join("Docs").display())).is_err());
             assert!(reach.path(r"\\server\share\a").is_err());

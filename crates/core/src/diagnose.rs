@@ -592,6 +592,12 @@ mod tests {
     use std::fs;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+
+    /// A Windows-style relative path in this system's separators.
+    fn sep(path: &str) -> String {
+        path.replace('\\', std::path::MAIN_SEPARATOR_STR)
+    }
+
     fn now() -> i64 {
         SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64
     }
@@ -609,7 +615,7 @@ mod tests {
     }
 
     fn places(root: &Path) -> Places {
-        Places { profile: Some(root.join(r"Users\me")), windows: Some(root.join("Windows")), program_data: Some(root.join("ProgramData")), vars: vec![] }
+        Places { profile: Some(root.join(sep(r"Users\me"))), windows: Some(root.join("Windows")), program_data: Some(root.join("ProgramData")), vars: vec![] }
     }
 
     fn diagnose(root: &Path, places: &Places) -> Report {
@@ -621,29 +627,31 @@ mod tests {
         r.findings.iter().find(|f| f.what == what).unwrap_or_else(|| panic!("{what:?} in {:?}", r.findings))
     }
 
+    /// Windows' own folders, such as its update downloads, exist only there.
     #[test]
+    #[cfg(windows)]
     fn a_drive_is_measured_by_what_takes_its_space() {
         let tmp = tempdir();
         let root = tmp.path();
-        let me = root.join(r"Users\me");
+        let me = root.join(sep(r"Users\me"));
         write(&root.join("hiberfil.sys"), 50, 0);
-        write(&root.join(r"Windows\SoftwareDistribution\Download\a\b.cab"), 40, 0);
-        write(&root.join(r"Windows\WinSxS\x\y.dll"), 30, 0);
-        write(&root.join(r"Windows.old\Windows\z"), 25, 0);
-        write(&me.join(r"AppData\Local\npm-cache\_cacache\x"), 20, 0);
-        write(&me.join(r".cargo\registry\cache\crate"), 18, 0);
-        write(&me.join(r".cargo\git\db\x"), 2, 0);
-        write(&me.join(r"AppData\Local\pnpm\store\v3\x"), 15, 0);
-        write(&me.join(r".ollama\models\blobs\x"), 60, 0);
-        write(&me.join(r"AppData\Local\Google\Chrome\User Data\Default\Cache\Cache_Data\f"), 12, 0);
-        write(&me.join(r"AppData\Local\Google\Chrome\User Data\Profile 1\Cache\Cache_Data\f"), 3, 0);
-        write(&me.join(r"AppData\Local\Google\Chrome\User Data\Default\History"), 99, 0);
-        write(&me.join(r"AppData\Local\Temp\old.tmp"), 9, 30);
-        write(&me.join(r"AppData\Local\Temp\new.tmp"), 9, 0);
-        write(&me.join(r"AppData\Local\CrashDumps\app.dmp"), 8, 0);
-        write(&me.join(r"Downloads\setup.msi"), 7, 60);
-        write(&me.join(r"web\package.json"), 2, 0);
-        write(&me.join(r"web\node_modules\x\index.js"), 6, 0);
+        write(&root.join(sep(r"Windows\SoftwareDistribution\Download\a\b.cab")), 40, 0);
+        write(&root.join(sep(r"Windows\WinSxS\x\y.dll")), 30, 0);
+        write(&root.join(sep(r"Windows.old\Windows\z")), 25, 0);
+        write(&me.join(sep(r"AppData\Local\npm-cache\_cacache\x")), 20, 0);
+        write(&me.join(sep(r".cargo\registry\cache\crate")), 18, 0);
+        write(&me.join(sep(r".cargo\git\db\x")), 2, 0);
+        write(&me.join(sep(r"AppData\Local\pnpm\store\v3\x")), 15, 0);
+        write(&me.join(sep(r".ollama\models\blobs\x")), 60, 0);
+        write(&me.join(sep(r"AppData\Local\Google\Chrome\User Data\Default\Cache\Cache_Data\f")), 12, 0);
+        write(&me.join(sep(r"AppData\Local\Google\Chrome\User Data\Profile 1\Cache\Cache_Data\f")), 3, 0);
+        write(&me.join(sep(r"AppData\Local\Google\Chrome\User Data\Default\History")), 99, 0);
+        write(&me.join(sep(r"AppData\Local\Temp\old.tmp")), 9, 30);
+        write(&me.join(sep(r"AppData\Local\Temp\new.tmp")), 9, 0);
+        write(&me.join(sep(r"AppData\Local\CrashDumps\app.dmp")), 8, 0);
+        write(&me.join(sep(r"Downloads\setup.msi")), 7, 60);
+        write(&me.join(sep(r"web\package.json")), 2, 0);
+        write(&me.join(sep(r"web\node_modules\x\index.js")), 6, 0);
 
         let r = diagnose(root, &places(root));
         let sizes: Vec<u64> = r.findings.iter().map(|f| f.size).collect();
@@ -660,7 +668,7 @@ mod tests {
 
         let npm = find(&r, What::Npm);
         assert_eq!((npm.size, npm.recycle, npm.safety), (20, true, Safety::Regenerated));
-        assert_eq!(npm.parts, [Part { path: PathKey(me.join(r"AppData\Local\npm-cache")), size: 20 }]);
+        assert_eq!(npm.parts, [Part { path: PathKey(me.join(sep(r"AppData\Local\npm-cache"))), size: 20 }]);
         let cargo = find(&r, What::Cargo);
         assert_eq!((cargo.size, cargo.parts.len()), (20, 2));
         assert!(!find(&r, What::Pnpm).recycle, "pnpm prunes its own store");
@@ -670,10 +678,10 @@ mod tests {
         let chrome = find(&r, What::Browser);
         assert_eq!((chrome.label.as_deref(), chrome.size, chrome.parts.len()), (Some("Chrome"), 15, 2));
 
-        assert_eq!(find(&r, What::UserTemp).parts, [Part { path: PathKey(me.join(r"AppData\Local\Temp\old.tmp")), size: 9 }]);
+        assert_eq!(find(&r, What::UserTemp).parts, [Part { path: PathKey(me.join(sep(r"AppData\Local\Temp\old.tmp"))), size: 9 }]);
         assert_eq!(find(&r, What::CrashDumps).size, 8);
         assert_eq!(find(&r, What::Installers).size, 7);
-        assert_eq!(find(&r, What::BuildFolders).parts[0].path, PathKey(me.join(r"web\node_modules")));
+        assert_eq!(find(&r, What::BuildFolders).parts[0].path, PathKey(me.join(sep(r"web\node_modules"))));
         // npm's cache is a cleanup rule too, but is told about once.
         assert!(r.findings.iter().all(|f| f.what != What::AppCaches), "{:?}", r.findings);
         let every: Vec<&PathKey> = r.findings.iter().flat_map(|f| f.parts.iter().map(|p| &p.path)).collect();
@@ -685,21 +693,21 @@ mod tests {
     fn caches_moved_by_a_variable_are_followed_on_the_drive() {
         let tmp = tempdir();
         let root = tmp.path();
-        write(&root.join(r"tools\cargo\registry\x"), 11, 0);
-        write(&root.join(r"Users\me\.cargo\registry\x"), 99, 0);
+        write(&root.join(sep(r"tools\cargo\registry\x")), 11, 0);
+        write(&root.join(sep(r"Users\me\.cargo\registry\x")), 99, 0);
         let mut p = places(root);
-        p.vars.push(("CARGO_HOME", root.join(r"tools\cargo")));
+        p.vars.push(("CARGO_HOME", root.join(sep(r"tools\cargo"))));
         let r = diagnose(root, &p);
         let cargo = find(&r, What::Cargo);
-        assert_eq!((cargo.size, &cargo.parts[0].path), (11, &PathKey(root.join(r"tools\cargo\registry"))));
+        assert_eq!((cargo.size, &cargo.parts[0].path), (11, &PathKey(root.join(sep(r"tools\cargo\registry")))));
     }
 
     #[test]
     fn a_profile_on_another_drive_is_left_alone() {
         let tmp = tempdir();
         let (drive, other) = (tmp.path().join("d"), tmp.path().join("c"));
-        write(&other.join(r"Users\me\AppData\Local\npm-cache\x"), 20, 0);
-        write(&drive.join(r"data\x"), 5, 0);
+        write(&other.join(sep(r"Users\me\AppData\Local\npm-cache\x")), 20, 0);
+        write(&drive.join(sep(r"data\x")), 5, 0);
         let r = diagnose(&drive, &places(&other));
         assert!(r.findings.is_empty(), "{:?}", r.findings);
         assert_eq!(r.profile, None);
@@ -708,7 +716,7 @@ mod tests {
     #[test]
     fn cancelling_stops_the_measuring() {
         let tmp = tempdir();
-        write(&tmp.path().join(r"Users\me\x"), 1, 0);
+        write(&tmp.path().join(sep(r"Users\me\x")), 1, 0);
         let progress = Progress::default();
         progress.cancel();
         let store = TrendStore::new(tmp.path().join("records"));
@@ -728,9 +736,9 @@ mod tests {
     fn the_biggest_folders_come_from_a_saved_analysis() {
         let tmp = tempdir();
         let root = tmp.path().join("drive");
-        write(&root.join(r"Games\A\a.pak"), 70, 0);
-        write(&root.join(r"Games\B\b.pak"), 40, 0);
-        write(&root.join(r"Docs\d.txt"), 10, 0);
+        write(&root.join(sep(r"Games\A\a.pak")), 70, 0);
+        write(&root.join(sep(r"Games\B\b.pak")), 40, 0);
+        write(&root.join(sep(r"Docs\d.txt")), 10, 0);
         let scan = Scan::create(1, root.clone()).unwrap();
         scan.run(&|_| {});
         let saved = ScanCache::new(tmp.path().join("saved"));
@@ -738,6 +746,6 @@ mod tests {
         let (parts, when) = largest(&root, &saved, &TrendStore::new(tmp.path().join("records")));
         assert_eq!(when, Some(1_000));
         let got: Vec<_> = parts.iter().map(|p| (p.path.0.strip_prefix(&root).unwrap().to_path_buf(), p.size)).collect();
-        assert_eq!(got, [(PathBuf::from(r"Games\A"), 70), (PathBuf::from(r"Games\B"), 40), (PathBuf::from("Docs"), 10)]);
+        assert_eq!(got, [(PathBuf::from(sep(r"Games\A")), 70), (PathBuf::from(sep(r"Games\B")), 40), (PathBuf::from("Docs"), 10)]);
     }
 }
