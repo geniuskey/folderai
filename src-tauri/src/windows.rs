@@ -309,11 +309,14 @@ fn receive_drops(window: &WebviewWindow, drops: &Arc<DropZone>) {
 fn receive_drops(_: &WebviewWindow, _: &Arc<DropZone>) {}
 
 /// The webview reports files dragged over it in CSS pixels, where the page
-/// expects physical ones like Windows gives.
+/// expects physical ones like Windows gives. As a window's page is one of
+/// its webviews, this comes as the webview's event, or as the window's when
+/// the page is the whole window.
 #[cfg(not(windows))]
-fn dropped(app: &AppHandle, drops: &DropZone, label: &str, event: &tauri::DragDropEvent) {
+pub fn dropped(app: &AppHandle, label: &str, event: &tauri::DragDropEvent) {
     use tauri::DragDropEvent;
     use transfer::Native;
+    let drops = Arc::clone(&app.state::<Shared>().drops);
     let Some(window) = app.get_webview_window(label) else { return };
     let scale = window.scale_factor().unwrap_or(1.0);
     let at = |p: &PhysicalPosition<f64>| ((p.x * scale).round() as i32, (p.y * scale).round() as i32);
@@ -372,7 +375,7 @@ pub fn on_event(app: &AppHandle, label: &str, event: &WindowEvent) {
             }
         }
         #[cfg(not(windows))]
-        WindowEvent::DragDrop(event) => dropped(app, &shared.drops, label, event),
+        WindowEvent::DragDrop(event) => dropped(app, label, event),
         WindowEvent::Destroyed => {
             let mut windows = lock(&shared.windows);
             windows.trimmed.remove(label);

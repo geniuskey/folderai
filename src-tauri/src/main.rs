@@ -2202,6 +2202,10 @@ fn main() {
         .expect("failed to start FolderAI")
         .run(|app, event| match event {
             RunEvent::WindowEvent { label, event, .. } => windows::on_event(app, &label, &event),
+            #[cfg(not(windows))]
+            RunEvent::WebviewEvent { label, event: tauri::WebviewEvent::DragDrop(event), .. } => {
+                windows::dropped(app, &label, &event)
+            }
             // Closing the last window leaves the app in the notification area.
             RunEvent::ExitRequested { code: None, api, .. } => {
                 if lock(&app.state::<Shared>().settings).tray {
