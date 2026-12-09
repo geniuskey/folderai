@@ -9,3 +9,10 @@ export const OS: Os =
   : /Macintosh/.test(navigator.userAgent) ? "macos"
   : /X11|Wayland|Linux (x86|aarch|arm)/.test(navigator.userAgent) ? "linux"
   : "windows";
+
+/** A shortcut as written in the code ("Ctrl+Shift+P") as this system shows
+ * it: on macOS ⌘ stands for Ctrl, which the key handlers take as the same. */
+export function shortcut(keys: string, os: Os = OS): string {
+  if (os !== "macos") return keys;
+  return keys.replace(/\b(Ctrl|Alt|Shift)\+/g, (_, k: string) => ({ Ctrl: "⌘", Alt: "⌥", Shift: "⇧" })[k]!);
+}

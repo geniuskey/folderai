@@ -26,6 +26,7 @@ import { openClipHistory } from "./Menu";
 import { switchPane } from "../split";
 import { comparing, panes } from "../store";
 import { askSync, toggleCompare } from "../folderCompare";
+import { shortcut } from "../os";
 
 type Entry = Item & Found & {
   /** Windows' own icon, instead of a glyph. */
@@ -315,7 +316,7 @@ export function Palette({ tab }: { tab: Tab }) {
             {entry.file ? <FileIcon icon={entry.file} /> : <Glyph name={entry.icon!} />}
             <span class="text grow">{entry.label}</span>
             {entry.checked && <Glyph name="check" />}
-            <kbd>{entry.kind ?? entry.keys}</kbd>
+            <kbd>{entry.kind ?? (entry.keys && shortcut(entry.keys))}</kbd>
           </div>
         ))}
       </div>

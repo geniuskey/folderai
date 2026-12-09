@@ -3,7 +3,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
-import { OS } from "../os";
+import { OS, shortcut } from "../os";
 import { t } from "../i18n";
 import {
   activeId, panes, canReopenTab, closeOtherTabs, closeTab, copyPath, dropTab, duplicateTab, fail, favorites, inFolder, moveTab,
@@ -296,7 +296,7 @@ export function TabBar() {
                 )}
                 <span class="text">{name}</span>
               </button>
-              <button class="close" aria-label={t("closeTab")} title={`${t("closeTab")} (Ctrl+W)`} onClick={() => closeTab(x.id)}>
+              <button class="close" aria-label={t("closeTab")} title={`${t("closeTab")} (${shortcut("Ctrl+W")})`} onClick={() => closeTab(x.id)}>
                 <Glyph name="close" />
               </button>
             </div>
@@ -304,7 +304,7 @@ export function TabBar() {
         })}
       </div>
       {overflows && scroll("right", t("scrollTabsRight"), 1)}
-      <button id="new-tab" class="icon" aria-label={t("newTab")} title={`${t("newTab")} (Ctrl+T)`} onClick={() => void newTab()}>
+      <button id="new-tab" class="icon" aria-label={t("newTab")} title={`${t("newTab")} (${shortcut("Ctrl+T")})`} onClick={() => void newTab()}>
         <Glyph name="add" />
       </button>
       <div class="drag" data-tauri-drag-region />

@@ -19,6 +19,7 @@ import { ARCHIVES, imageLabel, isArchive, previewKind, previewSource } from "../
 import { layout, setLayout } from "../layout";
 import { promptMemo, tagItems } from "../tags";
 import { compareWith } from "../folderCompare";
+import { shortcut } from "../os";
 
 type Open = {
   x: number;
@@ -457,7 +458,7 @@ export function Menu() {
               </span>
             )}
             <span class={item.main ? "grow main-item" : "grow"}>{item.label}</span>
-            {item.sub ? <Glyph name="right" /> : <kbd>{item.keys}</kbd>}
+            {item.sub ? <Glyph name="right" /> : <kbd>{item.keys && shortcut(item.keys)}</kbd>}
           </button>
         ))}
       </div>
@@ -504,7 +505,7 @@ export function Menu() {
           {open.strip.map((item) => (
             <button
               key={item.label} class="icon" role="menuitem" aria-label={item.label}
-              title={item.keys ? `${item.label} (${item.keys})` : item.label} disabled={item.disabled} onClick={() => choose(item)}
+              title={item.keys ? `${item.label} (${shortcut(item.keys)})` : item.label} disabled={item.disabled} onClick={() => choose(item)}
             >
               <Glyph name={item.icon!} />
             </button>

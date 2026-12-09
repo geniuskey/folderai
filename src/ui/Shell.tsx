@@ -35,6 +35,7 @@ import { followSplit, switchPane, toggleSplit } from "../split";
 import { followCompare, toggleCompare } from "../folderCompare";
 import { SpaceNotice, StartNotice } from "./StartNotice";
 import { UpdateNotice } from "./Update";
+import { shortcut } from "../os";
 
 export function Shell() {
   const tab = active();
@@ -210,7 +211,7 @@ function Toolbar({ tab }: { tab: Tab }) {
   const named = (text: string) => two && <span class="label">{text}</span>;
   const icon = (id: Tool, glyph: GlyphName, label: string, keys: string, run: () => unknown, disabled = false) => (
     <button
-      key={id} id={id} class="icon" aria-label={label} title={keys ? `${label} (${keys})` : label} disabled={disabled}
+      key={id} id={id} class="icon" aria-label={label} title={keys ? `${label} (${shortcut(keys)})` : label} disabled={disabled}
       onClick={() => void run()}
     >
       <Glyph name={glyph} />
@@ -218,7 +219,7 @@ function Toolbar({ tab }: { tab: Tab }) {
   );
   const toggle = (id: Tool, glyph: GlyphName, label: string, keys: string, on: boolean, run: () => unknown, disabled = false) => (
     <button
-      key={id} id={id} class="icon command" aria-pressed={on} aria-label={label} title={keys ? `${label} (${keys})` : label} disabled={disabled}
+      key={id} id={id} class="icon command" aria-pressed={on} aria-label={label} title={keys ? `${label} (${shortcut(keys)})` : label} disabled={disabled}
       onClick={() => void run()}
     >
       <Glyph name={glyph} />

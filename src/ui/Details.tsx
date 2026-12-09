@@ -11,6 +11,7 @@ import { toggleDetails } from "./commands";
 import { FileIcon, Glyph, placeIcon, rowIcon } from "./Icon";
 import { Splitter } from "./Splitter";
 import { RowThumb } from "./Thumb";
+import { shortcut } from "../os";
 
 /** Arrow keys move quickly through a list, so wait for them to settle. */
 const SETTLE = 60;
@@ -105,7 +106,7 @@ export function DetailsPane({ tab }: { tab: Tab }) {
         <Glyph name="info" />
         <strong class="grow text">{t("detailsPane")}</strong>
         <button
-          id="close-details" class="icon" aria-label={t("close")} title={`${t("close")} (Alt+Shift+P)`} onClick={toggleDetails}
+          id="close-details" class="icon" aria-label={t("close")} title={`${t("close")} (${shortcut("Alt+Shift+P")})`} onClick={toggleDetails}
         >
           <Glyph name="close" />
         </button>
