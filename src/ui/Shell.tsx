@@ -481,7 +481,8 @@ function Address({ tab }: { tab: Tab }) {
         stop();
         document.getElementById("list")?.focus();
       },
-      (err) => !again() && setError(errorText(asError(err).code)),
+      // Dismissing the system's sign-in window is no error.
+      (err) => !again() && asError(err).code !== "cancelled" && setError(errorText(asError(err).code)),
     );
   };
 

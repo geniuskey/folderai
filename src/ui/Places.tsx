@@ -198,7 +198,7 @@ function GroupBranch({ tab, group, at }: { tab: Tab; group: FavoriteGroup; at: n
   };
   return (
     <li>
-      <div class="entry group" data-favorite="" data-index={at} data-folders={group.folders.length} onContextMenu={menu}>
+      <div class="entry favorite-group" data-favorite="" data-index={at} data-folders={group.folders.length} onContextMenu={menu}>
         <button class="expand" tabIndex={-1} disabled={!expandable} aria-label={`${t(shown ? "collapse" : "expand")}: ${group.name}`}
           onClick={() => setOpen(!shown)}>
           {expandable && <Glyph name={shown ? "down" : "right"} />}

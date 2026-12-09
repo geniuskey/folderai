@@ -438,8 +438,15 @@ async fn places(app: State<'_, Shared>, paths: Vec<PathKey>) -> Result<Vec<Place
 }
 
 #[tauri::command]
-async fn resolve(app: State<'_, Shared>, text: String, dir: Option<PathKey>) -> Result<Option<Target>> {
-    pool(app, move |_| launch::resolve(&text, dir.as_ref().map(|d| &*d.0), launch::run)).await
+async fn resolve(app: State<'_, Shared>, window: WebviewWindow, text: String, dir: Option<PathKey>) -> Result<Option<Target>> {
+    pool(app, move |_| {
+        // A shared folder may need connecting or mounting first.
+        if let Some(path) = network::reach(handle(&window), &text)? {
+            return launch::target(path.0).map(Some);
+        }
+        launch::resolve(&text, dir.as_ref().map(|d| &*d.0), launch::run)
+    })
+    .await
 }
 
 #[tauri::command]

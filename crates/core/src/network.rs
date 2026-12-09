@@ -198,6 +198,48 @@ pub fn mounted(addresses: &[String]) -> Vec<Option<PathKey>> {
         .collect()
 }
 
+/// A shared folder typed in the address bar, such as `\\server\share\folder`
+/// or `smb://server/share`, connected or mounted first if it must be, so
+/// that the system can ask for a password. `None` for anything else, which
+/// is the address bar's to make sense of.
+pub fn reach(window: isize, text: &str) -> Result<Option<PathKey>> {
+    let text = text.trim().trim_matches('"').trim();
+    let smb = text.get(..6).is_some_and(|s| s.eq_ignore_ascii_case("smb://"));
+    // `\\?\` and `\\.\` are Windows' own paths, not servers.
+    if !(smb || text.starts_with(r"\\")) || text.starts_with(r"\\?\") || text.starts_with(r"\\.\") {
+        return Ok(None);
+    }
+    if cfg!(windows) {
+        return reach_unc(window, text);
+    }
+    match Share::parse(text) {
+        Ok(share) => mount(window, &share).map(Some),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Windows opens a UNC path as it is, once it has a session with the
+/// server: the user is asked for a password only when that is what is missing.
+fn reach_unc(window: isize, text: &str) -> Result<Option<PathKey>> {
+    let Ok(remote) = remote(text) else { return Ok(None) };
+    if remote.webdav {
+        return Ok(None);
+    }
+    let path = PathBuf::from(&remote.unc);
+    match std::fs::metadata(crate::paths::io(&path)) {
+        Ok(_) => return Ok(Some(PathKey(path))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => {}
+    }
+    platform::connect_network(window, &share_root(&remote.unc), None)?;
+    Ok(Some(PathKey(path)))
+}
+
+/// `\\server\share` of `\\server\share\folder`, which is what Windows connects to.
+fn share_root(unc: &str) -> String {
+    unc.splitn(5, '\\').take(4).collect::<Vec<_>>().join("\\")
+}
+
 fn mount(window: isize, share: &Share) -> Result<PathKey> {
     let root = match platform::share_mount(share) {
         Some(root) => root,
@@ -279,6 +321,15 @@ mod tests {
         assert!(!share.is_source("//other/My Files"));
         assert!(!share.is_source("/dev/disk2s1"));
         assert_eq!(share.under(PathBuf::from("/Volumes/My Files")).0, PathBuf::from("/Volumes/My Files/a"));
+    }
+
+    #[test]
+    fn the_address_bar_leaves_other_text_alone() {
+        for other in ["", "notepad", r"C:\Users", "/Users/kim", "https://example.com", r"\\?\C:\x", r"\\.\pipe\x", "//server/share"] {
+            assert_eq!(reach(0, other).unwrap(), None, "{other}");
+        }
+        assert_eq!(share_root(r"\\server\share\a\b"), r"\\server\share");
+        assert_eq!(share_root(r"\\server\share"), r"\\server\share");
     }
 
     #[test]

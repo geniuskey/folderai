@@ -46,7 +46,8 @@ pub fn resolve(
     relative().map(Some).ok_or(error)
 }
 
-fn target(path: PathBuf) -> Result<Target> {
+/// The folder to open, and the file to select in it if `path` is one.
+pub fn target(path: PathBuf) -> Result<Target> {
     if std::fs::metadata(paths::io(&path))?.is_dir() {
         return Ok(Target { folder: PathKey(path), select: None });
     }
