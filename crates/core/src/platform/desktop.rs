@@ -29,6 +29,12 @@ pub fn open_with_app(path: &Path, app: &Path) -> Result<()> {
     imp::open_with_app(path, app)
 }
 
+/// Unmounts a disk the user mounted, and ejects it if it can be, as
+/// Finder's and the desktop's Eject do.
+pub fn eject(path: &Path) -> Result<()> {
+    imp::eject(path)
+}
+
 /// Starts `exe` with `arg` when the user logs in, or no longer does. Where the
 /// app runs from somewhere it won't be at the next login, such as its disk
 /// image, what was set before stays.
@@ -129,6 +135,13 @@ mod imp {
         ran(Command::new("open").arg("-a").arg(app).arg(path), path)
     }
 
+    pub fn eject(path: &Path) -> Result<()> {
+        let url = url(path).ok_or_else(|| Error::new(Code::InvalidPath, path.display().to_string()))?;
+        NSWorkspace::sharedWorkspace()
+            .unmountAndEjectDeviceAtURL_error(&url)
+            .map_err(|e| Error::new(Code::InUse, e.localizedDescription().to_string()))
+    }
+
     pub fn login_file(name: &str) -> Option<PathBuf> {
         let home = std::env::var_os("HOME")?;
         Some(PathBuf::from(home).join("Library/LaunchAgents").join(format!("{}.plist", label(name))))
@@ -209,6 +222,39 @@ mod imp {
 
     pub fn open_with_app(_path: &Path, _app: &Path) -> Result<()> {
         Err(Code::Unsupported.into())
+    }
+
+    /// Through GIO, which asks udisks, and waits until it is done.
+    pub fn eject(path: &Path) -> Result<()> {
+        use gtk::gio::{self, prelude::*};
+        use gtk::glib;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let failed = |e: glib::Error| {
+            let code = if e.matches(gio::IOErrorEnum::Busy) { Code::InUse } else { Code::OpenFailed };
+            Error::new(code, e.message().to_owned())
+        };
+        let context = glib::MainContext::new();
+        let done = context.with_thread_default(|| {
+            let mount = gio::File::for_path(path).find_enclosing_mount(gio::Cancellable::NONE).map_err(failed)?;
+            let result = Rc::new(RefCell::new(None));
+            let answer = Rc::clone(&result);
+            let finish = move |r: std::result::Result<(), glib::Error>| *answer.borrow_mut() = Some(r);
+            let (flags, asking) = (gio::MountUnmountFlags::NONE, gio::MountOperation::NONE);
+            if mount.can_eject() {
+                mount.eject_with_operation(flags, asking, gio::Cancellable::NONE, finish);
+            } else if mount.can_unmount() {
+                mount.unmount_with_operation(flags, asking, gio::Cancellable::NONE, finish);
+            } else {
+                return Err(Error::from(Code::Unsupported));
+            }
+            while result.borrow().is_none() {
+                context.iteration(true);
+            }
+            let done = result.borrow_mut().take();
+            done.unwrap_or(Ok(())).map_err(failed)
+        });
+        done.map_err(|e| Error::new(Code::OpenFailed, e.to_string()))?
     }
 
     pub fn login_file(name: &str) -> Option<PathBuf> {

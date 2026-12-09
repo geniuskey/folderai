@@ -69,7 +69,7 @@ gtk = "0.19"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSGeometry", "NSDictionary", "NSEnumerator", "NSFileManager", "NSURL", "NSError", "NSArray"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSGeometry", "NSDate", "NSDateFormatter", "NSDictionary", "NSEnumerator", "NSFileManager", "NSFormatter", "NSMetadata", "NSNumberFormatter", "NSURL", "NSError", "NSArray", "NSValue"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGImage"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSImage", "NSImageRep", "NSPasteboard", "NSResponder", "NSView", "NSWindow", "NSWorkspace", "NSGraphicsContext", "objc2-core-graphics", "objc2-uniform-type-identifiers"] }

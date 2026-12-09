@@ -73,7 +73,7 @@ function commands(tab: Tab): Entry[] {
   const drive = driveOf(tab.path, drives.peek()) ?? drives.peek().find((d) => d.kind === "fixed")?.path ?? null;
 
   /** Commands that only Windows carries out. */
-  const windowsOnly = new Set<string>([...(MAC ? [] : ["openWith"]), "runAsAdmin", "setWallpaper", "mapDrive", "disconnectDrive", "addNetworkLocation", "keepOnDevice", "freeUpSpace"]);
+  const windowsOnly = new Set<string>(["runAsAdmin", "setWallpaper", "mapDrive", "disconnectDrive", "addNetworkLocation", "keepOnDevice", "freeUpSpace"]);
   const command = (key: Key, icon: GlyphName, keys: string, run: () => unknown, more: Partial<Entry> = {}): Entry =>
     ({ id: key, label: t(key), names: inAll(key), icon, keys, run, ...more, ...(!WINDOWS && windowsOnly.has(key) ? { disabled: true } : {}) });
   const change = (key: "undoOf" | "redoOf", of: Key, icon: GlyphName, keys: string, run: () => unknown) =>

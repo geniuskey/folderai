@@ -471,9 +471,13 @@ function playbackTime(seconds: number): string {
   return hours ? `${hours}:${pad(minutes)}:${pad(whole % 60)}` : `${minutes}:${pad(whole % 60)}`;
 }
 
+/** Windows' names for these, and Spotlight's. */
 const mediaDimensions = new Set([
   "System.Image.Dimensions", "System.Image.HorizontalSize", "System.Image.VerticalSize", "System.Video.FrameWidth", "System.Video.FrameHeight",
+  "kMDItemPixelWidth", "kMDItemPixelHeight",
 ]);
+const durations = new Set(["System.Media.Duration", "kMDItemDurationSeconds"]);
+const bitDepths = new Set(["System.Image.BitDepth", "kMDItemBitsPerSample"]);
 
 function Metadata({ row, image, dimensions, duration }: {
   row: Row; image: boolean; dimensions: [number, number] | null; duration: number | null;
@@ -506,8 +510,7 @@ function Metadata({ row, image, dimensions, duration }: {
     { name: "modified", label: t("modified"), value: dateTime(row.modified) },
     { name: "created", label: t("created"), value: dateTime(row.created) },
     ...(properties ?? []).filter(({ name }) => !(
-      (pixels && mediaDimensions.has(name)) || (duration !== null && name === "System.Media.Duration") ||
-      (bits != null && name === "System.Image.BitDepth")
+      (pixels && mediaDimensions.has(name)) || (duration !== null && durations.has(name)) || (bits != null && bitDepths.has(name))
     )),
   ];
   return (

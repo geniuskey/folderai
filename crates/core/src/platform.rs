@@ -64,8 +64,12 @@ pub use imp::*;
 
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(target_os = "macos")]
+pub(crate) mod spotlight;
 #[cfg(not(windows))]
 mod desktop;
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) mod portal;
 #[cfg(not(windows))]
 mod bin;
 #[cfg(not(windows))]
@@ -1929,7 +1933,7 @@ mod imp {
         None
     }
 
-    pub use super::desktop::{apps_for, open_with_app, reveal, run_at_login};
+    pub use super::desktop::{apps_for, eject, open_with_app, reveal, run_at_login};
 
     pub fn take_explorer(_command: Option<&str>) -> Result<()> {
         Ok(())

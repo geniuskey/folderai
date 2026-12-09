@@ -59,9 +59,9 @@ export function openAt(x: number, y: number, items: Item[], closed?: () => void,
   menu.value = { x, y, items, closed, on };
 }
 
-/** The apps that can open a file, as Finder's "Open With" lists them; Windows asks with its own dialog. */
+/** The apps that can open a file, as Finder's "Open With" lists them; Windows and Linux desktops ask with their own dialog. */
 export async function openWithAt(id: number, x: number, y: number, path?: PathKey) {
-  if (WINDOWS) return openWith(id, path);
+  if (!MAC) return openWith(id, path);
   const paths = path === undefined ? await selectedPaths(id).catch(() => []) : [path];
   if (paths.length !== 1) return;
   const file = paths[0];
@@ -291,9 +291,7 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
   const open: Item[] = [{ label: t("open"), icon: "open", keys: "Enter", run: () => openRow(id, row), main: true }];
   if (tab?.query && one) open.push({ label: t("openLocation"), icon: "location", run: () => openLocation(id, row.path).catch(fail) });
   if (file && row.ext === "lnk") open.push({ label: t("openTargetLocation"), icon: "location", run: () => openTargetLocation(id, row.path) });
-  if (file && (WINDOWS || MAC)) {
-    open.push({ label: t(MAC ? "openWithMac" : "openWith"), icon: "openWith", run: () => openWithAt(id, at.x, at.y, row.path) });
-  }
+  if (file) open.push({ label: t(MAC ? "openWithMac" : "openWith"), icon: "openWith", run: () => openWithAt(id, at.x, at.y, row.path) });
   open.push({
     label: t("quickLook"), icon: "preview", keys: settings.peek()?.spaceQuickLook ? "Space" : undefined, run: () => openQuickLook(id),
   });

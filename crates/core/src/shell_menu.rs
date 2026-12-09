@@ -736,15 +736,35 @@ mod imp {
         Err(Code::OpenFailed.into())
     }
 
-    pub fn invoke_verb(_window: isize, _target: Target, _verb: &str) -> Result<()> {
+    /// Only `eject` has a meaning here.
+    pub fn invoke_verb(_window: isize, target: Target, verb: &str) -> Result<()> {
+        match (&target, verb) {
+            (Target::Items(items), "eject") if items.len() == 1 => crate::platform::eject(&items[0].0),
+            _ => Err(Code::Unsupported.into()),
+        }
+    }
+
+    /// The desktop's window to choose the app, as Windows has one. Finder
+    /// only lists the apps, as `platform::apps_for` does.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub fn open_with(_window: isize, target: &Target) -> Result<bool> {
+        let Target::Items(items) = target else { return Err(Code::InvalidPath.into()) };
+        let [crate::PathKey(path)] = items.as_slice() else { return Err(Code::InvalidPath.into()) };
+        crate::platform::portal::open_with(path)
+    }
+
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    pub fn open_with(_window: isize, _target: &Target) -> Result<bool> {
         Err(Code::Unsupported.into())
     }
 
-    pub fn open_with(_window: isize, _target: &Target) -> Result<bool> {
-        Err(Code::OpenFailed.into())
-    }
-
-    pub fn details(_target: &Target) -> Result<Vec<crate::details::Property>> {
+    /// Spotlight's details of a file. Elsewhere none are kept.
+    pub fn details(target: &Target) -> Result<Vec<crate::details::Property>> {
+        let Target::Items(items) = target else { return Ok(vec![]) };
+        let [crate::PathKey(_path)] = items.as_slice() else { return Ok(vec![]) };
+        #[cfg(target_os = "macos")]
+        return Ok(crate::platform::spotlight::details(_path));
+        #[cfg(not(target_os = "macos"))]
         Ok(vec![])
     }
 }

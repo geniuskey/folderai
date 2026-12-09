@@ -23,6 +23,12 @@ fn is_users(mount: &Mount) -> bool {
     under("/Volumes") || under("/media") || under("/run/media") || under("/mnt") || is_network(&mount.fs)
 }
 
+/// Where Finder and the desktop's own volume manager (udisks) mount the
+/// disks that the user can eject. What is under /mnt the system mounted.
+fn is_ejectable(path: &Path) -> bool {
+    ["/Volumes", "/media", "/run/media"].iter().any(|root| path.starts_with(root) && path != Path::new(root))
+}
+
 fn is_network(fs: &str) -> bool {
     NETWORK.contains(&fs)
 }
@@ -44,7 +50,13 @@ fn drive(mount: Mount) -> Drive {
     } else {
         mount.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     };
-    let kind = if network { DriveKind::Network } else { DriveKind::Fixed };
+    let kind = if network {
+        DriveKind::Network
+    } else if is_ejectable(&mount.path) {
+        DriveKind::Removable
+    } else {
+        DriveKind::Fixed
+    };
     Drive { path: PathKey(mount.path), label, total, free, empty: false, kind }
 }
 
@@ -137,6 +149,7 @@ nas:/export/home /home/kim nfs4 rw 0 0
         assert_eq!(drives[1].kind, DriveKind::Network);
         assert_eq!(drives[1].total, None, "servers are never asked");
         assert_eq!(drives[2].kind, DriveKind::Fixed);
+        assert_eq!(drives[3].kind, DriveKind::Removable);
     }
 
     #[test]
