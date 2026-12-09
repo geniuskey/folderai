@@ -148,10 +148,19 @@ mod tests {
 
     #[test]
     fn a_sound_has_its_details_in_the_users_language() {
-        let found = details(Path::new("/System/Library/Sounds/Basso.aiff"));
+        assert!(details(Path::new("/no/such/file")).is_empty());
+        let sound = "/System/Library/Sounds/Basso.aiff";
+        // Build machines may have Spotlight's index turned off.
+        let indexed = std::process::Command::new("mdls")
+            .args(["-raw", "-name", "kMDItemDurationSeconds", sound])
+            .output()
+            .is_ok_and(|out| out.status.success() && out.stdout != b"(null)");
+        if !indexed {
+            return;
+        }
+        let found = details(Path::new(sound));
         let names: Vec<&str> = found.iter().map(|p| p.name.as_str()).collect();
         assert!(names.contains(&"kMDItemDurationSeconds") && names.contains(&"kMDItemAudioSampleRate"), "{found:?}");
         assert!(found.iter().all(|p| !p.label.starts_with("kMDItem") && !p.value.is_empty()), "{found:?}");
-        assert!(details(Path::new("/no/such/file")).is_empty());
     }
 }
