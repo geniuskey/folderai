@@ -57,6 +57,8 @@ pub use imp::*;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(not(windows))]
+mod bin;
+#[cfg(not(windows))]
 mod mounts;
 
 #[cfg(windows)]
@@ -1969,17 +1971,7 @@ mod imp {
         }
     }
 
-    #[derive(Clone, Debug)]
-    pub struct Recycled;
-
-    pub fn recycle(path: &Path) -> Result<Recycled> {
-        trash::delete(path).map_err(|e| Error::new(Code::RecycleUnavailable, e.to_string()))?;
-        Ok(Recycled)
-    }
-
-    pub fn restore(_item: &Recycled, _original: &Path) -> Result<()> {
-        Err(Code::RecycleUnavailable.into())
-    }
+    pub use super::bin::{recycle, restore, Recycled};
 
     pub fn open_recent_settings() -> Result<()> {
         Err(Code::Unsupported.into())
