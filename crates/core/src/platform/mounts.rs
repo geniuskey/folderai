@@ -14,6 +14,8 @@ const NETWORK: &[&str] = &["nfs", "nfs4", "cifs", "smb", "smb3", "smbfs", "afpfs
 pub(crate) struct Mount {
     pub path: PathBuf,
     pub fs: String,
+    /// The device, or for a server what it shares, such as `//host/share`.
+    pub source: String,
 }
 
 /// Where outside the root a user's own disks and servers are mounted.
@@ -38,7 +40,7 @@ pub(crate) fn drives_from(mounts: Vec<Mount>) -> Vec<Drive> {
     let mut chosen: Vec<Mount> = mounts.into_iter().filter(is_users).collect();
     chosen.sort_by(|a, b| a.path.cmp(&b.path));
     chosen.dedup_by(|a, b| a.path == b.path);
-    let root = Mount { path: "/".into(), fs: String::new() };
+    let root = Mount { path: "/".into(), fs: String::new(), source: String::new() };
     std::iter::once(root).chain(chosen).map(drive).collect()
 }
 
@@ -58,6 +60,12 @@ fn drive(mount: Mount) -> Drive {
         DriveKind::Fixed
     };
     Drive { path: PathKey(mount.path), label, total, free, empty: false, kind }
+}
+
+/// Where a shared folder is mounted, if it is: by the system's own SMB
+/// client, as Finder and `mount -t cifs` do.
+pub(crate) fn share_mount(share: &crate::network::Share) -> Option<PathBuf> {
+    mounts().into_iter().find(|m| matches!(m.fs.as_str(), "smbfs" | "cifs" | "smb3") && share.is_source(&m.source)).map(|m| m.path)
 }
 
 /// The size and free space of the volume holding `path`, in bytes.
@@ -93,8 +101,8 @@ pub(crate) fn parse_proc_mounts(text: &str) -> Vec<Mount> {
     text.lines()
         .filter_map(|line| {
             let mut fields = line.split(' ');
-            let (_device, path, fs) = (fields.next()?, fields.next()?, fields.next()?);
-            Some(Mount { path: unescape(path), fs: fs.to_owned() })
+            let (device, path, fs) = (fields.next()?, fields.next()?, fields.next()?);
+            Some(Mount { path: unescape(path), fs: fs.to_owned(), source: unescape(device).to_string_lossy().into_owned() })
         })
         .collect()
 }
@@ -120,7 +128,8 @@ pub(crate) fn mounts() -> Vec<Mount> {
         .map(|m| {
             let path = unsafe { CStr::from_ptr(m.f_mntonname.as_ptr()) };
             let fs = unsafe { CStr::from_ptr(m.f_fstypename.as_ptr()) }.to_string_lossy().into_owned();
-            Mount { path: PathBuf::from(std::ffi::OsStr::from_bytes(path.to_bytes())), fs }
+            let source = unsafe { CStr::from_ptr(m.f_mntfromname.as_ptr()) }.to_string_lossy().into_owned();
+            Mount { path: PathBuf::from(std::ffi::OsStr::from_bytes(path.to_bytes())), fs, source }
         })
         .collect()
 }
@@ -150,6 +159,9 @@ nas:/export/home /home/kim nfs4 rw 0 0
         assert_eq!(drives[1].total, None, "servers are never asked");
         assert_eq!(drives[2].kind, DriveKind::Fixed);
         assert_eq!(drives[3].kind, DriveKind::Removable);
+        let shares = parse_proc_mounts(text);
+        assert_eq!(shares[6].source, "//srv/share");
+        assert_eq!(shares[3].source, "/dev/sdb1");
     }
 
     #[test]

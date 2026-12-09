@@ -1134,10 +1134,23 @@ async fn disconnect_drive(app: State<'_, Shared>, window: WebviewWindow) -> Resu
     pool(app, move |_| platform::disconnect_drive(handle(&window))).await
 }
 
-/// Connects a shared folder or WebDAV site, and returns where to open it.
+/// Connects a shared folder or WebDAV site, and returns what Network keeps
+/// and where to open it.
 #[tauri::command]
-async fn add_network_location(app: State<'_, Shared>, window: WebviewWindow, input: String, letter: Option<char>) -> Result<PathKey> {
+async fn add_network_location(app: State<'_, Shared>, window: WebviewWindow, input: String, letter: Option<char>) -> Result<network::Connected> {
     pool(app, move |_| network::connect(handle(&window), &input, letter)).await
+}
+
+/// Where to open a location under Network, mounting it first if it must be.
+#[tauri::command]
+async fn open_network_location(app: State<'_, Shared>, window: WebviewWindow, address: String) -> Result<PathKey> {
+    pool(app, move |_| network::open(handle(&window), &address)).await
+}
+
+/// Where each location under Network is mounted now, if it is.
+#[tauri::command]
+async fn network_mounts(app: State<'_, Shared>, addresses: Vec<String>) -> Result<Vec<Option<PathKey>>> {
+    pool(app, move |_| Ok(network::mounted(&addresses))).await
 }
 
 /// Keeps items of a sync provider on this device, or frees their space, as
@@ -2126,6 +2139,8 @@ fn main() {
             map_drive,
             disconnect_drive,
             add_network_location,
+            open_network_location,
+            network_mounts,
             cloud_pin,
             rename_each,
             compress,

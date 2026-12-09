@@ -40,6 +40,7 @@ pub enum Code {
     Update,
     StartupBlocked,
     WebClient,
+    Gvfs,
     NotSynced,
     Io,
 }

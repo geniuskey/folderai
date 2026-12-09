@@ -16,6 +16,9 @@ finish-args:
   # A file manager works on the user's files and disks, wherever they are.
   - --filesystem=host
   - --filesystem=xdg-data/Trash
+  # Shared folders: GVfs mounts them, and its FUSE bridge gives them paths.
+  - --talk-name=org.gtk.vfs.*
+  - --filesystem=xdg-run/gvfs
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.kde.StatusNotifierWatcher
 # The SDK's Rust extension lags behind what Tauri needs, so the build

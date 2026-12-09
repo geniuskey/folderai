@@ -7,9 +7,8 @@ import { bytes } from "../format";
 import { t } from "../i18n";
 import { layout } from "../layout";
 import { networkName } from "../network";
-import { WINDOWS } from "../os";
 import {
-  activeId, askClearRecent, askNetworkLocation, askTrash, driveName, endRenameGroup, endRenamePlace, favorites, foldersChanged, goBack, moveFavoriteGroup, navigate, newFavoriteGroup,
+  activeId, askClearRecent, askNetworkLocation, drives, networkPaths, openNetwork, refreshNetwork, askTrash, driveName, endRenameGroup, endRenamePlace, favorites, foldersChanged, goBack, moveFavoriteGroup, navigate, newFavoriteGroup,
   newTab, placeFavorites, placeName, renamingGroup, renamingPlace, ungroupFavorites, fail, isFixed, isRecent, onAppFavorites, showAppFavorites, showRecent, newWindow, notify, placeAt, placeProperties, reveal, settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
 } from "../store";
 import type { Section, Tab } from "../store";
@@ -128,7 +127,7 @@ export function Sidebar({ tab }: { tab: Tab }) {
             <Branch tab={tab} path={THIS_PC} name={t("thisPc")} icon={{ kind: "pc", folder: true }} level={0} />
           </ul>
         </>}
-        {WINDOWS && showNetwork && <NetworkSection tab={tab} />}
+        {showNetwork && <NetworkSection tab={tab} />}
         {showTags && <TagsSection tab={tab} />}
       </nav>
       <Splitter size="side" />
@@ -246,13 +245,16 @@ function GroupBranch({ tab, group, at }: { tab: Tab; group: FavoriteGroup; at: n
 }
 
 /**
- * Shared folders and WebDAV sites reached by their own paths, such as
- * `\\192.168.0.10\share`, kept apart from the favorites as Explorer keeps
- * its network locations. Nothing here is asked of a server until it is opened.
+ * Shared folders and WebDAV sites reached by their own addresses, such as
+ * `\\192.168.0.10\share` or `smb://192.168.0.10/share`, kept apart from the
+ * favorites as Explorer keeps its network locations. Nothing here is asked
+ * of a server until it is opened.
  */
 function NetworkSection({ tab }: { tab: Tab }) {
   const [open, setOpen] = useState(true);
   const places = settings.value?.network ?? [];
+  // A share can be mounted or let go of elsewhere, as in Finder.
+  useEffect(() => void refreshNetwork(), [places.join("\n"), drives.value]);
   const expandable = places.length > 0;
   const shown = open && expandable;
   const branch = expandable ? { open: shown, toggle: () => setOpen(!shown) } : undefined;
@@ -292,14 +294,35 @@ function NetworkSection({ tab }: { tab: Tab }) {
           </div>
           {shown && (
             <ul>
-              {places.map((path) => (
-                <Branch key={path} tab={tab} path={path} name={networkName(path)} icon={{ kind: "folder" }} level={1} section="network" title={path} network />
-              ))}
+              {places.map((address) => <NetworkPlace key={address} tab={tab} address={address} />)}
             </ul>
           )}
         </li>
       </ul>
     </>
+  );
+}
+
+/** A location under Network: its folders once it is mounted, and only its name before. */
+function NetworkPlace({ tab, address }: { tab: Tab; address: string }) {
+  const path = networkPaths.value[address];
+  const name = networkName(address);
+  if (path) {
+    return <Branch tab={tab} path={path} name={name} icon={{ kind: "folder" }} level={1} section="network" title={address} network={address} />;
+  }
+  const mount = () => void openNetwork(tab.id, address);
+  return (
+    <li>
+      <div class="entry" style={{ paddingLeft: "14px" }} onContextMenu={(e) => openNetworkMenu(e, tab.id, address)}>
+        <button class="expand" tabIndex={-1} aria-label={`${t("expand")}: ${name}`} onClick={mount}>
+          <Glyph name="right" />
+        </button>
+        <button class="place" title={address} onClick={mount} onAuxClick={(e) => e.button === 1 && void openNetwork(tab.id, address, "tab")}>
+          <span class="glyph-icon"><Glyph name="network" /></span>
+          <span class="text">{name}</span>
+        </button>
+      </div>
+    </li>
   );
 }
 
@@ -316,11 +339,11 @@ type BranchProps = {
   title?: string;
   /** Its place among the favorites, when it is one rather than a folder inside one. */
   favorite?: Spot;
-  /** A location under Network itself, rather than a folder inside one. */
-  network?: boolean;
+  /** The address of a location under Network, when it is one rather than a folder inside one. */
+  network?: string;
 };
 
-function Branch({ tab, path, name, icon, level, drive, section = "tree", favorite, network = false, title = name }: BranchProps) {
+function Branch({ tab, path, name, icon, level, drive, section = "tree", favorite, network, title = name }: BranchProps) {
   const used = drive?.total && drive.free !== null ? 1 - drive.free / drive.total : null;
   const pc = path === THIS_PC;
   const [open, setOpen] = useState(pc);
@@ -334,7 +357,7 @@ function Branch({ tab, path, name, icon, level, drive, section = "tree", favorit
   const tree = section === "tree";
   const follows = tree && (settings.value?.expandToFolder ?? false);
   // Drives stay put, and so do favorites and network locations.
-  const movable = favorite === undefined && !network && level >= (tree ? 2 : 1);
+  const movable = favorite === undefined && network === undefined && level >= (tree ? 2 : 1);
   const above = !here && (pc || (tab.place?.crumbs.some((c) => c.path === path) ?? false));
   const asked = reveal.value;
 
@@ -380,7 +403,7 @@ function Branch({ tab, path, name, icon, level, drive, section = "tree", favorit
         style={{ paddingLeft: `${level * 14}px` }}
         onContextMenu={(e) => {
           const branch = expandable ? { open, toggle: () => setOpen(!open) } : undefined;
-          if (network) openNetworkMenu(e, tab.id, path, branch);
+          if (network !== undefined) openNetworkMenu(e, tab.id, network, branch);
           else void openPlaceMenu(e, tab.id, path, section, branch);
         }}
         {...dropOn(path, name)}
@@ -411,7 +434,8 @@ ${t("freeOf", bytes(drive!.free!), bytes(drive!.total!))}`}
               };
               follow(e, { drag, end: () => {} });
             }}
-            onClick={() => !skipClick.current && void navigate(tab.id, path)}
+            // A share may have been let go of since: opening it mounts it again.
+            onClick={() => !skipClick.current && void (network !== undefined ? openNetwork(tab.id, network) : navigate(tab.id, path))}
             onAuxClick={(e) => e.button === 1 && void newTab(path)}
             onDblClick={() => expandable && setOpen(true)}
             onKeyDown={(e) => {
@@ -442,7 +466,7 @@ ${t("freeOf", bytes(drive!.free!), bytes(drive!.total!))}`}
               }
             }}
           >
-            {network ? <span class="glyph-icon"><Glyph name="network" /></span> : <FileIcon icon={icon} />}
+            {network !== undefined ? <span class="glyph-icon"><Glyph name="network" /></span> : <FileIcon icon={icon} />}
             <span class="text">{name}</span>
             {used !== null && (
               <span class={used > 0.9 ? "usage side full" : "usage side"} aria-hidden="true">

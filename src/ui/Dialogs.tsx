@@ -25,7 +25,7 @@ import {
   fail, flatpakEdition, inFolder, portable, resetFolderView, ruleDraft, saveSettings, settings, storeEdition, tabTitle, undoRuleRun,
 } from "../store";
 import type { Dialog, SettingsPage } from "../store";
-import { WINDOWS } from "../os";
+import { MAC, WINDOWS } from "../os";
 
 type Of<T extends Dialog["type"]> = Extract<Dialog, { type: T }>;
 const close = () => (dialog.value = null);
@@ -336,17 +336,19 @@ function NetworkLocationDialog() {
       </>}
     >
       <form class="batch-rules" onSubmit={(e) => { e.preventDefault(); if (input.trim() && !connecting) void connect(); }}>
-        <label class="batch-pattern"><span>{t("networkAddress")}</span>
-          <input autofocus spellcheck={false} placeholder={String.raw`https://example.com/dav  ·  \\server\share`} value={input}
-            onInput={(e) => setInput(e.currentTarget.value)} />
+        <label class="batch-pattern"><span>{t(WINDOWS ? "networkAddress" : "shareAddress")}</span>
+          <input autofocus spellcheck={false} value={input} onInput={(e) => setInput(e.currentTarget.value)}
+            placeholder={WINDOWS ? String.raw`https://example.com/dav  ·  \\server\share` : String.raw`smb://server/share  ·  \\server\share`} />
         </label>
-        <label><span>{t("driveLetter")}</span>
-          <select value={letter} onChange={(e) => setLetter(e.currentTarget.value)}>
-            <option value="">{t("noDriveLetter")}</option>
-            {letters.map((l) => <option key={l} value={l}>{`${l}:`}</option>)}
-          </select>
-        </label>
-        <p class="muted">{t("networkLocationHelp")}</p>
+        {WINDOWS && (
+          <label><span>{t("driveLetter")}</span>
+            <select value={letter} onChange={(e) => setLetter(e.currentTarget.value)}>
+              <option value="">{t("noDriveLetter")}</option>
+              {letters.map((l) => <option key={l} value={l}>{`${l}:`}</option>)}
+            </select>
+          </label>
+        )}
+        <p class="muted">{t(WINDOWS ? "networkLocationHelp" : MAC ? "shareHelpMac" : "shareHelpLinux")}</p>
       </form>
       {error && <p class="warning" role="alert">{error}</p>}
     </Modal>

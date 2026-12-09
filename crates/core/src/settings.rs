@@ -175,10 +175,10 @@ pub struct Settings {
     /// every favorite stays removed.
     #[serde(deserialize_with = "lenient_some")]
     pub favorites: Option<Vec<Favorite>>,
-    /// Shared folders and WebDAV sites in the navigation pane, as UNC paths,
-    /// as Explorer keeps its network locations apart from the favorites.
-    #[serde(deserialize_with = "lenient")]
-    pub network: Vec<PathKey>,
+    /// Shared folders and WebDAV sites in the navigation pane, kept apart
+    /// from the favorites as Explorer keeps its network locations: UNC paths
+    /// on Windows, `smb://` addresses elsewhere, which are mounted when opened.
+    pub network: Vec<String>,
     pub ai: AiSettings,
     pub mcp: McpSettings,
     pub preview: PreviewSettings,

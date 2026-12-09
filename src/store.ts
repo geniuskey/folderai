@@ -1939,20 +1939,49 @@ export const askNetworkLocation = () => void (dialog.value = { type: "networkLoc
  * Failures are for the dialog to show.
  */
 export async function addNetworkLocation(input: string, letter: string | null) {
-  const path = await api.addNetworkLocation(input, letter);
+  const { address, path } = await api.addNetworkLocation(input, letter);
   dialog.value = null;
   if (letter === null) {
-    await changeNetwork((list) => (list.some((p) => sameNetworkPath(p, path)) ? list : [...list, path]));
+    networkPaths.value = { ...networkPaths.peek(), [address]: path };
+    await changeNetwork((list) => (list.some((p) => sameNetworkPath(p, address)) ? list : [...list, address]));
     if (!layout.peek().showNetwork) setLayout({ showNetwork: true });
   }
   await refreshDrives();
   await navigate(activeId.peek(), path);
 }
 
-/** Takes a location off Network. Windows keeps any password it was given. */
-export const removeNetworkLocation = (path: PathKey) => changeNetwork((list) => list.filter((p) => p !== path));
+/** Where each location under Network is mounted now, by its address. Windows opens them as they are. */
+export const networkPaths = signal<Record<string, PathKey>>({});
 
-async function changeNetwork(change: (list: PathKey[]) => PathKey[]) {
+export async function refreshNetwork() {
+  const list = settings.peek()?.network ?? [];
+  const found = list.length ? await api.networkMounts(list).catch(() => list.map(() => null)) : [];
+  const next: Record<string, PathKey> = {};
+  list.forEach((address, i) => found[i] && (next[address] = found[i]));
+  if (JSON.stringify(next) !== JSON.stringify(networkPaths.peek())) networkPaths.value = next;
+}
+
+/**
+ * Opens a location under Network. Outside Windows it is mounted first if it
+ * is not, and the system may ask for a name and password.
+ */
+export async function openNetwork(id: number, address: string, where: "here" | "tab" | "window" = "here") {
+  try {
+    const path = await api.openNetworkLocation(address);
+    if (networkPaths.peek()[address] !== path) {
+      networkPaths.value = { ...networkPaths.peek(), [address]: path };
+      await refreshDrives();
+    }
+    await (where === "tab" ? newTab(path) : where === "window" ? newWindow(path) : navigate(id, path));
+  } catch (e) {
+    unlessCancelled(e);
+  }
+}
+
+/** Takes a location off Network. The system keeps any password it was given. */
+export const removeNetworkLocation = (address: string) => changeNetwork((list) => list.filter((p) => p !== address));
+
+async function changeNetwork(change: (list: string[]) => string[]) {
   const s = settings.peek();
   if (!s) return;
   const list = s.network ?? [];

@@ -1,8 +1,11 @@
 //! Network locations: shared folders and WebDAV sites, which Windows reaches
-//! as UNC paths, the latter through its WebClient service. Windows asks for
-//! a name and password if one is needed, and keeps them itself.
+//! as UNC paths, the latter through its WebClient service. macOS and Linux
+//! mount shared folders from `smb://` addresses instead. The system asks for
+//! a name and password if one is needed, and keeps them itself: Windows, the
+//! Keychain, or the desktop's keyring.
 
 use crate::{platform, Code, Error, PathKey, Result};
+use serde::Serialize;
 use std::path::PathBuf;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -72,6 +75,60 @@ pub fn remote(input: &str) -> Result<Remote> {
     Ok(Remote { unc: format!(r"\\{}", parts.join(r"\")), webdav })
 }
 
+/// A shared folder as macOS and Linux reach it, and a folder inside it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Share {
+    pub host: String,
+    pub share: String,
+    pub rest: Vec<String>,
+}
+
+impl Share {
+    /// `smb://host/share`, `\\host\share` or `//host/share`, and a folder
+    /// further in. WebDAV sites are Windows' only.
+    pub fn parse(input: &str) -> Result<Share> {
+        let remote = remote(input)?;
+        if remote.webdav {
+            return Err(Error::new(Code::Unsupported, input.to_owned()));
+        }
+        let mut parts = remote.unc.trim_start_matches('\\').split('\\').map(str::to_owned);
+        match (parts.next(), parts.next()) {
+            (Some(host), Some(share)) => Ok(Share { host, share, rest: parts.collect() }),
+            _ => Err(Error::new(Code::InvalidPath, input.to_owned())),
+        }
+    }
+
+    /// The share itself, which is what gets mounted.
+    pub fn url(&self) -> Result<String> {
+        smb_url(&self.host, std::iter::once(&self.share))
+    }
+
+    /// The share and the folder in it, as Network keeps it.
+    pub fn address(&self) -> Result<String> {
+        smb_url(&self.host, std::iter::once(&self.share).chain(&self.rest))
+    }
+
+    /// Whether `//user@host/share`, as the system lists a mounted share, is this one.
+    pub fn is_source(&self, source: &str) -> bool {
+        let Some((authority, path)) = source.strip_prefix("//").and_then(|s| s.split_once('/')) else { return false };
+        let host = decode(authority.rsplit('@').next().unwrap_or_default());
+        let share = decode(path.split('/').next().unwrap_or_default());
+        host.to_lowercase() == self.host.to_lowercase() && share.to_lowercase() == self.share.to_lowercase()
+    }
+
+    /// The folder in it, under where the share is mounted.
+    pub fn under(&self, root: PathBuf) -> PathKey {
+        PathKey(self.rest.iter().fold(root, |path, part| path.join(part)))
+    }
+}
+
+fn smb_url<'a>(host: &str, parts: impl IntoIterator<Item = &'a String>) -> Result<String> {
+    let invalid = || Error::new(Code::InvalidPath, host.to_owned());
+    let mut url = url::Url::parse(&format!("smb://{host}/")).map_err(|_| invalid())?;
+    url.path_segments_mut().map_err(|()| invalid())?.pop_if_empty().extend(parts);
+    Ok(url.into())
+}
+
 /// `%20` and the like, as UTF-8.
 fn decode(part: &str) -> String {
     let bytes = part.as_bytes();
@@ -93,16 +150,64 @@ fn decode(part: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| part.to_owned())
 }
 
+/// A location that was connected: what Network keeps, and where to open it.
+#[derive(Debug, Serialize)]
+pub struct Connected {
+    pub address: String,
+    pub path: PathKey,
+}
+
 /// Connects to the location, as drive `letter` that comes back at sign-in,
-/// or without a drive. Returns where to open it. A WebDAV site that can't be
-/// reached while WebClient is not running fails as `WebClient`, so the user
-/// learns how to start it.
-pub fn connect(window: isize, input: &str, letter: Option<char>) -> Result<PathKey> {
-    let remote = remote(input)?;
+/// or without a drive. Outside Windows it mounts the shared folder, and
+/// there is no drive letter. A WebDAV site that can't be reached while
+/// WebClient is not running fails as `WebClient`, so the user learns how to
+/// start it.
+pub fn connect(window: isize, input: &str, letter: Option<char>) -> Result<Connected> {
     let letter = letter.map(|l| l.to_ascii_uppercase());
     if letter.is_some_and(|l| !l.is_ascii_uppercase()) {
         return Err(Error::new(Code::InvalidName, input.to_owned()));
     }
+    if cfg!(windows) {
+        connect_unc(window, input, letter)
+    } else {
+        let share = Share::parse(input)?;
+        Ok(Connected { address: share.address()?, path: mount(window, &share)? })
+    }
+}
+
+/// Where to open a location under Network. A shared folder outside Windows
+/// is mounted first if it is not already, which can ask for a password.
+pub fn open(window: isize, address: &str) -> Result<PathKey> {
+    if cfg!(windows) {
+        return Ok(PathKey(PathBuf::from(address)));
+    }
+    mount(window, &Share::parse(address)?)
+}
+
+/// Where each location is mounted now, asking no server.
+pub fn mounted(addresses: &[String]) -> Vec<Option<PathKey>> {
+    addresses
+        .iter()
+        .map(|address| {
+            if cfg!(windows) {
+                return Some(PathKey(PathBuf::from(address)));
+            }
+            let share = Share::parse(address).ok()?;
+            platform::share_mount(&share).map(|root| share.under(root))
+        })
+        .collect()
+}
+
+fn mount(window: isize, share: &Share) -> Result<PathKey> {
+    let root = match platform::share_mount(share) {
+        Some(root) => root,
+        None => platform::mount_share(window, share)?,
+    };
+    Ok(share.under(root))
+}
+
+fn connect_unc(window: isize, input: &str, letter: Option<char>) -> Result<Connected> {
+    let remote = remote(input)?;
     platform::connect_network(window, &remote.unc, letter).map_err(|e| {
         if remote.webdav && e.code != Code::Cancelled && !platform::web_client_running() {
             Error::new(Code::WebClient, e.detail)
@@ -110,10 +215,11 @@ pub fn connect(window: isize, input: &str, letter: Option<char>) -> Result<PathK
             e
         }
     })?;
-    Ok(PathKey(PathBuf::from(match letter {
+    let path = PathKey(PathBuf::from(match letter {
         Some(l) => format!(r"{l}:\"),
-        None => remote.unc,
-    })))
+        None => remote.unc.clone(),
+    }));
+    Ok(Connected { address: remote.unc, path })
 }
 
 #[cfg(test)]
@@ -147,6 +253,32 @@ mod tests {
         for wrong in ["", r"C:\Users", r"\\server", "smb://server", "ftp://host/a", "https://", "https://host/../x", "https://host/a%2Fb", r"\\server\..\x"] {
             assert!(remote(wrong).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn shares_outside_windows_are_smb_addresses() {
+        let share = Share::parse(r"\\192.168.0.10\공유 폴더\sub").unwrap();
+        assert_eq!((share.host.as_str(), share.share.as_str(), share.rest.as_slice()), ("192.168.0.10", "공유 폴더", &["sub".to_owned()][..]));
+        assert_eq!(share.url().unwrap(), "smb://192.168.0.10/%EA%B3%B5%EC%9C%A0%20%ED%8F%B4%EB%8D%94");
+        let address = share.address().unwrap();
+        assert_eq!(address, "smb://192.168.0.10/%EA%B3%B5%EC%9C%A0%20%ED%8F%B4%EB%8D%94/sub");
+        assert_eq!(Share::parse(&address).unwrap(), share, "what Network keeps reads back the same");
+        assert_eq!(Share::parse("smb://me@NAS/Media").unwrap().address().unwrap(), "smb://NAS/Media");
+        assert_eq!(Share::parse("//nas/media/").unwrap().rest, Vec::<String>::new());
+        assert_eq!(Share::parse("https://dav.example.com/x").unwrap_err().code, Code::Unsupported);
+        assert_eq!(Share::parse(r"\\server").unwrap_err().code, Code::InvalidPath);
+    }
+
+    #[test]
+    fn mounted_shares_are_known_by_their_source() {
+        let share = Share::parse("smb://NAS/My Files/a").unwrap();
+        assert!(share.is_source("//kim@nas/my%20files"));
+        assert!(share.is_source("//nas/My Files"));
+        assert!(share.is_source("//GUEST:@NAS/My%20Files"));
+        assert!(!share.is_source("//nas/other"));
+        assert!(!share.is_source("//other/My Files"));
+        assert!(!share.is_source("/dev/disk2s1"));
+        assert_eq!(share.under(PathBuf::from("/Volumes/My Files")).0, PathBuf::from("/Volumes/My Files/a"));
     }
 
     #[test]

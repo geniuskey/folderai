@@ -179,8 +179,8 @@ export type Settings = {
   /** Looks for a new release at startup. */
   autoUpdate: boolean;
   favorites: Favorite[] | null;
-  /** Shared folders and WebDAV sites in the navigation pane, as UNC paths. */
-  network: PathKey[];
+  /** Shared folders and WebDAV sites in the navigation pane: UNC paths on Windows, `smb://` addresses elsewhere. */
+  network: string[];
   ai: AiSettings;
   mcp: McpSettings;
   preview: PreviewSettings;
@@ -720,7 +720,13 @@ export const api = {
   mapDrive: () => invoke<void>("map_drive"),
   disconnectDrive: () => invoke<void>("disconnect_drive"),
   /** A shared folder or WebDAV site, as drive `letter` or without one. Returns where to open it. */
-  addNetworkLocation: (input: string, letter: string | null) => invoke<PathKey>("add_network_location", { input, letter }),
+  /** What Network keeps of it, and where to open it. */
+  addNetworkLocation: (input: string, letter: string | null) =>
+    invoke<{ address: string; path: PathKey }>("add_network_location", { input, letter }),
+  /** Mounts it first outside Windows, if it must be, which may ask for a password. */
+  openNetworkLocation: (address: string) => invoke<PathKey>("open_network_location", { address }),
+  /** Where each is mounted now, asking no server. */
+  networkMounts: (addresses: string[]) => invoke<(PathKey | null)[]>("network_mounts", { addresses }),
   /** As job `job` (from `agentStart`). Not undoable: nothing in the files changes. */
   cloudPin: (job: number, items: PathKey[], keep: boolean) => invoke<Report>("cloud_pin", { job, items, keep }),
   /** Like Explorer: "name (1).jpg", "name (2).png" and so on, in this order. `name` has no extension. */

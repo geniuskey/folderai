@@ -77,6 +77,8 @@ mod copy;
 #[cfg(not(windows))]
 mod mounts;
 #[cfg(not(windows))]
+mod smb;
+#[cfg(not(windows))]
 mod xdg_icons;
 
 #[cfg(windows)]
@@ -923,6 +925,15 @@ mod imp {
             ERROR_CANCELLED => Err(Code::Cancelled.into()),
             c => Err(Error::new(Code::OpenFailed, format!("{unc}: {}", std::io::Error::from_raw_os_error(c.0 as i32)))),
         }
+    }
+
+    /// Shared folders are reached by their UNC paths here, never mounted.
+    pub fn share_mount(_share: &crate::network::Share) -> Option<PathBuf> {
+        None
+    }
+
+    pub fn mount_share(_window: isize, _share: &crate::network::Share) -> Result<PathBuf> {
+        Err(Code::Unsupported.into())
     }
 
     /// Whether the service that reaches WebDAV sites is running.
@@ -2083,6 +2094,8 @@ mod imp {
     pub fn connect_network(_window: isize, _unc: &str, _letter: Option<char>) -> Result<()> {
         Err(Code::Unsupported.into())
     }
+
+    pub use super::smb::{mount_share, share_mount};
 
     pub fn web_client_running() -> bool {
         false
