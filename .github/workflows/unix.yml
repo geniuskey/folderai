@@ -1,6 +1,6 @@
 name: macOS and Linux
-# Tests and packages for macOS and Linux. Nothing is released from here yet:
-# the packages are artifacts of the run, for trying out.
+# Tests and packages for macOS and Linux. When the Windows workflow publishes
+# a release from the same commit, these packages are added to it.
 on:
   push:
     branches: [main]
@@ -15,6 +15,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   package:
+    name: package (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
@@ -85,3 +86,77 @@ jobs:
           path: FolderAI_x86_64.flatpak
           if-no-files-found: error
           retention-days: 14
+
+  # The Windows workflow makes the release once its own tests pass, so this
+  # waits for it. Only a release tagged on this very commit is added to.
+  release:
+    needs: [package, flatpak]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: src-tauri/tauri.conf.json
+          sparse-checkout-cone-mode: false
+      - id: wait
+        name: Wait for this commit's release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="v$(jq -r .version src-tauri/tauri.conf.json)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          for _ in $(seq 140); do
+            sha=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha 2>/dev/null || true)
+            if [ -n "$sha" ] && [ "$sha" != "$GITHUB_SHA" ]; then
+              echo "$tag was released from another commit"; exit 0
+            fi
+            if [ -n "$sha" ] && gh release view "$tag" >/dev/null 2>&1; then
+              echo "found=true" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            running=$(gh run list --workflow windows.yml --commit "$GITHUB_SHA" --event push --json status \
+              --jq '[.[] | select(.status != "completed")] | length')
+            if [ -z "$sha" ] && [ "$running" = 0 ]; then
+              echo "The Windows workflow made no release from this commit"; exit 0
+            fi
+            sleep 60
+          done
+          echo "::error::$tag did not appear"; exit 1
+      - if: steps.wait.outputs.found == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: folderai-*
+          path: dist
+          merge-multiple: true
+      # Names without a version, as for Windows, keep latest/download links working.
+      - if: steps.wait.outputs.found == 'true'
+        name: Add the macOS and Linux packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.wait.outputs.tag }}
+        run: |
+          cd dist
+          mv FolderAI_*_aarch64.dmg FolderAI_macos-arm64.dmg
+          mv FolderAI_*_amd64.deb FolderAI_linux-amd64.deb
+          mv FolderAI_*_amd64.AppImage FolderAI_linux-amd64.AppImage
+          mv FolderAI_x86_64.flatpak FolderAI_linux-x86_64.flatpak
+          gh release upload "$TAG" FolderAI_macos-arm64.dmg FolderAI_linux-amd64.deb FolderAI_linux-amd64.AppImage \
+            FolderAI_linux-x86_64.flatpak --clobber
+          if ! gh release view "$TAG" --json body --jq .body | grep -q "macOS and Linux"; then
+            { gh release view "$TAG" --json body --jq .body; cat <<'NOTE'
+
+          ### macOS and Linux
+          - **macOS** (Apple silicon): `FolderAI_macos-arm64.dmg`. The app is not notarized yet, so the
+            first time, open it from System Settings > Privacy & Security > Open Anyway.
+          - **Ubuntu 22.04+, Debian**: `FolderAI_linux-amd64.deb`, or the `.AppImage`.
+          - **RHEL 8/9 and others**: `FolderAI_linux-x86_64.flatpak`, installed with
+            `flatpak install --user FolderAI_linux-x86_64.flatpak`.
+          NOTE
+            } > notes.md
+            gh release edit "$TAG" --notes-file notes.md
+          fi
