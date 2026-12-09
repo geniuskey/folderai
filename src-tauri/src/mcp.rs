@@ -769,26 +769,166 @@ mod pipe {
     }
 }
 
-#[cfg(not(windows))]
+/// A Unix socket in the user's own runtime folder. Only the user can reach
+/// the folder, and each end also checks that the other runs as the user.
+#[cfg(unix)]
 mod pipe {
-    use super::{Answer, Ask};
+    use super::{answer, stopping, Answer, Ask};
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::os::unix::io::AsRawFd;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::path::{Path, PathBuf};
     use tauri::AppHandle;
 
-    pub fn name() -> String {
-        String::new()
+    /// A line from either end is at most this long; a longer one ends the connection.
+    const MAX_LINE: u64 = 4 << 20;
+
+    fn uid() -> u32 {
+        unsafe { libc::getuid() }
     }
 
-    pub fn accept(_: &AppHandle) {}
+    /// `$XDG_RUNTIME_DIR` on Linux; macOS's per-user temporary folder.
+    fn folder() -> PathBuf {
+        std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(std::env::temp_dir)
+    }
 
-    pub struct Connection;
+    /// The folder must be the user's and closed to everyone else, or another
+    /// user could put a socket of their own in its place.
+    fn private(dir: &Path) -> bool {
+        dir.metadata().is_ok_and(|m| m.is_dir() && m.uid() == uid() && m.mode() & 0o022 == 0)
+    }
 
-    pub fn open(_: &str) -> std::io::Result<Connection> {
-        Err(std::io::ErrorKind::Unsupported.into())
+    /// The user's own socket for this edition of the app.
+    pub fn name() -> String {
+        folder().join(format!("folderai-mcp-{}.sock", crate::identifier())).to_string_lossy().into_owned()
+    }
+
+    /// The user the other end runs as.
+    fn peer(stream: &UnixStream) -> Option<u32> {
+        let fd = stream.as_raw_fd();
+        #[cfg(target_os = "linux")]
+        unsafe {
+            let mut cred: libc::ucred = std::mem::zeroed();
+            let mut len = size_of::<libc::ucred>() as libc::socklen_t;
+            let got = libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_PEERCRED, (&raw mut cred).cast(), &mut len);
+            (got == 0).then_some(cred.uid)
+        }
+        #[cfg(not(target_os = "linux"))]
+        unsafe {
+            let (mut user, mut group) = (0, 0);
+            (libc::getpeereid(fd, &mut user, &mut group) == 0).then_some(user)
+        }
+    }
+
+    /// Waits for agents until the settings turn them away. A socket that
+    /// answers belongs to another copy of the app, which keeps it.
+    pub fn accept(handle: &AppHandle) {
+        let name = name();
+        let path = Path::new(&name);
+        let listener = path.parent().filter(|d| private(d)).and_then(|_| {
+            if UnixStream::connect(path).is_ok() {
+                return None;
+            }
+            let _ = std::fs::remove_file(path);
+            let listener = UnixListener::bind(path).ok()?;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).ok()?;
+            Some(listener)
+        });
+        let Some(listener) = listener else {
+            while !stopping(handle) {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            return;
+        };
+        for stream in listener.incoming() {
+            if stopping(handle) {
+                break;
+            }
+            let Ok(stream) = stream else { continue };
+            if peer(&stream) == Some(uid()) {
+                let handle = handle.clone();
+                std::thread::spawn(move || serve(&handle, &stream));
+            }
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Answers one agent's asks, one line each, until it goes.
+    fn serve(handle: &AppHandle, stream: &UnixStream) {
+        let mut reader = BufReader::new(stream);
+        loop {
+            let mut line = String::new();
+            match (&mut reader).take(MAX_LINE).read_line(&mut line) {
+                Ok(n) if n > 0 && line.ends_with('\n') => {}
+                _ => return,
+            }
+            let reply: Answer = match serde_json::from_str::<Ask>(&line) {
+                Ok(ask) => answer(handle, ask),
+                Err(e) => Err(e.to_string()),
+            };
+            let Ok(reply) = serde_json::to_string(&reply) else { return };
+            if writeln!(&mut &*stream, "{reply}").is_err() {
+                return;
+            }
+        }
+    }
+
+    pub struct Connection {
+        reader: BufReader<UnixStream>,
+        writer: UnixStream,
+    }
+
+    /// Connects to the app, if it is the user's own: a program of another
+    /// user must not hear what agents ask.
+    pub fn open(name: &str) -> std::io::Result<Connection> {
+        let path = Path::new(name);
+        let owned = path.symlink_metadata().is_ok_and(|m| m.uid() == uid()) && path.parent().is_some_and(private);
+        if !owned {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        let stream = UnixStream::connect(path)?;
+        if peer(&stream) != Some(uid()) {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(Connection { writer: stream.try_clone()?, reader: BufReader::new(stream) })
     }
 
     impl Connection {
-        pub fn exchange(&mut self, _: &Ask) -> Option<Answer> {
-            None
+        /// The app's answer, or nothing if the connection broke.
+        pub fn exchange(&mut self, ask: &Ask) -> Option<Answer> {
+            writeln!(self.writer, "{}", serde_json::to_string(ask).ok()?).ok()?;
+            let mut line = String::new();
+            match (&mut self.reader).take(MAX_LINE).read_line(&mut line) {
+                Ok(n) if n > 0 && line.ends_with('\n') => serde_json::from_str(&line).ok(),
+                _ => None,
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn only_a_private_folder_may_hold_the_socket() {
+            let tmp = tempfile::tempdir().unwrap();
+            std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+            assert!(private(tmp.path()));
+            std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o777)).unwrap();
+            assert!(!private(tmp.path()), "others could swap the socket");
+            assert!(!private(&tmp.path().join("missing")));
+        }
+
+        #[test]
+        fn each_end_sees_the_user_of_the_other() {
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("s.sock");
+            let listener = UnixListener::bind(&path).unwrap();
+            let client = UnixStream::connect(&path).unwrap();
+            let (server, _) = listener.accept().unwrap();
+            assert_eq!(peer(&client), Some(uid()));
+            assert_eq!(peer(&server), Some(uid()));
         }
     }
 }
