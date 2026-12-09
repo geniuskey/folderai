@@ -47,7 +47,7 @@ jobs:
       - run: pnpm test
       # Only the code written for these systems so far: the rest was written
       # for Windows, and its tests there say what it does.
-      - run: cargo test -p folderai-core --lib -- --test-threads=1 platform:: watch:: archive::
+      - run: "cargo test -p folderai-core --lib -- --test-threads=1 platform:: watch:: archive::"
       - run: pnpm tauri build
       - uses: actions/upload-artifact@v7
         with:
