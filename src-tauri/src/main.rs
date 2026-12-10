@@ -418,7 +418,7 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
         if current.tray != settings.tray || current.language != settings.language {
             let _ = tray::sync(window.app_handle(), &settings);
         }
-        if !settings.tray {
+        if !tray::on(&settings) {
             // Its window closing may end the app, which reads the settings.
             let app = window.app_handle().clone();
             std::thread::spawn(move || windows::stop_resting(&app));
@@ -2124,7 +2124,7 @@ fn main() {
             let mcp_on = settings.mcp.enabled;
             let hotkey = AtomicBool::new(tray::set_hotkey(app.handle(), &settings.hotkey));
             let at_login = std::env::args().any(|a| a == tray::BACKGROUND) || package::started_at_login();
-            let hidden = settings.tray && at_login;
+            let hidden = tray::on(&settings) && at_login;
             vision::keep_in(data_dir.join("pictures.jsonl"));
             folderai_core::similar::keep_in(data_dir.join("photos.jsonl"));
             if !settings.ai.send_images {
@@ -2363,7 +2363,7 @@ fn main() {
             }
             // Closing the last window leaves the app in the notification area.
             RunEvent::ExitRequested { code: None, api, .. } => {
-                if lock(&app.state::<Shared>().settings).tray {
+                if tray::on(&lock(&app.state::<Shared>().settings)) {
                     api.prevent_exit();
                 }
             }

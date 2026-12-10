@@ -61,10 +61,39 @@ pub fn korean(settings: &Settings) -> bool {
     }
 }
 
+/// Whether the icon is shown, which keeps the app running without windows.
+/// Without it, nothing would be left to bring the app back.
+pub fn on(settings: &Settings) -> bool {
+    settings.tray && available()
+}
+
+/// The library that Linux desktops show the icon with, which Tauri loads when
+/// the icon is made and panics without. Flatpak's GNOME runtime has none.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn available() -> bool {
+    static FOUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| {
+        // The names libappindicator-sys tries.
+        ["libayatana-appindicator3.so.1", "libappindicator3.so.1", "libayatana-appindicator3.so", "libappindicator3.so"]
+            .into_iter()
+            .any(|name| {
+                let name = std::ffi::CString::new(name).expect("no nul");
+                // SAFETY: a library's name; it is closed again at once.
+                let handle = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL) };
+                !handle.is_null() && unsafe { libc::dlclose(handle) } == 0
+            })
+    })
+}
+
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+fn available() -> bool {
+    true
+}
+
 /// Shows the icon, in the language of the settings, or takes it away.
 pub fn sync(app: &AppHandle, settings: &Settings) -> Result<()> {
     app.remove_tray_by_id(ID);
-    if !settings.tray {
+    if !on(settings) {
         return Ok(());
     }
     let (open, window, quit) = if korean(settings) { ("열기", "새 창", "끝내기") } else { ("Open", "New window", "Quit") };

@@ -412,7 +412,7 @@ pub fn on_event(app: &AppHandle, label: &str, event: &WindowEvent) {
 /// is kept.
 fn rest(app: &AppHandle, shared: &Arc<App>, label: &str) -> bool {
     let Some(window) = app.get_webview_window(label) else { return false };
-    if !lock(&shared.settings).tray || app.windows().len() > 1 {
+    if !crate::tray::on(&lock(&shared.settings)) || app.windows().len() > 1 {
         return false;
     }
     if window.hide().is_err() {
