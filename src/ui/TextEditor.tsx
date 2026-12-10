@@ -569,8 +569,10 @@ function FindAll({ session, close }: { session: Session; close: () => void }) {
     : t(found.capped ? "textFoundCapped" : "textFoundCount", found.count.toLocaleString(), found.lines.length.toLocaleString());
 
   return (
+    // Focusable, because WebKit on macOS does not focus a button that is
+    // clicked: the keys would go to the window, where F2 renames a file.
     <section
-      class="text-editor-panel find-all" aria-label={t("textFindAll")}
+      class="text-editor-panel find-all" aria-label={t("textFindAll")} tabIndex={-1}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -620,7 +622,12 @@ function FindAll({ session, close }: { session: Session; close: () => void }) {
         {found.lines.map((found) => (
           <div role="listitem" key={found.line}>
             <button
-              class="find-result" onFocus={() => go(found)} onClick={() => go(found)}
+              class="find-result" onFocus={() => go(found)}
+              onClick={(e) => {
+                // WebKit does not focus it, and the arrows go from the result in focus.
+                e.currentTarget.focus();
+                go(found);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
@@ -692,7 +699,7 @@ function ColumnEditor({ insert, close }: { insert: (column: Column) => void; clo
   );
   return (
     <form
-      class="text-editor-panel column-editor" aria-label={t("textColumnEditor")} onSubmit={submit}
+      class="text-editor-panel column-editor" aria-label={t("textColumnEditor")} tabIndex={-1} onSubmit={submit}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
