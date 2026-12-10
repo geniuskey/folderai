@@ -144,6 +144,7 @@ export default {
   change_link: "바로 가기 만들기", change_organize: "AI 정리", change_rule: "폴더 규칙",
   change_compress: "ZIP 파일로 압축", change_extract: "압축 풀기",
   change_edit: "이미지 편집", editImage: "이미지 편집", edit: "편집", copyImage: "이미지를 클립보드에 복사", imageCopied: "이미지를 클립보드에 복사했습니다.", copyImageFailed: "이미지를 복사하지 못했습니다.", tool_pen: "펜", tool_highlighter: "형광펜", tool_rect: "사각형",
+  copySelection: "선택 영역 복사", clearSelection: "선택 해제", imageFit: "창에 맞추기", imageActualSize: "실제 크기 (100%)",
   tool_arrow: "화살표", tool_text: "텍스트", tool_crop: "자르기", applyCrop: "자르기 적용", rotateLeft: "왼쪽으로 회전",
   rotateRight: "오른쪽으로 회전", strokeWidth: "두께", color_red: "빨강", color_yellow: "노랑", color_green: "초록", color_blue: "파랑", color_black: "검정", color_white: "흰색",
   editUndo: "실행 취소 (Ctrl+Z)", editRedo: "다시 실행 (Ctrl+Y)",

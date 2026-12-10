@@ -278,7 +278,8 @@ const RUNNABLE = new Set(["exe", "bat", "cmd", "msi", "com"]);
 /** Pictures that the desktop can show as its background. */
 const PICTURES = new Set(["jpg", "jpeg", "jfif", "png", "bmp", "gif", "tif", "tiff", ...(MAC ? ["heic", "webp"] : [])]);
 
-export function openMenu(e: MouseEvent, id: number, row: Row | null) {
+/** `first`: what was clicked offers too, such as a picture in the preview pane, above the item's own commands. */
+export function openMenu(e: MouseEvent, id: number, row: Row | null, first: Item[] = []) {
   e.preventDefault();
   const at = { x: e.clientX, y: e.clientY };
   const tab = getTab(id);
@@ -340,9 +341,11 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
       label: t("preview"), icon: "preview", keys: "Alt+P", run: openPreview,
     });
   }
+  if (first.length) open[0] = { ...open[0], line: true };
   menu.value = {
     ...at,
-    picture: picture ? { row, open: () => void openRow(id, row) } : undefined,
+    // Not over the picture that was clicked.
+    picture: picture && !first.length ? { row, open: () => void openRow(id, row) } : undefined,
     strip: [
       { label: t("cut"), icon: "cut", keys: "Ctrl+X", run: () => toClipboard(id, "move") },
       { label: t("copy"), icon: "copy", keys: "Ctrl+C", run: () => toClipboard(id, "copy") },
@@ -350,6 +353,7 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
       { label: t("trash"), icon: "trash", keys: "Delete", run: () => askTrash(id) },
     ],
     items: [
+      ...first,
       ...open,
       ...(row.folder ? folderItems(row.path, id) : []),
       ...(file && PICTURES.has(row.ext)

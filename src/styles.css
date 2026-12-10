@@ -845,6 +845,30 @@ textarea.secret:not(:focus) { -webkit-text-security: disc; }
 .preview-zoom { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; }
 .preview-zoom.zoomed { cursor: grab; }
 .preview-zoom.dragging { cursor: grabbing; }
+.preview-zoom:focus { outline: none; }
+.preview-zoom.selectable { cursor: crosshair; }
+.preview-zoom.panning { cursor: grab; }
+.preview-zoom.panning.dragging { cursor: grabbing; }
+.preview-selection {
+  position: absolute; box-sizing: border-box; border: 1px dashed #fff; outline: 1px dashed #000; outline-offset: -1px;
+  box-shadow: 0 0 0 9999px #0006; cursor: move;
+}
+.preview-zoom.panning .preview-selection, .preview-zoom.panning .preview-selection .handle { cursor: inherit; }
+.preview-selection .handle {
+  position: absolute; width: 9px; height: 9px; margin: -5px 0 0 -5px; border: 1px solid #000; background: #fff; box-sizing: border-box;
+}
+.preview-selection .nw { left: 0; top: 0; cursor: nwse-resize; }
+.preview-selection .n { left: 50%; top: 0; cursor: ns-resize; }
+.preview-selection .ne { left: 100%; top: 0; cursor: nesw-resize; }
+.preview-selection .e { left: 100%; top: 50%; cursor: ew-resize; }
+.preview-selection .se { left: 100%; top: 100%; cursor: nwse-resize; }
+.preview-selection .s { left: 50%; top: 100%; cursor: ns-resize; }
+.preview-selection .sw { left: 0; top: 100%; cursor: nesw-resize; }
+.preview-selection .w { left: 0; top: 50%; cursor: ew-resize; }
+.preview-selection small {
+  position: absolute; left: 4px; top: 4px; padding: 1px 4px; border-radius: 3px; background: #000a; color: #fff;
+  font-size: 11px; line-height: 1.3; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
+}
 .preview-image { position: absolute; max-width: none; user-select: none; }
 .preview-image.pixelated { image-rendering: pixelated; }
 .preview-minimap {

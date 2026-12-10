@@ -146,6 +146,7 @@ const en: Record<Key, string> = {
   change_link: "Create shortcut", change_organize: "AI changes", change_rule: "Folder rule",
   change_compress: "Compress to ZIP file", change_extract: "Extract",
   change_edit: "Edit image", editImage: "Edit image", edit: "Edit", copyImage: "Copy the image to the clipboard", imageCopied: "Copied the image to the clipboard.", copyImageFailed: "Could not copy the image.", tool_pen: "Pen", tool_highlighter: "Highlighter", tool_rect: "Rectangle",
+  copySelection: "Copy selection", clearSelection: "Deselect", imageFit: "Fit to pane", imageActualSize: "Actual size (100%)",
   tool_arrow: "Arrow", tool_text: "Text", tool_crop: "Crop", applyCrop: "Apply crop", rotateLeft: "Rotate left",
   rotateRight: "Rotate right", strokeWidth: "Width", color_red: "Red", color_yellow: "Yellow", color_green: "Green", color_blue: "Blue", color_black: "Black", color_white: "White",
   editUndo: "Undo (Ctrl+Z)", editRedo: "Redo (Ctrl+Y)",

@@ -5,6 +5,7 @@ import type { Row } from "../api";
 import { t } from "../i18n";
 import type { Key } from "../i18n";
 import { keepPageWhile, notify, saveEditedImage } from "../store";
+import type { Item } from "./commands";
 import { Glyph } from "./Icon";
 import type { GlyphName } from "./Icon";
 
@@ -34,10 +35,13 @@ const WIDTHS = [2, 4, 8, 16];
 /** Replacing an original is confirmed once per session. */
 let replaceConfirmed = false;
 
-/** The image preview with a toolbar. Picking a tool starts editing it. */
-export function ImageEditor({ tab, row, children }: { tab: number; row: Row; children: ComponentChildren }) {
+/**
+ * The image preview with a toolbar. Picking a tool starts editing it. The
+ * preview is given the toolbar's commands, for its menu.
+ */
+export function ImageEditor({ tab, row, children }: { tab: number; row: Row; children: (items: Item[]) => ComponentChildren }) {
   const [start, setStart] = useState<{ tool: Tool | null; turn?: 1 | -1 } | null>(null);
-  if (!EDITABLE.has(row.ext.toLowerCase())) return <>{children}</>;
+  if (!EDITABLE.has(row.ext.toLowerCase())) return <>{children([])}</>;
   if (start) return <Editor tab={tab} row={row} start={start} onClose={() => setStart(null)} />;
   const copy = () =>
     copyImage(
@@ -49,6 +53,12 @@ export function ImageEditor({ tab, row, children }: { tab: number; row: Row; chi
           return canvas;
         }),
     );
+  const items: Item[] = [
+    { label: t("copyImage"), icon: "copy", run: () => void copy() },
+    { label: t("editImage"), icon: "edit", run: () => setStart({ tool: "pen" }) },
+    { label: t("rotateLeft"), icon: "rotate", run: () => setStart({ tool: null, turn: -1 }) },
+    { label: t("rotateRight"), icon: "rotate", run: () => setStart({ tool: null, turn: 1 }) },
+  ];
   return (
     <>
       <div class="preview-bar image-bar">
@@ -63,8 +73,26 @@ export function ImageEditor({ tab, row, children }: { tab: number; row: Row; chi
         <span class="grow" />
         <RotateButtons rotate={(turn) => setStart({ tool: null, turn })} />
       </div>
-      {children}
+      {children(items)}
     </>
+  );
+}
+
+/**
+ * A part of the image, `[x, y, width, height]` in the pixels of the picture
+ * drawn at `natural` size, read again from the file at full size.
+ */
+export function copyRegion(read: () => Promise<Blob>, natural: [number, number], [x, y, w, h]: number[]) {
+  return copyImage(
+    read()
+      .then((blob) => createImageBitmap(blob))
+      .then((bitmap) => {
+        const [kx, ky] = [bitmap.width / natural[0], bitmap.height / natural[1]];
+        const canvas = sized(Math.max(1, Math.round(w * kx)), Math.max(1, Math.round(h * ky)));
+        context(canvas).drawImage(bitmap, x * kx, y * ky, w * kx, h * ky, 0, 0, canvas.width, canvas.height);
+        bitmap.close();
+        return canvas;
+      }),
   );
 }
 
