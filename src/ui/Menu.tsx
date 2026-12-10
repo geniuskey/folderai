@@ -287,7 +287,7 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
   const preview = settings.peek()?.preview;
   const kind = file ? previewKind(row.ext, preview) : undefined;
   const picture = kind === "image";
-  const canPreview = file && !layout.peek().previewPane && (picture || kind === "text" || isArchive(row.ext, preview));
+  const canPreview = file && !layout.peek().previewPane && (picture || kind === "text" || kind === "html" || isArchive(row.ext, preview));
   // As in Explorer, Shift goes straight to the full menu.
   if (e.shiftKey && WINDOWS) return void shellMenu(id, at.x, at.y, true, canPreview ? t("preview") : undefined);
   const last: Item[] = [

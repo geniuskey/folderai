@@ -35,6 +35,18 @@ fs.utimesSync(at("영상 모음", "큰 영상 🎬.bin"), new Date("2020-01-02")
 execFileSync("cmd", ["/c", "mklink", "/J", at("문서", "순환 링크"), root]);
 execFileSync("icacls", [at("비공개"), "/deny", "*S-1-1-0:(RD)"]);
 const EXPECTED = 12 * MB + 5 + 60 * 1024 + 8;
+// A page with a style and a picture beside it, a script and a picture from outside its folder.
+// Apart from root, so that the totals stay as they are.
+const web = `${root} 웹`;
+const RED_DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
+fs.mkdirSync(path.join(web, "사이트", "그림"), { recursive: true });
+fs.writeFileSync(path.join(web, "사이트", "index.html"), `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="style.css">
+<h1>안녕 페이지</h1><img id="inside" src="그림/점.png"><img id="outside" src="../밖.png">
+<script>document.body.append(Object.assign(document.createElement("p"), { id: "ran" }))</script>`);
+fs.writeFileSync(path.join(web, "사이트", "style.css"), "h1 { color: rgb(255, 0, 0) }");
+fs.writeFileSync(path.join(web, "사이트", "그림", "점.png"), Buffer.from(RED_DOT, "base64"));
+fs.writeFileSync(path.join(web, "밖.png"), Buffer.from(RED_DOT, "base64"));
+fs.writeFileSync(path.join(web, "메모 편집.txt"), "b\r\na\r\n");
 
 // A stub that speaks the OpenAI protocol. It also returns ids that were never
 // offered and an invented path, which the app must not show.
@@ -696,6 +708,53 @@ try {
     await waitAt(root);
   });
 
+  await step("HTML files are drawn as pages, with what is beside them and without their scripts", async () => {
+    await go(path.join(web, "사이트"));
+    await choose("index.html");
+    await page.click("#toggle-preview");
+    const frame = page.frameLocator(".preview-pane iframe.preview-frame");
+    await frame.locator("h1").waitFor();
+    assert.equal(await frame.locator("h1").evaluate((h) => getComputedStyle(h).color), "rgb(255, 0, 0)");
+    const width = (id) => frame.locator(`#${id}`).evaluate((img) => img.complete && img.naturalWidth);
+    for (let i = 0; i < 50 && (await width("inside")) !== 1; i++) await sleep(100);
+    assert.equal(await width("inside"), 1);
+    assert.equal(await width("outside"), 0);
+    assert.equal(await frame.locator("#ran").count(), 0);
+    await shot("html-preview-ko");
+    await page.click("#preview-html-source");
+    await page.locator(".preview-pane pre code", { hasText: "안녕 페이지" }).waitFor();
+    await page.click("#preview-html-source");
+    await frame.locator("h1").waitFor();
+    await page.click("#close-preview");
+    await page.locator(".preview-pane").waitFor({ state: "detached" });
+    await go(root);
+  });
+
+  await step("the text editor duplicates a line with Ctrl+D and saves with the line ends chosen", async () => {
+    const file = path.join(web, "메모 편집.txt");
+    await go(web);
+    await choose("메모 편집.txt");
+    await page.click("#toggle-preview");
+    await page.click("#preview-edit-text");
+    await page.locator("#text-editor-status").waitFor();
+    assert.equal(await page.locator("#text-editor-encoding").inputValue(), "utf8");
+    assert.equal(await page.locator("#text-editor-ending").inputValue(), "\r\n");
+    await page.locator(".monaco-editor .view-lines").click();
+    await page.keyboard.press("Control+Home");
+    await page.keyboard.press("Control+d");
+    await page.locator("#text-editor-status", { hasText: "4줄" }).waitFor();
+    await page.selectOption("#text-editor-ending", "\n");
+    await shot("text-editor-ko");
+    await page.keyboard.press("Control+s");
+    await page.locator(".text-editor-notice", { hasText: "저장했습니다" }).waitFor();
+    assert.equal(fs.readFileSync(file, "utf8"), "b\nb\na\n");
+    await page.locator(".preview-bar button", { hasText: "편집 마치기" }).click();
+    await page.locator("#text-editor-status").waitFor({ state: "detached" });
+    await page.click("#close-preview");
+    await page.locator(".preview-pane").waitFor({ state: "detached" });
+    await go(root);
+  });
+
   await step("bad addresses report an error and stay put", async () => {
     await page.keyboard.press("Control+l");
     await page.locator("#address-input").fill(at("없는 폴더"));
@@ -1202,6 +1261,7 @@ try {
   // Remove the junction itself before deleting the folder around it.
   if (fs.existsSync(at("문서", "순환 링크"))) fs.rmdirSync(at("문서", "순환 링크"));
   fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(web, { recursive: true, force: true });
   const environment = {
     os: `${os.version()} ${os.release()}`, cpu: os.cpus()[0].model, cores: os.cpus().length,
     memoryGiB: Math.round(os.totalmem() / 2 ** 30), ai: "stub server, not a real model",

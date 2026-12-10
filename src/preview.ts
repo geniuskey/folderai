@@ -5,14 +5,15 @@ import type { ImageInfo, PathKey, PreviewKind, PreviewSettings } from "./api";
 export const TEXT_LIMIT = 512 * 1024;
 
 /** In the order the settings offer them. */
-export const KINDS: readonly PreviewKind[] = ["text", "image", "pdf", "video", "audio", "thumbnail", "none"];
+export const KINDS: readonly PreviewKind[] = ["text", "html", "image", "pdf", "video", "audio", "thumbnail", "none"];
 
 const BUILT_IN: Record<Exclude<PreviewKind, "none">, string> = {
   text:
     "txt text md markdown rst log ini cfg conf config properties env json jsonc json5 xml yaml yml toml csv tsv " +
-    "html htm xhtml css scss sass less js mjs cjs ts mts cts jsx tsx vue svelte py pyw rb php pl lua r go rs java kt " +
+    "css scss sass less js mjs cjs ts mts cts jsx tsx vue svelte py pyw rb php pl lua r go rs java kt " +
     "kts scala swift c h cc cpp cxx hpp hh cs fs vb vbs sql sh bash zsh fish ps1 psm1 psd1 bat cmd reg inf gitignore " +
     "gitattributes editorconfig mk cmake gradle srt vtt sub nfo diff patch tex bib",
+  html: "html htm xhtml",
   image: "png jpg jpeg jfif pjpeg pjp gif webp bmp dib ico svg avif",
   pdf: "pdf",
   video: "mp4 m4v webm ogv mov",
@@ -67,6 +68,15 @@ export function previewSource(kind: "image" | "pdf" | "video" | "audio" | "thumb
   const args: Record<string, string> = { kind, path, v: version };
   if (size) args.size = String(size);
   return `${convertFileSrc("", "preview")}?${new URLSearchParams(args)}`;
+}
+
+/**
+ * An HTML file as a page, at a URL beside the files it links to, so that its
+ * styles and pictures load. The core serves it without scripts.
+ */
+export function pageSource(path: PathKey, name: string, version: string) {
+  const hex = [...new TextEncoder().encode(path)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${convertFileSrc("", "preview")}page/${hex}/${encodeURIComponent(name)}?v=${encodeURIComponent(version)}`;
 }
 
 /**

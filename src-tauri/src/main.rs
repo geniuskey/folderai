@@ -1864,6 +1864,9 @@ fn icon_response(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
 /// as Windows' `kind=thumbnail`. Media is streamed in ranges, so that a long
 /// video can be played and searched without reading all of it.
 fn preview_response(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    if let Some(rest) = request.uri().path().strip_prefix("/page/") {
+        return page_response(rest);
+    }
     let mut response = Response::new(Vec::new());
     let args: HashMap<String, String> = request
         .uri()
@@ -1926,6 +1929,54 @@ fn preview_response(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
         *response.status_mut() = StatusCode::PARTIAL_CONTENT;
     }
     *response.body_mut() = part.bytes;
+    response
+}
+
+/// What a page drawn in a preview may load: pictures, styles and fonts from
+/// beside it, never scripts, forms or anything from the web.
+const PAGE_POLICY: &str = "sandbox; default-src 'none'; img-src preview: http://preview.localhost data:; \
+    style-src preview: http://preview.localhost 'unsafe-inline'; font-src preview: http://preview.localhost data:";
+
+/// An HTML file, and what it loads from its folder, as `/page/<file>/<rest>`:
+/// `<file>` is the page's path key in hex, and `<rest>` is a path beside it,
+/// so that the page's relative links work as they would on a site.
+fn page_response(path: &str) -> Response<Vec<u8>> {
+    let mut response = Response::new(Vec::new());
+    let page = path.split_once('/').and_then(|(hex, rest)| {
+        let bytes = (0..hex.len())
+            .step_by(2)
+            .map(|i| hex.get(i..i + 2).and_then(|b| u8::from_str_radix(b, 16).ok()))
+            .collect::<Option<Vec<u8>>>()?;
+        Some((PathKey::decode(&String::from_utf8(bytes).ok()?).ok()?, rest))
+    });
+    let Some((page, rest)) = page else {
+        *response.status_mut() = StatusCode::BAD_REQUEST;
+        return response;
+    };
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(PAGE_POLICY));
+    match file_preview::page_resource(&page.0, rest) {
+        Ok((bytes, content_type)) => {
+            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+            // A sandboxed page has no origin of its own, and a font from
+            // another origin is only used if its response allows it.
+            if content_type.starts_with("font/") {
+                headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
+            }
+            *response.body_mut() = bytes;
+        }
+        Err(e) => {
+            *response.status_mut() = match e.code {
+                Code::NotFound => StatusCode::NOT_FOUND,
+                Code::AccessDenied | Code::InUse => StatusCode::FORBIDDEN,
+                Code::TooMany => StatusCode::PAYLOAD_TOO_LARGE,
+                Code::InvalidPath | Code::Unsupported => StatusCode::BAD_REQUEST,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+        }
+    }
     response
 }
 

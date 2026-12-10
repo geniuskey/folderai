@@ -98,7 +98,7 @@ export type AiSettings = {
 export type McpSettings = { enabled: boolean; allowChanges: boolean; sendContents: boolean };
 /** One call of an agent, newest first. rgs is shortened. */
 export type McpActivity = { at: number; tool: string; args: string; ok: boolean; error: string | null };
-export type PreviewKind = "text" | "image" | "pdf" | "video" | "audio" | "thumbnail" | "none";
+export type PreviewKind = "text" | "html" | "image" | "pdf" | "video" | "audio" | "thumbnail" | "none";
 export type PreviewSettings = {
   /** Extensions, lowercase and without the dot, shown differently than by default. */
   types: Record<string, PreviewKind>;

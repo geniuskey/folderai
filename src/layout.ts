@@ -73,6 +73,12 @@ export type Layout = Widths & {
   /** The other tab of the split, in the place of those panes instead of beside the first. */
   explorerPane: boolean;
   wrap: boolean;
+  /** The text editor: spaces, tabs and line ends drawn as symbols, the map of the whole text beside it, */
+  editorSymbols: boolean;
+  editorMap: boolean;
+  /** its font size, and whether it takes the file list's place as well while a file is edited. */
+  editorFont: number;
+  editorWide: boolean;
   /** Toolbar groups that are left out. Keys and menus still do what they do. */
   hiddenToolGroups: readonly ToolGroup[];
   /** The commands on a line of their own under the address, as in Explorer. */
@@ -83,10 +89,16 @@ const KEY = "layout";
 export const DEFAULTS: Layout = {
   side: 250, files: 540, aside: 380, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, status: 150, git: 80, columns: COLUMNS, view: "details", sort: "name", desc: false, group: null,
   iconSize: null, hiddenColumns: ["created", "status", "git"], chart: "sunburst",
-  compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, explorerPane: false, wrap: false, tagColumn: false, trendColumn: true,
+  compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, explorerPane: false, wrap: false, editorSymbols: false, editorMap: false, editorFont: 13, editorWide: false, tagColumn: false, trendColumn: true,
   showRecentShortcut: true, showAppFavoritesShortcut: true, showThisPc: true, showNetwork: true, showTags: true,
   hiddenToolGroups: [], twoLineToolbar: true,
 };
+
+/** The text editor's font sizes, in pixels. */
+export const EDITOR_FONT = { min: 8, max: 40 } as const;
+export const editorFont = (size: unknown) =>
+  typeof size === "number" && Number.isFinite(size)
+    ? Math.min(EDITOR_FONT.max, Math.max(EDITOR_FONT.min, Math.round(size))) : DEFAULTS.editorFont;
 
 function restore(): Layout {
   try {
@@ -110,6 +122,7 @@ function restore(): Layout {
     if (saved.previewPane || saved.detailsPane || saved.assistant) saved.explorerPane = false;
     if (!(GROUPS as readonly unknown[]).includes(saved.group)) saved.group = null;
     saved.iconSize = iconSizeIn(saved.view, saved.iconSize);
+    saved.editorFont = editorFont(saved.editorFont);
     // Version 0.3 kept a width for each of them, of which the assistant's was the one most often set.
     if (typeof saved.aside !== "number") saved.aside = typeof saved.chat === "number" ? saved.chat : DEFAULTS.aside;
     delete saved.chat;

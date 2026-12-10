@@ -177,7 +177,7 @@ fn smb_url<'a>(host: &str, parts: impl IntoIterator<Item = &'a String>) -> Resul
 }
 
 /// `%20` and the like, as UTF-8.
-fn decode(part: &str) -> String {
+pub(crate) fn decode(part: &str) -> String {
     let bytes = part.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

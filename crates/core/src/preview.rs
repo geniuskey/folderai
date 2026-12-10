@@ -3,7 +3,8 @@
 //!
 //! Which kind of preview a file gets is the UI's choice, from its extension
 //! and the user's settings. Whatever is asked for, the bytes are only ever
-//! served as an image, a PDF or media, never as a page that could run.
+//! served as an image, a PDF or media, or as a page that cannot run anything:
+//! the protocol sends pages in a sandbox, without scripts or the web.
 
 use crate::{platform, Code, Error, Result};
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,8 @@ use std::path::Path;
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Text,
+    /// A web page, drawn without its scripts.
+    Html,
     Image,
     Pdf,
     Video,
@@ -179,6 +182,52 @@ pub fn sniff_image(head: &[u8]) -> Option<&'static str> {
     })
 }
 
+/// What a page in the preview pane may load from beside it: other pages,
+/// styles, pictures and fonts. Never scripts.
+fn page_type(ext: &str, head: &[u8]) -> Option<&'static str> {
+    Some(match ext {
+        "html" | "htm" => "text/html",
+        "xhtml" => "application/xhtml+xml",
+        "css" => "text/css",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "svg" => "image/svg+xml",
+        "png" | "jpg" | "jpeg" | "jfif" | "gif" | "webp" | "bmp" | "ico" | "avif" => sniff_image(head).unwrap_or("image/png"),
+        _ => return None,
+    })
+}
+
+/// Pages and what they load are read whole, up to this size.
+const PAGE_LIMIT: u64 = 64 << 20;
+
+/// A file that the page `page` reaches as `rest`, the URL path beside it, and
+/// its type. Only within the page's folder: `..` and absolute paths are refused.
+pub fn page_resource(page: &Path, rest: &str) -> Result<(Vec<u8>, &'static str)> {
+    let bad = || Error::new(Code::InvalidPath, rest.to_owned());
+    let mut path = page.parent().ok_or_else(bad)?.to_path_buf();
+    for part in rest.split('/') {
+        let part = crate::network::decode(part);
+        if part.is_empty() || part == "." || part == ".." || part.contains(['/', '\\', ':', '\0']) {
+            return Err(bad());
+        }
+        path.push(part);
+    }
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if page_type(&ext, b"").is_none() {
+        return Err(Error::new(Code::Unsupported, path.display().to_string()));
+    }
+    let (file, total) = open(&path)?;
+    if total > PAGE_LIMIT {
+        return Err(Error::new(Code::TooMany, path.display().to_string()));
+    }
+    let mut bytes = Vec::with_capacity(total as usize);
+    file.take(PAGE_LIMIT).read_to_end(&mut bytes)?;
+    let content_type = page_type(&ext, &bytes).unwrap_or("application/octet-stream");
+    Ok((bytes, content_type))
+}
+
 /// A part of a file, for a request that may ask for a range of bytes.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Part {
@@ -250,6 +299,28 @@ mod tests {
             sniff_text: false,
         };
         assert_eq!(s.normalized().types, [("ini".to_owned(), Kind::Text)].into());
+    }
+
+    #[test]
+    fn pages_reach_only_what_is_beside_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let site = dir.path().join("site");
+        fs::create_dir_all(site.join("img")).unwrap();
+        fs::write(site.join("index.html"), "<p>안녕</p>").unwrap();
+        fs::write(site.join("style.css"), "p{}").unwrap();
+        fs::write(site.join("img/a b.png"), b"\x89PNG\r\n").unwrap();
+        fs::write(site.join("app.js"), "alert(1)").unwrap();
+        fs::write(dir.path().join("secret.png"), b"\x89PNG").unwrap();
+        let page = site.join("index.html");
+        let get = |rest: &str| page_resource(&page, rest).map(|(bytes, kind)| (bytes.len(), kind));
+        assert_eq!(get("index.html").unwrap(), (13, "text/html"));
+        assert_eq!(get("style.css").unwrap(), (3, "text/css"));
+        assert_eq!(get("img/a%20b.png").unwrap(), (6, "image/png"));
+        assert_eq!(get("app.js").unwrap_err().code, Code::Unsupported);
+        for outside in ["../secret.png", "img/../../secret.png", "%2e%2e/secret.png", "..%2fsecret.png", "img//a%20b.png", "img/"] {
+            assert!(get(outside).is_err(), "{outside}");
+        }
+        assert_eq!(get("missing.css").unwrap_err().code, Code::NotFound);
     }
 
     #[test]

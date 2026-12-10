@@ -861,6 +861,19 @@ textarea.secret:not(:focus) { -webkit-text-security: disc; }
 
 .preview-bar .text-edit-button.primary { min-height: 0; height: 26px; }
 .text-editor-host { flex: 1; min-height: 0; min-width: 0; position: relative; user-select: text; }
+/* Over the file list, which stays where it is underneath. */
+.shell > .preview-pane.wide { grid-column: main-start / preview-end; width: auto; z-index: 2; }
+.preview-pane.wide > .splitter { display: none; }
+.text-editor-status {
+  display: flex; align-items: center; gap: 2px; flex: none; min-height: 24px; padding: 0 4px 0 8px;
+  border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden;
+}
+.text-editor-status > span { padding: 0 6px; }
+.text-editor-status > button.plain { padding: 1px 6px; border-radius: 4px; color: inherit; }
+.text-editor-status > select:hover { background: var(--hover); }
+.text-editor-status > select {
+  max-width: 150px; height: 22px; min-height: 0; padding: 0 4px; border: 0; background: transparent; color: inherit; font-size: 12px;
+}
 .text-editor-notice, .text-editor-confirm {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; padding: 6px 12px;
   border-top: 1px solid var(--line); background: var(--raised); font-size: 12px;

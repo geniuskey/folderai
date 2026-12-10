@@ -1,6 +1,7 @@
 import type { JSX } from "preact";
 import { Fragment } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { signal } from "@preact/signals";
 import { api } from "../api";
 import type { ImageInfo, PreviewKind, Property, Row, TextPreview } from "../api";
 import { bytes, dateTime, number, sizeCell, typeName } from "../format";
@@ -8,7 +9,7 @@ import { guessLanguage, plainCode, previewLanguage } from "../highlight";
 import type { Code, Guess } from "../highlight";
 import { errorText, t } from "../i18n";
 import { layout, setLayout } from "../layout";
-import { DEFAULT_TYPES, isArchive, KINDS, previewKind, previewSource, TEXT_LIMIT, withType } from "../preview";
+import { DEFAULT_TYPES, isArchive, KINDS, pageSource, previewKind, previewSource, TEXT_LIMIT, withType } from "../preview";
 import type { Resolved } from "../preview";
 import { asError, fail, onDrives, openRow, saveSettings, settings } from "../store";
 import type { Tab } from "../store";
@@ -33,8 +34,10 @@ export function PreviewPane({ tab }: { tab: Tab }) {
     if (moved && !edit.dirty) endTextEdit();
   }, [moved]);
   const shown = edit ? (moved ? edit.row : selected ?? edit.row) : selected;
+  // While a file is edited, the pane can take the file list's place too.
+  const wide = !!edit && layout.value.editorWide;
   return (
-    <aside id="preview" class="preview-pane" aria-label={t("previewPane")}>
+    <aside id="preview" class={wide ? "preview-pane wide" : "preview-pane"} aria-label={t("previewPane")}>
       <Splitter size="aside" left />
       <header>
         <Glyph name="preview" />
@@ -127,6 +130,8 @@ export function Viewer({ row, tab, quick = false, onDimensions, onDuration }: {
         return quick
           ? <TextReader row={row} tab={tab} force={kind === "text"} quick />
           : <TextView row={row} tab={tab} force={kind === "text"} />;
+      case "html":
+        return <Page row={row} tab={tab} version={version} quick={quick} />;
       case "image": {
         const picture = (
           <Picture
@@ -173,6 +178,39 @@ export function Viewer({ row, tab, quick = false, onDimensions, onDuration }: {
     }
   };
   return <div class={`preview-view ${kind}`}>{content()}</div>;
+}
+
+/** Pages show their source instead, until this is turned off again. */
+const htmlSource = signal(false);
+
+/**
+ * An HTML file drawn as a page, in a frame that runs nothing: the core sends
+ * it in a sandbox, and the frame is one too. Its source is a click away, and
+ * editing it shows the source until the edit is done.
+ */
+function Page({ row, tab, version, quick }: { row: Row; tab: number; version: string; quick: boolean }) {
+  const edit = textEdit.value;
+  const editing = !quick && edit?.tab === tab && edit.row.path === row.path;
+  const source = htmlSource.value || editing;
+  return (
+    <div class="preview-text">
+      <div class="preview-bar">
+        <span class="preview-language muted" title={t("htmlNoScripts")}>HTML</span>
+        <span class="grow" />
+        <button
+          id={quick ? undefined : "preview-html-source"} class="icon" aria-pressed={source} disabled={editing}
+          aria-label={t("htmlSource")} title={t("htmlSource")} onClick={() => (htmlSource.value = !htmlSource.value)}
+        >
+          <Glyph name="textFile" />
+        </button>
+      </div>
+      {source ? (
+        quick ? <TextReader row={row} tab={tab} force quick /> : <TextView row={row} tab={tab} force />
+      ) : (
+        <iframe class="preview-frame" title={row.name} sandbox="" referrerpolicy="no-referrer" src={pageSource(row.path, row.name, version)} />
+      )}
+    </div>
+  );
 }
 
 /** At the pixel size of the pane on this screen, or as large as it comes for Quick Look. */
