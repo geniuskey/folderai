@@ -457,10 +457,11 @@ fn pixels(icon: &Icon, size: u32) -> Vec<[u8; 4]> {
     let bmp = icon::load(icon, size).unwrap_or_else(|| panic!("no icon for {icon:?}"));
     let at = |i: usize| u32::from_le_bytes(bmp[i..i + 4].try_into().unwrap());
     assert_eq!(&bmp[..2], b"BM");
-    assert_eq!((at(2) as usize, at(10), at(14)), (bmp.len(), 122, 108));
+    // A V5 header, which macOS' ImageIO needs.
+    assert_eq!((at(2) as usize, at(10), at(14)), (bmp.len(), 138, 124));
     assert_eq!((at(18), at(22), at(26)), (size, size, 1 | 32 << 16), "{icon:?}");
     assert_eq!(at(66), 0xff00_0000, "alpha mask");
-    let all: Vec<[u8; 4]> = bmp[122..].as_chunks::<4>().0.to_vec();
+    let all: Vec<[u8; 4]> = bmp[138..].as_chunks::<4>().0.to_vec();
     assert_eq!(all.len(), (size * size) as usize);
     all.chunks_exact(size as usize).rev().flatten().copied().collect()
 }
