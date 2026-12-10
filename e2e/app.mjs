@@ -1249,30 +1249,66 @@ try {
   });
 
   await step("closing the last window keeps it ready, so that the app opens again at once", async () => {
-    // Windows gives a process a main window only while one of its windows is visible.
-    const shown = () => Number(execFileSync("powershell", ["-NoProfile", "-Command",
-      `(Get-Process -Id ${app.child.pid}).MainWindowHandle`], { encoding: "utf8" }).trim());
-    assert.equal(await page.evaluate(() => document.querySelectorAll(".tab").length > 1), true);
-    await page.evaluate(() => (window.oldPage = true));
-    await page.locator(".window-button.chromeClose").click();
-    // The page starts over while the window is hidden, where animation frames may not run.
-    await page.waitForFunction(() => !window.oldPage && document.querySelector("#app .tab"), null,
-      { polling: 100, timeout: 30000 });
-    await sleep(1000);
-    assert.equal(app.child.exitCode, null, "the app ended");
-    assert.equal(shown(), 0, "the closed window is still on the screen");
-    // From starting the app again to its window on the screen.
-    const reopenMs = Number(execFileSync("powershell", ["-NoProfile", "-Command", `
-      $p = Get-Process -Id ${app.child.pid}
-      $clock = [Diagnostics.Stopwatch]::StartNew()
-      Start-Process -FilePath '${path.resolve(process.argv[2])}'
-      while ($p.MainWindowHandle -eq 0 -and $clock.ElapsedMilliseconds -lt 15000) { Start-Sleep -Milliseconds 20; $p.Refresh() }
-      $clock.ElapsedMilliseconds`], { encoding: "utf8" }).trim());
-    assert.ok(reopenMs < 2000, `the window took ${reopenMs} ms to open again`);
-    // As a new window would be.
-    assert.equal(await page.locator(".tab").count(), 1);
-    await page.locator(".row").first().waitFor();
-    return { reopenMs };
+    // The app's visible windows of some size, which helper windows are not, or how long it
+    // took them to appear once the app was started again.
+    const script = path.join(os.tmpdir(), `folderai-windows-${process.pid}.ps1`);
+    fs.writeFileSync(script, `param([int]$Id, [string]$Start)
+Add-Type @"
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public static class Shown {
+  public delegate bool Each(IntPtr h, IntPtr l);
+  [StructLayout(LayoutKind.Sequential)] public struct Box { public int L, T, R, B; }
+  [DllImport("user32")] static extern bool EnumWindows(Each each, IntPtr l);
+  [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint id);
+  [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32")] static extern bool GetWindowRect(IntPtr h, out Box b);
+  [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  public static List<string> Of(uint want) {
+    var found = new List<string>();
+    EnumWindows((h, l) => {
+      uint id; Box b; GetWindowThreadProcessId(h, out id);
+      if (id == want && IsWindowVisible(h) && GetWindowRect(h, out b) && b.R - b.L > 100 && b.B - b.T > 100) {
+        var c = new StringBuilder(256); var t = new StringBuilder(256);
+        GetClassName(h, c, 256); GetWindowText(h, t, 256);
+        found.Add(c + " '" + t + "' " + (b.R - b.L) + "x" + (b.B - b.T));
+      }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+}
+"@
+if ($Start) {
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  Start-Process -FilePath $Start
+  while ([Shown]::Of($Id).Count -eq 0 -and $clock.ElapsedMilliseconds -lt 15000) { Start-Sleep -Milliseconds 20 }
+  $clock.ElapsedMilliseconds
+} else { ConvertTo-Json -Compress @([Shown]::Of($Id)) }
+`);
+    const ps = (...args) => execFileSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
+      "-Id", String(app.child.pid), ...args], { encoding: "utf8" }).trim();
+    const shown = () => JSON.parse(ps() || "[]");
+    try {
+      assert.equal(shown().length, 1, "the window before it is closed");
+      assert.equal(await page.evaluate(() => document.querySelectorAll(".tab").length > 1), true);
+      await page.evaluate(() => (window.oldPage = true));
+      await page.locator(".window-button.chromeClose").click();
+      // The page starts over while the window is hidden, where animation frames may not run.
+      await page.waitForFunction(() => !window.oldPage && document.querySelector("#app .tab"), null,
+        { polling: 100, timeout: 30000 });
+      await sleep(1000);
+      assert.equal(app.child.exitCode, null, "the app ended");
+      assert.deepEqual(shown(), [], "the closed window is still on the screen");
+      const reopenMs = Number(ps("-Start", path.resolve(process.argv[2])));
+      assert.ok(reopenMs < 2000, `the window took ${reopenMs} ms to open again`);
+      // As a new window would be.
+      assert.equal(await page.locator(".tab").count(), 1);
+      await page.locator(".row").first().waitFor();
+      return { reopenMs };
+    } finally {
+      fs.rmSync(script, { force: true });
+    }
   });
 
   assert.deepEqual(errors, [], "page errors");
