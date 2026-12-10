@@ -1084,7 +1084,7 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "folderai"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "folderai-core",
  "gtk",
@@ -1105,7 +1105,7 @@ dependencies = [
 
 [[package]]
 name = "folderai-core"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "base64 0.23.1",
  "block2",
