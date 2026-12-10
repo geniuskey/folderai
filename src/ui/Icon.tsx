@@ -62,7 +62,7 @@ export type Icon = {
 
 const base = convertFileSrc("", "icon");
 /** The webview keeps icons of types for a day, so this changes when they do. */
-const REVISION = "2";
+const REVISION = "3";
 const source = (kind: Icon["kind"] | "overlay", value: string, size: number) =>
   `${base}?${new URLSearchParams({ kind, value, size: String(size), rev: REVISION })}`;
 
@@ -78,12 +78,23 @@ export function FileIcon({ icon, size = 16, loading }: { icon: Icon; size?: numb
   return (
     <span class={icon.link ? "file-icon link" : "file-icon"} style={{ width: `${size}px`, height: `${size}px`, fontSize: `${size}px` }}>
       {none ? (
-        <Glyph name={icon.folder || icon.kind === "folder" ? "folder" : "textFile"} />
+        icon.folder || icon.kind === "folder" ? <FolderArt /> : <Glyph name="textFile" />
       ) : (
         <img src={src} alt="" loading={loading} draggable={false} onError={() => setBroken(src)} />
       )}
       {icon.overlay && <Overlay path={icon.overlay} size={px} />}
     </span>
+  );
+}
+
+/** A folder in colour, where the system has no icon for one. */
+function FolderArt() {
+  return (
+    <svg class="folder-art" viewBox="0 0 20 20" aria-hidden="true">
+      <path class="back" d="M2 5a1.5 1.5 0 0 1 1.5-1.5h3.59c.4 0 .78.16 1.06.44L9.4 5.2h7.1A1.5 1.5 0 0 1 18 6.7V15a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 2 15z" />
+      <path class="front" d="M2 8.3a1.5 1.5 0 0 1 1.5-1.5h13A1.5 1.5 0 0 1 18 8.3V15a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 2 15z" />
+      <path class="shine" d="M3.5 7.8h13" />
+    </svg>
   );
 }
 

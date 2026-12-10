@@ -159,6 +159,19 @@ mod tests {
     }
 
     #[test]
+    fn the_icons_served_can_be_read_back() {
+        // WKWebView decodes BMP files with ImageIO, which drops those it cannot read.
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("icon.bmp");
+        let bgra = [255, 0, 0, 128].repeat(16 * 16);
+        std::fs::write(&file, Pixels { width: 16, height: 16, bgra }.into_bmp()).unwrap();
+        let back = picture(&file, 16).unwrap();
+        assert_eq!((back.width, back.height), (16, 16));
+        assert!((120..=136).contains(&back.bgra[3]), "alpha kept");
+        assert!(back.bgra[0] > back.bgra[2], "blue, not red");
+    }
+
+    #[test]
     fn pictures_keep_their_shape_and_never_grow() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("wide.png");

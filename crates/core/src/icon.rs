@@ -92,9 +92,10 @@ impl Pixels {
         }
     }
 
-    /// Only a V4 or later header makes readers honor the alpha channel.
+    /// Only a V4 or later header makes readers honor the alpha channel, and
+    /// macOS' ImageIO, which WKWebView decodes with, reads only a V5 one.
     pub fn into_bmp(self) -> Vec<u8> {
-        const HEADER: u32 = 108;
+        const HEADER: u32 = 124;
         const OFFSET: u32 = 14 + HEADER;
         const PLANES_AND_BITS: u32 = 1 | 32 << 16;
         const BITFIELDS: u32 = 3;
@@ -105,8 +106,9 @@ impl Pixels {
         let mut out = b"BM".to_vec();
         out.extend([OFFSET + len, 0, OFFSET, HEADER].into_iter().flat_map(u32::to_le_bytes));
         out.extend(size.into_iter().chain([PLANES_AND_BITS, BITFIELDS, len]).flat_map(u32::to_le_bytes));
-        // Resolution, palette size, color endpoints and gamma are unused.
-        let rest = [0; 4].into_iter().chain(MASKS).chain([SRGB]).chain([0; 12]);
+        // Resolution, palette size, color endpoints, gamma, rendering intent
+        // and color profile are unused.
+        let rest = [0; 4].into_iter().chain(MASKS).chain([SRGB]).chain([0; 16]);
         out.extend(rest.flat_map(u32::to_le_bytes));
         out.extend(self.bgra);
         out
