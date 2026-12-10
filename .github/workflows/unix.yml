@@ -141,10 +141,12 @@ jobs:
           TAG: ${{ steps.wait.outputs.tag }}
         run: |
           cd dist
-          mv FolderAI_*_aarch64.dmg FolderAI_macos-arm64.dmg
-          mv FolderAI_*_amd64.deb FolderAI_linux-amd64.deb
-          mv FolderAI_*_amd64.AppImage FolderAI_linux-amd64.AppImage
-          mv FolderAI_x86_64.flatpak FolderAI_linux-x86_64.flatpak
+          # The Linux artifact keeps its deb/ and appimage/ folders, so look in subfolders too.
+          shopt -s globstar
+          mv **/FolderAI_*_aarch64.dmg FolderAI_macos-arm64.dmg
+          mv **/FolderAI_*_amd64.deb FolderAI_linux-amd64.deb
+          mv **/FolderAI_*_amd64.AppImage FolderAI_linux-amd64.AppImage
+          mv **/FolderAI_x86_64.flatpak FolderAI_linux-x86_64.flatpak
           gh release upload "$TAG" FolderAI_macos-arm64.dmg FolderAI_linux-amd64.deb FolderAI_linux-amd64.AppImage \
             FolderAI_linux-x86_64.flatpak --clobber
           if ! gh release view "$TAG" --json body --jq .body | grep -q "macOS and Linux"; then
