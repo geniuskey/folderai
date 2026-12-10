@@ -10,7 +10,7 @@ import { locale, t } from "../i18n";
 import type { Key } from "../i18n";
 import { MAC, WINDOWS } from "../os";
 import {
-  columnValues, compactJson, CONVERSIONS, invertCase, removeDuplicates, sentenceCase, SORTS, tabsToSpaces,
+  columnValues, compactJson, CONVERSIONS, invertCase, removeDuplicates, sentenceCase, SORTS, tabsToSpaces, whereFrom,
 } from "../textEditing";
 import type { Column, Conversion } from "../textEditing";
 
@@ -65,9 +65,9 @@ function linesOf(selection: monaco.Selection) {
  * `change` makes of them. The empty line after the text's last line end is
  * that line end, which stays where it is.
  */
-function changeLines(change: (lines: string[], tools: Tools) => string[]) {
+function changeLines(change: (lines: string[], tools: Tools) => string[] | Moved) {
   return (tools: Tools) => {
-    const { editor, model } = tools;
+    const { editor, model, bookmarks } = tools;
     const selection = editor.getSelection();
     if (!selection) return;
     const whole = selection.isEmpty();
@@ -75,13 +75,37 @@ function changeLines(change: (lines: string[], tools: Tools) => string[]) {
     const range = new monaco.Range(first, 1, last, model.getLineMaxColumn(last));
     const before = model.getValueInRange(range).split("\n");
     const end = last === model.getLineCount() && before.length > 1 && before.at(-1) === "" ? 1 : 0;
-    const after = [...change(before.slice(0, before.length - end), tools), ...(end ? [""] : [])];
+    const lines = before.slice(0, before.length - end);
+    const result = change(lines, tools);
+    const changed = Array.isArray(result) ? result : result.lines;
+    const after = [...changed, ...(end ? [""] : [])];
     if (after.length === before.length && after.every((line, i) => line === before[i])) return;
+    const from = Array.isArray(result) ? whereFrom(lines, changed) : result.from;
+    const marked = new Set(bookmarks.lines());
+    bookmarks.keep();
     editor.pushUndoStop();
     editor.executeEdits("folderai", [{ range, text: after.join("\n") }]);
     editor.pushUndoStop();
+    // The marks go with their lines, wherever these were put. The line end at the last line stays last.
+    if (from) bookmarks.set([
+      ...[...marked].flatMap((line) => line < first ? [line]
+        : line > last ? [line + after.length - before.length]
+        : line - first === lines.length ? [first + changed.length]
+        : []),
+      ...from.flatMap((was, i) => (marked.has(first + was) ? [first + i] : [])),
+    ]);
+    bookmarks.keep();
   };
 }
+
+/** Lines and, for each, the place among the lines it was at. */
+type Moved = { lines: string[]; from: number[] };
+
+/** Puts the lines in the order `order` puts their places in, with lines of the same text told apart. */
+const moveLines = (order: (places: number[]) => number[]) => changeLines((lines): Moved => {
+  const from = order(lines.map((_, i) => i));
+  return { lines: from.map((i) => lines[i]), from };
+});
 
 /**
  * Replaces each selection with what `change` makes of its text. Without a
@@ -152,11 +176,18 @@ const BOOKMARK: monaco.editor.IModelDecorationOptions = {
 function bookmarksOf(editor: Editor, model: Model) {
   const marks = editor.createDecorationsCollection();
   const lines = () => [...new Set(marks.getRanges().map((r) => r.startLineNumber))].sort((a, b) => a - b);
-  const set = (next: Iterable<number>) =>
+  /** The marked lines at the versions of the text around a change that moved lines, for undo and redo to put back. */
+  const kept = new Map<number, number[]>();
+  const set = (next: Iterable<number>) => {
     marks.set([...new Set(next)].map((line) => ({ range: new monaco.Range(line, 1, line, model.getLineMaxColumn(line)), options: BOOKMARK })));
-  // A line split in two keeps its mark on its first part only.
-  const tidy = model.onDidChangeContent(() => {
-    if (marks.getRanges().some((r) => r.startLineNumber !== r.endLineNumber)) set(lines());
+    const version = model.getAlternativeVersionId();
+    if (kept.has(version)) kept.set(version, lines());
+  };
+  const tidy = model.onDidChangeContent((e) => {
+    const back = (e.isUndoing || e.isRedoing) && kept.get(model.getAlternativeVersionId());
+    if (back) set(back);
+    // A line split in two keeps its mark on its first part only.
+    else if (marks.getRanges().some((r) => r.startLineNumber !== r.endLineNumber)) set(lines());
   });
   /** The lines that are not marked, but for the empty line after the last line end, which is that line end. */
   const others = () => {
@@ -175,6 +206,8 @@ function bookmarksOf(editor: Editor, model: Model) {
   };
   return {
     lines, set,
+    /** Remembers the marks at this version of the text, to be put back when undo or redo comes back to it. */
+    keep: () => void kept.set(model.getAlternativeVersionId(), lines()),
     toggle(at: number[]) {
       const now = new Set(lines());
       for (const line of new Set(at)) if (!now.delete(line)) now.add(line);
@@ -182,7 +215,7 @@ function bookmarksOf(editor: Editor, model: Model) {
     },
     next: () => go(true),
     previous: () => go(false),
-    clear: () => marks.clear(),
+    clear: () => set([]),
     invert: () => set(others()),
     others,
     dispose() {
@@ -343,8 +376,8 @@ export const COMMANDS = {
   sortNoCase: { label: "textSortIgnoringCase", run: changeLines(SORTS.ignoringCase) },
   sortNumber: { label: "textSortByNumber", run: changeLines(SORTS.byNumber) },
   sortLength: { label: "textSortByLength", run: changeLines(SORTS.byLength) },
-  reverse: { label: "textReverseLines", run: changeLines(SORTS.reverse) },
-  shuffle: { label: "textShuffleLines", run: changeLines((lines) => SORTS.shuffle(lines)) },
+  reverse: { label: "textReverseLines", run: moveLines(SORTS.reverse) },
+  shuffle: { label: "textShuffleLines", run: moveLines((places) => SORTS.shuffle(places)) },
   dedupe: { label: "textRemoveDuplicates", run: changeLines((lines) => removeDuplicates(lines)) },
   dedupeNext: { label: "textRemoveConsecutive", run: changeLines((lines) => removeDuplicates(lines, true)) },
   noBlank: { label: "textRemoveBlankLines", run: changeLines((lines) => lines.filter((line) => line.trim() !== "")) },

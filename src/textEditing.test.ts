@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  columnValues, compactJson, CONVERSIONS, invertCase, lineEnding, removeDuplicates, sameFormat, sentenceCase, SORTS, tabsToSpaces, withEnding,
+  columnValues, compactJson, CONVERSIONS, invertCase, lineEnding, removeDuplicates, sameFormat, sentenceCase, SORTS, tabsToSpaces, whereFrom, withEnding,
 } from "./textEditing";
 
 describe("line endings", () => {
@@ -44,6 +44,19 @@ describe("line tools", () => {
   it("removes repeated lines, or those that repeat the line above", () => {
     expect(removeDuplicates(["a", "b", "a", "a", "c", "b"])).toEqual(["a", "b", "c"]);
     expect(removeDuplicates(["a", "a", "b", "a", "a"], true)).toEqual(["a", "b", "a"]);
+  });
+
+  it("follows each line to where it was put, for its bookmark to go with it", () => {
+    const lines = ["pear", "b", "apple", "b", "", "b"];
+    // Equal lines keep their order, as the stable sorts do.
+    expect(whereFrom(lines, SORTS.ascending(lines))).toEqual([4, 2, 1, 3, 5, 0]);
+    // Removing keeps the first of the same lines, or the first of each run.
+    expect(whereFrom(lines, removeDuplicates(lines))).toEqual([0, 1, 2, 4]);
+    expect(whereFrom(["a", "a", "b", "a", "a"], ["a", "b", "a"])).toEqual([0, 2, 3]);
+    expect(whereFrom(lines, lines.filter(Boolean))).toEqual([0, 1, 2, 3, 5]);
+    // Lines changed in place stay where they are.
+    expect(whereFrom(["a ", "a"], ["a", "a"])).toEqual([0, 1]);
+    expect(whereFrom(["a", "b"], ["c"])).toBeNull();
   });
 
   it("turns tabs into spaces to the next tab stop", () => {

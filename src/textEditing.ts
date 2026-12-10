@@ -53,8 +53,8 @@ export const SORTS = {
     });
   },
   byLength: (lines: string[]) => lines.slice().sort((a, b) => [...a].length - [...b].length),
-  reverse: (lines: string[]) => lines.slice().reverse(),
-  shuffle: (lines: string[], random = Math.random) => {
+  reverse: <T>(lines: T[]) => lines.slice().reverse(),
+  shuffle: <T>(lines: T[], random = Math.random) => {
     const out = lines.slice();
     for (let i = out.length - 1; i > 0; i--) {
       const j = Math.floor(random() * (i + 1));
@@ -69,6 +69,24 @@ export function removeDuplicates(lines: string[], nextOnly = false) {
   if (nextOnly) return lines.filter((line, i) => i === 0 || line !== lines[i - 1]);
   const seen = new Set<string>();
   return lines.filter((line) => !seen.has(line) && !!seen.add(line));
+}
+
+/**
+ * Where each line of `after` was in `before`, so that a mark goes with its
+ * line: `after` holds the same lines put in another order, or some of them
+ * left out, or as many lines changed in place. Lines of the same text keep
+ * their order, as the sorts do (unlike reversing or shuffling), and the first of them is the one kept, as
+ * removing duplicates does. Nothing if `after` is none of these.
+ */
+export function whereFrom(before: string[], after: string[]): number[] | null {
+  const places = new Map<string, number[]>();
+  before.forEach((line, i) => places.set(line, [...(places.get(line) ?? []), i]));
+  const reordered = after.length === before.length && after.map((line) => places.get(line)?.shift());
+  if (reordered && reordered.every((i) => i !== undefined)) return reordered as number[];
+  const kept: number[] = [];
+  for (let i = 0; i < before.length && kept.length < after.length; i++) if (before[i] === after[kept.length]) kept.push(i);
+  if (kept.length === after.length) return kept;
+  return after.length === before.length ? after.map((_, i) => i) : null;
 }
 
 /** Each tab as the spaces to the next tab stop, counted in characters from the start of its line. */
