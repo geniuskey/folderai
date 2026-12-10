@@ -337,7 +337,7 @@ export async function start() {
   const [places] = await Promise.all([api.places(favoritePaths(boot.settings.favorites ?? [])), followOtherWindows(), language]);
   favorites.value = places;
   splashStep("tabs");
-  await openFirstTabs(boot.handoff as Handoff | { parked: Parked } | null, boot.settings.start);
+  await openFirstTabs(boot.handoff as Handoff | { parked: Parked } | null, boot.settings.start, boot.first);
   keepSession();
   keepOnePanel();
   await watchFolders();
@@ -639,7 +639,7 @@ type Parked = { tabs: Handoff[]; active: number; summon?: boolean };
 /** The window was brought back to search in, so its page was made for that. */
 export let summonedAtStart = false;
 
-async function openFirstTabs(handoff: Handoff | { parked: Parked } | null, start: Settings["start"]) {
+async function openFirstTabs(handoff: Handoff | { parked: Parked } | null, start: Settings["start"], first: boolean) {
   if (handoff && "parked" in handoff) {
     const { tabs: kept, active, summon } = handoff.parked;
     summonedAtStart = summon ?? false;
@@ -650,7 +650,7 @@ async function openFirstTabs(handoff: Handoff | { parked: Parked } | null, start
   }
   if (handoff) return addTab(handoff);
   if (start === "computer") return newTab(THIS_PC);
-  if (start === "restore" && thisWindow() === "main") {
+  if (start === "restore" && first) {
     try {
       const saved: { paths: PathKey[]; active: number } = JSON.parse(localStorage.getItem(SESSION) ?? "{}");
       if (saved.paths.length) {

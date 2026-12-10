@@ -1248,6 +1248,33 @@ try {
     return { switchMs, cancelMs };
   });
 
+  await step("closing the last window keeps it ready, so that the app opens again at once", async () => {
+    // Windows gives a process a main window only while one of its windows is visible.
+    const shown = () => Number(execFileSync("powershell", ["-NoProfile", "-Command",
+      `(Get-Process -Id ${app.child.pid}).MainWindowHandle`], { encoding: "utf8" }).trim());
+    assert.equal(await page.evaluate(() => document.querySelectorAll(".tab").length > 1), true);
+    await page.evaluate(() => (window.oldPage = true));
+    await page.locator(".window-button.chromeClose").click();
+    // The page starts over while the window is hidden, where animation frames may not run.
+    await page.waitForFunction(() => !window.oldPage && document.querySelector("#app .tab"), null,
+      { polling: 100, timeout: 30000 });
+    await sleep(1000);
+    assert.equal(app.child.exitCode, null, "the app ended");
+    assert.equal(shown(), 0, "the closed window is still on the screen");
+    // From starting the app again to its window on the screen.
+    const reopenMs = Number(execFileSync("powershell", ["-NoProfile", "-Command", `
+      $p = Get-Process -Id ${app.child.pid}
+      $clock = [Diagnostics.Stopwatch]::StartNew()
+      Start-Process -FilePath '${path.resolve(process.argv[2])}'
+      while ($p.MainWindowHandle -eq 0 -and $clock.ElapsedMilliseconds -lt 15000) { Start-Sleep -Milliseconds 20; $p.Refresh() }
+      $clock.ElapsedMilliseconds`], { encoding: "utf8" }).trim());
+    assert.ok(reopenMs < 2000, `the window took ${reopenMs} ms to open again`);
+    // As a new window would be.
+    assert.equal(await page.locator(".tab").count(), 1);
+    await page.locator(".row").first().waitFor();
+    return { reopenMs };
+  });
+
   assert.deepEqual(errors, [], "page errors");
 } catch (e) {
   failed = true;

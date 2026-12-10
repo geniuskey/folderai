@@ -82,6 +82,7 @@ pub fn reveal(window: &WebviewWindow) -> bool {
 /// The page is ready to be seen.
 #[tauri::command]
 pub fn window_ready(window: WebviewWindow) {
+    crate::windows::ready(&window);
     reveal(&window);
 }
 

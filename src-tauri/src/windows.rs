@@ -171,7 +171,15 @@ pub struct Windows {
     minimized: HashMap<String, Instant>,
     /// Windows without a page, with the tabs to give the next one.
     parked: HashMap<String, Value>,
+    /// The last window, hidden rather than closed, so that it opens at once.
+    resting: Option<Resting>,
     drags: Drags,
+}
+
+struct Resting {
+    label: String,
+    /// Its new page has started up.
+    ready: bool,
 }
 
 impl Windows {
@@ -346,6 +354,11 @@ pub fn dropped(app: &AppHandle, label: &str, event: &tauri::DragDropEvent) {
 pub fn on_event(app: &AppHandle, label: &str, event: &WindowEvent) {
     let shared = Arc::clone(&app.state::<Shared>());
     match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            if rest(app, &shared, label) {
+                api.prevent_close();
+            }
+        }
         WindowEvent::Focused(true) => {
             lock(&shared.windows).last_focused = label.into();
             unpark(app, label);
@@ -378,6 +391,9 @@ pub fn on_event(app: &AppHandle, label: &str, event: &WindowEvent) {
         WindowEvent::DragDrop(event) => dropped(app, label, event),
         WindowEvent::Destroyed => {
             let mut windows = lock(&shared.windows);
+            if windows.resting.as_ref().is_some_and(|r| r.label == label) {
+                windows.resting = None;
+            }
             windows.trimmed.remove(label);
             windows.minimized.remove(label);
             drop(windows);
@@ -388,6 +404,91 @@ pub fn on_event(app: &AppHandle, label: &str, event: &WindowEvent) {
         }
         _ => {}
     }
+}
+
+/// While the app stays in the notification area, its last window is hidden
+/// instead of closed: WebView2 takes seconds to start again. The window gets
+/// a new page meanwhile, so that it opens as a new window would. Whether it
+/// is kept.
+fn rest(app: &AppHandle, shared: &Arc<App>, label: &str) -> bool {
+    let Some(window) = app.get_webview_window(label) else { return false };
+    if !lock(&shared.settings).tray || app.windows().len() > 1 {
+        return false;
+    }
+    if window.hide().is_err() {
+        return false;
+    }
+    {
+        let mut windows = lock(&shared.windows);
+        windows.resting = Some(Resting { label: label.into(), ready: false });
+        windows.trimmed.remove(label);
+        windows.minimized.remove(label);
+    }
+    trim(&window, true);
+    let shared = Arc::clone(shared);
+    // A large scan takes a moment to free, and the new page must not find
+    // its handles taken away.
+    std::thread::spawn(move || {
+        shared.let_go(window.label(), &HashSet::new());
+        if window.reload().is_err() {
+            let _ = window.destroy();
+        }
+    });
+    true
+}
+
+/// Whether this window is hidden, waiting to be shown again.
+pub(crate) fn is_resting(app: &App, label: &str) -> bool {
+    lock(&app.windows).resting.as_ref().is_some_and(|r| r.label == label)
+}
+
+/// Its page has started; the window can be shown as it is.
+pub fn ready(window: &WebviewWindow) {
+    if let Some(resting) = lock(&window.state::<Shared>().windows).resting.as_mut().filter(|r| r.label == window.label()) {
+        resting.ready = true;
+    }
+}
+
+/// Shows the hidden window, under the splash if its page is not ready yet.
+/// Whether there was one.
+fn wake(app: &AppHandle, shared: &App, summon: bool) -> bool {
+    let label = lock(&shared.windows).resting.as_ref().map(|r| r.label.clone());
+    let Some(window) = label.and_then(|label| app.get_webview_window(&label)) else { return false };
+    // Asks the main thread, so not while locked.
+    let look = look(app, &window);
+    let mut windows = lock(&shared.windows);
+    let Some(resting) = windows.resting.take_if(|r| r.label == window.label()) else { return false };
+    trim(&window, false);
+    if resting.ready {
+        drop(windows);
+        let _ = window.show();
+        let _ = window.set_focus();
+        if summon {
+            let _ = app.emit_to(to(&resting.label), "summon", ());
+        }
+    } else {
+        // Still locked, so that the page cannot become ready unseen.
+        splash::cover(&window, look);
+    }
+    true
+}
+
+/// Without the notification area nothing could show the hidden window again.
+pub fn stop_resting(app: &AppHandle) {
+    let label = lock(&app.state::<Shared>().windows).resting.as_ref().map(|r| r.label.clone());
+    if let Some(window) = label.and_then(|label| app.get_webview_window(&label)) {
+        let _ = window.destroy();
+    }
+}
+
+/// The first window, made hidden when the app starts at sign-in, so that it
+/// is ready by the time it is wanted.
+pub fn open_resting(app: &AppHandle) -> tauri::Result<()> {
+    let label = app.config().app.windows[0].label.clone();
+    let window = build(app, &label, false)?;
+    lock(&app.state::<Shared>().windows).resting = Some(Resting { label, ready: false });
+    trim(&window, true);
+    Ok(())
 }
 
 /// A minimized window asks WebView2 to give back what memory it can, which it
@@ -531,6 +632,9 @@ fn later(app: &AppHandle, summon: bool, f: impl FnOnce(&AppHandle, &App, Option<
         }
         let _ = wait.recv();
         let shared = Arc::clone(&app.state::<Shared>());
+        if wake(&app, &shared, summon) {
+            return;
+        }
         let (last, parked) = {
             let windows = lock(&shared.windows);
             (windows.last_focused.clone(), windows.parked.keys().cloned().collect::<Vec<_>>())
@@ -596,6 +700,11 @@ fn open(
 /// page is ready.
 pub fn open_main(app: &AppHandle) -> tauri::Result<()> {
     let window = build(app, &app.config().app.windows[0].label, false)?;
+    splash::cover(&window, look(app, &window));
+    Ok(())
+}
+
+fn look(app: &AppHandle, window: &WebviewWindow) -> splash::Look {
     let scale = window.scale_factor().unwrap_or(1.0);
     let korean = match app.try_state::<Shared>().map(|s| lock(&s.settings).language.clone()) {
         Some(Language::Ko) => true,
@@ -604,8 +713,7 @@ pub fn open_main(app: &AppHandle) -> tauri::Result<()> {
     };
     let dark = platform::is_dark() == Some(true);
     let accent = platform::accent().and_then(|a| splash::parse_color(if dark { &a.dark } else { &a.light }));
-    splash::cover(&window, splash::Look { dark, scale, accent, korean });
-    Ok(())
+    splash::Look { dark, scale, accent, korean }
 }
 
 /// Until its page paints, a window shows the color of the tab strip

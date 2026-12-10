@@ -274,8 +274,12 @@ struct Boot {
     flatpak: bool,
     /// From the page that opened this window. Only its first page gets it.
     handoff: Option<Value>,
-    /// Whether the window is hidden under the splash until `window_ready`.
+    /// Whether the window is hidden, under the splash or until it is wanted,
+    /// at least until `window_ready`.
     splash: bool,
+    /// The app's first window, or its last one kept for later, which can
+    /// open the tabs of the last session.
+    first: bool,
 }
 
 #[derive(Serialize)]
@@ -357,9 +361,11 @@ async fn boot(app: State<'_, Shared>, window: WebviewWindow) -> Result<Boot> {
         // Last, so that it is not lost if anything above fails.
         let handoff = app.start(&window);
         let (portable, store) = (is_portable(window.app_handle()), package::is_packaged());
-        let splash = splash::covers(window.label());
+        let resting = windows::is_resting(app, window.label());
+        let splash = splash::covers(window.label()) || resting;
+        let first = resting || window.label() == window.app_handle().config().app.windows[0].label;
         let flatpak = is_flatpak();
-        Ok(Boot { portable, store, flatpak, settings, drives, korean_system, home, accent, version, handoff, splash })
+        Ok(Boot { portable, store, flatpak, settings, drives, korean_system, home, accent, version, handoff, splash, first })
     })
     .await
 }
@@ -410,6 +416,11 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
         }
         if current.tray != settings.tray || current.language != settings.language {
             let _ = tray::sync(window.app_handle(), &settings);
+        }
+        if !settings.tray {
+            // Its window closing may end the app, which reads the settings.
+            let app = window.app_handle().clone();
+            std::thread::spawn(move || windows::stop_resting(&app));
         }
         *current = settings;
         // Still locked, so that the latest settings also arrive last.
@@ -2120,7 +2131,10 @@ fn main() {
             mcp::sync(&app.state::<Shared>(), mcp_on);
             let handle = app.handle().clone();
             trend.on_alert(Some(Box::new(move |alert| tell_alert(&handle, alert))));
-            if !hidden {
+            if hidden {
+                // Not needed yet: a failure shows when a window is opened.
+                let _ = windows::open_resting(app.handle());
+            } else {
                 windows::open_main(app.handle())?;
             }
             Ok(())
@@ -2292,6 +2306,9 @@ fn main() {
                     api.prevent_exit();
                 }
             }
+            // The Dock icon was clicked with the last window hidden.
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { has_visible_windows: false, .. } => windows::reveal(app),
             RunEvent::Exit => {
                 // A plan that is still running keeps its files.
                 let app = app.state::<Shared>();

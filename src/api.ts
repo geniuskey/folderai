@@ -210,8 +210,10 @@ export type Boot = {
   version: string;
   /** What `windowOpen` was given, if it opened this window. */
   handoff: unknown;
-  /** The window stays hidden under the app's own splash until `windowReady`. */
+  /** The window stays hidden, under the app's own splash or until it is wanted, at least until `windowReady`. */
   splash: boolean;
+  /** The app's first window, or its last one kept for later: it can restore the last session. */
+  first: boolean;
 };
 export type Place = {
   path: PathKey;
