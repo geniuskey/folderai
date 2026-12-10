@@ -333,7 +333,9 @@ export async function start() {
     drives.value = boot.drives;
   });
   splashStep("places");
-  void api.newTypes().then((found) => (newTypes.value = found), () => {});
+  refreshNewTypes(true);
+  // Templates are added in another app, so the list is read again on coming back.
+  if (!WINDOWS) window.addEventListener("focus", () => refreshNewTypes());
   const [places] = await Promise.all([api.places(favoritePaths(boot.settings.favorites ?? [])), followOtherWindows(), language]);
   favorites.value = places;
   splashStep("tabs");
@@ -1621,22 +1623,34 @@ async function createItem(id: number, create: (parent: PathKey) => Promise<Repor
 
 export const createFolder = (id: number) => createItem(id, (parent) => api.createFolder(parent, t("newFolder")));
 
+/** Windows' list is read once; a templates folder may have changed since the menu last opened. */
+export function refreshNewTypes(first = false) {
+  if (first || !WINDOWS) void api.newTypes().then((found) => (newTypes.value = found), () => {});
+}
+
+/** What macOS and Linux make from nothing, which Windows names itself. */
+const MADE_HERE: Record<string, "newText" | "newMarkdown"> = { txt: "newText", md: "newMarkdown" };
+
+/** A type's name in the menu: from Windows, or the templates folder, or ours. */
+export const newTypeName = (type: NewType) => (WINDOWS || type.template || !MADE_HERE[type.ext] ? type.name : t(MADE_HERE[type.ext]));
+
 /** For types that Windows gives no name for new files: `{0}` stands for the type's name. */
-const newName = () => t("newItemName", "{0}");
+const newName = (ext: string) => (WINDOWS || !MADE_HERE[ext] ? t("newItemName", "{0}") : t("newItemName", t(MADE_HERE[ext])));
 
 /** Windows names it, as in Explorer. Without its "New" entry for text, it is still made. */
 export const createTextFile = (id: number) =>
   createItem(id, (parent) =>
-    api.createNew(parent, "txt", newName()).catch((e) => {
+    api.createNew(parent, "txt", newName("txt")).catch((e) => {
       if (asError(e).code === "unsupported" || asError(e).code === "notFound") return api.createFile(parent, t("newTextFileName"));
       throw e;
     }),
   );
 
-/** From Explorer's "New" menu. Windows' own wizard makes a shortcut, and names it. */
-export async function createNew(id: number, ext: string) {
+/** From Explorer's "New" menu. Windows' own wizard makes a shortcut, and names it. A template is copied under its own name. */
+export async function createNew(id: number, ext: string, template?: string) {
+  if (template !== undefined) return createItem(id, (parent) => api.createNew(parent, ext, "", template));
   if (ext === "txt") return createTextFile(id);
-  if (ext !== "lnk") return createItem(id, (parent) => api.createNew(parent, ext, newName()));
+  if (ext !== "lnk") return createItem(id, (parent) => api.createNew(parent, ext, newName(ext)));
   const parent = openFolder(id);
   if (parent !== undefined) await working(async () => finish(id, await api.createNew(parent, ext, t("newItemName", t("shortcut"))), null));
 }
@@ -1913,6 +1927,16 @@ export async function openWith(id: number, path?: PathKey) {
 export async function runAsAdmin(id: number, path?: PathKey) {
   const item = await oneItem(id, path);
   if (item !== undefined) await api.runAsAdmin(item).catch(unlessCancelled);
+}
+
+/** Quick Actions or scripts that apply to all of these, or none if they cannot be read. */
+export const actionsFor = (paths: PathKey[]) => (WINDOWS || !paths.length ? Promise.resolve([]) : api.actionsFor(paths).catch(() => []));
+
+export const runAction = (action: string, paths: PathKey[]) => api.runAction(action, paths).catch(fail);
+
+export async function shareItems(id: number) {
+  const paths = await selectedPaths(id);
+  if (paths.length) await api.share(paths).catch(fail);
 }
 
 export async function setWallpaper(id: number, path?: PathKey) {

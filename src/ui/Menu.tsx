@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import {
   askBatchRename, askClearRecent, askNetworkLocation, pinCloud, askTrash, clipboard, clipHistory, forgetRecent, hasRecentTerm, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
   inFolder, isFixed, mapDrive, navigate, newTab, newWindow, openInFileManager, openLocation, selectedPaths, showInFileManager, openPreview, openRow, openTargetLocation, openTerminal, openWith, paste, pasteClip,
-  pasteShortcut, placeAt, saveSettings, settings, placeProperties, placeShellMenu, reload, runAsAdmin, setWallpaper, shellMenu, shortcutsHere, showProperties,
+  actionsFor, pasteShortcut, placeAt, saveSettings, settings, placeProperties, placeShellMenu, reload, runAction, runAsAdmin, setWallpaper, shareItems, shellMenu, shortcutsHere, showProperties,
   startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo, newFavoriteGroup, placeFavorites, openRules, removeNetworkLocation, openNetwork,
 } from "../store";
 import { groupOf, isGroup } from "../favorites";
@@ -275,8 +275,8 @@ export function openComputerMenu(e: MouseEvent, id: number) {
 
 /** Programs that Windows can start with an administrator's rights. */
 const RUNNABLE = new Set(["exe", "bat", "cmd", "msi", "com"]);
-/** Pictures that Windows can show on the desktop. */
-const PICTURES = new Set(["jpg", "jpeg", "jfif", "png", "bmp", "gif", "tif", "tiff"]);
+/** Pictures that the desktop can show as its background. */
+const PICTURES = new Set(["jpg", "jpeg", "jfif", "png", "bmp", "gif", "tif", "tiff", ...(MAC ? ["heic", "webp"] : [])]);
 
 export function openMenu(e: MouseEvent, id: number, row: Row | null) {
   e.preventDefault();
@@ -352,7 +352,7 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
     items: [
       ...open,
       ...(row.folder ? folderItems(row.path, id) : []),
-      ...(file && WINDOWS && PICTURES.has(row.ext)
+      ...(file && PICTURES.has(row.ext)
         ? [{ label: t("setWallpaper"), icon: "picture" as const, run: () => setWallpaper(id, row.path), line: true }]
         : []),
       ...(file && ARCHIVES.has(row.ext)
@@ -362,12 +362,28 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null) {
       { label: t("compress"), icon: "archive", run: () => compress(id) },
       { label: t("copyPath"), icon: "path", keys: "Ctrl+Shift+C", run: () => copyPaths(id) },
       { label: t("createShortcut"), icon: "link", run: () => shortcutsHere(id), disabled: !folder },
+      ...(MAC ? [{ label: t("shareItems"), icon: "share" as const, run: () => shareItems(id) }] : []),
       { label: t("tags"), icon: "tag", run: () => tagItems(id).then((items) => openAt(at.x, at.y, items), fail) },
       ...(one ? [{ label: t("editMemo"), icon: "memo" as const, run: () => promptMemo(id) }] : []),
       ...(row.synced ? cloudItems(id, row) : []),
       ...last,
     ],
   };
+  if (!WINDOWS) void addActions(id, menu.peek(), last.length);
+}
+
+/** Quick Actions or scripts, before the last items, once they are read. The menu is not held up for them. */
+async function addActions(id: number, opened: Open | null, last: number) {
+  const paths = await selectedPaths(id);
+  const found = await actionsFor(paths);
+  const open = menu.peek();
+  if (!found.length || !open || open !== opened) return;
+  const item: Item = {
+    label: t(MAC ? "quickActions" : "scripts"), icon: "actions", line: true,
+    sub: () => found.map((action): Item => ({ label: action.name, run: () => runAction(action.id, paths) })),
+  };
+  const at = open.items.length - last;
+  menu.value = { ...open, items: [...open.items.slice(0, at), item, ...open.items.slice(at)] };
 }
 
 /** As in Explorer for files of OneDrive and other sync providers. A folder may hold both kinds, so it gets both. */

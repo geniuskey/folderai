@@ -1,6 +1,7 @@
 //! FolderAI core: paths, listings, scans, file operations and what is
 //! exchanged with the AI model. Nothing here depends on the UI.
 
+pub mod actions;
 pub mod agent;
 pub mod archive;
 pub mod cleanup;

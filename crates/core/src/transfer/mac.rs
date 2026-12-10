@@ -147,7 +147,7 @@ fn begin(window: isize, items: &Items, done: &mut Option<Done>) -> Result<()> {
 
 /// From the path's own bytes: `fileURLWithPath` would decompose Hangul and
 /// accents, and the paths read back would no longer equal ours.
-fn file_url(path: &Path) -> Result<Retained<NSURL>> {
+pub(crate) fn file_url(path: &Path) -> Result<Retained<NSURL>> {
     let name = CString::new(path.as_os_str().as_bytes()).map_err(|_| Error::new(Code::InvalidPath, path.display().to_string()))?;
     // SAFETY: a path that ends with its nul.
     Ok(unsafe { NSURL::fileURLWithFileSystemRepresentation_isDirectory_relativeToURL(NonNull::from(&*name).cast(), path.is_dir(), None) })

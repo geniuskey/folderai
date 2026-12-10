@@ -205,3 +205,53 @@ mod tests {
         assert!(thumbnail(&tmp.path().join("missing.png"), 64).is_none());
     }
 }
+
+/// Keeps the screens' own scaling and fill colour. Must run on the main thread.
+pub fn set_wallpaper(path: &Path) -> crate::Result<()> {
+    use crate::{Code, Error};
+    use objc2_app_kit::NSScreen;
+    let mtm = objc2::MainThreadMarker::new().ok_or_else(|| Error::from(Code::Unsupported))?;
+    let url = crate::transfer::file_url(path)?;
+    let workspace = NSWorkspace::sharedWorkspace();
+    for screen in NSScreen::screens(mtm) {
+        let options = workspace.desktopImageOptionsForScreen(&screen).unwrap_or_default();
+        // SAFETY: the options are the screen's own.
+        unsafe { workspace.setDesktopImageURL_forScreen_options_error(&url, &screen, &options) }
+            .map_err(|e| Error::new(Code::OpenFailed, e.localizedDescription().to_string()))?;
+    }
+    Ok(())
+}
+
+thread_local! {
+    /// The picker that is open, which AppKit does not keep.
+    static SHARING: std::cell::RefCell<Option<Retained<objc2_app_kit::NSSharingServicePicker>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Finder's Share menu, by the pointer: AirDrop, Mail, Messages and what
+/// apps add. Returns at once; AppKit shares what the user picks. Must run on
+/// the main thread.
+pub fn share(window: isize, items: &[std::path::PathBuf]) -> crate::Result<()> {
+    use crate::{Code, Error};
+    use objc2_app_kit::{NSSharingServicePicker, NSWindow};
+    use objc2_foundation::{NSArray, NSRectEdge, NSSize};
+    let _main = objc2::MainThreadMarker::new().ok_or_else(|| Error::from(Code::Unsupported))?;
+    if window == 0 || items.is_empty() {
+        return Err(Code::OpenFailed.into());
+    }
+    // SAFETY: `handle` gives the window's NSWindow, which lives as long as it.
+    let window = unsafe { &*(window as *const NSWindow) };
+    let view = window.contentView().ok_or_else(|| Error::from(Code::OpenFailed))?;
+    let at = view.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
+    let urls = items.iter().map(|p| crate::transfer::file_url(p)).collect::<crate::Result<Vec<_>>>()?;
+    let urls = NSArray::from_retained_slice(&urls);
+    // SAFETY: file URLs can be written to a pasteboard, as the picker needs,
+    // and an array of them is an array of objects.
+    let picker = unsafe {
+        let urls = &*(Retained::as_ptr(&urls) as *const NSArray);
+        NSSharingServicePicker::initWithItems(NSSharingServicePicker::alloc(), urls)
+    };
+    picker.showRelativeToRect_ofView_preferredEdge(NSRect::new(at, NSSize::new(1.0, 1.0)), &view, NSRectEdge::MinY);
+    SHARING.with(|shown| shown.replace(Some(picker)));
+    Ok(())
+}

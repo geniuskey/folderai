@@ -2114,8 +2114,22 @@ mod imp {
         Err(Code::Unsupported.into())
     }
 
-    pub fn set_wallpaper(_path: &Path) -> Result<()> {
-        Err(Code::Unsupported.into())
+    /// On every screen. AppKit's side runs on the main thread only.
+    #[cfg(target_os = "macos")]
+    pub fn set_wallpaper(path: &Path) -> Result<()> {
+        super::mac::set_wallpaper(path)
+    }
+
+    /// Finder's Share menu, by the pointer. Must run on the main thread.
+    #[cfg(target_os = "macos")]
+    pub fn share(window: isize, items: &[PathBuf]) -> Result<()> {
+        super::mac::share(window, items)
+    }
+
+    /// Through the portal, which GNOME and KDE answer, in Flatpak's sandbox too.
+    #[cfg(not(target_os = "macos"))]
+    pub fn set_wallpaper(path: &Path) -> Result<()> {
+        super::portal::set_wallpaper(path)
     }
 
     pub fn shortcut_target(_link: &Path) -> Option<PathBuf> {

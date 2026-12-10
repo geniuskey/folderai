@@ -5,7 +5,7 @@ import { layout } from "../layout";
 import {
   activeId, analyzing, askBatchRename, askTrash, busy, canReopenTab, closedTabs, cancelScan, clipboard, clearSelection, closeOtherTabs, compress, closeTab, copyPath,
   copyPaths, createFolder, createTextFile, dialog, driveName, drives, duplicateTab, editAddress, fail, favorites, goBack, goForward, goToText, goUp,
-  history, inFolder, invertSelection, mapDrive, askNetworkLocation, pinCloud, navigate, newTab, newTypes, newWindow, onDrives, openAssistant, openHelp, openInFileManager, openTerminal, paste, showInFileManager,
+  history, inFolder, newTypeName, invertSelection, mapDrive, askNetworkLocation, pinCloud, navigate, newTab, newTypes, newWindow, onDrives, openAssistant, openHelp, openInFileManager, openTerminal, paste, showInFileManager,
   pasteShortcut, placeName, reload, reopenTab, revealInTree, runAsAdmin, search, selectAll, settings, setWallpaper, shortcutsHere, shownDrives,
   showProperties, startRename, startScan, tabs, tabTitle, tabToNewWindow, THIS_PC, toClipboard, toggleAnalysis, toggleAssistant, toggleFavorite,
   toggleFullscreen, undo, createNew, showChanged, clearChat, compactChat, openSettings, openRules,
@@ -108,8 +108,8 @@ function commands(tab: Tab): Entry[] {
     command("newTextFile", "textFile", "", () => createTextFile(id), { disabled: !folder }),
     ...group("newMenu", "add", newItems(id)),
     ...newTypes.peek().map((type): Entry => ({
-      id: `newMenu.${type.ext}`, label: `${t("newMenu")}: ${type.name}`, file: { kind: "file", value: type.ext },
-      names: inAll("newMenu").map((name) => `${name}: ${type.name}`), disabled: !folder, run: () => createNew(id, type.ext),
+      id: `newMenu.${type.template ?? type.ext}`, label: `${t("newMenu")}: ${newTypeName(type)}`, file: { kind: "file", value: type.ext },
+      names: inAll("newMenu").map((name) => `${name}: ${newTypeName(type)}`), disabled: !folder, run: () => createNew(id, type.ext, type.template),
     })),
     command("pasteShortcut", "link", "", () => pasteShortcut(id), { disabled: !folder || !clipboard.peek() || busy.peek() }),
     command("createShortcut", "link", "", () => shortcutsHere(id), { disabled: !folder || none || busy.peek() }),

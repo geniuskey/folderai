@@ -6,7 +6,7 @@ import { GROUPS, layout, setLayout, stepFrom, VIEWS } from "../layout";
 import type { View } from "../layout";
 import {
   active, analyzing, appliesBelow, hasAboutTerm, hasOwnOrder, applyViewToAll, clearSelection, createFolder, createNew, fail, openSettings, favorites, getTab, history,
-  inFolder, invertSelection, mapDrive, newTypes, onAppFavorites, onDrives, placeAt, placeProperties, resetFolderView, saveSettings, selectAll, setGroup, setTabView, settings,
+  inFolder, invertSelection, mapDrive, newTypeName, newTypes, onAppFavorites, onDrives, placeAt, placeProperties, resetFolderView, saveSettings, selectAll, setGroup, setTabView, settings,
   showProperties, sortBy, THIS_PC, toggleFavorite, toggleViewBelow, undo,
 } from "../store";
 import type { GlyphName, Icon } from "./Icon";
@@ -92,10 +92,11 @@ export function newItems(id: number): Item[] {
   const folder = tab !== undefined && inFolder(tab);
   return [
     { label: t("folder"), text: "folder", icon: "add", keys: "Ctrl+Shift+N", disabled: !folder, run: () => createFolder(id) },
-    { label: t("shortcut"), text: "shortcut", icon: "link", disabled: !folder, run: () => createNew(id, "lnk") },
+    // Windows' wizard asks what it leads to; elsewhere a link is made from what it leads to.
+    ...(WINDOWS ? [{ label: t("shortcut"), text: "shortcut" as const, icon: "link" as const, disabled: !folder, run: () => createNew(id, "lnk") }] : []),
     ...newTypes.value.map((type, i): Item => ({
-      label: type.name, file: { kind: "file", value: type.ext }, disabled: !folder, line: i === 0,
-      run: () => createNew(id, type.ext),
+      label: newTypeName(type), file: { kind: "file", value: type.ext }, disabled: !folder, line: i === 0,
+      run: () => createNew(id, type.ext, type.template),
     })),
   ];
 }

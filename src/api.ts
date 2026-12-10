@@ -572,7 +572,10 @@ export type RuleRun = {
 /** An address that the typed text may be heading for. */
 export type Completion = { text: string; path: PathKey; folder: boolean };
 /** A type of document in Explorer's "New" menu. */
-export type NewType = { ext: string; name: string };
+/** What the desktop lets users add to its file manager's menu. */
+export type DesktopAction = { id: string; name: string };
+/** `template` is a file of the templates folder, on macOS and Linux. */
+export type NewType = { ext: string; name: string; template?: string };
 export type Attribute = "readOnly" | "hidden" | "system" | "archive" | "compressed" | "encrypted";
 /** What the details pane shows of any item. `target` is where a shortcut or link leads. */
 export type ItemInfo = {
@@ -704,7 +707,8 @@ export const api = {
   /** What Explorer's "New" menu offers, besides folders and shortcuts. */
   newTypes: () => invoke<NewType[]>("new_types"),
   /** `label` names it ("New {0}") if Windows has no name for it. `lnk` starts the Create Shortcut wizard. */
-  createNew: (parent: PathKey, ext: string, label: string) => invoke<Report>("create_new", { parent, ext, label }),
+  createNew: (parent: PathKey, ext: string, label: string, template?: string) =>
+    invoke<Report>("create_new", { parent, ext, label, template: template ?? null }),
   completePath: (text: string, dir: PathKey | null) => invoke<Completion[]>("complete_path", { text, dir }),
   openWith: (path: PathKey) => invoke<unknown>("open_with", { path }),
   /** In Finder, or the desktop's file manager, with these items selected. */
@@ -714,6 +718,11 @@ export const api = {
   openWithApp: (path: PathKey, app: PathKey) => invoke<void>("open_with_app", { path, with: app }),
   runAsAdmin: (path: PathKey) => invoke<void>("run_as_admin", { path }),
   setWallpaper: (path: PathKey) => invoke<void>("set_wallpaper", { path }),
+  /** Quick Actions on macOS, the file managers' scripts on Linux. */
+  actionsFor: (paths: PathKey[]) => invoke<DesktopAction[]>("actions_for", { paths }),
+  runAction: (id: string, paths: PathKey[]) => invoke<void>("run_action", { id, paths }),
+  /** Finder's Share menu, by the pointer. */
+  share: (paths: PathKey[]) => invoke<void>("share", { paths }),
   /** Only `eject`, for removable drives. */
   shellVerb: (target: MenuTarget, verb: "eject") => invoke<unknown>("shell_verb", { target, verb }),
   itemInfo: (path: PathKey) => invoke<ItemInfo>("item_info", { path }),

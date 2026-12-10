@@ -58,8 +58,44 @@ pub fn open_with(path: &Path) -> Result<bool> {
     asked.map_err(|e| Error::new(Code::OpenFailed, e.to_string()))?
 }
 
+/// Makes a picture the desktop's background, without the desktop asking first.
+pub fn set_wallpaper(path: &Path) -> Result<()> {
+    let file = OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_CLOEXEC).open(path)?;
+    let context = glib::MainContext::new();
+    let answer = context.with_thread_default(|| {
+        let request = Request::new()?;
+        let options = VariantDict::new(None);
+        options.insert("handle_token", &request.token);
+        options.insert("show-preview", false);
+        options.insert("set-on", "background");
+        let fds = gio::UnixFDList::new();
+        let fd = fds.append(&file).map_err(failed)?;
+        let parameters = glib::Variant::tuple_from_iter(["".to_variant(), Handle(fd).to_variant(), options.end()]);
+        let reply = request.bus.call_with_unix_fd_list_sync(
+            Some(DESKTOP),
+            OBJECT,
+            "org.freedesktop.portal.Wallpaper",
+            "SetWallpaperFile",
+            Some(&parameters),
+            Some(VariantTy::new("(o)").expect("a valid type")),
+            gio::DBusCallFlags::NONE,
+            -1,
+            Some(&fds),
+            gio::Cancellable::NONE,
+        );
+        reply.map_err(failed)?;
+        Ok::<_, Error>(request.answer(&context))
+    });
+    match answer.map_err(|e| Error::new(Code::OpenFailed, e.to_string()))?? {
+        DONE => Ok(()),
+        CANCELLED => Err(Code::Cancelled.into()),
+        _ => Err(Error::new(Code::OpenFailed, path.display().to_string())),
+    }
+}
+
 /// A portal's answers: done, cancelled by the user, or else failed.
 const DONE: u32 = 0;
+const CANCELLED: u32 = 1;
 const FAILED: u32 = 2;
 
 /// A call to a portal, which answers later.

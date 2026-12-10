@@ -19,7 +19,7 @@ const GLYPHS = {
   rotate: 0xe7ad, save: 0xe74e, saveCopy: 0xea35,
   info: 0xe946, help: 0xe897, link: 0xe71b, invert: 0xe8b3, network: 0xe8ce, disconnect: 0xe8cd, openWith: 0xe7ac, shield: 0xea18,
   picture: 0xe8b9, eject: 0xe88e, cloud: 0xe753, onDevice: 0xe930, keepOnDevice: 0xec61, group: 0xf168, folder: 0xe8b7, history: 0xe81c, fit: 0xe9a6, memo: 0xe70b,
-  minimize: 0xe921, maximize: 0xe922, restore: 0xe923, chromeClose: 0xe8bb,
+  minimize: 0xe921, maximize: 0xe922, restore: 0xe923, chromeClose: 0xe8bb, share: 0xe72d, actions: 0xe945,
 } as const;
 
 export type GlyphName = keyof typeof GLYPHS;

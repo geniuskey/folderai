@@ -1,6 +1,7 @@
 //! Explorer's "New" menu: the kinds of document that programs let users make
 //! from nothing. Only files are made here. No command from the registry runs,
-//! except Windows' own wizard for a new shortcut.
+//! except Windows' own wizard for a new shortcut. On macOS and Linux it offers
+//! plain text and the files in the templates folder, as Nautilus does.
 
 use crate::ops::{self, Report};
 use crate::{Code, Error, Result};
@@ -14,12 +15,20 @@ pub struct NewType {
     /// Lowercase, without the dot.
     pub ext: String,
     pub name: String,
+    /// Where it comes from in the templates folder, with `/` between folders.
+    /// None for the kinds that are made from nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
 }
 
-/// What Explorer offers, by name. Read once, as it rarely changes.
+/// What Explorer offers, by name. Windows' list is read once, as it rarely
+/// changes; a templates folder is read each time, as users fill it.
 pub fn types() -> Vec<NewType> {
-    static TYPES: OnceLock<Vec<NewType>> = OnceLock::new();
-    TYPES.get_or_init(imp::types).clone()
+    if cfg!(windows) {
+        static TYPES: OnceLock<Vec<NewType>> = OnceLock::new();
+        return TYPES.get_or_init(imp::types).clone();
+    }
+    imp::types()
 }
 
 /// Makes a new document of this type in `parent`, under a name that is free.
@@ -32,6 +41,17 @@ pub fn create(parent: &Path, ext: &str, label: &str) -> Result<Report> {
         return Err(Error::new(Code::InvalidName, ext));
     }
     imp::create(parent, &ext, label)
+}
+
+/// Copies a file of the templates folder into `parent`, under its own name,
+/// or a numbered one if that is taken. `template` is as `types` gives it.
+pub fn create_from(parent: &Path, template: &str) -> Result<Report> {
+    let path = Path::new(template);
+    let within = path.components().all(|c| matches!(c, std::path::Component::Normal(_)));
+    if template.is_empty() || !within {
+        return Err(Error::new(Code::InvalidName, template));
+    }
+    imp::create_from(parent, path)
 }
 
 #[cfg(windows)]
@@ -246,7 +266,7 @@ mod imp {
                 .filter(|e| seen.insert(e.clone()))
                 .filter_map(|ext| {
                     let key = shell_new(&ext, makes_file)?;
-                    Some(NewType { name: name(&ext, &key), ext })
+                    Some(NewType { name: name(&ext, &key), ext, template: None })
                 })
                 .collect();
             found.sort_by(|a, b| natural(&a.name.to_lowercase(), &b.name.to_lowercase()).then_with(|| a.ext.cmp(&b.ext)));
@@ -267,6 +287,11 @@ mod imp {
             Ok((contents(&key)?, base))
         })?;
         ops::create_file_with(parent, &format!("{base}.{ext}"), &contents)
+    }
+
+    /// Windows keeps its templates in the registry, which `create` reads.
+    pub fn create_from(_parent: &Path, template: &Path) -> Result<Report> {
+        Err(Error::new(Code::Unsupported, template.display().to_string()))
     }
 
     /// Like Explorer: an empty file that Windows' wizard then makes a shortcut of.
@@ -294,18 +319,124 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use super::*;
+    use crate::listing::natural;
+    use std::path::PathBuf;
 
-    const TEXT: &str = "Text Document";
+    /// What any editor opens empty. The page names them in the user's language.
+    const MADE_FROM_NOTHING: [(&str, &str); 2] = [("txt", "Text Document"), ("md", "Markdown Document")];
+    /// Folders in the templates folder are shown as Nautilus shows its submenus,
+    /// to this depth.
+    const DEPTH: usize = 3;
+    /// A menu longer than this is not read.
+    const MOST: usize = 200;
+    /// Templates are small; this is a mistake, or a disk image.
+    const LARGEST: u64 = 256 << 20;
 
     pub fn types() -> Vec<NewType> {
-        vec![NewType { ext: "txt".into(), name: TEXT.into() }]
+        let made = MADE_FROM_NOTHING.map(|(ext, name)| NewType { ext: ext.into(), name: name.into(), template: None });
+        let mut found = Vec::new();
+        if let Some(dir) = templates() {
+            list(&dir, Path::new(""), DEPTH, &mut found);
+        }
+        found.sort_by(|a, b| natural(&a.name.to_lowercase(), &b.name.to_lowercase()).then_with(|| a.template.cmp(&b.template)));
+        made.into_iter().chain(found).collect()
+    }
+
+    pub(super) fn list(dir: &Path, within: &Path, depth: usize, found: &mut Vec<NewType>) {
+        let Ok(entries) = std::fs::read_dir(dir.join(within)) else { return };
+        for entry in entries.flatten() {
+            if found.len() >= MOST {
+                return;
+            }
+            // Named by text, which the page sends back.
+            let Ok(name) = entry.file_name().into_string() else { continue };
+            if name.starts_with('.') || name.ends_with('~') {
+                continue;
+            }
+            let path = within.join(&name);
+            // Links are followed, as Nautilus follows them.
+            let Ok(meta) = std::fs::metadata(dir.join(&path)) else { continue };
+            if meta.is_dir() {
+                if depth > 1 {
+                    list(dir, &path, depth - 1, found);
+                }
+                continue;
+            }
+            if !meta.is_file() {
+                continue;
+            }
+            let file = Path::new(&name);
+            let ext = file.extension().and_then(|e| e.to_str()).map(str::to_lowercase).unwrap_or_default();
+            let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or(&name);
+            let folders = within.iter().filter_map(|c| c.to_str());
+            let shown: Vec<&str> = folders.chain([stem]).collect();
+            found.push(NewType { ext, name: shown.join(" › "), template: path.to_str().map(str::to_owned) });
+        }
     }
 
     pub fn create(parent: &Path, ext: &str, label: &str) -> Result<Report> {
-        if ext != "txt" {
-            return Err(Error::new(Code::Unsupported, ext.to_owned()));
+        let (_, name) = MADE_FROM_NOTHING
+            .iter()
+            .find(|(made, _)| *made == ext)
+            .ok_or_else(|| Error::new(Code::Unsupported, ext.to_owned()))?;
+        ops::create_file_with(parent, &format!("{}.{ext}", label.replace("{0}", name)), &[])
+    }
+
+    pub fn create_from(parent: &Path, template: &Path) -> Result<Report> {
+        let dir = templates().ok_or_else(|| Error::new(Code::NotFound, template.display().to_string()))?;
+        copy(&dir, parent, template)
+    }
+
+    pub(super) fn copy(dir: &Path, parent: &Path, template: &Path) -> Result<Report> {
+        let missing = || Error::new(Code::NotFound, template.display().to_string());
+        let source = dir.join(template);
+        let meta = std::fs::metadata(&source)?;
+        if !meta.is_file() {
+            return Err(missing());
         }
-        ops::create_file_with(parent, &format!("{}.txt", label.replace("{0}", TEXT)), &[])
+        if meta.len() > LARGEST {
+            return Err(Error::new(Code::TooLarge, template.display().to_string()));
+        }
+        let name = template.file_name().and_then(|n| n.to_str()).ok_or_else(missing)?;
+        let report = ops::create_file_with(parent, name, &std::fs::read(&source)?)?;
+        // A script stays one.
+        if let Some(made) = report.created.first() {
+            let _ = std::fs::set_permissions(&made.0, meta.permissions());
+        }
+        Ok(report)
+    }
+
+    /// The desktop's templates folder, which Nautilus and Dolphin read. macOS
+    /// has none of its own, so the same name in the home folder is used.
+    fn templates() -> Option<PathBuf> {
+        let home = crate::platform::home()?;
+        #[cfg(not(target_os = "macos"))]
+        if let Some(dir) = configured(&home) {
+            // Set to the home folder, it is turned off.
+            return (dir != home).then_some(dir).filter(|d| d.is_dir());
+        }
+        Some(home.join("Templates")).filter(|d| d.is_dir())
+    }
+
+    /// From `user-dirs.dirs`, which xdg-user-dirs writes in the user's language.
+    #[cfg(not(target_os = "macos"))]
+    fn configured(home: &Path) -> Option<PathBuf> {
+        let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
+        let file = config.unwrap_or_else(|| home.join(".config")).join("user-dirs.dirs");
+        user_dir(&std::fs::read_to_string(file).ok()?, "TEMPLATES", home)
+    }
+
+    /// Lines such as `XDG_TEMPLATES_DIR="$HOME/Templates"`; the path is either
+    /// absolute or starts with `$HOME`.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(super) fn user_dir(dirs: &str, name: &str, home: &Path) -> Option<PathBuf> {
+        let key = format!("XDG_{name}_DIR=");
+        let value = dirs.lines().filter_map(|l| l.trim().strip_prefix(&key)).next_back()?;
+        let value = value.trim().strip_prefix('"')?.strip_suffix('"')?.replace("\\\"", "\"");
+        if let Some(rest) = value.strip_prefix("$HOME") {
+            return Some(home.join(rest.trim_start_matches('/')));
+        }
+        Some(PathBuf::from(value)).filter(|p| p.is_absolute())
     }
 }
 
@@ -320,16 +451,79 @@ mod tests {
             assert_eq!(create(dir.path(), bad, "New {0}").unwrap_err().code, Code::InvalidName, "{bad}");
         }
         let types = types();
-        assert!(types.iter().all(|t| !t.ext.is_empty() && !t.name.is_empty() && t.ext == t.ext.to_lowercase()));
+        assert!(types.iter().all(|t| !t.name.is_empty() && t.ext == t.ext.to_lowercase()));
+        assert!(types.iter().filter(|t| t.template.is_none()).all(|t| !t.ext.is_empty()));
         if cfg!(windows) {
             return;
         }
-        assert_eq!(types, [NewType { ext: "txt".into(), name: "Text Document".into() }]);
+        let made: Vec<_> = types.iter().take(2).map(|t| (t.ext.as_str(), t.name.as_str(), t.template.is_none())).collect();
+        assert_eq!(made, [("txt", "Text Document", true), ("md", "Markdown Document", true)]);
         let first = create(dir.path(), ".TXT", "New {0}").unwrap();
         let second = create(dir.path(), "txt", "New {0}").unwrap();
         assert_eq!(first.created[0].0, dir.path().join("New Text Document.txt"));
         assert_eq!(second.created[0].0, dir.path().join("New Text Document (2).txt"));
         assert_eq!((first.chains.len(), std::fs::read(&first.created[0].0).unwrap().len()), (1, 0));
+        assert_eq!(create(dir.path(), "md", "새 {0}").unwrap().created[0].0, dir.path().join("새 Markdown Document.md"));
         assert_eq!(create(dir.path(), "docx", "New {0}").unwrap_err().code, Code::Unsupported);
+    }
+
+    #[test]
+    fn a_template_is_named_within_its_folder_only() {
+        let dir = tempfile::tempdir().unwrap();
+        for bad in ["", "..", "../x.txt", "/etc/passwd", "a/../../b", "./a"] {
+            assert_eq!(create_from(dir.path(), bad).unwrap_err().code, Code::InvalidName, "{bad}");
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn templates_are_listed_and_copied_as_nautilus_does() {
+        use std::os::unix::fs::PermissionsExt;
+        let templates = tempfile::tempdir().unwrap();
+        let t = templates.path();
+        std::fs::create_dir_all(t.join("Office/Deep/Deeper/Deepest")).unwrap();
+        std::fs::write(t.join("Letter.ODT"), b"odt").unwrap();
+        std::fs::write(t.join("Empty file"), b"").unwrap();
+        std::fs::write(t.join(".hidden.txt"), b"").unwrap();
+        std::fs::write(t.join("Letter.ODT~"), b"").unwrap();
+        std::fs::write(t.join("Office/Sheet.ods"), b"ods").unwrap();
+        std::fs::write(t.join("Office/Deep/Deeper/Deepest/Lost.txt"), b"").unwrap();
+        std::fs::write(t.join("script.sh"), b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(t.join("script.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut found = Vec::new();
+        imp::list(t, Path::new(""), 3, &mut found);
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        let listed: Vec<_> = found.iter().map(|f| (f.ext.as_str(), f.name.as_str(), f.template.as_deref().unwrap())).collect();
+        assert_eq!(
+            listed,
+            [
+                ("", "Empty file", "Empty file"),
+                ("odt", "Letter", "Letter.ODT"),
+                ("ods", "Office › Sheet", "Office/Sheet.ods"),
+                ("sh", "script", "script.sh"),
+            ]
+        );
+        let into = tempfile::tempdir().unwrap();
+        let first = imp::copy(t, into.path(), Path::new("Office/Sheet.ods")).unwrap();
+        let second = imp::copy(t, into.path(), Path::new("Office/Sheet.ods")).unwrap();
+        assert_eq!(first.created[0].0, into.path().join("Sheet.ods"));
+        assert_eq!(second.created[0].0, into.path().join("Sheet (2).ods"));
+        assert_eq!(std::fs::read(&first.created[0].0).unwrap(), b"ods");
+        let script = imp::copy(t, into.path(), Path::new("script.sh")).unwrap();
+        assert_eq!(std::fs::metadata(&script.created[0].0).unwrap().permissions().mode() & 0o777, 0o755);
+        assert_eq!(imp::copy(t, into.path(), Path::new("Office")).unwrap_err().code, Code::NotFound);
+        assert_eq!(imp::copy(t, into.path(), Path::new("gone.txt")).unwrap_err().code, Code::NotFound);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn reads_the_templates_folder_from_user_dirs() {
+        let home = Path::new("/home/kim");
+        let dirs = "# written by xdg-user-dirs-update\nXDG_DESKTOP_DIR=\"$HOME/바탕화면\"\nXDG_TEMPLATES_DIR=\"$HOME/템플릿\"\n";
+        assert_eq!(imp::user_dir(dirs, "TEMPLATES", home), Some(home.join("템플릿")));
+        assert_eq!(imp::user_dir("XDG_TEMPLATES_DIR=\"$HOME/\"", "TEMPLATES", home), Some(home.to_path_buf()));
+        assert_eq!(imp::user_dir("XDG_TEMPLATES_DIR=\"/srv/t\"", "TEMPLATES", home), Some("/srv/t".into()));
+        assert_eq!(imp::user_dir("XDG_TEMPLATES_DIR=\"rel\"", "TEMPLATES", home), None);
+        assert_eq!(imp::user_dir("XDG_DESKTOP_DIR=\"$HOME/D\"", "TEMPLATES", home), None);
     }
 }

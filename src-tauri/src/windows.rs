@@ -261,7 +261,7 @@ impl App {
     }
 }
 
-async fn on_main<T: Send + 'static>(
+pub(crate) async fn on_main<T: Send + 'static>(
     window: &WebviewWindow,
     f: impl FnOnce(&WebviewWindow, &App) -> Result<T> + Send + 'static,
 ) -> Result<T> {

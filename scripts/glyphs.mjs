@@ -23,6 +23,7 @@ const FLUENT = {
   shield: "shield", picture: "image", eject: "arrow_eject", cloud: "cloud", onDevice: "checkmark_circle",
   keepOnDevice: "checkmark_circle", group: "group", folder: "folder", history: "history", fit: "arrow_fit",
   memo: "note", minimize: "subtract", maximize: "maximize", restore: "square_multiple", chromeClose: "dismiss",
+  share: "share", actions: "flash",
 };
 const FILLED = new Set(["pinnedFill", "keepOnDevice"]);
 

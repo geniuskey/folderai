@@ -47,6 +47,7 @@ use folderai_core::search::{Options, Search, SearchSummary};
 use folderai_core::semantic::{self, Semantic, SemanticStatus};
 use folderai_core::settings::{Favorite, Settings};
 use folderai_core::shell_menu::Target as MenuTarget;
+use folderai_core::actions;
 use folderai_core::shell_new::{self, NewType};
 use folderai_core::recent::RecentStore;
 use folderai_core::rules::{RuleStore, Schedule};
@@ -1079,9 +1080,12 @@ async fn new_types(app: State<'_, Shared>) -> Result<Vec<NewType>> {
 /// `label` names a new file after its type, as in `New {0}`. A new shortcut
 /// is up to Windows' wizard, so it cannot be undone here.
 #[tauri::command]
-async fn create_new(app: State<'_, Shared>, parent: PathKey, ext: String, label: String) -> Result<Report> {
+async fn create_new(app: State<'_, Shared>, parent: PathKey, ext: String, label: String, template: Option<String>) -> Result<Report> {
     pool(app, move |app| {
-        let report = shell_new::create(&parent.0, &ext, &label)?;
+        let report = match &template {
+            Some(template) => shell_new::create_from(&parent.0, template)?,
+            None => shell_new::create(&parent.0, &ext, &label)?,
+        };
         let wizard = ext.trim_start_matches('.').eq_ignore_ascii_case("lnk");
         Ok(if wizard { app.finished(report) } else { app.recorded(history::Kind::Create, report) })
     })
@@ -1129,12 +1133,66 @@ async fn run_as_admin(app: State<'_, Shared>, path: PathKey) -> Result<()> {
 }
 
 #[tauri::command]
-async fn set_wallpaper(app: State<'_, Shared>, path: PathKey) -> Result<()> {
-    pool(app, move |_| {
-        std::fs::symlink_metadata(paths::io(&path.0))?;
-        platform::set_wallpaper(&path.0)
-    })
-    .await
+async fn set_wallpaper(app: State<'_, Shared>, window: WebviewWindow, path: PathKey) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app;
+        std::fs::symlink_metadata(&path.0)?;
+        windows::on_main(&window, move |_, _| platform::set_wallpaper(&path.0)).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        pool(app, move |_| {
+            std::fs::symlink_metadata(paths::io(&path.0))?;
+            platform::set_wallpaper(&path.0)
+        })
+        .await
+    }
+}
+
+/// Quick Actions on macOS, and the file managers' scripts on Linux.
+#[tauri::command]
+async fn actions_for(app: State<'_, Shared>, paths: Vec<PathKey>) -> Result<Vec<actions::Action>> {
+    pool(app, move |_| Ok(actions::list(&paths.into_iter().map(|p| p.0).collect::<Vec<_>>()))).await
+}
+
+#[tauri::command]
+async fn run_action(
+    app: State<'_, Shared>,
+    window: WebviewWindow,
+    id: String,
+    paths: Vec<PathKey>,
+) -> Result<()> {
+    let items: Vec<PathBuf> = paths.into_iter().map(|p| p.0).collect();
+    // Scripts start where the items are, as Nautilus starts them.
+    let folder = items.first().and_then(|p| p.parent()).map(Path::to_path_buf).ok_or_else(|| Error::from(Code::InvalidPath))?;
+    // AppKit hands the files to the service from its main thread.
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app;
+        windows::on_main(&window, move |_, _| actions::run(&id, &items, &folder)).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        pool(app, move |_| actions::run(&id, &items, &folder)).await
+    }
+}
+
+/// Finder's Share menu, by the pointer.
+#[tauri::command]
+async fn share(window: WebviewWindow, paths: Vec<PathKey>) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let items: Vec<PathBuf> = paths.into_iter().map(|p| p.0).collect();
+        windows::on_main(&window, move |window, _| platform::share(handle(window), &items)).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, paths);
+        Err(Code::Unsupported.into())
+    }
 }
 
 #[tauri::command]
@@ -2210,6 +2268,9 @@ fn main() {
             apps_for,
             open_with_app,
             set_wallpaper,
+            actions_for,
+            run_action,
+            share,
             item_info,
             item_properties,
             open_with,
