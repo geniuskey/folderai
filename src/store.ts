@@ -18,13 +18,13 @@ import { forgetAllViews, forgetView, ownView, rememberView, viewFor } from "./fo
 import type { FolderView } from "./folderViews";
 import { iconSizeIn, layout, setLayout } from "./layout";
 import { mcpChangeText } from "./mcp";
-import { sameNetworkPath } from "./network";
+import { sameNetworkPath, typedServer } from "./network";
 import type { McpChange } from "./mcp";
 import type { Layout, View } from "./layout";
 import { splashStep } from "./splash";
 import { describeStep } from "./ui/proposal";
 import { dateGroupStarts } from "./ui/groups";
-import { WINDOWS } from "./os";
+import { MAC, WINDOWS } from "./os";
 
 /** The "This PC" page. It holds no files, so no file command accepts it. */
 export const THIS_PC: PathKey = "";
@@ -242,6 +242,11 @@ export const isRecent = (query: string) => query.trim().toLowerCase() === RECENT
 /** An internal tab location that is never sent to the file search engine. */
 const APP_FAVORITES = "\0apps";
 export const onAppFavorites = ({ path, query }: Stop) => path === THIS_PC && query === APP_FAVORITES;
+const SERVER = "\0server:";
+/** The server whose shares are shown, as Explorer shows `\\server`. */
+export const serverOf = ({ path, query }: Stop) => (path === THIS_PC && query.startsWith(SERVER) ? query.slice(SERVER.length) : null);
+/** How the address bar writes a server on this system. */
+export const serverAddress = (host: string) => (WINDOWS ? `\\\\${host}` : `smb://${host}`);
 /** Whether a search has a `recent:` term, and so has an order of its own. */
 export const hasRecentTerm = (query: string) => /(^|[\s|<!])recent:/i.test(query);
 /** Whether a search looks for files by meaning, which come closest first. */
@@ -266,6 +271,8 @@ export const shownDrives = () => drives.value.filter((d) => !d.empty || settings
 export function tabTitle(tab: Tab): string {
   const { place, query } = tab;
   if (onAppFavorites(tab)) return t("appFavorites");
+  const server = serverOf(tab);
+  if (server !== null) return serverAddress(server);
   if (!place) return "…";
   if (isRecent(query)) return t("recentItems");
   if (query) return t("resultsIn", query, placeName(place));
@@ -721,7 +728,7 @@ async function load(
     ...(moved ? { listing: null, total: 0, groups: [], error: null, selected: new Set<number>(), cursor: 0, anchor: 0, contains: null, focus: null, place: null, search: null, scanStarting: null, git: null } : {}),
     ...(moved && !keepNode ? { node: null } : {}),
   });
-  if (onAppFavorites({ path, query })) return patch(id, { place: thisPc, loading: false });
+  if (onAppFavorites({ path, query }) || serverOf({ path, query }) !== null) return patch(id, { place: thisPc, loading: false });
   if (path === THIS_PC) {
     patch(id, { place: thisPc });
     drives.value = await api.drives().catch(() => drives.peek());
@@ -946,6 +953,24 @@ export async function goToText(id: number, text: string) {
     await navigate(id, THIS_PC);
     return true;
   }
+  const server = typedServer(text);
+  if (server !== null) {
+    if (!MAC) {
+      await go(id, { path: THIS_PC, query: SERVER + server });
+      return true;
+    }
+    // Finder's own window picks the share, which is mounted.
+    let shares;
+    try {
+      shares = await api.serverShares(server);
+    } catch (error) {
+      if (!current()) return false;
+      throw error;
+    }
+    if (!current()) return false;
+    if ("opened" in shares) await navigate(id, shares.opened);
+    return true;
+  }
   const path = getTab(id)?.path;
   let target;
   try {
@@ -964,7 +989,8 @@ export function editAddress(id: number) {
   if (!tab || address.peek()?.tab === id) return;
   // A path without a text form starts empty instead of showing its key.
   const path = tab.place?.display ?? (tab.path.startsWith("\0") ? "" : tab.path);
-  address.value = { tab: id, text: tab.path === THIS_PC ? t("thisPc") : path };
+  const server = serverOf(tab);
+  address.value = { tab: id, text: server !== null ? serverAddress(server) : tab.path === THIS_PC ? t("thisPc") : path };
 }
 
 export async function setSort(id: number, sort: SortBy) {
@@ -1943,8 +1969,7 @@ export async function addNetworkLocation(input: string, letter: string | null) {
   dialog.value = null;
   if (letter === null) {
     networkPaths.value = { ...networkPaths.peek(), [address]: path };
-    await changeNetwork((list) => (list.some((p) => sameNetworkPath(p, address)) ? list : [...list, address]));
-    if (!layout.peek().showNetwork) setLayout({ showNetwork: true });
+    await addToNetwork(address);
   }
   await refreshDrives();
   await navigate(activeId.peek(), path);
@@ -1976,6 +2001,12 @@ export async function openNetwork(id: number, address: string, where: "here" | "
   } catch (e) {
     unlessCancelled(e);
   }
+}
+
+/** Puts a location under Network, as the dialog does without a drive letter. */
+export async function addToNetwork(address: string) {
+  await changeNetwork((list) => (list.some((p) => sameNetworkPath(p, address)) ? list : [...list, address]));
+  if (!layout.peek().showNetwork) setLayout({ showNetwork: true });
 }
 
 /** Takes a location off Network. The system keeps any password it was given. */

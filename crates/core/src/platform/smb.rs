@@ -13,9 +13,21 @@ pub fn share_mount(share: &Share) -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-pub use netfs::mount_share;
+pub use netfs::{mount_share, pick_share};
 #[cfg(not(target_os = "macos"))]
-pub use gvfs::mount_share;
+pub use gvfs::{mount_share, server_shares};
+
+/// Finder shows its own window to pick a share instead.
+#[cfg(target_os = "macos")]
+pub fn server_shares(_window: isize, _host: &str) -> Result<Vec<String>> {
+    Err(Code::Unsupported.into())
+}
+
+/// GNOME's Files lists the shares as folders instead.
+#[cfg(not(target_os = "macos"))]
+pub fn pick_share(_window: isize, _url: &str) -> Result<PathBuf> {
+    Err(Code::Unsupported.into())
+}
 
 /// Finder's way: NetFS mounts it under /Volumes, showing its own sign-in
 /// window if the server wants one.
@@ -44,7 +56,19 @@ mod netfs {
     const USER_CANCELED: i32 = -128;
 
     pub fn mount_share(_window: isize, share: &Share) -> Result<PathBuf> {
-        let address = share.url()?;
+        mount(&share.url()?, || super::super::mounts::share_mount(share))
+    }
+
+    /// `smb://host` without a share: NetFS shows the shares to pick from,
+    /// as Finder's "Connect to Server" does, and mounts the one picked.
+    pub fn pick_share(_window: isize, url: &str) -> Result<PathBuf> {
+        mount(url, || None)
+    }
+
+    /// Where `address` was mounted; `mounted` finds it if NetFS says only
+    /// that it already was.
+    fn mount(address: &str, mounted: impl FnOnce() -> Option<PathBuf>) -> Result<PathBuf> {
+        let address = address.to_owned();
         let url = NSURL::URLWithString(&NSString::from_str(&address)).ok_or_else(|| Error::new(Code::InvalidPath, address.clone()))?;
         // `kNAUIOptionKey`: `kNAUIOptionAllowUI`, so that it may ask for a password.
         let open: Retained<NSMutableDictionary<NSString, NSString>> = NSMutableDictionary::new();
@@ -65,7 +89,7 @@ mod netfs {
         let points = unsafe { Retained::<NSArray<NSString>>::from_raw(points.cast()) };
         let first = points.and_then(|p| p.firstObject()).map(|p| PathBuf::from(p.to_string()));
         match code {
-            0 | libc::EEXIST => first.or_else(|| super::super::mounts::share_mount(share)).ok_or_else(|| Error::new(Code::OpenFailed, address)),
+            0 | libc::EEXIST => first.or_else(mounted).ok_or_else(|| Error::new(Code::OpenFailed, address)),
             USER_CANCELED | libc::ECANCELED => Err(Code::Cancelled.into()),
             c if c > 0 => Err(Error::new(Code::OpenFailed, format!("{address}: {}", std::io::Error::from_raw_os_error(c)))),
             c => Err(Error::new(Code::OpenFailed, format!("{address}: {c}"))),
@@ -103,8 +127,37 @@ mod gvfs {
 
         pub fn mount_share(window: isize, share: &Share) -> Result<PathBuf> {
             let address = share.url()?;
+            mount(window, &address)?;
+            // Without GVfs's FUSE bridge it has no path to open.
+            gio::File::for_uri(&address).path().ok_or_else(|| Error::new(Code::Gvfs, address))
+        }
+
+        /// The shares of `smb://host/`, which GVfs lists as its folders once
+        /// it has browsed the server, asking for a password if it must.
+        pub fn server_shares(window: isize, host: &str) -> Result<Vec<String>> {
+            let address = crate::network::server_url(host)?;
+            let list = || -> std::result::Result<Vec<String>, glib::Error> {
+                let children = gio::File::for_uri(&address).enumerate_children(
+                    "standard::name,standard::display-name",
+                    gio::FileQueryInfoFlags::NONE,
+                    gio::Cancellable::NONE,
+                )?;
+                let names = children.filter_map(|info| info.ok()).map(|info| info.display_name().to_string());
+                Ok(names.filter(|n| !n.ends_with('$')).collect())
+            };
+            match list() {
+                Ok(names) => return Ok(names),
+                Err(e) if e.matches(gio::IOErrorEnum::NotMounted) => {}
+                Err(e) if e.matches(gio::IOErrorEnum::NotSupported) => return Err(Error::new(Code::Gvfs, e.message())),
+                Err(e) => return Err(Error::new(Code::OpenFailed, format!("{address}: {}", e.message()))),
+            }
+            mount(window, &address)?;
+            list().map_err(|e| Error::new(Code::OpenFailed, format!("{address}: {}", e.message())))
+        }
+
+        fn mount(window: isize, address: &str) -> Result<()> {
             let (done, result) = mpsc::channel();
-            let uri = address.clone();
+            let uri = address.to_owned();
             // GTK's sign-in window belongs on the main thread.
             glib::MainContext::default().invoke(move || {
                 let parent = (window != 0 && gtk::is_initialized_main_thread())
@@ -120,10 +173,9 @@ mod gvfs {
                 Ok(Err((Some(gio::IOErrorEnum::FailedHandled | gio::IOErrorEnum::Cancelled), _))) => return Err(Code::Cancelled.into()),
                 Ok(Err((Some(gio::IOErrorEnum::NotSupported), message))) => return Err(Error::new(Code::Gvfs, message)),
                 Ok(Err((_, message))) => return Err(Error::new(Code::OpenFailed, format!("{address}: {message}"))),
-                Err(_) => return Err(Error::new(Code::OpenFailed, address)),
+                Err(_) => return Err(Error::new(Code::OpenFailed, address.to_owned())),
             }
-            // Without GVfs's FUSE bridge it has no path to open.
-            gio::File::for_uri(&address).path().ok_or_else(|| Error::new(Code::Gvfs, address))
+            Ok(())
         }
     }
 }

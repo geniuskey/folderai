@@ -23,3 +23,9 @@ function decode(part: string) {
 /** The same location, as Windows compares UNC paths. */
 export const sameNetworkPath = (a: string, b: string) =>
   a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
+
+/** `\\server` or `smb://server` alone, without a share. */
+export function typedServer(text: string): string | null {
+  const host = /^\s*"?(?:\\\\|smb:\/\/)([^\\/\s"?]+)[\\/]?"?\s*$/i.exec(text)?.[1];
+  return host && host !== "." ? host : null;
+}

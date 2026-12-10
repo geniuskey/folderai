@@ -1,11 +1,11 @@
 import { toggleCompare } from "../folderCompare";
 import { t } from "../i18n";
 import { focusPane, toggleSplit } from "../split";
-import { activeId, analyzing, comparing, onAppFavorites, onDrives, tabs, tabTitle } from "../store";
+import { activeId, analyzing, comparing, onAppFavorites, onDrives, serverOf, tabs, tabTitle } from "../store";
 import type { Tab } from "../store";
 import { FileList } from "./FileList";
 import { FileIcon, Glyph, placeIcon } from "./Icon";
-import { Drives } from "./Places";
+import { Drives, Shares } from "./Places";
 import { Analysis, AppFavorites } from "./lazy";
 import { CompareBar } from "./FolderCompare";
 import { Splitter } from "./Splitter";
@@ -56,7 +56,8 @@ function Pane({ tab, on, close }: { tab: Tab; on: boolean; close?: () => void })
         )}
       </header>
       <div class={`pane-body${analysis ? " split" : ""}${analysis && on ? " charted" : ""}`}>
-        {onAppFavorites(tab) ? <AppFavorites /> : onDrives(tab) ? <Drives tab={tab} /> : <FileList key={`list-${tab.id}`} tab={tab} />}
+        {onAppFavorites(tab) ? <AppFavorites /> : onDrives(tab) ? <Drives tab={tab} />
+          : serverOf(tab) !== null ? <Shares tab={tab} host={serverOf(tab)!} /> : <FileList key={`list-${tab.id}`} tab={tab} />}
         {analysis && on && <Analysis key={`analysis-${tab.id}`} tab={tab} />}
       </div>
     </section>

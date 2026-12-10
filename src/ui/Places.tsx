@@ -4,11 +4,12 @@ import { dragFiles, favoriteSpot, follow, showFavoriteDrop } from "../drag";
 import { isGroup } from "../favorites";
 import type { Spot } from "../favorites";
 import { bytes } from "../format";
-import { t } from "../i18n";
+import { api } from "../api";
+import { errorText, t } from "../i18n";
 import { layout } from "../layout";
 import { networkName } from "../network";
 import {
-  activeId, askClearRecent, askNetworkLocation, drives, networkPaths, openNetwork, refreshNetwork, askTrash, driveName, endRenameGroup, endRenamePlace, favorites, foldersChanged, goBack, moveFavoriteGroup, navigate, newFavoriteGroup,
+  activeId, addToNetwork, askClearRecent, askNetworkLocation, asError, copyPath, drives, networkPaths, openNetwork, refreshNetwork, serverAddress, askTrash, driveName, endRenameGroup, endRenamePlace, favorites, foldersChanged, goBack, moveFavoriteGroup, navigate, newFavoriteGroup,
   newTab, placeFavorites, placeName, renamingGroup, renamingPlace, ungroupFavorites, fail, isFixed, isRecent, onAppFavorites, showAppFavorites, showRecent, newWindow, notify, placeAt, placeProperties, reveal, settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
 } from "../store";
 import type { Section, Tab } from "../store";
@@ -499,6 +500,84 @@ ${t("freeOf", bytes(drive!.free!), bytes(drive!.total!))}`}
         </ul>
       )}
     </li>
+  );
+}
+
+type ServerShare = { name: string; address: string };
+
+/** What `\\server` shows, as in Explorer: the folders it shares. */
+export function Shares({ tab, host }: { tab: Tab; host: string }) {
+  const [shares, setShares] = useState<ServerShare[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setShares(null);
+    setError(null);
+    api.serverShares(host).then(
+      (found) => {
+        if (!live) return;
+        if ("list" in found) setShares(found.list);
+        else void navigate(tab.id, found.opened);
+      },
+      (e) => live && setError(asError(e).code === "cancelled" ? "" : errorText(asError(e).code)),
+    );
+    return () => void (live = false);
+  }, [host, tries]);
+  const menu = (e: MouseEvent, share: ServerShare) => {
+    e.preventDefault();
+    openAt(e.clientX, e.clientY, [
+      { label: t("open"), icon: "open", run: () => openNetwork(tab.id, share.address), main: true },
+      { label: t("openNewTab"), icon: "newTab", run: () => openNetwork(tab.id, share.address, "tab") },
+      { label: t("openNewWindow"), icon: "newWindow", run: () => openNetwork(tab.id, share.address, "window") },
+      { label: t("addToNetwork"), icon: "pin", run: () => addToNetwork(share.address), line: true },
+      { label: t("copyPath"), icon: "path", run: () => copyPath({ display: share.address }) },
+    ], undefined, e.currentTarget as HTMLElement);
+  };
+  return (
+    <section
+      id={activeId.value === tab.id ? "list" : undefined}
+      class="this-pc shares"
+      tabIndex={-1}
+      aria-label={serverAddress(host)}
+      aria-busy={shares === null && error === null}
+      onKeyDown={(e) => {
+        if (e.altKey || e.ctrlKey) return;
+        if (e.key === "ArrowRight" || e.key === "ArrowDown") focusNext(e, ".drive", 1);
+        else if (e.key === "ArrowLeft" || e.key === "ArrowUp") focusNext(e, ".drive", -1);
+        else if (e.key === "Backspace") void goBack(tab.id);
+        else if (e.key === "F5") setTries(tries + 1);
+      }}
+    >
+      <h2>{t("sharesOn", serverAddress(host))} {shares && <span class="muted">({shares.length})</span>}</h2>
+      {shares === null && error === null && <p class="muted">{t("loading")}</p>}
+      {error !== null && (
+        <p class="warning" role="alert">
+          {error || t("err_cancelled")} <button class="standard" onClick={() => setTries(tries + 1)}>{t("tryAgain")}</button>
+        </p>
+      )}
+      {shares?.length === 0 && <p class="muted">{t("noShares")}</p>}
+      <div class="drive-grid">
+        {shares?.map((share) => {
+          const open = (e?: MouseEvent) => void openNetwork(tab.id, share.address, e?.ctrlKey ? "window" : "here");
+          return (
+            <button
+              key={share.address} class="drive" title={share.address}
+              onDblClick={open}
+              onClick={(e) => e.detail === 0 && open()}
+              onAuxClick={(e) => e.button === 1 && void openNetwork(tab.id, share.address, "tab")}
+              onContextMenu={(e) => menu(e, share)}
+            >
+              <span class="share-icon" aria-hidden="true"><Glyph name="network" /></span>
+              <span class="drive-info">
+                <span class="text">{share.name}</span>
+                <small>{share.address}</small>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 

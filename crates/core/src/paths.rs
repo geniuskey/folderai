@@ -132,6 +132,11 @@ pub fn parse_user_path(text: &str) -> Result<PathBuf> {
     if trimmed.is_empty() || trimmed.contains('\0') {
         return Err(bad());
     }
+    // As copied from a browser or another app.
+    if trimmed.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("file:")) {
+        let path = url::Url::parse(trimmed).ok().and_then(|url| url.to_file_path().ok()).ok_or_else(bad)?;
+        return if path.is_absolute() && !is_device(&path) { Ok(path) } else { Err(bad()) };
+    }
     if cfg!(windows) {
         if let Some(rest) = trimmed.strip_prefix(r"\\?\") {
             let plain = match rest.strip_prefix(r"UNC\") {
@@ -278,6 +283,21 @@ mod tests {
         for s in ["", "a", "../x", "\0zz", "\0é000", "a\0b", "\x000000"] {
             assert!(PathKey::decode(s).is_err(), "{s:?}");
         }
+    }
+
+    #[test]
+    fn file_urls_are_paths() {
+        let (url, want) = if cfg!(windows) {
+            ("file:///C:/Users/%EA%B9%80/My%20Docs/a.txt", PathBuf::from(r"C:\Users\김\My Docs\a.txt"))
+        } else {
+            ("FILE:///home/%EA%B9%80/My%20Docs/a.txt", PathBuf::from("/home/김/My Docs/a.txt"))
+        };
+        assert_eq!(parse_user_path(&format!(" \"{url}\" ")).unwrap(), want);
+        #[cfg(windows)]
+        assert_eq!(parse_user_path("file://server/share/a").unwrap(), PathBuf::from(r"\\server\share\a"));
+        // Another computer's file has no path here.
+        #[cfg(not(windows))]
+        assert!(parse_user_path("file://nas/share/a").is_err());
     }
 
     #[test]

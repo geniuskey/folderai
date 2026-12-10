@@ -1154,6 +1154,12 @@ async fn open_network_location(app: State<'_, Shared>, window: WebviewWindow, ad
     pool(app, move |_| network::open(handle(&window), &address)).await
 }
 
+/// The folders a server shares, or on macOS the one picked in Finder's window.
+#[tauri::command]
+async fn server_shares(app: State<'_, Shared>, window: WebviewWindow, host: String) -> Result<network::Shares> {
+    pool(app, move |_| network::server_shares(handle(&window), &host)).await
+}
+
 /// Where each location under Network is mounted now, if it is.
 #[tauri::command]
 async fn network_mounts(app: State<'_, Shared>, addresses: Vec<String>) -> Result<Vec<Option<PathKey>>> {
@@ -2148,6 +2154,7 @@ fn main() {
             add_network_location,
             open_network_location,
             network_mounts,
+            server_shares,
             cloud_pin,
             rename_each,
             compress,

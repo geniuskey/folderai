@@ -10,7 +10,7 @@ import { DEFAULTS, layout, setLayout, TOOL_GROUP_NAMES, TOOL_GROUPS, VIEWS } fro
 import type { Tool, View } from "../layout";
 import {
   active, activeId, address, fail, openInCode, openTerminal, panes, showChanged, analyzing, askTrash, asError, busy, clipboard, closeTab, copyPaths, createFolder, cycleTab, dialog,
-  driveName, editAddress, favorites, getTab, goBack, goForward, goToText, goUp, inFolder, job, navigate, newTab, newWindow, onAppFavorites, onDrives, paste,
+  driveName, editAddress, favorites, getTab, goBack, goForward, goToText, goUp, inFolder, job, navigate, newTab, newWindow, onAppFavorites, onDrives, paste, serverOf,
   placeName, reload, reopenTab, revealInTree, selectAll, settings, shellMenu, shownDrives, showProperties, startRename, subfolders, tabs,
   tabTitle, THIS_PC, toast, toClipboard, toggleAnalysis, toggleAssistant, toggleFullscreen, travel, undo, openHelp,
   settingsPane, toggleSettings,
@@ -26,7 +26,7 @@ import { dropDown, dropDownLater, Menu, openAt, openClipHistory, openSort, openV
 import type { Item } from "./commands";
 import { Analysis, AppFavorites, Assistant, Diagnosis, Dialogs, Palette, PreviewPane, SettingsPane } from "./lazy";
 import { QuickLook } from "./QuickLook";
-import { Drives, Sidebar } from "./Places";
+import { Drives, Shares, Sidebar } from "./Places";
 import { focusSearch, interpreting, SearchBox, SearchChips } from "./SearchBox";
 import { SplitView } from "./SplitView";
 import { MemoPrompt, TagPrompt } from "./Tags";
@@ -67,6 +67,7 @@ export function Shell() {
   if (!tab) return null;
   const pc = onDrives(tab);
   const launcher = onAppFavorites(tab);
+  const server = serverOf(tab);
   const analysis = analyzing(tab);
   const {
     side, files, aside, assistant, previewPane, detailsPane, name, location, modified, type, size, created, status: statusColumn, git, sidebar, compact,
@@ -88,7 +89,8 @@ export function Shell() {
         <SplitView ids={panes.value} />
       ) : (
         <main class={analysis ? "main split" : "main"}>
-          {launcher ? <AppFavorites key={`apps-${tab.id}`} /> : pc ? <Drives tab={tab} /> : <FileList key={`list-${tab.id}`} tab={tab} />}
+          {launcher ? <AppFavorites key={`apps-${tab.id}`} /> : pc ? <Drives tab={tab} /> : server !== null ? <Shares tab={tab} host={server} />
+            : <FileList key={`list-${tab.id}`} tab={tab} />}
           {analysis && <Analysis key={`analysis-${tab.id}`} tab={tab} />}
         </main>
       )}

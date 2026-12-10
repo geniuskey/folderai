@@ -122,6 +122,53 @@ impl Share {
     }
 }
 
+/// `smb://host/`, the server itself.
+pub fn server_url(host: &str) -> Result<String> {
+    smb_url(host, [])
+}
+
+/// A folder a server shares, and its address on this system.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ServerShare {
+    pub name: String,
+    pub address: String,
+}
+
+/// What typing a server's address alone gives.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Shares {
+    /// Its shares, as Explorer and GNOME's Files list them.
+    List(Vec<ServerShare>),
+    /// The one picked in Finder's own window, mounted.
+    Opened(PathKey),
+}
+
+/// The folders that `host` shares. macOS has Finder's window to pick one
+/// instead, and mounts it. The server may want a name and password first.
+pub fn server_shares(window: isize, host: &str) -> Result<Shares> {
+    let host = host.trim();
+    if host.is_empty() || host.contains(['\\', '/', '?']) || host.chars().any(char::is_whitespace) || host == "." {
+        return Err(Error::new(Code::InvalidPath, host.to_owned()));
+    }
+    if cfg!(target_os = "macos") {
+        return Ok(Shares::Opened(PathKey(platform::pick_share(window, &server_url(host)?)?)));
+    }
+    let mut list = platform::server_shares(window, host)?
+        .into_iter()
+        .map(|name| {
+            let address = if cfg!(windows) {
+                format!(r"\\{host}\{name}")
+            } else {
+                Share { host: host.to_owned(), share: name.clone(), rest: Vec::new() }.address()?
+            };
+            Ok(ServerShare { name, address })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    list.sort_by_key(|s| s.name.to_lowercase());
+    Ok(Shares::List(list))
+}
+
 fn smb_url<'a>(host: &str, parts: impl IntoIterator<Item = &'a String>) -> Result<String> {
     let invalid = || Error::new(Code::InvalidPath, host.to_owned());
     let mut url = url::Url::parse(&format!("smb://{host}/")).map_err(|_| invalid())?;
@@ -175,11 +222,12 @@ pub fn connect(window: isize, input: &str, letter: Option<char>) -> Result<Conne
     }
 }
 
-/// Where to open a location under Network. A shared folder outside Windows
-/// is mounted first if it is not already, which can ask for a password.
+/// Where to open a location under Network. Windows connects first if a
+/// password is what is missing; elsewhere a shared folder is mounted first
+/// if it is not already. Either can ask for a password.
 pub fn open(window: isize, address: &str) -> Result<PathKey> {
     if cfg!(windows) {
-        return Ok(PathKey(PathBuf::from(address)));
+        return Ok(reach_unc(window, address)?.unwrap_or_else(|| PathKey(PathBuf::from(address))));
     }
     mount(window, &Share::parse(address)?)
 }
@@ -330,6 +378,14 @@ mod tests {
         }
         assert_eq!(share_root(r"\\server\share\a\b"), r"\\server\share");
         assert_eq!(share_root(r"\\server\share"), r"\\server\share");
+    }
+
+    #[test]
+    fn servers_are_named_alone() {
+        assert_eq!(server_url("192.168.0.10").unwrap(), "smb://192.168.0.10/");
+        for wrong in ["", " ", "a b", r"a\b", "a/b", "?", "."] {
+            assert_eq!(server_shares(0, wrong).unwrap_err().code, Code::InvalidPath, "{wrong}");
+        }
     }
 
     #[test]

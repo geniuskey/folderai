@@ -927,6 +927,78 @@ mod imp {
         }
     }
 
+    /// The folders `\\host` shares, as Explorer lists them: disks only,
+    /// without the hidden ones such as `C$`. When the server wants a name
+    /// and password, Windows asks for them once, as it does for a path.
+    pub fn server_shares(window: isize, host: &str) -> Result<Vec<String>> {
+        use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_LOGON_FAILURE};
+        match list_shares(host) {
+            Err(c) if c == ERROR_ACCESS_DENIED.0 || c == ERROR_LOGON_FAILURE.0 => {
+                connect_network(window, &format!(r"\\{host}\IPC$"), None)?;
+                list_shares(host)
+            }
+            listed => listed,
+        }
+        .map_err(|c| {
+            let e = std::io::Error::from_raw_os_error(c as i32);
+            Error::new(if e.kind() == std::io::ErrorKind::NotFound { Code::NotFound } else { Code::OpenFailed }, format!(r"\\{host}: {e}"))
+        })
+    }
+
+    fn list_shares(host: &str) -> std::result::Result<Vec<String>, u32> {
+        use windows::Win32::NetworkManagement::NetManagement::{NetApiBufferFree, MAX_PREFERRED_LENGTH};
+        use windows::Win32::Storage::FileSystem::{NetShareEnum, SHARE_INFO_1, STYPE_DISKTREE, STYPE_MASK, STYPE_SPECIAL};
+        let server: Vec<u16> = format!(r"\\{host}").encode_utf16().chain([0]).collect();
+        let mut buffer: *mut u8 = std::ptr::null_mut();
+        let (mut read, mut total) = (0_u32, 0_u32);
+        let code = unsafe { NetShareEnum(PCWSTR(server.as_ptr()), 1, &mut buffer, MAX_PREFERRED_LENGTH, &mut read, &mut total, None) };
+        let shares = if buffer.is_null() {
+            Vec::new()
+        } else {
+            // SAFETY: level 1 fills the buffer with `read` SHARE_INFO_1, freed below.
+            let all = unsafe { std::slice::from_raw_parts(buffer as *const SHARE_INFO_1, read as usize) };
+            let disks = all.iter().filter(|s| s.shi1_type.0 & STYPE_MASK.0 == STYPE_DISKTREE.0 && s.shi1_type.0 & STYPE_SPECIAL.0 == 0);
+            let names = disks.filter_map(|s| unsafe { s.shi1_netname.to_string() }.ok()).filter(|n| !n.ends_with('$')).collect();
+            unsafe { NetApiBufferFree(Some(buffer.cast())) };
+            names
+        };
+        if code == 0 { Ok(shares) } else { Err(code) }
+    }
+
+    /// Finder's own window to pick a share; Windows lists them instead.
+    pub fn pick_share(_window: isize, _url: &str) -> Result<PathBuf> {
+        Err(Code::Unsupported.into())
+    }
+
+    /// The folder on disk that `shell:startup` and the like name, and any
+    /// folders after it. Virtual ones, such as the Recycle Bin, have none
+    /// and are left to Windows.
+    pub fn shell_folder(text: &str) -> Option<PathBuf> {
+        let text = text.trim().trim_matches('"');
+        if !text.get(..6)?.eq_ignore_ascii_case("shell:") {
+            return None;
+        }
+        let (name, rest) = text.split_once(['\\', '/']).unwrap_or((text, ""));
+        if name.len() <= 6 || name.starts_with("shell:::") {
+            return None;
+        }
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let folder = on_sta(move || unsafe {
+            let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).map_err(|_| Error::from(Code::NotFound))?;
+            Ok(take_path(item.GetDisplayName(SIGDN_FILESYSPATH).map_err(|_| Error::from(Code::NotFound))?))
+        })
+        .ok()?;
+        let mut path = folder;
+        for part in rest.split(['\\', '/']).filter(|p| !p.is_empty() && *p != ".") {
+            if part == ".." {
+                path.pop();
+            } else {
+                path.push(part);
+            }
+        }
+        Some(path)
+    }
+
     /// Shared folders are reached by their UNC paths here, never mounted.
     pub fn share_mount(_share: &crate::network::Share) -> Option<PathBuf> {
         None
@@ -2095,7 +2167,12 @@ mod imp {
         Err(Code::Unsupported.into())
     }
 
-    pub use super::smb::{mount_share, share_mount};
+    pub use super::smb::{mount_share, pick_share, server_shares, share_mount};
+
+    /// Windows' own names for folders, such as `shell:startup`.
+    pub fn shell_folder(_text: &str) -> Option<PathBuf> {
+        None
+    }
 
     pub fn web_client_running() -> bool {
         false

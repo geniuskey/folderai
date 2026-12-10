@@ -23,6 +23,9 @@ pub fn resolve(
     dir: Option<&Path>,
     run: impl FnOnce(&str, &Path) -> Result<bool>,
 ) -> Result<Option<Target>> {
+    if let Some(folder) = platform::shell_folder(text) {
+        return target(folder).map(Some);
+    }
     let error = match paths::parse_user_path(text).and_then(target) {
         Ok(target) => return Ok(Some(target)),
         Err(e) if ![Code::NotFound, Code::NotADirectory, Code::InvalidName, Code::InvalidPath].contains(&e.code) => {
@@ -440,6 +443,20 @@ mod tests {
         assert_eq!(resolve(gone.to_str().unwrap(), Some(&dir), none).unwrap_err().code, Code::NotFound);
         let failed = |_: &str, _: &Path| Err(Code::OpenFailed.into());
         assert_eq!(resolve("cmd", Some(&dir), failed).unwrap_err().code, Code::OpenFailed);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn shell_folders_open_here_when_they_are_on_disk() {
+        let windows = PathBuf::from(std::env::var_os("WINDIR").unwrap());
+        assert_eq!(platform::shell_folder(" shell:Windows ").unwrap(), windows);
+        assert_eq!(platform::shell_folder(r"SHELL:windows\System32\..\Fonts\").unwrap(), windows.join("Fonts"));
+        let found = resolve("shell:Windows", None, |_: &str, _: &Path| panic!("not run")).unwrap().unwrap();
+        assert_eq!(found.folder.0, windows);
+        // The Recycle Bin has no folder of its own: Windows opens it.
+        for text in ["shell:RecycleBinFolder", "shell:", "shell:::{645FF040-5081-101B-9F08-00AA002F954E}", "shell:NoSuchFolder", "Windows"] {
+            assert_eq!(platform::shell_folder(text), None, "{text}");
+        }
     }
 
     #[test]

@@ -725,6 +725,9 @@ export const api = {
     invoke<{ address: string; path: PathKey }>("add_network_location", { input, letter }),
   /** Mounts it first outside Windows, if it must be, which may ask for a password. */
   openNetworkLocation: (address: string) => invoke<PathKey>("open_network_location", { address }),
+  /** A server's shares, or on macOS the one picked in Finder's window, mounted. */
+  serverShares: (host: string) =>
+    invoke<{ list: { name: string; address: string }[] } | { opened: PathKey }>("server_shares", { host }),
   /** Where each is mounted now, asking no server. */
   networkMounts: (addresses: string[]) => invoke<(PathKey | null)[]>("network_mounts", { addresses }),
   /** As job `job` (from `agentStart`). Not undoable: nothing in the files changes. */
