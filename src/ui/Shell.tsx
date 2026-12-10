@@ -26,8 +26,10 @@ import { dropDown, dropDownLater, Menu, openAt, openClipHistory, openSort, openV
 import type { Item } from "./commands";
 import { Analysis, AppFavorites, Assistant, Diagnosis, Dialogs, Palette, PreviewPane, SettingsPane } from "./lazy";
 import { QuickLook } from "./QuickLook";
+import { FileWorkflows } from "./FileWorkflows";
+import { ImageConversion } from "./ImageConversion";
 import { Drives, Shares, Sidebar } from "./Places";
-import { focusSearch, interpreting, SearchBox, SearchChips } from "./SearchBox";
+import { focusSearch, interpreting, searchAllDrives, SearchBox, SearchChips } from "./SearchBox";
 import { SplitView } from "./SplitView";
 import { MemoPrompt, TagPrompt } from "./Tags";
 import { TabBar } from "./Tabs";
@@ -105,6 +107,8 @@ export function Shell() {
       {!job.value && <StartNotice />}
       {!job.value && <SpaceNotice />}
       <QuickLook />
+      <FileWorkflows />
+      <ImageConversion />
       <Menu />
       <TagPrompt />
       <MemoPrompt />
@@ -760,6 +764,7 @@ function shortcuts(e: KeyboardEvent) {
     "C-S-n": () => createFolder(id),
     ...Object.fromEntries(VIEWS.map((view, i) => [`C-S-${i + 1}`, () => setView(view)])),
     "C-f": focusSearch,
+    "C-S-f": () => searchAllDrives(id, tab.path === THIS_PC ? undefined : tab.query).catch(fail),
     "C-e": focusSearch,
     F3: focusSearch,
     "C-k": togglePalette,

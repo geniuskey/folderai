@@ -67,9 +67,9 @@ function ListLook() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      const typing = (target instanceof HTMLInputElement && target.type !== "checkbox") || target instanceof HTMLTextAreaElement ||
+      const typing = target instanceof HTMLInputElement || target instanceof HTMLButtonElement || target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement || target.isContentEditable;
-      if (typing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (typing && e.key !== "Escape" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       if (e.key === " " || e.key === "Escape") {
         halt(e);
         closeQuickLook();
@@ -116,7 +116,7 @@ function ListLook() {
             <Glyph name="close" />
           </button>
         </header>
-        <Viewer key={`${row.path}|${row.modified}`} row={row} tab={open.tab} quick />
+        <Viewer key={row.ext === "log" ? row.path : `${row.path}|${row.modified}`} row={row} tab={open.tab} quick />
       </section>
     </div>
   );
@@ -142,10 +142,10 @@ function TabLook() {
     const onKey = (e: KeyboardEvent) => {
       const tab = tabs.peek().find((x) => x.id === open.tab);
       const target = e.target as HTMLElement;
-      const typing = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ||
+      const typing = target instanceof HTMLInputElement || target instanceof HTMLButtonElement || target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement || target.isContentEditable;
       const ours = target === document.body || target.closest(".list, .quick-look") !== null;
-      if (!tab || typing || !ours || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (!tab || typing && e.key !== "Escape" || !ours || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       if (e.key === " " || e.key === "Escape") {
         halt(e);
         closeQuickLook();
@@ -222,7 +222,7 @@ function TabLook() {
             <Glyph name="close" />
           </button>
         </header>
-        {row ? <Viewer key={`${row.path}|${row.modified}`} row={row} tab={tab.id} quick /> : <p class="preview-empty muted">{t("loading")}</p>}
+        {row ? <Viewer key={row.ext === "log" ? row.path : `${row.path}|${row.modified}`} row={row} tab={tab.id} quick /> : <p class="preview-empty muted">{t("loading")}</p>}
       </section>
     </div>
   );

@@ -1254,3 +1254,41 @@ dialog.sync-preview { width: min(780px, 94vw); }
 .sync-steps li.off { color: var(--muted); }
 .sync-steps .path { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sync-steps .arrow { width: 14px; text-align: center; }
+.structured-preview { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 8px; gap: 6px; }
+.structured-preview > .link { align-self: flex-start; }
+.structured-preview .preview-bar { flex-wrap: wrap; gap: 8px; }
+.structured-scroll { flex: 1; min-height: 0; overflow: auto; margin: 0; }
+.structured-scroll table { border-collapse: collapse; white-space: pre; }
+.structured-scroll th, .structured-scroll td { padding: 4px 10px; text-align: start; border: 1px solid var(--line); }
+.structured-scroll th small { display: block; font-weight: normal; }
+.log-match { display: flex; gap: 10px; white-space: pre; padding: 2px; }
+.project-rules { display: grid; gap: 5px; }
+.project-rules label { display: grid; grid-template-columns: minmax(6rem, auto) minmax(0, 1fr); gap: 6px; }
+.workspace-list { padding: 5px 8px; }
+.workspace-list > .save-item { display: inline-block; margin: 4px 0; }
+.workspace-list .save-item form { left: 0; right: auto; max-width: 21ch; }
+.workspace-list .save-item input { min-width: 0; }
+.workflow-dialog { width: min(720px, calc(100vw - 40px)); }
+.workflow-dialog .body { max-height: 65vh; overflow: auto; }
+.workflow-field { display: grid; gap: 5px; margin: 8px 0; }
+.workflow-errors { overflow-wrap: anywhere; }
+.git-difference pre { margin: 4px 0 12px; overflow: auto; border: 1px solid var(--line); }
+.git-difference pre span { display: inline-block; min-width: 100%; }
+.diff-add { background: #2da44e25; }
+.diff-delete { background: #f8514925; }
+.pdf-preview { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; }
+.pdf-preview .preview-bar { gap: 6px; flex-wrap: wrap; }
+.pdf-preview .preview-bar form input[type=number] { width: 4.5em; }
+.pdf-scroll { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; }
+.pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 12px; width: max-content; min-width: 100%; padding: 12px; box-sizing: border-box; }
+.pdf-sheet { flex: none; background: white; color: #222; box-shadow: 0 1px 4px #0005; }
+.pdf-sheet canvas { display: block; width: 100%; height: 100%; }
+.all-drives { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.all-drives.on { color: var(--accent-ink); font-weight: 600; }
+.image-picker { position: absolute; z-index: 3; left: 8px; bottom: 8px; display: flex; gap: 4px; }
+.image-picker button { display: inline-flex; align-items: center; gap: 5px; }
+.image-picker button[aria-pressed=true] { outline: 2px solid var(--accent); }
+.preview-zoom.picking-color, .preview-zoom.picking-color .preview-image { cursor: crosshair; }
+.image-picked-color { width: 14px; height: 14px; border: 1px solid var(--line); }
+.image-resize-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.image-resize-fields p { grid-column: 1 / -1; margin: 0; }

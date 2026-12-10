@@ -618,6 +618,25 @@ export const api = {
   launchInstalledApp: (id: string) => invoke<void>("launch_installed_app", { id }),
   /** With `force`, shows even a file that does not look like text. */
   previewText: (path: PathKey, force: boolean) => invoke<TextPreview>("preview_text", { path, force }),
+  pdfLength: (path: PathKey) => invoke<number>("pdf_length", { path }),
+  pdfRange: (path: PathKey, begin: number, end: number) => invoke<ArrayBuffer>("pdf_range", { path, begin, end }),
+  dataSample: (job: number, path: PathKey) => invoke<{
+    columns: string[]; types: string[]; rows: string[][]; totalRows: number | null; limited: boolean;
+  }>("data_sample", { job, path }),
+  dataCount: (job: number, path: PathKey) => invoke<number>("data_count", { job, path }),
+  logTail: (path: PathKey) => invoke<string>("log_tail", { path }),
+  logSearch: (job: number, path: PathKey, query: string) =>
+    invoke<{ lines: [number, string][]; limited: boolean }>("log_search", { job, path, query }),
+  storageUsage: (job: number, paths: PathKey[]) => invoke<{
+    logical: number; allocated: number; reclaimable: number; cloudOnly: number; skipped: number;
+  }>("storage_usage", { job, paths }),
+  projectUsage: (job: number, scan: number, saved: number | null, rules: string[]) => invoke<{
+    totals: number[]; before: number[] | null; folders: { path: PathKey; size: number; before: number | null }[]; partial: boolean;
+  }>("project_usage", { job, scan, saved, rules }),
+  resumeCopy: (job: number, sources: PathKey[], destination: string, verify: boolean) => invoke<{
+    copied: number; reused: number; failed: number; cancelled: boolean;
+    problems: { source: PathKey; destination: PathKey; error: AppError }[];
+  }>("resume_copy", { job, sources, destination, verify }),
   openTextEditor: (path: PathKey) => invoke<EditableText>("open_text_editor", { path }),
   saveTextEditor: (path: PathKey, revision: string, text: string, encoding: TextEncoding) =>
     invoke<string>("save_text_editor", { path, revision, text, encoding }),
@@ -749,6 +768,10 @@ export const api = {
   openTerminal: (dir: PathKey) => invoke<void>("open_terminal", { dir }),
   /** Null outside a working tree, without Git, or when that is turned off. */
   gitStatus: (dir: PathKey) => invoke<GitView | null>("git_status", { dir }),
+  gitDiff: (path: PathKey) => invoke<{
+    path: string; staged: string; unstaged: string; untracked: string | null; limited: boolean;
+  }>("git_diff", { path }),
+  gitRelative: (root: PathKey, selected: PathKey[]) => invoke<string[]>("git_relative", { root, selected }),
   openHelp: (korean: boolean) => invoke<void>("open_help", { korean }),
   compress: (items: PathKey[]) => invoke<Report>("compress", { items }),
   /** As job `job` (from `agentStart`), which can be followed and cancelled. */

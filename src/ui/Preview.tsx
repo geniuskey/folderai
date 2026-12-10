@@ -1,5 +1,6 @@
 import type { JSX } from "preact";
 import { Fragment } from "preact";
+import { lazy, Suspense } from "preact/compat";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { api } from "../api";
@@ -11,18 +12,21 @@ import { errorText, t } from "../i18n";
 import { layout, setLayout } from "../layout";
 import { DEFAULT_TYPES, isArchive, KINDS, pageSource, previewKind, previewSource, TEXT_LIMIT, withType } from "../preview";
 import type { Resolved } from "../preview";
-import { asError, fail, onDrives, openRow, saveSettings, settings } from "../store";
+import { asError, fail, notify, onDrives, openRow, saveSettings, settings } from "../store";
 import type { Tab } from "../store";
 import { togglePreview } from "./commands";
 import type { Item } from "./commands";
 import { useRow } from "./Details";
 import { FileIcon, Glyph, rowIcon } from "./Icon";
-import { copyRegion, ImageEditor } from "./ImageEditor";
+import { context, convertibleImage, copyRegion, imageDimensions, ImageEditor, sized, withImage } from "./ImageEditor";
 import { openMenu } from "./Menu";
 import { ArchiveList, FolderList } from "./PreviewList";
 import { Splitter } from "./Splitter";
+import { DataPreview, LogPreview } from "./DataPreview";
 import { endTextEdit, startTextEdit, TextEditor, textEdit } from "./TextEditor";
 import "../previewSyntax.css";
+
+const PdfPreview = lazy(() => import("./PdfPreview"));
 
 /** Like Explorer's preview pane: shows the one selected file. Keyed by tab. */
 export function PreviewPane({ tab }: { tab: Tab }) {
@@ -60,7 +64,7 @@ export function PreviewPane({ tab }: { tab: Tab }) {
         </button>
       </header>
       {shown ? (
-        <Body key={edit?.key ?? bodyKey(shown)} row={shown} tab={tab.id} />
+        <Body key={edit?.key ?? (viewKind(shown) === "log" ? shown.path : bodyKey(shown))} row={shown} tab={tab.id} />
       ) : (
         <p class="preview-empty muted">
           {tab.selected.size > 1 ? t("selectedCount", number(tab.selected.size)) : t("previewSelect")}
@@ -72,12 +76,16 @@ export function PreviewPane({ tab }: { tab: Tab }) {
 
 const bodyKey = (row: Row) => `${row.path}|${row.modified}|${row.size.state === "known" ? row.size.bytes : -1}`;
 
-type ViewKind = Resolved | "folder" | "archive";
+type ViewKind = Resolved | "folder" | "archive" | "data" | "log";
 type Dimensions = { kind: "image" | "video"; pixels: [number, number] };
 type Duration = { kind: "audio" | "video"; seconds: number };
 
 function viewKind(row: Row): ViewKind {
   const s = settings.value?.preview;
+  if (!row.folder && !s?.types[row.ext]) {
+    if (row.ext === "log") return "log";
+    if (["csv", "tsv", "ndjson", "jsonl", "parquet"].includes(row.ext)) return "data";
+  }
   return row.folder ? "folder" : isArchive(row.ext, s) ? "archive" : previewKind(row.ext, s);
 }
 
@@ -115,10 +123,27 @@ export function Viewer({ row, tab, quick = false, onDimensions, onDuration }: {
 }) {
   const kind = viewKind(row);
   const version = String(row.modified ?? 0);
+  const [plain, showPlain] = useState(false);
   const readDuration = (media: HTMLMediaElement) => {
     const kind = media instanceof HTMLVideoElement ? "video" : "audio";
     onDuration?.(Number.isFinite(media.duration) ? { kind, seconds: media.duration } : null);
   };
+  if (kind === "data" || kind === "log") {
+    const edit = textEdit.value;
+    const editing = !quick && edit?.tab === tab && edit.row.path === row.path;
+    return (
+      <div class="preview-view structured-preview">
+        {row.ext !== "parquet" && (
+          <button class="link" disabled={editing} onClick={() => showPlain(!plain)}>
+            {t(plain || editing ? (kind === "data" ? "dataSample" : "logTail") : "previewAsText")}
+          </button>
+        )}
+        {plain || editing ? (
+          quick ? <TextReader row={row} tab={tab} force quick /> : <TextView row={row} tab={tab} force />
+        ) : kind === "data" ? <DataPreview path={row.path} ext={row.ext} /> : <LogPreview path={row.path} />}
+      </div>
+    );
+  }
   const content = () => {
     switch (kind) {
       case "folder":
@@ -138,6 +163,7 @@ export function Viewer({ row, tab, quick = false, onDimensions, onDuration }: {
         const picture = (menu?: PictureMenu) => (
           <Picture
             row={row} src={previewSource("image", row.path, version)}
+            eyedropper={convertibleImage(row.ext)}
             onSize={(w, h) => onDimensions?.({ kind: "image", pixels: [w, h] })}
             source={quick ? undefined : () => api.imageBytes(row.path).then((b) => new Blob([b]))} menu={menu}
           />
@@ -154,7 +180,7 @@ export function Viewer({ row, tab, quick = false, onDimensions, onDuration }: {
             menu={quick ? undefined : (e, { zoom }) => openMenu(e, tab, row, zoom)} />
         );
       case "pdf":
-        return <iframe class="preview-frame" title={row.name} src={previewSource("pdf", row.path, version)} />;
+        return <Suspense fallback={<p role="status">{t("loading")}</p>}><PdfPreview row={row} version={version} /></Suspense>;
       case "video":
         return (
           <Playable row={row}>
@@ -289,8 +315,8 @@ export const joined = (...groups: Item[][]) =>
  * moved, resized and copied; dragging with the middle button or Space held
  * pans. Elsewhere dragging pans.
  */
-function Picture({ row, src, onSize, source, menu }: {
-  row: Row; src: string; onSize?: (w: number, h: number) => void; source?: () => Promise<Blob>; menu?: PictureMenu;
+function Picture({ row, src, onSize, source, menu, eyedropper = false }: {
+  row: Row; src: string; onSize?: (w: number, h: number) => void; source?: () => Promise<Blob>; menu?: PictureMenu; eyedropper?: boolean;
 }) {
   const [broken, setBroken] = useState(false);
   const [natural, setNatural] = useState<Size | null>(null);
@@ -299,6 +325,9 @@ function Picture({ row, src, onSize, source, menu }: {
   const [dragging, setDragging] = useState(false);
   const [sel, setSel] = useState<Rect | null>(null);
   const [space, setSpace] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [sampling, setSampling] = useState(false);
+  const [color, setColor] = useState<string>();
   const frame = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
 
@@ -357,6 +386,24 @@ function Picture({ row, src, onSize, source, menu }: {
 
   const onPointerDown = (e: PointerEvent) => {
     if (!natural || !g) return;
+    if ((e.target as HTMLElement).closest(".image-picker")) return;
+    if (picking && e.button === 0) {
+      const [x, y] = inFrame(e);
+      if (sampling || x < g.left || y < g.top || x >= g.left + g.dw || y >= g.top + g.dh) return;
+      const [px, py] = inImage(e);
+      setSampling(true);
+      void withImage(row.path, row.ext, (image) => {
+        const [w, h] = imageDimensions(image);
+        const canvas = sized(1, 1);
+        const ctx = context(canvas);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(image, Math.floor(px * w / natural[0]), Math.floor(py * h / natural[1]), 1, 1, 0, 0, 1, 1);
+        const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+        return a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${Number((a / 255).toFixed(3))})`;
+      }).then((value) => { setColor(value); setPicking(false); }, () => notify(t("editUnavailable")))
+        .finally(() => setSampling(false));
+      return;
+    }
     const el = e.currentTarget as HTMLElement;
     const pan = e.button === 1 || (e.button === 0 && (space || !selectable));
     if (pan) {
@@ -443,6 +490,11 @@ function Picture({ row, src, onSize, source, menu }: {
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && picking) {
+      e.stopPropagation();
+      setPicking(false);
+      return;
+    }
     if (!selectable) return;
     if (e.key === " ") {
       // Not Quick Look: Space held pans, as in image editors.
@@ -463,7 +515,8 @@ function Picture({ row, src, onSize, source, menu }: {
     left: g.left + sel.l * g.scale, top: g.top + sel.t * g.scale,
     width: (sel.r - sel.l) * g.scale, height: (sel.b - sel.t) * g.scale,
   };
-  const classes = ["preview-zoom", zoomed && "zoomed", dragging && "dragging", selectable && !space && "selectable", space && "panning"];
+  const classes = ["preview-zoom", zoomed && "zoomed", dragging && "dragging", selectable && !space && "selectable",
+    space && "panning", picking && "picking-color"];
   return (
     <div
       ref={frame} class={classes.filter(Boolean).join(" ")} tabIndex={selectable ? -1 : undefined}
@@ -494,6 +547,14 @@ function Picture({ row, src, onSize, source, menu }: {
         <Minimap src={src} natural={natural} box={box} g={g}
           move={(x, y) => setView((old) => clampView(box, natural, { ...old, x, y }))} />
       )}
+      {eyedropper && natural && <div class="image-picker">
+        <button class="standard" type="button" aria-pressed={picking} disabled={sampling}
+          onClick={() => setPicking(!picking)}>{t("pickColor")}</button>
+        {color && <button type="button" class="standard" title={t("copyColor")}
+          onClick={() => void navigator.clipboard.writeText(color).then(() => notify(t("colorCopied")), fail)}>
+          <span class="image-picked-color" style={{ background: color }} />{color}
+        </button>}
+      </div>}
     </div>
   );
 }

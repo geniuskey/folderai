@@ -469,10 +469,17 @@ async function addTab({ selected, ...kept }: Handoff, index = tabs.peek().length
     activeId.value = id;
   });
   await load(id, tab, selected);
+  return id;
 }
 
 export async function newTab(path = active()?.path ?? home) {
   await addTab({ path, query: "" });
+}
+
+export async function openWorkspace(stops: readonly Stop[], focused: number) {
+  const restored: number[] = [];
+  for (const stop of stops) restored.push(await addTab(stop));
+  if (restored[focused] !== undefined) activeId.value = restored[focused];
 }
 
 async function pack(id: number): Promise<Handoff | null> {

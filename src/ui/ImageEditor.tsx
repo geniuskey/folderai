@@ -19,11 +19,37 @@ type Op =
   | { type: "crop"; from: Point; to: Point };
 
 /** What a file is saved as. Other images can only be saved as a PNG copy. */
-const FORMATS: Record<string, string> = {
+export const FORMATS: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", jfif: "image/jpeg", pjpeg: "image/jpeg", pjp: "image/jpeg",
   webp: "image/webp",
 };
 const EDITABLE = new Set([...Object.keys(FORMATS), "gif", "bmp", "dib", "ico", "avif"]);
+export const convertibleImage = (ext: string) => EDITABLE.has(ext) || ext === "svg";
+
+export async function withImage<T>(path: Row["path"], ext: string, use: (source: ImageBitmap | HTMLImageElement) => T): Promise<T> {
+  const data = await api.imageBytes(path);
+  if (ext === "svg") {
+    const url = URL.createObjectURL(new Blob([data], { type: "image/svg+xml" }));
+    try {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      return use(image);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  const bitmap = await createImageBitmap(new Blob([data]));
+  try {
+    return use(bitmap);
+  } finally {
+    bitmap.close();
+  }
+}
+
+export function imageDimensions(image: ImageBitmap | HTMLImageElement): Point {
+  return image instanceof HTMLImageElement ? [image.naturalWidth, image.naturalHeight] : [image.width, image.height];
+}
 
 const TOOLS: [Tool, GlyphName][] = [
   ["pen", "pen"], ["highlighter", "highlighter"], ["rect", "rectangle"], ["arrow", "arrow"], ["text", "text"], ["crop", "crop"],
@@ -137,14 +163,14 @@ function RotateButtons({ rotate, disabled }: { disabled?: boolean; rotate: (turn
   );
 }
 
-function sized(width: number, height: number) {
+export function sized(width: number, height: number) {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   return canvas;
 }
 
-const context = (canvas: HTMLCanvasElement) => canvas.getContext("2d")!;
+export const context = (canvas: HTMLCanvasElement) => canvas.getContext("2d")!;
 
 function box([x1, y1]: Point, [x2, y2]: Point, width: number, height: number) {
   const clamp = (v: number, max: number) => Math.round(Math.min(max, Math.max(0, v)));
@@ -229,7 +255,7 @@ function render(source: ImageBitmap, ops: Op[]) {
   return ops.reduce(apply, canvas);
 }
 
-function encode(canvas: HTMLCanvasElement, type: string): Promise<Uint8Array> {
+export function encode(canvas: HTMLCanvasElement, type: string): Promise<Uint8Array> {
   let from = canvas;
   if (type === "image/jpeg") {
     // JPEG has no transparency, which would turn black.
@@ -241,7 +267,7 @@ function encode(canvas: HTMLCanvasElement, type: string): Promise<Uint8Array> {
   }
   return new Promise((resolve, reject) =>
     from.toBlob(
-      (blob) => (blob ? blob.arrayBuffer().then((b) => resolve(new Uint8Array(b)), reject) : reject(new Error("encode"))),
+      (blob) => (blob?.type === type ? blob.arrayBuffer().then((b) => resolve(new Uint8Array(b)), reject) : reject(new Error("encode"))),
       type,
       0.92,
     ),

@@ -2,7 +2,7 @@
 //! The user's own `git` is asked, in the background and never while a folder
 //! is listed, so nothing is shown where it is not installed.
 
-use crate::{launch, lock, paths, PathKey};
+use crate::{launch, lock, paths, Code, PathKey, Result};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::io::Read;
@@ -239,15 +239,13 @@ fn guards(git_dir: &Path) -> Option<Vec<String>> {
 
 /// Asks Git in `root`, so that it writes nothing and runs no hook or program
 /// the repository names. The output, and whether it was cut short.
-fn run(git: &Path, root: &Path, git_dir: &Path) -> Option<(Vec<u8>, bool)> {
+fn guarded_command(git: &Path, root: &Path, git_dir: &Path) -> Option<Command> {
     let mut command = Command::new(git);
     command.arg("--no-optional-locks");
     for setting in guards(git_dir)? {
         command.args(["-c", &setting]);
     }
     command
-        .args(["status", "--porcelain=v2", "--branch", "-z", "--ignored=matching", "--untracked-files=normal"])
-        .arg("--ignore-submodules=dirty")
         .current_dir(root)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
@@ -261,12 +259,23 @@ fn run(git: &Path, root: &Path, git_dir: &Path) -> Option<(Vec<u8>, bool)> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0);
     }
+    Some(command)
+}
+
+fn run(git: &Path, root: &Path, git_dir: &Path) -> Option<(Vec<u8>, bool)> {
+    let mut command = guarded_command(git, root, git_dir)?;
+    command.args(["status", "--porcelain=v2", "--branch", "-z", "--ignored=matching", "--untracked-files=normal"])
+        .arg("--ignore-submodules=dirty");
+    output(command, MAX_OUTPUT)
+}
+
+fn output(mut command: Command, limit: usize) -> Option<(Vec<u8>, bool)> {
     let mut child = command.spawn().ok()?;
     let mut stdout = child.stdout.take()?;
     // Reading stops at the limit and closes the pipe, which makes Git stop.
     let reader = std::thread::spawn(move || {
         let mut out = Vec::new();
-        let _ = (&mut stdout).take(MAX_OUTPUT as u64 + 1).read_to_end(&mut out);
+        let _ = (&mut stdout).take(limit as u64 + 1).read_to_end(&mut out);
         out
     });
     let started = Instant::now();
@@ -282,8 +291,40 @@ fn run(git: &Path, root: &Path, git_dir: &Path) -> Option<(Vec<u8>, bool)> {
         }
     };
     let out = reader.join().ok()?;
-    let cut = finished.is_none() || out.len() > MAX_OUTPUT;
+    let cut = finished.is_none() || out.len() > limit;
     (cut || finished == Some(true)).then_some((out, cut))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Changes {
+    path: String,
+    staged: String,
+    unstaged: String,
+    untracked: Option<String>,
+    limited: bool,
+}
+
+fn relative(path: &Path, root: &Path) -> PathBuf {
+    let path = paths::rebase(path, root, Path::new(""));
+    if path.as_os_str().is_empty() { PathBuf::from(".") } else { path }
+}
+
+fn slash(path: &Path) -> String {
+    path.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
+}
+
+pub fn relative_paths(root: &Path, selected: &[PathKey]) -> Result<Vec<String>> {
+    if repository(root).is_none_or(|(worktree, _)| !paths::is_within(root, &worktree)) {
+        return Err(Code::Unsupported.into());
+    }
+    selected.iter().map(|PathKey(path)| {
+        if paths::is_within(path, root) {
+            Ok(slash(&relative(path, root)))
+        } else {
+            Err(Code::OutOfScope.into())
+        }
+    }).collect()
 }
 
 type Stamp = [Option<(Option<SystemTime>, u64)>; 2];
@@ -316,6 +357,37 @@ struct Reading {
 }
 
 impl Repos {
+    pub fn diff(&self, file: &Path) -> Result<Changes> {
+        let (root, git_dir) = file.parent().and_then(repository).ok_or(Code::Unsupported)?;
+        let git = self.git.get_or_init(|| launch::installed("git")).as_ref().ok_or(Code::Unsupported)?;
+        let spec = relative(file, &root);
+        let path = slash(&spec);
+        let read = |cached| -> Result<(String, bool)> {
+            let mut command = guarded_command(git, &root, &git_dir).ok_or(Code::Unsupported)?;
+            command.args(["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+                "--ignore-submodules=all", "--submodule=short", "--unified=3"]);
+            if cached { command.arg("--cached"); }
+            command.arg("--").arg(&path);
+            let (mut bytes, limited) = output(command, 512 << 10).ok_or(Code::Io)?;
+            bytes.truncate(512 << 10);
+            Ok((String::from_utf8_lossy(&bytes).into_owned(), limited))
+        };
+        let (staged, first) = read(true)?;
+        let (unstaged, second) = read(false)?;
+        let mut limited = first || second;
+        let untracked = if staged.is_empty() && unstaged.is_empty() && self.status(&root, &git_dir).is_some_and(|status| {
+            status.items.iter().any(|(key, state)| *state == State::Untracked &&
+                (key == &path || key.ends_with('/') && path.starts_with(key)))
+        }) {
+            let text = crate::preview::text(file, false)?;
+            limited |= text.truncated;
+            (!text.binary).then_some(text.text)
+        } else {
+            None
+        };
+        Ok(Changes { path, staged, unstaged, untracked, limited })
+    }
+
     /// Git's view of `dir`, if it is in a working tree and Git is installed.
     pub fn view(&self, dir: &Path) -> Option<View> {
         let (root, git_dir) = repository(dir)?;

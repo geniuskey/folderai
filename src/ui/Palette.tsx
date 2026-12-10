@@ -19,8 +19,9 @@ import { FileIcon, Glyph, placeIcon } from "./Icon";
 import type { GlyphName, Icon } from "./Icon";
 import { driveOf } from "../diagnose";
 import { openQuickLook } from "./QuickLook";
+import { copyGitPaths, openGitDiff, openResumeCopy } from "./FileWorkflows";
 import { findSimilar } from "./Space";
-import { focusSearch, smartSearch } from "./SearchBox";
+import { focusSearch, searchAllDrives, smartSearch } from "./SearchBox";
 import { promptMemo, promptNewTag, showMemos, showTag, tagList, toggleTag } from "../tags";
 import { openClipHistory, openWithAt } from "./Menu";
 import { switchPane } from "../split";
@@ -92,6 +93,7 @@ function commands(tab: Tab): Entry[] {
     command("newWindow", "newWindow", "Ctrl+N", () => newWindow()),
     command("newFolder", "add", "Ctrl+Shift+N", () => createFolder(id), { disabled: !folder }),
     command("pageSearch", "search", "Ctrl+F", focusSearch),
+    command("allDrivesSearch", "search", "Ctrl+Shift+F", () => searchAllDrives(id)),
     command("editAddress", "location", "Ctrl+L", () => editAddress(id)),
     command("back", "back", "Alt+←", () => goBack(id), { disabled: tab.back.length === 0 }),
     command("forward", "forward", "Alt+→", () => goForward(id), { disabled: tab.forward.length === 0 }),
@@ -133,6 +135,9 @@ function commands(tab: Tab): Entry[] {
     command("showChanged", "search", "", () => showChanged(id), { disabled: !tab.git || tab.git.partial }),
     command("compress", "archive", "", () => compress(id), { disabled: none || busy.peek() }),
     command("copyPath", "path", "Ctrl+Shift+C", () => copyPaths(id), { disabled: none }),
+    command("resumeCopy", "copy", "", () => openResumeCopy(id), { disabled: none }),
+    command("gitDiff", "compare", "", () => openGitDiff(id), { disabled: !tab.git || selected.size !== 1 }),
+    command("gitRelativePath", "path", "", () => copyGitPaths(id), { disabled: !tab.git || none }),
     command("fullscreen", "fullscreen", "F11", toggleFullscreen),
     command("help", "help", "F1", openHelp),
     command("copyFolderPath", "path", "", () => place && copyPath(place), { disabled: !place || tab.path === THIS_PC }),

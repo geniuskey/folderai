@@ -107,25 +107,27 @@ impl Search {
             return Ok(Self::of_set(id, roots, query, options, items));
         }
         let search = Self::create(id, roots, query, options);
-        let mut folders: Vec<PathBuf> = roots.iter().map(|PathKey(p)| p.clone()).collect();
-        // Searching several drives leaves out those the user left out of the index.
-        if let Some(index) = index.filter(|_| folders.len() > 1) {
-            folders.retain(|f| !index.skips(f));
-        }
-        let indexed = index.filter(|index| {
-            let job = &search.job;
-            !job.query.is_empty() && !job.query.reads_text(options.contents)
-                && !folders.is_empty()
-                && index.covers(&folders)
-        });
-        if let Some(index) = indexed {
+        if let Some(index) = index {
             let mut state = lock(&search.job.state);
-            state.queue.clear();
-            state.active = 1;
-            drop(state);
-            let (job, index) = (Arc::clone(&search.job), Arc::clone(index));
-            std::thread::Builder::new().name(format!("search-{id}")).spawn(move || job.look_up(&index, &folders))?;
-            return Ok(search);
+            if roots.len() > 1 {
+                state.queue.retain(|folder| !index.skips(&folder.path));
+            }
+            if !search.job.query.reads_text(options.contents) {
+                let mut covered = Vec::new();
+                state.queue.retain(|folder| {
+                    if index.covers(std::slice::from_ref(&folder.path)) {
+                        covered.push(folder.path.clone());
+                        false
+                    } else {
+                        true
+                    }
+                });
+                if !covered.is_empty() {
+                    state.active += 1;
+                    let (job, index) = (Arc::clone(&search.job), Arc::clone(index));
+                    std::thread::Builder::new().name(format!("search-index-{id}")).spawn(move || job.look_up(&index, &covered))?;
+                }
+            }
         }
         if !lock(&search.job.state).queue.is_empty() {
             let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8);
@@ -284,20 +286,24 @@ impl Job {
             };
             self.query.matches(&item, false, || None)
         };
-        let (hits, truncated) = index.find(roots, self.options.subfolders, &self.stopped, MAX_HITS, visit);
+        let (mut hits, truncated) = index.find(roots, self.options.subfolders, &self.stopped, MAX_HITS, visit);
         let mut state = lock(&self.state);
-        state.active = 0;
+        state.active -= 1;
         if self.stopped() {
             return;
         }
-        let state = &mut *state;
-        state.hits = hits;
         for (from, to) in &state.renames {
-            for hit in &mut state.hits {
+            for hit in &mut hits {
                 hit.path = paths::rebase(&hit.path, from, to);
             }
         }
-        state.truncated = truncated;
+        let room = MAX_HITS - state.hits.len();
+        state.truncated |= truncated || hits.len() > room;
+        hits.truncate(room);
+        state.hits.append(&mut hits);
+        if state.truncated {
+            self.stop(&mut state);
+        }
         self.wake.notify_all();
     }
 

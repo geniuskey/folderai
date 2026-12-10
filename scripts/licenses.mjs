@@ -69,11 +69,17 @@ for (const item of items) {
   const files = item.files ?? readdirSync(item.dir).filter((f) => /^(licen[sc]e|copying|notice|unlicense)/i.test(f) && !/\.(rs|js)$/.test(f));
   if (BUNDLED[item.name]) files.push(BUNDLED[item.name].file);
   if (item.name === "monaco-editor") files.push("ThirdPartyNotices.txt");
+  if (item.name === "pdfjs-dist") {
+    for (const dir of ["cmaps", "standard_fonts", "wasm", "iccs"]) {
+      files.push(...readdirSync(path.join(item.dir, dir))
+        .filter((file) => file.startsWith("LICENSE")).map((file) => `${dir}/${file}`));
+    }
+  }
   let found = false;
   for (const f of files.sort()) {
     let text;
     try {
-      text = readFileSync(path.join(item.dir, f), "utf8").replace(/\r\n/g, "\n").trim();
+      text = readFileSync(path.join(item.dir, f), "utf8").replace(/\r\n/g, "\n").replace(/[ \t]+$/gm, "").trim();
     } catch {
       continue; // A directory such as LICENSES/.
     }

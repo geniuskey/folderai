@@ -3,7 +3,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { t } from "../i18n";
-import { fail, getTab, notify, placeName, search, showSearch, tabs, THIS_PC } from "../store";
+import { activeId, fail, getTab, notify, placeName, search, showSearch, tabs, THIS_PC } from "../store";
 import type { Tab } from "../store";
 import { SaveItem } from "./SaveItem";
 import { Glyph } from "./Icon";
@@ -38,6 +38,17 @@ export function focusSearch() {
   const input = document.getElementById("search") as HTMLInputElement | null;
   input?.focus();
   input?.select();
+}
+
+export async function searchAllDrives(id: number, text?: string) {
+  const tab = getTab(id);
+  if (!tab) return;
+  stopSmartSearch(id);
+  const query = text?.trim() ?? (tab.path === THIS_PC ? "" : tab.query);
+  const opening = tab.path === THIS_PC ? (text === undefined ? undefined : search(id, query)) : showSearch(id, THIS_PC, query);
+  focusSearch();
+  await opening;
+  if (activeId.peek() === id) focusSearch();
 }
 
 /** Text that already has terms such as `ext:pdf` or `tag:name` is searched as it is. */
@@ -92,7 +103,8 @@ export function SearchBox({ tab }: { tab: Tab }) {
   const [text, setText] = useState(tab.query);
   const sent = useRef(tab.query);
   const timer = useRef(0);
-  const label = t("searchIn", tab.place ? placeName(tab.place) : "");
+  const everywhere = tab.path === THIS_PC;
+  const label = everywhere ? t("allDrivesSearch") : t("searchIn", tab.place ? placeName(tab.place) : "");
   const busy = interpreting.value.has(tab.id);
   const smart = text.trim() !== "" && !special(text);
 
@@ -125,6 +137,10 @@ export function SearchBox({ tab }: { tab: Tab }) {
     setText("");
     send("");
   };
+  const all = () => {
+    clearTimeout(timer.current);
+    void searchAllDrives(tab.id, text).catch(fail);
+  };
   return (
     <>
     <div class={smart ? "search smart" : "search"} role="search" aria-busy={busy}>
@@ -145,6 +161,12 @@ export function SearchBox({ tab }: { tab: Tab }) {
           timer.current = window.setTimeout(() => send(value), PAUSE);
         }}
         onKeyDown={(e) => {
+          if (!e.isComposing && (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "f") {
+            e.preventDefault();
+            e.stopPropagation();
+            all();
+            return;
+          }
           // Enter also confirms text that is still being composed.
           if (e.isComposing || (e.key !== "Enter" && e.key !== "Escape")) return;
           e.preventDefault();
@@ -172,6 +194,10 @@ export function SearchBox({ tab }: { tab: Tab }) {
         <span class="hint"><Glyph name="search" /></span>
       )}
     </div>
+    <button class={everywhere ? "standard all-drives on" : "standard all-drives"} type="button"
+      aria-pressed={everywhere} title={`${t("allDrivesSearch")} (Ctrl+Shift+F)`} onClick={all}>
+      <Glyph name="monitor" /><span>{t("allDrives")}</span>
+    </button>
     {tab.query && tab.query === text.trim() && !busy && <SaveItem key={JSON.stringify([tab.path, tab.query])} item={{ kind: "search", path: tab.path, query: tab.query, name: tab.query, folder: tab.place ? placeName(tab.place) : undefined, display: tab.place?.display }} />}
     </>
   );

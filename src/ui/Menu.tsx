@@ -15,6 +15,7 @@ import { groupItems, newItems, openDiagnosis, sortItems, viewItems } from "./com
 import type { Item } from "./commands";
 import { FileIcon, Glyph, rowIcon } from "./Icon";
 import { openQuickLook } from "./QuickLook";
+import { imageConversionMenu } from "./ImageConversion";
 import { ARCHIVES, imageLabel, isArchive, previewKind, previewSource } from "../preview";
 import { layout, setLayout } from "../layout";
 import { promptMemo, tagItems } from "../tags";
@@ -289,6 +290,7 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null, first: Item
   const kind = file ? previewKind(row.ext, preview) : undefined;
   const picture = kind === "image";
   const canPreview = file && !layout.peek().previewPane && (picture || kind === "text" || kind === "html" || isArchive(row.ext, preview));
+  const conversion = row && imageConversionMenu(id, row, fail);
   // As in Explorer, Shift goes straight to the full menu.
   if (e.shiftKey && WINDOWS) return void shellMenu(id, at.x, at.y, true, canPreview ? t("preview") : undefined);
   const last: Item[] = [
@@ -355,6 +357,7 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null, first: Item
     items: [
       ...first,
       ...open,
+      ...(conversion ? [conversion] : []),
       ...(row.folder ? folderItems(row.path, id) : []),
       ...(file && PICTURES.has(row.ext)
         ? [{ label: t("setWallpaper"), icon: "picture" as const, run: () => setWallpaper(id, row.path), line: true }]
@@ -364,6 +367,11 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null, first: Item
         : []),
       { label: t("batchRename"), icon: "rename", run: () => askBatchRename(id), line: !file || !ARCHIVES.has(row.ext) },
       { label: t("compress"), icon: "archive", run: () => compress(id) },
+      { label: t("resumeCopy"), icon: "copy", run: () => openResumeCopy(id).catch(fail) },
+      ...(tab?.git ? [
+        ...(file && one ? [{ label: t("gitDiff"), icon: "compare" as const, run: () => openGitDiff(id, row.path).catch(fail) }] : []),
+        { label: t("gitRelativePath"), icon: "path" as const, run: () => copyGitPaths(id).catch(fail) },
+      ] : []),
       { label: t("copyPath"), icon: "path", keys: "Ctrl+Shift+C", run: () => copyPaths(id) },
       { label: t("createShortcut"), icon: "link", run: () => shortcutsHere(id), disabled: !folder },
       ...(MAC ? [{ label: t("shareItems"), icon: "share" as const, run: () => shareItems(id) }] : []),
@@ -649,3 +657,4 @@ function Picture({ row, open }: { row: Row; open: () => void }) {
     </div>
   );
 }
+import { copyGitPaths, openGitDiff, openResumeCopy } from "./FileWorkflows";

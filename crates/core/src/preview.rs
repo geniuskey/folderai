@@ -89,6 +89,10 @@ fn open(path: &Path) -> Result<(File, u64)> {
     Ok((file, meta.len()))
 }
 
+pub fn file_len(path: &Path) -> Result<u64> {
+    Ok(open(path)?.1)
+}
+
 /// The start of a file, as text. Unless `force`d, a file that does not look
 /// like text is left as it is.
 pub fn text(path: &Path, force: bool) -> Result<Text> {

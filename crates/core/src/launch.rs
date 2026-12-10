@@ -449,10 +449,14 @@ mod tests {
     #[test]
     fn shell_folders_open_here_when_they_are_on_disk() {
         let windows = PathBuf::from(std::env::var_os("WINDIR").unwrap());
-        assert_eq!(platform::shell_folder(" shell:Windows ").unwrap(), windows);
-        assert_eq!(platform::shell_folder(r"SHELL:windows\System32\..\Fonts\").unwrap(), windows.join("Fonts"));
+        let same = |actual: PathBuf, expected: &Path| assert!(
+            paths::same_name(actual.as_os_str(), expected.as_os_str()),
+            "{actual:?} must refer to {expected:?}"
+        );
+        same(platform::shell_folder(" shell:Windows ").unwrap(), &windows);
+        same(platform::shell_folder(r"SHELL:windows\System32\..\Fonts\").unwrap(), &windows.join("Fonts"));
         let found = resolve("shell:Windows", None, |_: &str, _: &Path| panic!("not run")).unwrap().unwrap();
-        assert_eq!(found.folder.0, windows);
+        same(found.folder.0, &windows);
         // The Recycle Bin has no folder of its own: Windows opens it.
         for text in ["shell:RecycleBinFolder", "shell:", "shell:::{645FF040-5081-101B-9F08-00AA002F954E}", "shell:NoSuchFolder", "Windows"] {
             assert_eq!(platform::shell_folder(text), None, "{text}");

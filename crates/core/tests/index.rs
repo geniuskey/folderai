@@ -311,6 +311,38 @@ fn searches_below_an_indexed_folder_are_answered_from_it() {
 }
 
 #[test]
+fn search_uses_the_index_and_also_reads_unindexed_roots() {
+    use folderai_core::listing::SortBy;
+    use folderai_core::search::{Options, Search};
+    use folderai_core::PathKey;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let indexed = tmp.path().join("indexed");
+    let other = tmp.path().join("other");
+    fs::create_dir_all(indexed.join("excluded")).unwrap();
+    fs::create_dir(&other).unwrap();
+    fs::write(indexed.join("indexed-result.txt"), "").unwrap();
+    fs::write(indexed.join("excluded").join("excluded-result.txt"), "").unwrap();
+    fs::write(other.join("direct-result.txt"), "").unwrap();
+    let index = Index::for_roots(tmp.path().join("saved"), vec![indexed.clone()]);
+    index.set_exclude(Exclude::new(vec![], &["excluded".to_owned()]));
+    index.set_enabled(true);
+    let deadline = Instant::now() + LONG;
+    while !index.covers(std::slice::from_ref(&indexed)) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let options = Options { shown: Shown::ALL, subfolders: true, contents: false };
+    let search = Search::start(1, &[PathKey(indexed), PathKey(other)], "result.txt", options, Some(&index)).unwrap();
+    while search.summary().running {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let found: Vec<_> = search.listing(SortBy::Name, false).page(0, 10, None).into_iter().map(|row| row.name).collect();
+    assert_eq!(found, ["direct-result.txt", "indexed-result.txt"]);
+}
+
+#[test]
 fn excluded_folders_keep_their_name_but_not_their_contents() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

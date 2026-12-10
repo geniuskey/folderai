@@ -10,8 +10,10 @@ import { analyzing, asError, dialog, fail, foldersChanged, getTab, showAnswerIte
 import type { Tab } from "../store";
 import { openQuickLookList } from "./QuickLook";
 import { RowThumb } from "./Thumb";
+import { ProjectUsage } from "./ProjectUsage";
+import { useJob } from "./useJob";
 
-type View = "dupes" | "similar" | "cleanup";
+type View = "dupes" | "similar" | "cleanup" | "project";
 
 /** A view asked for from elsewhere, such as the command palette, which the tab's tools open once they are shown. */
 const requested = signal<{ tab: number; view: View } | null>(null);
@@ -48,10 +50,14 @@ export function SpaceTools({ tab }: { tab: Tab }) {
         <button id="space-cleanup" class="standard" aria-pressed={view === "cleanup"} onClick={() => toggle("cleanup")}>
           {t("spaceCleanup")}
         </button>
+        <button id="space-project" class="standard" aria-pressed={view === "project"} onClick={() => toggle("project")}>
+          {t("projectUsage")}
+        </button>
       </div>
       {view === "dupes" && <DupesView tab={tab} />}
       {view === "similar" && <SimilarView tab={tab} />}
       {view === "cleanup" && <CleanupView tab={tab} />}
+      {view === "project" && tab.scan && <ProjectUsage key={tab.scan.scan} scan={tab.scan} tab={tab.id} />}
     </div>
   );
 }
@@ -89,43 +95,29 @@ function relative(tab: Tab, path: PathKey): string {
   return path.startsWith(root) ? path.slice(root.length).replace(/^[\\/]/, "") || path : path;
 }
 
-type Running = { job: number; status: Status | null; stopping: boolean };
-
-/** Runs one job at a time and follows it; leaving the view cancels it. */
-function useJob() {
-  const [running, setRunning] = useState<Running | null>(null);
-  const live = useRef(true);
-  const job = useRef<number | null>(null);
-  useEffect(() => () => {
-    live.current = false;
-    if (job.current !== null) void api.jobCancel(job.current).catch(() => {});
-  }, []);
-
-  /** `undefined` once the view is gone. */
-  const run = async <T,>(work: (job: number) => Promise<T>): Promise<T | undefined> => {
-    const id = await api.agentStart();
-    job.current = id;
-    setRunning({ job: id, status: null, stopping: false });
-    const timer = window.setInterval(() => {
-      void api.jobStatus(id).then((status) => {
-        if (live.current && status) setRunning((r) => (r?.job === id ? { ...r, status } : r));
-      }, () => {});
-    }, 300);
+export function StorageEstimate({ paths }: { paths: PathKey[] }) {
+  const { running, run, stop } = useJob();
+  const [usage, setUsage] = useState<Awaited<ReturnType<typeof api.storageUsage>>>();
+  const [error, setError] = useState("");
+  const measure = async () => {
+    setError("");
     try {
-      const done = await work(id);
-      return live.current ? done : undefined;
-    } finally {
-      clearInterval(timer);
-      job.current = null;
-      if (live.current) setRunning(null);
+      setUsage(await run((job) => api.storageUsage(job, paths)));
+    } catch (e) {
+      setError(errorText(asError(e).code));
     }
   };
-  const stop = () => {
-    if (!running) return;
-    setRunning({ ...running, stopping: true });
-    void api.jobCancel(running.job).catch(fail);
-  };
-  return { running, run, stop, live };
+  return <div class="space-bar storage-estimate">
+    <button class="standard" onClick={running ? stop : () => void measure()}>
+      {t(running ? "cancel" : "measureStorage")}
+    </button>
+    {error && <span role="alert">{error}</span>}
+    {usage && <span role="status">{t("storageTotals", bytes(usage.logical), bytes(usage.allocated))}
+      {" · "}{t("storageReclaim", bytes(0), bytes(usage.reclaimable))}
+      {usage.cloudOnly > 0 && ` · ${t("cloudOnly", bytes(usage.cloudOnly))}`}
+      {usage.skipped > 0 && ` · ${t("storageSkipped", number(usage.skipped))}`}
+    </span>}
+  </div>;
 }
 
 function Meter({ status }: { status: Status | null | undefined }) {
@@ -231,6 +223,7 @@ function DupesView({ tab }: { tab: Tab }) {
               </>
             )}
           </div>
+          {!!chosen.length && <StorageEstimate key={JSON.stringify(chosen.map((i) => i.c.path))} paths={chosen.map((i) => i.c.path)} />}
           <ul class="space-list">
             {groups.slice(0, 300).map((g) => {
               const left = g.copies.filter((c) => !picked.has(c.path)).length;
@@ -501,6 +494,7 @@ function CleanupView({ tab }: { tab: Tab }) {
               </>
             )}
           </div>
+          {!!chosen.length && <StorageEstimate key={JSON.stringify(chosen.map((i) => i.path))} paths={chosen.map((i) => i.path)} />}
           <ul class="space-list">
             {items.slice(0, 500).map((i) => (
               <li key={i.path} class="space-item" data-reason={i.reason}>

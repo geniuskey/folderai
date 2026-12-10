@@ -521,6 +521,74 @@ async fn preview_text(app: State<'_, Shared>, path: PathKey, force: bool) -> Res
 }
 
 #[tauri::command]
+async fn pdf_length(app: State<'_, Shared>, path: PathKey) -> Result<u64> {
+    pool(app, move |_| file_preview::file_len(&path.0)).await
+}
+
+#[tauri::command]
+async fn pdf_range(app: State<'_, Shared>, path: PathKey, begin: u64, end: u64) -> Result<tauri::ipc::Response> {
+    if end <= begin || end - begin > file_preview::CHUNK {
+        return Err(Code::InvalidPath.into());
+    }
+    pool(app, move |_| {
+        let part = file_preview::read(&path.0, Media::Pdf, Some(&format!("bytes={begin}-{}", end - 1)))?;
+        if part.bytes.len() as u64 != end - begin {
+            return Err(Code::Changed.into());
+        }
+        Ok(tauri::ipc::Response::new(part.bytes))
+    }).await
+}
+
+#[tauri::command]
+async fn data_sample(app: State<'_, Shared>, job: u64, path: PathKey) -> Result<folderai_core::data_preview::Sample> {
+    pool(app, move |app| app.job(job, |progress| folderai_core::data_preview::sample(&path.0, progress))).await
+}
+
+#[tauri::command]
+async fn data_count(app: State<'_, Shared>, job: u64, path: PathKey) -> Result<u64> {
+    pool(app, move |app| app.job(job, |progress| folderai_core::data_preview::count_rows(&path.0, progress))).await
+}
+
+#[tauri::command]
+async fn log_tail(app: State<'_, Shared>, path: PathKey) -> Result<String> {
+    pool(app, move |_| folderai_core::data_preview::tail(&path.0)).await
+}
+
+#[tauri::command]
+async fn log_search(app: State<'_, Shared>, job: u64, path: PathKey, query: String) -> Result<folderai_core::data_preview::LogMatches> {
+    pool(app, move |app| app.job(job, |progress| folderai_core::data_preview::search_log(&path.0, &query, progress))).await
+}
+
+#[tauri::command]
+async fn storage_usage(app: State<'_, Shared>, job: u64, paths: Vec<PathKey>) -> Result<folderai_core::storage_usage::Usage> {
+    pool(app, move |app| app.job(job, |progress| folderai_core::storage_usage::measure(paths, progress))).await
+}
+
+#[tauri::command]
+async fn project_usage(app: State<'_, Shared>, job: u64, scan: u64, saved: Option<i64>, rules: [String; 5]) -> Result<folderai_core::project_usage::ProjectUsage> {
+    pool(app, move |app| app.job(job, |progress| {
+        let scan = app.scan(scan)?;
+        let baseline = saved.map(|time| app.scan_cache.load(&scan.root, time).ok_or(Code::Expired)).transpose()?;
+        folderai_core::project_usage::report(&scan.export(now_ms()), baseline.as_ref(), &rules, progress)
+    })).await
+}
+
+#[tauri::command]
+async fn resume_copy(app: State<'_, Shared>, job: u64, sources: Vec<PathKey>, destination: String, verify: bool) -> Result<folderai_core::resume_copy::Report> {
+    pool(app, move |app| {
+        let destination = paths::parse_user_path(&destination)?;
+        if !destination.is_absolute() {
+            return Err(Code::InvalidPath.into());
+        }
+        let report = app.job(job, |progress| folderai_core::resume_copy::run(sources, &destination, verify, progress));
+        for scan in lock(&app.scans).values() {
+            scan.invalidate(std::slice::from_ref(&destination));
+        }
+        report
+    }).await
+}
+
+#[tauri::command]
 async fn open_text_editor(app: State<'_, Shared>, path: PathKey) -> Result<folderai_core::text_edit::Document> {
     pool(app, move |app| {
         let document = folderai_core::text_edit::open(&path.0)?;
@@ -1310,6 +1378,16 @@ async fn open_help(app: State<'_, Shared>, korean: bool) -> Result<()> {
 #[tauri::command]
 async fn git_status(app: State<'_, Shared>, dir: PathKey) -> Result<Option<git::View>> {
     pool(app, move |app| Ok(if lock(&app.settings).git_status { app.git.view(&dir.0) } else { None })).await
+}
+
+#[tauri::command]
+async fn git_diff(app: State<'_, Shared>, path: PathKey) -> Result<git::Changes> {
+    pool(app, move |app| app.git.diff(&path.0)).await
+}
+
+#[tauri::command]
+async fn git_relative(app: State<'_, Shared>, root: PathKey, selected: Vec<PathKey>) -> Result<Vec<String>> {
+    pool(app, move |_| git::relative_paths(&root.0, &selected)).await
 }
 
 #[tauri::command]
@@ -2208,6 +2286,15 @@ fn main() {
             recent_remove,
             recent_clear,
             preview_text,
+            pdf_length,
+            pdf_range,
+            data_sample,
+            data_count,
+            log_tail,
+            log_search,
+            storage_usage,
+            project_usage,
+            resume_copy,
             open_text_editor,
             save_text_editor,
             image_info,
@@ -2289,6 +2376,8 @@ fn main() {
             save_image,
             open_terminal,
             git_status,
+            git_diff,
+            git_relative,
             open_help,
             rename,
             rebase,

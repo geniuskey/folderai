@@ -7,7 +7,7 @@ import { errorText, t } from "../i18n";
 import type { Key } from "../i18n";
 import { activeId, asError, fail, navigate, openLocation } from "../store";
 import { diagnosing } from "./commands";
-import { recycle, useGone } from "./Space";
+import { recycle, StorageEstimate, useGone } from "./Space";
 
 export function Diagnosis() {
   const root = diagnosing.value;
@@ -146,6 +146,7 @@ function DriveDiagnosis({ root }: { root: PathKey }) {
                 />
               ))}
             </ul>
+            {!!chosen.length && <StorageEstimate key={JSON.stringify(chosen.map((p) => p.path))} paths={chosen.map((p) => p.path)} />}
             {report.largest.length > 0 && (
               <section class="diag-more">
                 <h3>{t("diagLargest")} {report.largestMs !== null && <small class="muted">{t("diagLargestFrom", dateTime(report.largestMs))}</small>}</h3>

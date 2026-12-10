@@ -2,6 +2,7 @@ import { signal } from "@preact/signals";
 
 type Item =
   | { kind: "search"; name: string; path: string; query: string; folder?: string; display?: string }
+  | { kind: "workspace"; name: string; tabs: { path: string; query: string }[]; active: number }
   | { kind: "recipe"; name: string; prompt: string };
 
 const prefix = "folderai.saved.";
@@ -14,6 +15,9 @@ function read() {
       const item = JSON.parse(localStorage.getItem(key) ?? "null");
       if (typeof item?.name !== "string") continue;
       if (item.kind === "search" && typeof item.path === "string" && typeof item.query === "string" ||
+          item.kind === "workspace" && Number.isInteger(item.active) && Array.isArray(item.tabs) &&
+          item.tabs.length > 0 && item.tabs.every((tab: { path?: unknown; query?: unknown } | null) =>
+            typeof tab?.path === "string" && typeof tab.query === "string") ||
           item.kind === "recipe" && typeof item.prompt === "string") items.push({ ...item, key });
     } catch { /* Ignore a damaged entry. */ }
   }
