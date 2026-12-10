@@ -41,6 +41,8 @@ export type Tools = { editor: Editor; model: Model; bookmarks: Bookmarks; highli
 /** What the editor does, by name, for its menu, its keys and its command palette (F1). */
 export type Command = {
   label: Key; keys?: string; run: (tools: Tools) => void;
+  /** Other keys that do it too, which the menu does not show. */
+  also?: string[];
   /** The editor has it already, with these keys and in its palette. */
   builtIn?: true;
   /** Whether it can do anything for this text, as formatting needs a formatter for its language. */
@@ -334,12 +336,18 @@ export const COMMANDS = {
   },
   palette: { label: "textCommands", keys: "F1", run: trigger("editor.action.quickCommand"), builtIn: true },
 
+  // A Mac's function keys need fn, so it has the keys of VS Code's Bookmarks there as well.
   bookmark: {
-    label: "textBookmarkToggle", keys: "Ctrl+F2",
+    label: "textBookmarkToggle", keys: MAC ? "Ctrl+Alt+K" : "Ctrl+F2", also: MAC ? ["Ctrl+F2"] : undefined,
     run: ({ editor, bookmarks }) => bookmarks.toggle((editor.getSelections() ?? []).map((s) => s.positionLineNumber)),
   },
-  nextBookmark: { label: "textBookmarkNext", keys: "F2", run: ({ bookmarks }) => bookmarks.next() },
-  previousBookmark: { label: "textBookmarkPrevious", keys: "Shift+F2", run: ({ bookmarks }) => bookmarks.previous() },
+  nextBookmark: {
+    label: "textBookmarkNext", keys: MAC ? "Ctrl+Alt+L" : "F2", also: MAC ? ["F2"] : undefined, run: ({ bookmarks }) => bookmarks.next(),
+  },
+  previousBookmark: {
+    label: "textBookmarkPrevious", keys: MAC ? "Ctrl+Alt+J" : "Shift+F2", also: MAC ? ["Shift+F2"] : undefined,
+    run: ({ bookmarks }) => bookmarks.previous(),
+  },
   clearBookmarks: { label: "textBookmarkClear", run: ({ bookmarks }) => bookmarks.clear() },
   invertBookmarks: { label: "textBookmarkInverse", run: ({ bookmarks }) => bookmarks.invert() },
   copyBookmarked: { label: "textBookmarkCopy", run: ({ model, bookmarks, ui }) => copyLines(model, bookmarks.lines(), ui) },
@@ -538,7 +546,7 @@ export function createEditor(host: HTMLElement, row: Row, contents: string, opti
     ...Object.entries(COMMANDS).filter(([, command]: [string, Command]) => !command.builtIn).map(([id, command]: [string, Command]) => editor.addAction({
       id: `folderai.${id}`,
       label: t(command.label),
-      keybindings: command.keys ? [keybinding(command.keys)] : undefined,
+      keybindings: command.keys ? [command.keys, ...command.also ?? []].map(keybinding) : undefined,
       run: () => command.run(tools),
     })),
     ...COLUMN_SELECT.map(([keys, id]) => editor.addAction({
