@@ -25,7 +25,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' icon: http://icon.localhost preview: http://preview.localhost thumb: http://thumb.localhost; media-src preview: http://preview.localhost; frame-src preview: http://preview.localhost; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' icon: http://icon.localhost preview: http://preview.localhost thumb: http://thumb.localhost; media-src preview: http://preview.localhost; frame-src preview: http://preview.localhost; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost",
+      "dangerousDisableAssetCspModification": ["style-src"]
     }
   },
   "bundle": {
