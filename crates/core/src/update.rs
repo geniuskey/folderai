@@ -1,6 +1,7 @@
 //! New releases on GitHub, and installing one. Only GitHub's own hosts are
 //! contacted, over https, and only an installer signed with one of the app's
-//! keys is started.
+//! keys is started. On macOS the app itself is downloaded, as an archive, and
+//! put in place of the running one.
 
 use crate::progress::Progress;
 use crate::{Code, Error, Result};
@@ -86,17 +87,32 @@ fn newer_version(update: &str, current: &str) -> bool {
     version(update).zip(version(current)).is_some_and(|(update, current)| update > current)
 }
 
-/// Only an x64 setup program, named by its own release.
-fn installer_name(name: &str) -> bool {
+const WINDOWS_SETUP: &str = "_x64-setup.exe";
+const MAC_APP: &str = "_macos-arm64.app.tar.gz";
+/// What this system installs from, where the app installs updates itself.
+const INSTALLER: Option<&str> = if cfg!(windows) {
+    Some(WINDOWS_SETUP)
+} else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    Some(MAC_APP)
+} else {
+    None
+};
+
+/// An installer of this kind, named by its own release.
+fn is_installer(name: &str, kind: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    lower.ends_with("_x64-setup.exe") && !name.contains(['/', '\\', ':']) && !name.starts_with('.')
+    lower.ends_with(kind) && lower.len() > kind.len() && !name.contains(['/', '\\', ':']) && !name.starts_with('.')
+}
+
+fn installer_name(name: &str) -> bool {
+    INSTALLER.is_some_and(|kind| is_installer(name, kind))
 }
 
 /// The release, if it is newer than `current`. Where the app installs it
-/// (`installer`), a newer one without an installer, its digest and its
-/// signature fails, so that the user gets it by hand. Elsewhere it is only
-/// pointed to, and its page has what to download.
-fn newer(release: &Value, current: &str, installer: bool) -> Result<Option<Update>> {
+/// (`installer` names its kind), a newer one without an installer, its digest
+/// and its signature fails, so that the user gets it by hand. Elsewhere it is
+/// only pointed to, and its page has what to download.
+fn newer(release: &Value, current: &str, installer: Option<&str>) -> Result<Option<Update>> {
     if release["draft"].as_bool() == Some(true) || release["prerelease"].as_bool() == Some(true) {
         return Ok(None);
     }
@@ -104,12 +120,12 @@ fn newer(release: &Value, current: &str, installer: bool) -> Result<Option<Updat
     let version = tag.trim_start_matches(['v', 'V']).to_string();
     let notes: String = release["body"].as_str().unwrap_or("").chars().take(MAX_NOTES).collect();
     let page = release["html_url"].as_str().filter(|p| release_url(p, "").is_ok());
-    if !installer {
+    let Some(kind) = installer else {
         let page = page.ok_or_else(|| failed(format!("{tag} has no release page")))?;
         return Ok(Some(Update { version, notes, page: page.into(), url: String::new(), name: String::new(), size: 0, sha256: None }));
-    }
+    };
     let update = || {
-        let asset = release["assets"].as_array()?.iter().find(|a| a["name"].as_str().is_some_and(installer_name))?;
+        let asset = release["assets"].as_array()?.iter().find(|a| a["name"].as_str().is_some_and(|n| is_installer(n, kind)))?;
         let url = asset["browser_download_url"].as_str()?;
         release_url(url, "download/").ok()?;
         let signed = format!("{url}.sig");
@@ -475,7 +491,12 @@ pub fn check(current: &str) -> Result<Option<Update>> {
         .read_to_string(&mut text)
         .map_err(failed)?;
     let release: Value = serde_json::from_str(&text).map_err(failed)?;
-    newer(&release, current, cfg!(windows))
+    match newer(&release, current, INSTALLER) {
+        // The macOS packages are added to a release some minutes after it is
+        // made, by another workflow; meanwhile its page is offered.
+        Err(_) if INSTALLER == Some(MAC_APP) => newer(&release, current, None),
+        found => found,
+    }
 }
 
 /// Downloads the installer of a release newer than `current` into `dir`, and
@@ -561,9 +582,87 @@ fn fetch(update: &Update, mut verifier: StreamVerifier, part: &Path, progress: &
 
 /// Starts the installer without questions. It closes this app if it still
 /// runs, installs over it and starts it again.
+#[cfg(not(target_os = "macos"))]
 pub fn launch(installer: &Path) -> Result<()> {
     std::process::Command::new(installer).args(["/P", "/R", "/UPDATE"]).spawn()?;
     Ok(())
+}
+
+/// Puts the downloaded app in place of the running one, and starts it once
+/// this process has ended. The app comes from the app itself, not a browser,
+/// so Gatekeeper does not hold it back as downloaded.
+#[cfg(target_os = "macos")]
+pub fn launch(archive: &Path) -> Result<()> {
+    let app = mac::replace(archive)?;
+    mac::start_after_exit(&app)
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::*;
+    use std::process::Command;
+
+    fn run(program: &str, args: &[&std::ffi::OsStr]) -> Result<()> {
+        let out = Command::new(program).args(args).output()?;
+        if out.status.success() {
+            return Ok(());
+        }
+        Err(failed(format!("{program}: {}", String::from_utf8_lossy(&out.stderr).trim())))
+    }
+
+    /// The bundle this process runs from, where it can be replaced.
+    pub(super) fn running_app(exe: &Path) -> Result<PathBuf> {
+        let app = exe.ancestors().nth(3).filter(|p| p.extension().is_some_and(|e| e == "app"));
+        let app = app.ok_or_else(|| failed("FolderAI does not run from an app bundle"))?;
+        // Run from where it was downloaded, Gatekeeper moves it somewhere read-only.
+        if app.components().any(|c| c.as_os_str() == "AppTranslocation") || app.starts_with("/Volumes") {
+            return Err(Error::new(Code::Update, "move FolderAI to the Applications folder first"));
+        }
+        Ok(app.to_path_buf())
+    }
+
+    /// Unpacked beside the running app, so that swapping them is two renames
+    /// on one disk. The old one is kept until the new one is in place.
+    pub fn replace(archive: &Path) -> Result<PathBuf> {
+        let app = running_app(&std::env::current_exe()?)?;
+        let parent = app.parent().ok_or_else(|| failed("no folder"))?;
+        let staging = parent.join(format!(".FolderAI-update-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&staging);
+        fs::create_dir(&staging).map_err(|e| Error::new(Code::AccessDenied, format!("{}: {e}", parent.display())))?;
+        let swapped = swap(archive, &app, &staging);
+        let _ = fs::remove_dir_all(&staging);
+        swapped.map(|()| app)
+    }
+
+    pub(super) fn swap(archive: &Path, app: &Path, staging: &Path) -> Result<()> {
+        run("/usr/bin/tar", &["-xzf".as_ref(), archive.as_os_str(), "-C".as_ref(), staging.as_os_str()])?;
+        let new = staging.join(app.file_name().ok_or_else(|| failed("no name"))?);
+        if !new.join("Contents/MacOS").is_dir() {
+            return Err(failed("the archive has no FolderAI.app"));
+        }
+        // What was signed is what was unpacked: no file is missing or changed.
+        run("/usr/bin/codesign", &["--verify".as_ref(), "--deep".as_ref(), "--strict".as_ref(), new.as_os_str()])?;
+        let old = staging.join("old.app");
+        fs::rename(app, &old)?;
+        if let Err(e) = fs::rename(&new, app) {
+            let _ = fs::rename(&old, app);
+            return Err(e.into());
+        }
+        Ok(())
+    }
+
+    /// Once this process has ended, as only one FolderAI may run.
+    pub fn start_after_exit(app: &Path) -> Result<()> {
+        let script = r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open "$2""#;
+        Command::new("/bin/sh")
+            .args(["-c", script, "sh", &std::process::id().to_string()])
+            .arg(app)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -602,35 +701,35 @@ mod tests {
 
     #[test]
     fn only_a_newer_release_with_an_installer_is_offered() {
-        let found = newer(&release("v0.3.0"), "0.2.0", true).unwrap().unwrap();
+        let found = newer(&release("v0.3.0"), "0.2.0", Some(WINDOWS_SETUP)).unwrap().unwrap();
         assert_eq!((found.version.as_str(), found.size), ("0.3.0", 1234));
         assert_eq!(found.name, "Folderai_0.3.0_x64-setup.exe");
         assert_eq!(found.sha256, Some("ab".repeat(32)));
-        assert!(newer(&release("v0.2.0"), "0.2.0", true).unwrap().is_none());
-        assert!(newer(&release("v0.1.9"), "0.2.0", true).unwrap().is_none());
+        assert!(newer(&release("v0.2.0"), "0.2.0", Some(WINDOWS_SETUP)).unwrap().is_none());
+        assert!(newer(&release("v0.1.9"), "0.2.0", Some(WINDOWS_SETUP)).unwrap().is_none());
         let mut draft = release("v0.3.0");
         draft["prerelease"] = json!(true);
-        assert!(newer(&draft, "0.2.0", true).unwrap().is_none());
+        assert!(newer(&draft, "0.2.0", Some(WINDOWS_SETUP)).unwrap().is_none());
         let mut elsewhere = release("v0.3.0");
         elsewhere["assets"][1]["browser_download_url"] = json!("http://github.com/a_x64-setup.exe");
-        assert!(newer(&elsewhere, "0.2.0", true).is_err());
+        assert!(newer(&elsewhere, "0.2.0", Some(WINDOWS_SETUP)).is_err());
         elsewhere["assets"][1]["browser_download_url"] = json!("https://example.com/a_x64-setup.exe");
-        assert!(newer(&elsewhere, "0.2.0", true).is_err());
+        assert!(newer(&elsewhere, "0.2.0", Some(WINDOWS_SETUP)).is_err());
         elsewhere["assets"][1]["browser_download_url"] =
             json!("https://github.com/someone/else/releases/download/v0.3.0/Folderai_0.3.0_x64-setup.exe");
-        assert!(newer(&elsewhere, "0.2.0", true).is_err());
+        assert!(newer(&elsewhere, "0.2.0", Some(WINDOWS_SETUP)).is_err());
     }
 
     #[test]
     fn where_the_app_cannot_install_the_page_is_offered() {
         let mut bare = release("v0.3.0");
         bare["assets"] = json!([]);
-        let found = newer(&bare, "0.2.0", false).unwrap().unwrap();
+        let found = newer(&bare, "0.2.0", None).unwrap().unwrap();
         assert_eq!((found.version.as_str(), found.page.as_str()), ("0.3.0", "https://github.com/geniuskey/folderai/releases/tag/v0.3.0"));
         assert!(found.url.is_empty() && found.sha256.is_none());
-        assert!(newer(&bare, "0.3.0", false).unwrap().is_none());
+        assert!(newer(&bare, "0.3.0", None).unwrap().is_none());
         bare["html_url"] = json!("https://example.com/releases/tag/v0.3.0");
-        assert!(newer(&bare, "0.2.0", false).is_err(), "a page elsewhere is not opened");
+        assert!(newer(&bare, "0.2.0", None).is_err(), "a page elsewhere is not opened");
     }
 
     #[test]
@@ -638,7 +737,7 @@ mod tests {
         for digest in [json!(null), json!("sha256:abcd"), json!("sha1:".to_owned() + &"a".repeat(40))] {
             let mut release = release("v0.3.0");
             release["assets"][1]["digest"] = digest;
-            assert_eq!(newer(&release, "0.2.0", true).unwrap_err().code, Code::Update);
+            assert_eq!(newer(&release, "0.2.0", Some(WINDOWS_SETUP)).unwrap_err().code, Code::Update);
         }
     }
 
@@ -646,7 +745,7 @@ mod tests {
     fn an_installer_without_a_signature_is_not_offered() {
         let mut release = release("v0.3.0");
         release["assets"].as_array_mut().unwrap().pop();
-        assert_eq!(newer(&release, "0.2.0", true).unwrap_err().code, Code::Update);
+        assert_eq!(newer(&release, "0.2.0", Some(WINDOWS_SETUP)).unwrap_err().code, Code::Update);
     }
 
     /// Made with `tauri signer` and a key for these tests only.
@@ -714,7 +813,7 @@ mod tests {
     fn odd_installers_are_not_downloaded() {
         let dir = tempfile::tempdir().unwrap();
         let refused = |update: &Update| download(update, "0.2.0", dir.path(), &Progress::default()).unwrap_err().code;
-        let good = newer(&release("v0.3.0"), "0.2.0", true).unwrap().unwrap();
+        let good = newer(&release("v0.3.0"), "0.2.0", Some(WINDOWS_SETUP)).unwrap().unwrap();
         let mut update = good.clone();
         update.name = "..\\evil_x64-setup.exe".into();
         assert_eq!(refused(&update), Code::Update);
@@ -729,7 +828,64 @@ mod tests {
             assert_eq!(refused(&update), Code::Update);
         }
         assert!(!dir.path().join(&good.name).exists());
-        assert!(!installer_name("x64-setup.exe.zip"));
-        assert!(installer_name("Folderai_1.0.0_x64-setup.exe"));
+        assert!(!is_installer("x64-setup.exe.zip", WINDOWS_SETUP));
+        assert!(!is_installer("_x64-setup.exe", WINDOWS_SETUP));
+        assert!(is_installer("Folderai_1.0.0_x64-setup.exe", WINDOWS_SETUP));
+        assert!(is_installer("FolderAI_macos-arm64.app.tar.gz", MAC_APP));
+        assert!(!is_installer("FolderAI_macos-arm64.dmg", MAC_APP));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_app_is_replaced_only_by_a_whole_signed_one() {
+        use std::process::Command;
+        let made = tempfile::tempdir().unwrap();
+        let new = made.path().join("FolderAI.app");
+        fs::create_dir_all(new.join("Contents/MacOS")).unwrap();
+        fs::copy("/usr/bin/true", new.join("Contents/MacOS/folderai")).unwrap();
+        let info = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
+            <key>CFBundleIdentifier</key><string>test.folderai</string>\
+            <key>CFBundleExecutable</key><string>folderai</string>\
+            <key>CFBundlePackageType</key><string>APPL</string></dict></plist>";
+        fs::write(new.join("Contents/Info.plist"), info).unwrap();
+        let sign = Command::new("/usr/bin/codesign").args(["--force", "--deep", "-s", "-"]).arg(&new).output().unwrap();
+        assert!(sign.status.success(), "{}", String::from_utf8_lossy(&sign.stderr));
+        let archive = made.path().join("FolderAI_macos-arm64.app.tar.gz");
+        let tar = |archive: &Path| Command::new("/usr/bin/tar").arg("-czf").arg(archive).arg("-C").arg(made.path()).arg("FolderAI.app").status().unwrap();
+        assert!(tar(&archive).success());
+        // Changed after it was signed.
+        let tampered = made.path().join("tampered.tar.gz");
+        fs::write(new.join("Contents/MacOS/extra"), b"x").unwrap();
+        fs::write(new.join("Contents/Info.plist"), "<plist><dict></dict></plist>").unwrap();
+        assert!(tar(&tampered).success());
+
+        let installed = tempfile::tempdir().unwrap();
+        let app = installed.path().join("FolderAI.app");
+        fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+        fs::write(app.join("Contents/MacOS/folderai"), b"old").unwrap();
+        let staging = installed.path().join("staging");
+        fs::create_dir(&staging).unwrap();
+        assert!(mac::swap(&tampered, &app, &staging).is_err());
+        assert_eq!(fs::read(app.join("Contents/MacOS/folderai")).unwrap(), b"old");
+        fs::remove_dir_all(&staging).unwrap();
+        fs::create_dir(&staging).unwrap();
+        mac::swap(&archive, &app, &staging).unwrap();
+        let signed = fs::read(new.join("Contents/MacOS/folderai")).unwrap();
+        assert!(fs::read(app.join("Contents/MacOS/folderai")).unwrap() == signed);
+        assert!(staging.join("old.app/Contents/MacOS/folderai").exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_an_app_in_place_is_replaced() {
+        let ok = Path::new("/Applications/FolderAI.app/Contents/MacOS/folderai");
+        assert_eq!(mac::running_app(ok).unwrap(), Path::new("/Applications/FolderAI.app"));
+        for exe in [
+            "/Users/kim/target/release/folderai",
+            "/private/var/folders/x/AppTranslocation/ABC/d/FolderAI.app/Contents/MacOS/folderai",
+            "/Volumes/FolderAI/FolderAI.app/Contents/MacOS/folderai",
+        ] {
+            assert!(mac::running_app(Path::new(exe)).is_err(), "{exe}");
+        }
     }
 }

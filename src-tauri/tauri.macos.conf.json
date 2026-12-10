@@ -6,7 +6,8 @@
       "../THIRD_PARTY_LICENSES-macos.md": "THIRD_PARTY_LICENSES.md"
     },
     "macOS": {
-      "minimumSystemVersion": "11.0"
+      "minimumSystemVersion": "11.0",
+      "signingIdentity": "-"
     }
   }
 }

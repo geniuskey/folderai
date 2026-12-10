@@ -1807,8 +1807,8 @@ async fn update_check(app: State<'_, Shared>, handle: AppHandle) -> Result<Optio
 /// the release that `update_check` found is installed.
 #[tauri::command]
 async fn update_install(app: State<'_, Shared>, handle: AppHandle, job: u64, update: Update) -> Result<()> {
-    // Only the Windows installer updates in place; elsewhere the page is opened.
-    if !is_installed(&handle) || cfg!(not(windows)) { return Err(Code::Unsupported.into()); }
+    // Windows' installer and macOS's app update in place; elsewhere the page is opened.
+    if !is_installed(&handle) || update.url.is_empty() { return Err(Code::Unsupported.into()); }
     let current = handle.package_info().version.to_string();
     pool(app, move |app| {
         if lock(&app.update).as_ref() != Some(&update) {

@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import type { Status } from "../api";
 import { bytes } from "../format";
 import { errorText, t } from "../i18n";
-import { WINDOWS } from "../os";
+import { MAC, WINDOWS } from "../os";
 import {
   appVersion, checkUpdate, copyUpdateDiagnosis, diagnosingUpdate, dismissUpdate, flatpakEdition, installUpdate, portable,
   storeEdition, updateInBrowser, updateState,
@@ -65,7 +65,7 @@ export function UpdateNotice() {
       <strong>{t("updateAvailable", now.update.version)}</strong>
       <header style={{ justifyContent: "flex-end" }}>
         <button class="standard" onClick={dismissUpdate}>{t("updateLater")}</button>
-        {WINDOWS ? (
+        {now.update.url ? (
           <button id="notice-install-update" class="primary" onClick={() => void installUpdate()}>
             {t("updateInstall")}
           </button>
@@ -103,7 +103,7 @@ export function UpdateSection({ children }: { children: ComponentChildren }) {
         >
           {t("checkUpdate")}
         </button>
-        {now.state === "available" && WINDOWS && (
+        {now.state === "available" && now.update.url && (
           <button id="install-update" class="primary" onClick={() => void installUpdate()}>{t("updateInstall")}</button>
         )}
         {(now.state === "available" || now.state === "failed") && (
@@ -120,7 +120,7 @@ export function UpdateSection({ children }: { children: ComponentChildren }) {
           <small style={{ whiteSpace: "pre-wrap" }}>{now.update.notes}</small>
         </details>
       )}
-      <small class="muted">{t(WINDOWS ? "updateHelp" : "updatePageHelp")}</small>
+      <small class="muted">{t(WINDOWS || MAC ? "updateHelp" : "updatePageHelp")}</small>
     </>
   );
 }

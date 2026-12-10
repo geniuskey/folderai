@@ -24,6 +24,7 @@ jobs:
             name: macos-arm64
             files: |
               target/release/bundle/dmg/*.dmg
+              target/release/bundle/macos/FolderAI_macos-arm64.app.tar.gz*
           # The oldest supported Ubuntu, so that the AppImage runs on newer ones.
           - os: ubuntu-22.04
             name: linux-x64
@@ -52,6 +53,25 @@ jobs:
       - run: cargo test -p folderai mcp::pipe
       - run: cargo test -p folderai-core -- --test-threads=1
       - run: pnpm tauri build
+      # What the app updates itself from: the app signed ad hoc as a whole,
+      # in an archive signed with a key the app knows. Without the key, as in
+      # pull requests, there is none.
+      - name: Make and sign the macOS update
+        if: runner.os == 'macOS' && github.event_name == 'push'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          cd target/release/bundle/macos
+          codesign --verify --deep --strict FolderAI.app
+          COPYFILE_DISABLE=1 tar -czf FolderAI_macos-arm64.app.tar.gz FolderAI.app
+          pnpm tauri signer sign "$PWD/FolderAI_macos-arm64.app.tar.gz"
+          # Its key ID must be one of those in update.rs.
+          id=$(base64 -d < FolderAI_macos-arm64.app.tar.gz.sig | sed -n 2p | base64 -d | head -c 10 | tail -c 8 | xxd -p)
+          for key in $(grep '^const KEYS' "$GITHUB_WORKSPACE/crates/core/src/update.rs" | grep -o '"RW[^"]*"' | tr -d '"'); do
+            [ "$(echo "$key" | base64 -d | head -c 10 | tail -c 8 | xxd -p)" = "$id" ] && exit 0
+          done
+          echo "::error::The update is signed with a key the app does not know."; exit 1
       - uses: actions/upload-artifact@v7
         with:
           name: folderai-${{ matrix.name }}
@@ -147,14 +167,17 @@ jobs:
           mv **/FolderAI_*_amd64.deb FolderAI_linux-amd64.deb
           mv **/FolderAI_*_amd64.AppImage FolderAI_linux-amd64.AppImage
           mv **/FolderAI_x86_64.flatpak FolderAI_linux-x86_64.flatpak
-          gh release upload "$TAG" FolderAI_macos-arm64.dmg FolderAI_linux-amd64.deb FolderAI_linux-amd64.AppImage \
-            FolderAI_linux-x86_64.flatpak --clobber
+          mv **/FolderAI_macos-arm64.app.tar.gz FolderAI_macos-arm64.app.tar.gz
+          mv **/FolderAI_macos-arm64.app.tar.gz.sig FolderAI_macos-arm64.app.tar.gz.sig
+          gh release upload "$TAG" FolderAI_macos-arm64.dmg FolderAI_macos-arm64.app.tar.gz FolderAI_macos-arm64.app.tar.gz.sig \
+            FolderAI_linux-amd64.deb FolderAI_linux-amd64.AppImage FolderAI_linux-x86_64.flatpak --clobber
           if ! gh release view "$TAG" --json body --jq .body | grep -q "macOS and Linux"; then
             { gh release view "$TAG" --json body --jq .body; cat <<'NOTE'
 
           ### macOS and Linux
           - **macOS** (Apple silicon): `FolderAI_macos-arm64.dmg`. The app is not notarized yet, so the
-            first time, open it from System Settings > Privacy & Security > Open Anyway.
+            first time, open it from System Settings > Privacy & Security > Open Anyway. After that it
+            updates itself.
           - **Ubuntu 22.04+, Debian**: `FolderAI_linux-amd64.deb`, or the `.AppImage`.
           - **RHEL 8/9 and others**: `FolderAI_linux-x86_64.flatpak`, installed with
             `flatpak install --user FolderAI_linux-x86_64.flatpak`.
