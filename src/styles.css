@@ -884,6 +884,43 @@ textarea.secret:not(:focus) { -webkit-text-security: disc; }
 }
 .text-editor-notice[role="alert"], .text-editor-confirm { background: var(--warn-bg); color: var(--warn-ink); }
 .text-editor-notice span, .text-editor-confirm span { flex: 1; min-width: 120px; }
+/* Bookmarks in the margin, the places "Find all" found, and the five highlight colors, as in Notepad++. */
+.text-editor-host .text-editor-bookmark::before {
+  content: ""; position: absolute; inset: 0; width: 10px; height: 10px; margin: auto;
+  border-radius: 50%; background: #2f7de1; box-shadow: inset 0 0 0 1px #0003;
+}
+.text-editor-host .text-editor-found { background: rgb(240 170 0 / 0.35); border-radius: 2px; }
+.text-editor-host .text-editor-highlight-1 { background: rgb(34 184 224 / 0.4); }
+.text-editor-host .text-editor-highlight-2 { background: rgb(240 140 26 / 0.4); }
+.text-editor-host .text-editor-highlight-3 { background: rgb(232 201 0 / 0.45); }
+.text-editor-host .text-editor-highlight-4 { background: rgb(157 108 240 / 0.4); }
+.text-editor-host .text-editor-highlight-5 { background: rgb(47 179 92 / 0.4); }
+.text-editor-panel { display: flex; flex-direction: column; flex: none; margin: 0; border-top: 1px solid var(--line); background: var(--surface); font-size: 12px; }
+.text-editor-panel-bar { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 2px 4px 2px 8px; }
+.text-editor-panel-bar.wrap { flex-wrap: wrap; padding-block: 4px; }
+.text-editor-panel-bar .icon { width: 28px; height: 26px; }
+.text-editor-panel-bar .glyph { font-size: 11px; }
+.text-editor-panel-bar .text-edit-button { display: inline-flex; align-items: center; height: 26px; padding-inline: 8px; white-space: nowrap; }
+.text-editor-panel-bar label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.text-editor-panel-bar input[type="search"], .text-editor-panel-bar input[type="text"] { flex: 1 1 160px; min-width: 100px; max-width: 360px; height: 26px; }
+.text-editor-panel-bar input[type="number"] { width: 72px; height: 26px; }
+.text-editor-panel-bar select { height: 26px; }
+.text-editor-panel-bar input[aria-invalid="true"] { border-color: var(--danger); }
+.text-editor-panel > p { margin: 0; padding: 0 10px 6px; font-size: 11px; }
+.find-option { font: 600 12px/1 "Cascadia Mono", Consolas, Menlo, monospace; }
+.find-option[aria-pressed="true"] { background: var(--press); color: var(--accent); }
+.find-summary { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.find-results { max-height: min(30vh, 220px); overflow: auto; border-top: 1px solid var(--line); }
+.find-results:empty { display: none; }
+.find-result {
+  display: flex; gap: 10px; width: 100%; min-height: 0; padding: 1px 8px; border: 0; border-radius: 0; background: none; text-align: left;
+  font: 12px/1.6 "Cascadia Mono", Consolas, D2Coding, "Malgun Gothic", Menlo, monospace; color: inherit;
+}
+.find-result:hover { background: var(--hover); }
+.find-result:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; background: var(--hover); }
+.find-line { flex: none; min-width: 4ch; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.find-text { white-space: pre; overflow: hidden; text-overflow: ellipsis; tab-size: 4; }
+.find-text mark { background: rgb(240 170 0 / 0.45); color: inherit; border-radius: 2px; }
 .preview-bar .icon[aria-pressed="true"] { background: var(--press); }
 .preview-language { font-size: 11px; white-space: nowrap; }
 .quick-look-backdrop { position: fixed; z-index: 18; inset: 0; display: grid; place-items: center; padding: 32px; background: rgb(0 0 0 / 0.35); }

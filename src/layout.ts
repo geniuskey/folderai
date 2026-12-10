@@ -76,6 +76,9 @@ export type Layout = Widths & {
   /** The text editor: spaces, tabs and line ends drawn as symbols, the map of the whole text beside it, */
   editorSymbols: boolean;
   editorMap: boolean;
+  /** its line numbers and indent guides, */
+  editorLineNumbers: boolean;
+  editorGuides: boolean;
   /** its font size, and whether it takes the file list's place as well while a file is edited. */
   editorFont: number;
   editorWide: boolean;
@@ -89,7 +92,7 @@ const KEY = "layout";
 export const DEFAULTS: Layout = {
   side: 250, files: 540, aside: 380, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, status: 150, git: 80, columns: COLUMNS, view: "details", sort: "name", desc: false, group: null,
   iconSize: null, hiddenColumns: ["created", "status", "git"], chart: "sunburst",
-  compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, explorerPane: false, wrap: false, editorSymbols: false, editorMap: false, editorFont: 13, editorWide: false, tagColumn: false, trendColumn: true,
+  compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, explorerPane: false, wrap: false, editorSymbols: false, editorMap: false, editorLineNumbers: true, editorGuides: true, editorFont: 13, editorWide: false, tagColumn: false, trendColumn: true,
   showRecentShortcut: true, showAppFavoritesShortcut: true, showThisPc: true, showNetwork: true, showTags: true,
   hiddenToolGroups: [], twoLineToolbar: true,
 };

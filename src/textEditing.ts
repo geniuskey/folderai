@@ -29,3 +29,130 @@ export const withEnding = (text: string, ending: Ending) => (ending === "\n" ? t
 /** What a file is saved as, and what it was last saved as. */
 export type Format = { encoding: TextEncoding; ending: Ending };
 export const sameFormat = (a: Format, b: Format) => a.encoding === b.encoding && a.ending === b.ending;
+
+/** Lines in order of their text, as the user's language orders words, with numbers by their value. */
+const collator = (base: boolean) => new Intl.Collator(undefined, { numeric: true, sensitivity: base ? "base" : "variant" });
+
+/** The ways lines are put in order, all of them stable: equal lines keep their order. */
+export const SORTS = {
+  ascending: (lines: string[]) => lines.slice().sort(collator(false).compare),
+  descending: (lines: string[]) => lines.slice().sort((a, b) => collator(false).compare(b, a)),
+  /** Upper and lower case, and accents, count as the same letter. */
+  ignoringCase: (lines: string[]) => lines.slice().sort(collator(true).compare),
+  /** By the number each starts with; lines without one go last, in order of their text. */
+  byNumber: (lines: string[]) => {
+    const value = (line: string) => {
+      const found = /^\s*([-+]?(?:\d[\d,]*\.?\d*|\.\d+)(?:e[-+]?\d+)?)/i.exec(line);
+      return found ? Number(found[1].replace(/,/g, "")) : NaN;
+    };
+    const text = collator(false);
+    return lines.slice().sort((a, b) => {
+      const x = value(a), y = value(b);
+      if (Number.isNaN(x) || Number.isNaN(y)) return Number.isNaN(x) === Number.isNaN(y) ? text.compare(a, b) : Number.isNaN(x) ? 1 : -1;
+      return x - y;
+    });
+  },
+  byLength: (lines: string[]) => lines.slice().sort((a, b) => [...a].length - [...b].length),
+  reverse: (lines: string[]) => lines.slice().reverse(),
+  shuffle: (lines: string[], random = Math.random) => {
+    const out = lines.slice();
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    return out;
+  },
+};
+
+/** Keeps the first of each line; `nextOnly` removes a line only where it repeats the one above it. */
+export function removeDuplicates(lines: string[], nextOnly = false) {
+  if (nextOnly) return lines.filter((line, i) => i === 0 || line !== lines[i - 1]);
+  const seen = new Set<string>();
+  return lines.filter((line) => !seen.has(line) && !!seen.add(line));
+}
+
+/** Each tab as the spaces to the next tab stop, counted in characters from the start of its line. */
+export function tabsToSpaces(line: string, size: number) {
+  let out = "";
+  for (const char of line) out += char === "\t" ? " ".repeat(size - ([...out].length % size)) : char;
+  return out;
+}
+
+/** Each letter in the other case. */
+export const invertCase = (text: string) =>
+  [...text].map((c) => { const up = c.toUpperCase(); return up === c ? c.toLowerCase() : up; }).join("");
+
+/** The first letter of each sentence in upper case and the rest in lower case. */
+export const sentenceCase = (text: string) =>
+  text.toLowerCase().replace(/(^|[.!?。！？]\s+|\n\s*)(\p{L})/gu, (_, before: string, letter: string) => before + letter.toUpperCase());
+
+/** What the column editor writes on each line: the same text, or counted numbers. */
+export type Column =
+  | { kind: "text"; text: string }
+  | { kind: "number"; start: number; step: number; repeat: number; base: 2 | 8 | 10 | 16; pad: "none" | "zeros" | "spaces" };
+
+/** The column's values for `count` lines, as wide as the widest of them where they are padded. */
+export function columnValues(column: Column, count: number): string[] {
+  if (column.kind === "text") return Array(count).fill(column.text);
+  const { start, step, repeat, base, pad } = column;
+  const values = Array.from({ length: count }, (_, i) => {
+    const n = start + step * Math.floor(i / Math.max(1, repeat));
+    const digits = Math.abs(n).toString(base);
+    return { negative: n < 0, digits: base === 16 ? digits.toUpperCase() : digits };
+  });
+  const width = Math.max(0, ...values.map((v) => v.digits.length + (v.negative ? 1 : 0)));
+  return values.map(({ negative, digits }) => {
+    const sign = negative ? "-" : "";
+    if (pad === "zeros") return sign + digits.padStart(width - sign.length, "0");
+    if (pad === "spaces") return (sign + digits).padStart(width, " ");
+    return sign + digits;
+  });
+}
+
+/** Text written for a web address, Base64 or HTML, and back. Decoding throws if it is not such text. */
+export const CONVERSIONS = {
+  base64Encode: (text: string) => {
+    const bytes = new TextEncoder().encode(text);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(binary);
+  },
+  base64Decode: (text: string) => {
+    const binary = atob(text.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/"));
+    return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
+  },
+  urlEncode: (text: string) => encodeURIComponent(text),
+  urlDecode: (text: string) => decodeURIComponent(text.replace(/\+/g, " ")),
+  htmlEscape: (text: string) =>
+    text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!),
+  htmlUnescape: (text: string) => text.replace(/&(#\d+|#x[\da-f]+|[a-z]+\d*);/gi, (whole, name: string) => {
+    if (name[0] === "#") {
+      const code = name[1] === "x" || name[1] === "X" ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+    }
+    return ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " } as Record<string, string>)[name.toLowerCase()] ?? whole;
+  }),
+};
+export type Conversion = keyof typeof CONVERSIONS;
+
+/**
+ * JSON without the spaces and line ends between its values, its strings as
+ * they are. Text with comments is left alone: null.
+ */
+export function compactJson(text: string): string | null {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j;
+    } else if (c === "/" && (text[i + 1] === "/" || text[i + 1] === "*")) {
+      return null;
+    } else if (!/\s/.test(c)) {
+      out += c;
+    }
+  }
+  return out;
+}

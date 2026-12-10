@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { lineEnding, sameFormat, withEnding } from "./textEditing";
+import {
+  columnValues, compactJson, CONVERSIONS, invertCase, lineEnding, removeDuplicates, sameFormat, sentenceCase, SORTS, tabsToSpaces, withEnding,
+} from "./textEditing";
 
 describe("line endings", () => {
   it("takes the most frequent, or the system's for a single line", () => {
@@ -20,5 +22,79 @@ describe("line endings", () => {
     expect(sameFormat({ encoding: "utf8", ending: "\n" }, { encoding: "utf8", ending: "\n" })).toBe(true);
     expect(sameFormat({ encoding: "utf8", ending: "\n" }, { encoding: "cp949", ending: "\n" })).toBe(false);
     expect(sameFormat({ encoding: "utf8", ending: "\n" }, { encoding: "utf8", ending: "\r\n" })).toBe(false);
+  });
+});
+
+describe("line tools", () => {
+  it("sorts with numbers by value, and keeps equal lines in order", () => {
+    expect(SORTS.ascending(["file10", "file2", "File1"])).toEqual(["File1", "file2", "file10"]);
+    expect(SORTS.descending(["b", "a", "c"])).toEqual(["c", "b", "a"]);
+    expect(SORTS.ignoringCase(["b", "B", "a", "A"])).toEqual(["a", "A", "b", "B"]);
+    expect(SORTS.byNumber(["10 ten", "x", "-2", "1,000", "3.5", "", "2e1"])).toEqual(["-2", "3.5", "10 ten", "2e1", "1,000", "", "x"]);
+    expect(SORTS.byLength(["ccc", "a", "bb", "가"])).toEqual(["a", "가", "bb", "ccc"]);
+    expect(SORTS.reverse(["a", "b", "c"])).toEqual(["c", "b", "a"]);
+  });
+
+  it("shuffles every line into some place", () => {
+    const lines = ["a", "b", "c", "d"];
+    expect(SORTS.shuffle(lines, () => 0)).toEqual(["b", "c", "d", "a"]);
+    expect(SORTS.shuffle(lines).sort()).toEqual(lines);
+  });
+
+  it("removes repeated lines, or those that repeat the line above", () => {
+    expect(removeDuplicates(["a", "b", "a", "a", "c", "b"])).toEqual(["a", "b", "c"]);
+    expect(removeDuplicates(["a", "a", "b", "a", "a"], true)).toEqual(["a", "b", "a"]);
+  });
+
+  it("turns tabs into spaces to the next tab stop", () => {
+    expect(tabsToSpaces("\ta\tbc\td", 4)).toBe("    a   bc  d");
+    expect(tabsToSpaces("한\tx", 2)).toBe("한 x");
+  });
+
+  it("changes case the ways Notepad++ does", () => {
+    expect(invertCase("Hello wORLD 한")).toBe("hELLO World 한");
+    expect(sentenceCase("hELLO there. how ARE you?\nnew line")).toBe("Hello there. How are you?\nNew line");
+  });
+});
+
+describe("column editor", () => {
+  it("repeats text", () => {
+    expect(columnValues({ kind: "text", text: "| " }, 3)).toEqual(["| ", "| ", "| "]);
+  });
+
+  it("counts, repeats and pads numbers", () => {
+    const number = { kind: "number", start: 1, step: 1, repeat: 1, base: 10, pad: "none" } as const;
+    expect(columnValues(number, 3)).toEqual(["1", "2", "3"]);
+    expect(columnValues({ ...number, start: 8, pad: "zeros" }, 3)).toEqual(["08", "09", "10"]);
+    expect(columnValues({ ...number, start: 8, pad: "spaces" }, 3)).toEqual([" 8", " 9", "10"]);
+    expect(columnValues({ ...number, start: 0, step: 5, repeat: 2 }, 5)).toEqual(["0", "0", "5", "5", "10"]);
+    expect(columnValues({ ...number, start: 254, base: 16, pad: "zeros" }, 3)).toEqual(["0FE", "0FF", "100"]);
+    expect(columnValues({ ...number, start: -1, pad: "zeros" }, 12)).toEqual(
+      ["-1", "00", "01", "02", "03", "04", "05", "06", "07", "08", "09", "10"]);
+    expect(columnValues({ ...number, base: 2 }, 3)).toEqual(["1", "10", "11"]);
+  });
+});
+
+describe("conversions", () => {
+  it("encodes and decodes Base64 as UTF-8", () => {
+    expect(CONVERSIONS.base64Encode("한글 ok")).toBe("7ZWc6riAIG9r");
+    expect(CONVERSIONS.base64Decode("7ZWc6riAIG9r")).toBe("한글 ok");
+    expect(CONVERSIONS.base64Decode("aGk")).toBe("hi");
+    expect(() => CONVERSIONS.base64Decode("!!")).toThrow();
+    expect(() => CONVERSIONS.base64Decode("/w==")).toThrow();
+  });
+
+  it("encodes and decodes web addresses and HTML", () => {
+    expect(CONVERSIONS.urlEncode("a b&c=한")).toBe("a%20b%26c%3D%ED%95%9C");
+    expect(CONVERSIONS.urlDecode("a+b%26c")).toBe("a b&c");
+    expect(() => CONVERSIONS.urlDecode("%E0%A4%A")).toThrow();
+    expect(CONVERSIONS.htmlEscape(`<a href="x">'&'</a>`)).toBe("&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;");
+    expect(CONVERSIONS.htmlUnescape("&lt;b&gt; &amp;amp; &#54620; &#xD55C; &nbsp;&unknown;")).toBe("<b> &amp; 한 한 \u00a0&unknown;");
+  });
+
+  it("compacts JSON but leaves its strings and comments alone", () => {
+    expect(compactJson('{\n  "a b": [1, 2],\n  "c": "x \\" y"\n}\n')).toBe('{"a b":[1,2],"c":"x \\" y"}');
+    expect(compactJson('{ "url": "http://x" }')).toBe('{"url":"http://x"}');
+    expect(compactJson('{ // note\n "a": 1 }')).toBeNull();
   });
 });

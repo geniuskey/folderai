@@ -755,6 +755,36 @@ try {
     await go(root);
   });
 
+  await step("the text editor finds all, bookmarks what it found and writes a column", async () => {
+    const file = path.join(web, "메모 편집.txt");
+    await go(web);
+    await choose("메모 편집.txt");
+    await page.click("#toggle-preview");
+    await page.click("#preview-edit-text");
+    await page.locator("#text-editor-status").waitFor();
+    await page.locator(".monaco-editor .view-lines").click();
+    await page.keyboard.press("Control+Home");
+    await page.keyboard.press("Control+Shift+f");
+    await page.locator("#text-editor-find-all").fill("b");
+    await page.locator(".find-summary", { hasText: "2줄에서 2개 찾음" }).waitFor();
+    await page.locator(".find-all button", { hasText: "줄 북마크" }).click();
+    await shot("text-editor-find-all-ko");
+    await page.keyboard.press("Escape");
+    await page.locator("#text-editor-find-all").waitFor({ state: "detached" });
+    await page.locator(".text-editor-bookmark").nth(1).waitFor();
+    await page.keyboard.press("Alt+c");
+    await page.locator("#text-editor-column-text").fill("- ");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Control+s");
+    await page.locator(".text-editor-notice", { hasText: "저장했습니다" }).waitFor();
+    assert.equal(fs.readFileSync(file, "utf8"), "- b\n- b\n- a\n");
+    await page.locator(".preview-bar button", { hasText: "편집 마치기" }).click();
+    await page.locator("#text-editor-status").waitFor({ state: "detached" });
+    await page.click("#close-preview");
+    await page.locator(".preview-pane").waitFor({ state: "detached" });
+    await go(root);
+  });
+
   await step("bad addresses report an error and stay put", async () => {
     await page.keyboard.press("Control+l");
     await page.locator("#address-input").fill(at("없는 폴더"));
