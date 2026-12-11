@@ -38,6 +38,7 @@ import { followCompare, toggleCompare } from "../folderCompare";
 import { SpaceNotice, StartNotice } from "./StartNotice";
 import { UpdateNotice } from "./Update";
 import { shortcut } from "../os";
+import { flyToPane } from "../motion";
 
 export function Shell() {
   const tab = active();
@@ -65,6 +66,17 @@ export function Shell() {
     document.title = title;
     getCurrentWindow().setTitle(title).catch(() => {});
   }, [title]);
+
+  // The selected item flies over to the preview or details pane as it opens, but not as a tab that has it is shown.
+  const paneOpen = !!tab && !onAppFavorites(tab) && (layout.value.previewPane || layout.value.detailsPane);
+  const hadPane = useRef({ id: tab?.id, open: paneOpen });
+  useLayoutEffect(() => {
+    const was = hadPane.current;
+    hadPane.current = { id: tab?.id, open: paneOpen };
+    if (!tab || !paneOpen || was.open || was.id !== tab.id) return;
+    const one = tab.selected.size === 1 ? [...tab.selected][0] : null;
+    flyToPane(one === null ? null : document.getElementById(`row-${one}`));
+  }, [tab?.id, paneOpen]);
 
   if (!tab) return null;
   const pc = onDrives(tab);

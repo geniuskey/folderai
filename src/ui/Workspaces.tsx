@@ -1,5 +1,6 @@
 import { useRef, useState } from "preact/hooks";
 import { t } from "../i18n";
+import { useFold } from "../motion";
 import { removeItem, saveItem, savedItems, updateItem } from "../savedItems";
 import { fail, notify, openWorkspace, tabTitle, tabs, THIS_PC } from "../store";
 import type { Tab } from "../store";
@@ -30,6 +31,7 @@ export function WorkspacesSection({ tab }: { tab: Tab }) {
   const items = savedItems.value.filter((item): item is Workspace => item.kind === "workspace");
   const expandable = items.length > 0 || editing !== null;
   const shown = open && expandable;
+  const fold = useFold<HTMLUListElement>(shown);
 
   const startSaving = () => {
     finished.current = false;
@@ -90,9 +92,9 @@ export function WorkspacesSection({ tab }: { tab: Tab }) {
       <ul id="workspaces" aria-label={t("workspaces")}>
         <li>
           <div class="entry" onContextMenu={headMenu}>
-            <button class="expand" tabIndex={-1} disabled={!expandable} aria-label={`${t(shown ? "collapse" : "expand")}: ${t("workspaces")}`}
+            <button class={shown ? "expand open" : "expand"} tabIndex={-1} disabled={!expandable} aria-label={`${t(shown ? "collapse" : "expand")}: ${t("workspaces")}`}
               onClick={() => setOpen(!shown)}>
-              {expandable && <Glyph name={shown ? "down" : "right"} />}
+              {expandable && <Glyph name="right" />}
             </button>
             <button class="place" title={t("workspaces")} aria-expanded={expandable ? shown : undefined}
               onClick={() => (expandable ? setOpen(!shown) : startSaving())}
@@ -114,8 +116,8 @@ export function WorkspacesSection({ tab }: { tab: Tab }) {
               <Glyph name="add" />
             </button>
           </div>
-          {shown && (
-            <ul>
+          {fold.shown && (
+            <ul ref={fold.ref} inert={fold.closing}>
               {editing === "" && <li><div class="entry">{editor(tabTitle(tab))}</div></li>}
               {items.map((item) => (
                 <li key={item.key}>

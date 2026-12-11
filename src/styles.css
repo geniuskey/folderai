@@ -248,7 +248,8 @@ small { font-size: 12px; }
 #workspaces .remove { visibility: hidden; }
 #workspaces .entry:hover .remove, #workspaces .entry:focus-within .remove { visibility: visible; }
 .expand, .pin { display: grid; place-items: center; width: 22px; height: 100%; padding: 0; flex: none; color: var(--muted); }
-.expand .glyph { font-size: 10px; }
+.expand .glyph { font-size: 10px; transition: rotate 0.16s cubic-bezier(0.2, 0, 0, 1); }
+.expand.open .glyph { rotate: 90deg; }
 .expand:hover:not(:disabled) { color: var(--ink); }
 .pin { width: 28px; }
 .pin .glyph { font-size: 11px; }
@@ -1098,11 +1099,9 @@ pre.wrap .hl { width: auto; }
   .ai { padding: 6px 12px; }
   .examples { display: none; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .spinner, .caret { animation: none; }
-  .progress::after { width: 100%; animation: none; }
-  .quick-look { animation: none; }
-}
+/* With animations off, as set or as the system asks: nothing moves, and a bar of unknown progress stands full. */
+:root[data-motion="off"] *, :root[data-motion="off"] ::before, :root[data-motion="off"] ::after { animation: none !important; transition: none !important; }
+:root[data-motion="off"] .progress::after { width: 100%; }
 @media (forced-colors: active) {
   .rows::-webkit-scrollbar-track { forced-color-adjust: none; background: Canvas; }
   .rows::-webkit-scrollbar-thumb { forced-color-adjust: none; background: ButtonText; border-color: Canvas; }
@@ -1315,3 +1314,16 @@ dialog.sync-preview { width: min(780px, 94vw); }
 .image-picked-color { width: 14px; height: 14px; border: 1px solid var(--line); }
 .image-resize-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .image-resize-fields p { grid-column: 1 / -1; margin: 0; }
+
+/* Copies that fly over the window as something happens, which nothing is clicked through to. */
+.ghost { position: fixed !important; z-index: 40 !important; margin: 0 !important; pointer-events: none !important; }
+.fly-ghost {
+  display: flex; align-items: center; gap: 6px; box-sizing: border-box; padding: 0 10px 0 6px; border-radius: 6px;
+  background: var(--surface); color: var(--ink); box-shadow: var(--shadow); outline: 1px solid var(--edge); white-space: nowrap;
+}
+.folder-ghost { display: grid; place-items: center; }
+.burst > b { position: absolute; inset: 0; border: 2px solid var(--accent); border-radius: 50%; }
+.burst > i { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: var(--accent); }
+.quick-look.frame { animation: none; }
+/* A folder opens and shuts its front from the bottom. */
+.folder-art .front { transform-box: fill-box; transform-origin: 50% 100%; }

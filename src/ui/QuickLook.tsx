@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { api } from "../api";
 import type { PathKey, Row } from "../api";
 import { dateTime, number, sizeCell } from "../format";
@@ -10,6 +10,7 @@ import { dialog, onDrives, openPreview, openRow, openWith, select, tabs } from "
 import { FileIcon, Glyph, rowIcon } from "./Icon";
 import { useRow } from "./Details";
 import { Viewer } from "./lazy";
+import { cursorRow, genie, genieBack, iconIn } from "../motion";
 
 /** The tab whose focused item is shown, while it stays in the folder it was opened in. */
 const shown = signal<{ tab: number; path: PathKey } | null>(null);
@@ -38,8 +39,30 @@ export function openQuickLookList(tab: number, rows: Row[], at: number, from?: H
 
 export const quickLookOn = (id: number) => shown.value?.tab === id;
 
+/** The icon of the item shown, in the list it was opened from, which the sheet grows out of and goes back into. */
+function origin(): Element | null {
+  const row = cursorRow(returnTo) ?? returnTo;
+  if (!row?.isConnected) return null;
+  // Not a whole list, only one of its items.
+  const { height } = row.getBoundingClientRect();
+  return height > 0 && height <= 160 ? (iconIn(row) ?? row) : null;
+}
+
+/** Grows the sheet out of the item's icon each time it is shown. */
+function useGenie(visible: boolean) {
+  const backdrop = useRef<HTMLDivElement>(null);
+  const sheet = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const anims = genie(backdrop.current, sheet.current, origin());
+    void anims[0]?.finished.then(() => anims.forEach((anim) => anim.cancel()), () => {});
+  }, [visible]);
+  return { backdrop, sheet };
+}
+
 export function closeQuickLook(refocus = true) {
   if (!shown.peek() && !listed.peek()) return;
+  genieBack(document.querySelector(".quick-look"), document.querySelector(".quick-look-backdrop"), origin());
   shown.value = null;
   listed.value = null;
   if (refocus) (returnTo?.isConnected ? returnTo : document.getElementById("list"))?.focus();
@@ -63,6 +86,7 @@ function ListLook() {
   useEffect(() => {
     if (gone) closeQuickLook(!dialog.peek());
   }, [gone]);
+  const { backdrop, sheet } = useGenie(!gone);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -95,8 +119,8 @@ function ListLook() {
     void action();
   };
   return (
-    <div class="quick-look-backdrop" onMouseDown={(e) => e.target === e.currentTarget && closeQuickLook()}>
-      <section class="quick-look" role="dialog" aria-label={t("quickLook")}>
+    <div ref={backdrop} class="quick-look-backdrop" onMouseDown={(e) => e.target === e.currentTarget && closeQuickLook()}>
+      <section ref={sheet} class="quick-look" role="dialog" aria-label={t("quickLook")}>
         <header>
           <FileIcon icon={rowIcon(row)} />
           <div class="quick-look-title grow">
@@ -135,6 +159,7 @@ function TabLook() {
     // A dialog keeps the keyboard.
     if (gone) closeQuickLook(!dialog.peek());
   }, [gone]);
+  const { backdrop, sheet } = useGenie(!!open && !!tab && !gone);
 
   // Ahead of the list and the window's shortcuts, which would otherwise take these keys.
   useEffect(() => {
@@ -183,8 +208,8 @@ function TabLook() {
     void action();
   };
   return (
-    <div class="quick-look-backdrop" onMouseDown={(e) => e.target === e.currentTarget && closeQuickLook()}>
-      <section class="quick-look" role="dialog" aria-label={t("quickLook")}>
+    <div ref={backdrop} class="quick-look-backdrop" onMouseDown={(e) => e.target === e.currentTarget && closeQuickLook()}>
+      <section ref={sheet} class="quick-look" role="dialog" aria-label={t("quickLook")}>
         <header>
           {row && <FileIcon icon={rowIcon(row)} />}
           <div class="quick-look-title grow">

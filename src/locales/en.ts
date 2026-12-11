@@ -234,6 +234,7 @@ const en: Record<Key, string> = {
   startWith: "Open at startup", startHome: "User folder", startRestore: "Tabs of the last used window",
   clickItems: "When you click an item", doubleClick: "Single-click to select, double-click to open", singleClick: "Point to select, single-click to open",
   confirmTrash: "Ask before moving items to the Recycle Bin", groupFiles: "Files and folders", groupWindow: "Window",
+  motion: "Animations", motionSystem: "As the system sets them", motionOn: "Always on", motionOff: "Off",
   expandToFolder: "Expand the navigation pane to the open folder", showSystem: "Also show protected operating system files",
   colorSpecial: "Show compressed or encrypted items in color", tooltips: "Show details when pointing at an item",
   iconsOnly: "Always show icons, never thumbnails",

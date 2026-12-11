@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
-import type { Cloud, RecentSize, Row } from "../api";
+import type { Cloud, PathKey, RecentSize, Row } from "../api";
 import { dateTime, percent, signedBytes, sizeCell, splitName, typeName } from "../format";
 import { dragFiles, follow, scrollNear } from "../drag";
 import { GIT_LETTERS, type GitMark as Mark, gitMark } from "../git";
@@ -33,6 +33,8 @@ import { MemoMark, TagDots, TagNames } from "./Tags";
 import { tagsChanged } from "../tags";
 import { colorSlots } from "./sunburst";
 import { WINDOWS } from "../os";
+import { animates, iconIn, openFolder, showFolder, shutFolder, wayBetween } from "../motion";
+import type { Way } from "../motion";
 
 const ROW = 28;
 const COMPACT_ROW = 22;
@@ -75,6 +77,8 @@ function shapeOf(view: View, size: number | null): Shape {
 }
 
 const PAGE = 100;
+/** How long a folder's items may take to come and still be shown coming, in milliseconds. */
+const ARRIVAL_WAIT = 800;
 /** Space between the edge of the list and its items, as in the stylesheet. */
 const MARGIN = { grid: { x: 0, y: 8 }, rows: { x: 8, y: 0 } };
 /** A row's padding and border, around its columns. */
@@ -194,6 +198,40 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
     clearTimeout(hoverTimer.current);
   }, []);
 
+  // Going into a folder grows its items from the folder that was opened, and
+  // coming back out shrinks them down around it. Its items come a moment
+  // after its address, so they are waited for.
+  const loadedFor = useRef<number | null>(null);
+  const went = useRef<{ path: PathKey; query: string; cursor: { path: PathKey; icon: Element; at: DOMRect } | null }>(
+    { path: tab.path, query: tab.query, cursor: null },
+  );
+  const arriving = useRef<{ way: Way; from: PathKey; at: DOMRect | null; since: number } | null>(null);
+  useLayoutEffect(() => {
+    const before = went.current;
+    const now = performance.now();
+    if (before.path !== tab.path || before.query !== tab.query) {
+      arriving.current = null;
+      if (!tab.query && !before.query && animates()) {
+        const into = before.cursor?.path === tab.path ? before.cursor : null;
+        if (into) openFolder(into.icon, into.at);
+        arriving.current = { way: wayBetween(before.path, tab.path), from: before.path, at: into?.at ?? null, since: now };
+      }
+    }
+    const come = arriving.current;
+    if (come && (tab.error || (listing !== null && (total === 0 || loadedFor.current === listing)))) {
+      arriving.current = null;
+      // Too late, it would only hold up what is already late.
+      if (now - come.since < ARRIVAL_WAIT) {
+        const left = come.way === "out" && rowAt(tab.cursor)?.path === come.from ? iconIn(document.getElementById(rowId(tab.cursor))) : null;
+        showFolder(box.current!, come.way, come.way === "in" ? come.at : (left?.getBoundingClientRect() ?? null));
+        shutFolder(left);
+      }
+    }
+    const row = animates() ? rowAt(tab.cursor) : undefined;
+    const icon = row ? iconIn(document.getElementById(rowId(tab.cursor))) : null;
+    went.current = { path: tab.path, query: tab.query, cursor: row && icon ? { path: row.path, icon, at: icon.getBoundingClientRect() } : null };
+  });
+
   // Only the visible pages are kept, and folder totals follow a running scan.
   useEffect(() => {
     if (listing === null || total === 0) return;
@@ -201,7 +239,9 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
     const wanted = Array.from({ length: lastPage - firstPage + 1 }, (_, i) => firstPage + i);
     Promise.all(wanted.map(async (p) => [p, await api.listPage(listing, p * PAGE, PAGE, scan)] as const))
       .then((loaded) => {
-        if (!dropped) setPages(new Map(loaded));
+        if (dropped) return;
+        loadedFor.current = listing;
+        setPages(new Map(loaded));
       })
       .catch(() => {
         // The listing was replaced; its successor loads on its own.

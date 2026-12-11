@@ -5,6 +5,8 @@ import { hideSplash, removeSplash, splashError, splashStep } from "./splash";
 import { errorText, loadLanguage, locale } from "./i18n";
 import { asError, start, summonedAtStart } from "./store";
 import "./styles.css";
+// Before the first paint, so that the style sheet knows whether to animate.
+import "./motion";
 import { Shell } from "./ui/Shell";
 import { focusSearch, followSummons } from "./ui/SearchBox";
 import { OS } from "./os";

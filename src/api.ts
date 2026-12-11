@@ -146,6 +146,8 @@ export type Settings = {
   /** Explorer's "Always show icons, never thumbnails". */
   iconsOnly: boolean;
   statusBar: boolean;
+  /** Whether the window animates what it does: as the system asks, or always or never. */
+  motion: "system" | "on" | "off";
   /** Shows what Git says about the items of a working tree, and its branch. */
   gitStatus: boolean;
   typeToSearch: boolean;

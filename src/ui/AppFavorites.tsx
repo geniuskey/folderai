@@ -5,6 +5,7 @@ import { addAppPin, appsIn, appTileKey, appTiles, groupAppTiles, moveAppTiles, r
 import type { AppFolder, AppTile } from "../appFavorites";
 import { follow, scrollNear } from "../drag";
 import { errorText, t } from "../i18n";
+import { genie } from "../motion";
 import { asError, fail } from "../store";
 import type { Item } from "./commands";
 import { FileIcon, Glyph } from "./Icon";
@@ -139,40 +140,6 @@ function TileArt({ tile }: { tile: AppTile }) {
       ))}
     </span>
   );
-}
-
-/** The sheet grows out of the folder's icon, its height running ahead of its width, and the backdrop and contents fade in. */
-function genie(backdrop: HTMLElement | null, sheet: HTMLElement | null, from: Element | null | undefined): Animation[] {
-  if (!backdrop || !sheet || !from || matchMedia("(prefers-reduced-motion: reduce)").matches) return [];
-  const a = from.getBoundingClientRect();
-  const b = sheet.getBoundingClientRect();
-  if (!a.width || !a.height || !b.width || !b.height) return [];
-  const [icon, page] = [getComputedStyle(from), getComputedStyle(sheet)];
-  const [r0, r1] = [parseFloat(icon.borderTopLeftRadius) || 0, parseFloat(page.borderTopLeftRadius) || 0];
-  const dx = a.left + a.width / 2 - b.left - b.width / 2;
-  const dy = a.top + a.height / 2 - b.top - b.height / 2;
-  const steps = 10;
-  const frames: Keyframe[] = Array.from({ length: steps + 1 }, (_, i) => {
-    const t = i / steps;
-    const wide = t ** 1.8;
-    const tall = 1 - (1 - t) ** 1.8;
-    const x = a.width / b.width + (1 - a.width / b.width) * wide;
-    const y = a.height / b.height + (1 - a.height / b.height) * tall;
-    const r = r0 + (r1 - r0) * t;
-    return {
-      offset: t,
-      transform: `translate(${dx * (1 - tall)}px, ${dy * (1 - tall)}px) scale(${x}, ${y})`,
-      borderRadius: `${r / x}px / ${r / y}px`,
-    };
-  });
-  frames[0].backgroundColor = icon.backgroundColor;
-  frames[steps].backgroundColor = page.backgroundColor;
-  const timing: KeyframeAnimationOptions = { duration: 420, easing: "cubic-bezier(0.3, 0.7, 0.2, 1)", fill: "both" };
-  return [
-    sheet.animate(frames, timing),
-    backdrop.animate({ opacity: [0, 1] }, timing),
-    ...Array.from(sheet.children, (child) => child.animate([{ opacity: 0 }, { opacity: 0, offset: 0.4 }, { opacity: 1 }], timing)),
-  ];
 }
 
 function sortMenu(button: HTMLElement, here: string | null) {

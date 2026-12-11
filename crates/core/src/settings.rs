@@ -82,6 +82,16 @@ pub enum Start {
     Restore,
 }
 
+/// Whether the window animates what it does: as the system asks, or always or never.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Motion {
+    #[default]
+    System,
+    On,
+    Off,
+}
+
 /// A folder in the favorites, or a named group of them. Earlier versions kept
 /// only folders, which still read as they were.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +142,7 @@ pub struct Settings {
     /// Explorer's "Always show icons, never thumbnails".
     pub icons_only: bool,
     pub status_bar: bool,
+    pub motion: Motion,
     /// Shows what Git says about the items of a working tree, and its branch.
     pub git_status: bool,
     pub type_to_search: bool,
@@ -200,6 +211,7 @@ impl Default for Settings {
             tooltips: true,
             icons_only: false,
             status_bar: true,
+            motion: Motion::System,
             git_status: true,
             type_to_search: false,
             space_quick_look: true,
@@ -309,7 +321,7 @@ mod tests {
             "language": "ko", "showHidden": true, "showSystem": false, "start": "home",
             "singleClick": false, "fullPathTitle": false, "expandToFolder": false,
             "driveLetters": true, "hideEmptyDrives": true, "colorSpecial": false,
-            "tooltips": true, "iconsOnly": false, "statusBar": true, "gitStatus": true, "typeToSearch": false, "spaceQuickLook": true, "confirmTrash": false,
+            "tooltips": true, "iconsOnly": false, "statusBar": true, "motion": "system", "gitStatus": true, "typeToSearch": false, "spaceQuickLook": true, "confirmTrash": false,
             "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "sizeRecords": true, "sizeAlerts": true, "ruleAlerts": true, "tray": true, "autostart": false, "autostartAsked": false, "winE": false, "hotkey": "Alt+Space", "autoUpdate": true, "favorites": ["D:/Work"], "network": [],
             "preview": { "types": {}, "sniffText": true },
             "mcp": { "enabled": false, "allowChanges": false, "sendContents": false },

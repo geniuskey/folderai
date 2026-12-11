@@ -22,6 +22,7 @@ import { removeItem, savedItems } from "../savedItems";
 import { showSearch } from "../store";
 import { TagsSection } from "./Tags";
 import { WorkspacesSection } from "./Workspaces";
+import { useFold } from "../motion";
 
 function focusNext(e: KeyboardEvent, selector: string, step: number) {
   const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>(selector)];
@@ -188,6 +189,7 @@ function GroupBranch({ tab, group, at }: { tab: Tab; group: FavoriteGroup; at: n
   const skipClick = useRef(false);
   const expandable = group.folders.length > 0;
   const shown = open && expandable;
+  const fold = useFold<HTMLUListElement>(shown);
   const menu = (e: MouseEvent) => {
     if (e.target instanceof HTMLInputElement) return;
     e.preventDefault();
@@ -202,9 +204,9 @@ function GroupBranch({ tab, group, at }: { tab: Tab; group: FavoriteGroup; at: n
   return (
     <li>
       <div class="entry favorite-group" data-favorite="" data-index={at} data-folders={group.folders.length} onContextMenu={menu}>
-        <button class="expand" tabIndex={-1} disabled={!expandable} aria-label={`${t(shown ? "collapse" : "expand")}: ${group.name}`}
+        <button class={shown ? "expand open" : "expand"} tabIndex={-1} disabled={!expandable} aria-label={`${t(shown ? "collapse" : "expand")}: ${group.name}`}
           onClick={() => setOpen(!shown)}>
-          {expandable && <Glyph name={shown ? "down" : "right"} />}
+          {expandable && <Glyph name="right" />}
         </button>
         {renamingGroup.value === at ? (
           <span class="place">
@@ -235,8 +237,8 @@ function GroupBranch({ tab, group, at }: { tab: Tab; group: FavoriteGroup; at: n
           </button>
         )}
       </div>
-      {shown && (
-        <ul class="group-items">
+      {fold.shown && (
+        <ul ref={fold.ref} class="group-items" inert={fold.closing}>
           {group.folders.map((path, j) => {
             const place = placeOf(path);
             return place && <Favorite key={path} tab={tab} place={place} spot={{ group: at, index: j }} />;
@@ -260,6 +262,7 @@ function NetworkSection({ tab }: { tab: Tab }) {
   useEffect(() => void refreshNetwork(), [places.join("\n"), drives.value]);
   const expandable = places.length > 0;
   const shown = open && expandable;
+  const fold = useFold<HTMLUListElement>(shown);
   const branch = expandable ? { open: shown, toggle: () => setOpen(!shown) } : undefined;
   return (
     <>
@@ -271,9 +274,9 @@ function NetworkSection({ tab }: { tab: Tab }) {
             e.stopPropagation();
             openAt(e.clientX, e.clientY, networkItems(branch), undefined, e.currentTarget.querySelector<HTMLElement>(".place") ?? undefined);
           }}>
-            <button class="expand" tabIndex={-1} disabled={!expandable} aria-label={`${t(shown ? "collapse" : "expand")}: ${t("network")}`}
+            <button class={shown ? "expand open" : "expand"} tabIndex={-1} disabled={!expandable} aria-label={`${t(shown ? "collapse" : "expand")}: ${t("network")}`}
               onClick={() => setOpen(!shown)}>
-              {expandable && <Glyph name={shown ? "down" : "right"} />}
+              {expandable && <Glyph name="right" />}
             </button>
             <button class="place" title={t("network")} aria-expanded={expandable ? shown : undefined}
               onClick={() => (expandable ? setOpen(!shown) : askNetworkLocation())}
@@ -295,8 +298,8 @@ function NetworkSection({ tab }: { tab: Tab }) {
               <Glyph name="add" />
             </button>
           </div>
-          {shown && (
-            <ul>
+          {fold.shown && (
+            <ul ref={fold.ref} inert={fold.closing}>
               {places.map((address) => <NetworkPlace key={address} tab={tab} address={address} />)}
             </ul>
           )}
@@ -356,6 +359,7 @@ function Branch({ tab, path, name, icon, level, drive, section = "tree", favorit
   const expandable = pc || folders === null || folders.length > 0;
   const entry = useRef<HTMLDivElement>(null);
   const skipClick = useRef(false);
+  const fold = useFold<HTMLUListElement>(open);
   // Only the tree under This PC follows the folder that is open.
   const tree = section === "tree";
   const follows = tree && (settings.value?.expandToFolder ?? false);
@@ -412,11 +416,11 @@ function Branch({ tab, path, name, icon, level, drive, section = "tree", favorit
         {...dropOn(path, name)}
       >
         <button
-          class="expand" tabIndex={-1} disabled={!expandable}
+          class={open ? "expand open" : "expand"} tabIndex={-1} disabled={!expandable}
           aria-label={`${t(open ? "collapse" : "expand")}: ${name}`}
           onClick={() => setOpen(!open)}
         >
-          {expandable && <Glyph name={open ? "down" : "right"} />}
+          {expandable && <Glyph name="right" />}
         </button>
         {editor(path, section, icon) ?? (
           <button
@@ -487,8 +491,8 @@ ${t("freeOf", bytes(drive!.free!), bytes(drive!.total!))}`}
           </button>
         )}
       </div>
-      {open && (
-        <ul>
+      {fold.shown && (
+        <ul ref={fold.ref} inert={fold.closing}>
           {pc
             ? shownDrives().map((d) => (
                 <Branch

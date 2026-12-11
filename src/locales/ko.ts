@@ -232,6 +232,7 @@ export default {
   startWith: "시작할 때 열 위치", startHome: "사용자 폴더", startRestore: "마지막에 쓰던 창의 탭",
   clickItems: "항목을 클릭할 때", doubleClick: "한 번 클릭하면 선택, 두 번 클릭하면 열기", singleClick: "가리키면 선택, 한 번 클릭하면 열기",
   confirmTrash: "휴지통으로 이동하기 전에 확인", groupFiles: "파일 및 폴더", groupWindow: "창",
+  motion: "애니메이션", motionSystem: "시스템 설정에 따름", motionOn: "항상 켬", motionOff: "끔",
   expandToFolder: "탐색 창을 열린 폴더까지 펼치기", showSystem: "보호된 운영 체제 파일도 표시",
   colorSpecial: "압축되거나 암호화된 항목을 색으로 표시", tooltips: "항목을 가리키면 정보 표시",
   iconsOnly: "항상 아이콘만 표시하고 미리 보기 사진은 표시 안 함",

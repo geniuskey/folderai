@@ -494,7 +494,7 @@ const PAGES = {
   view: {
     saved: {
       showHidden: false, showSystem: false, fullPathTitle: false, expandToFolder: false, driveLetters: true,
-      hideEmptyDrives: true, colorSpecial: false, tooltips: true, iconsOnly: false, statusBar: true, typeToSearch: false,
+      hideEmptyDrives: true, colorSpecial: false, tooltips: true, iconsOnly: false, statusBar: true, motion: "system", typeToSearch: false,
       spaceQuickLook: true, gitStatus: true,
     },
     view: {
@@ -778,6 +778,16 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
               {option("statusBar")}
               {option("driveLetters")}
               {option("hideEmptyDrives")}
+              <label for="motion">{t("motion")}</label>
+              <select
+                id="motion"
+                value={draft.motion}
+                onChange={(e) => setDraft({ ...draft, motion: e.currentTarget.value as Settings["motion"] })}
+              >
+                <option value="system">{t("motionSystem")}</option>
+                <option value="on">{t("motionOn")}</option>
+                <option value="off">{t("motionOff")}</option>
+              </select>
             </SettingsCard>
             <SettingsCard title="toolbarGroups" icon="palette">
               {viewOption("twoLineToolbar", "twoLineToolbar")}

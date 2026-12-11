@@ -12,6 +12,7 @@ import { errorText, t } from "../i18n";
 import { layout, setLayout } from "../layout";
 import { DEFAULT_TYPES, isArchive, KINDS, pageSource, previewKind, previewSource, TEXT_LIMIT, withType } from "../preview";
 import type { Resolved } from "../preview";
+import { useArrival } from "../motion";
 import { asError, fail, notify, onDrives, openRow, saveSettings, settings } from "../store";
 import type { Tab } from "../store";
 import { togglePreview } from "./commands";
@@ -42,8 +43,10 @@ export function PreviewPane({ tab }: { tab: Tab }) {
   const shown = edit ? (moved ? edit.row : selected ?? edit.row) : selected;
   // While a file is edited, the pane can take the file list's place too.
   const wide = !!edit && layout.value.editorWide;
+  const pane = useRef<HTMLElement>(null);
+  useArrival(pane);
   return (
-    <aside id="preview" class={wide ? "preview-pane wide" : "preview-pane"} aria-label={t("previewPane")}>
+    <aside ref={pane} id="preview" class={wide ? "preview-pane wide" : "preview-pane"} aria-label={t("previewPane")}>
       <Splitter size="aside" left />
       <header>
         <Glyph name="preview" />
