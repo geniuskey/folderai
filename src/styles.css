@@ -71,6 +71,9 @@ small { font-size: 12px; }
 .file-icon img { display: block; width: 100%; height: 100%; }
 .file-icon.thumb img { object-fit: contain; }
 .file-icon img.overlay { position: absolute; inset: 0; }
+/* Outlines that follow the text's colour, crisp at any size. */
+.line-art { display: block; flex: none; fill: none; stroke: currentColor; stroke-width: 1.1; stroke-linecap: round; stroke-linejoin: round; }
+.line-art .dot { fill: currentColor; stroke: none; }
 .folder-art { display: block; width: 100%; height: 100%; }
 .folder-art .back { fill: #e0a024; }
 .folder-art .front { fill: #ffc83d; }
@@ -169,6 +172,7 @@ small { font-size: 12px; }
   border-radius: 4px; background: var(--field); cursor: text;
 }
 .address .where { display: grid; place-items: center; width: 30px; flex: none; pointer-events: none; }
+.address .where .line-art { width: 16px; height: 16px; }
 .address.editing input { flex: 1; height: 100%; }
 .address-error {
   position: absolute; z-index: 5; top: 36px; left: 0; border-radius: 4px; padding: 7px 10px;
@@ -185,6 +189,17 @@ small { font-size: 12px; }
 .search.smart input { padding-right: 66px; }
 .search .icon.smart { right: 32px; }
 .search .icon.smart .glyph { font-size: 14px; }
+/* Beside the search box, as tall as it: a scope that lights up while it holds. */
+.all-drives {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; height: 28px; margin-left: 4px; padding: 0 10px 0 8px;
+  border-color: var(--edge); border-radius: 14px; background: var(--field); color: var(--muted); font-size: 12px;
+}
+.all-drives .line-art { width: 15px; height: 15px; }
+.all-drives:hover:not(:disabled) { background: var(--field); border-color: var(--accent); color: var(--ink); }
+.all-drives:hover:not(:disabled) .line-art { color: var(--accent); }
+.all-drives.on, .all-drives.on:hover:not(:disabled) {
+  border-color: transparent; background: color-mix(in srgb, var(--accent) 14%, var(--field)); color: var(--accent); font-weight: 600;
+}
 .filter-chips { flex-wrap: wrap; gap: 4px; padding: 3px 8px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .filter-chip {
   display: inline-flex; align-items: center; gap: 2px; max-width: 100%; height: 22px; padding-left: 8px;
@@ -1293,8 +1308,6 @@ dialog.sync-preview { width: min(780px, 94vw); }
 .pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 12px; width: max-content; min-width: 100%; padding: 12px; box-sizing: border-box; }
 .pdf-sheet { flex: none; background: white; color: #222; box-shadow: 0 1px 4px #0005; }
 .pdf-sheet canvas { display: block; width: 100%; height: 100%; }
-.all-drives { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.all-drives.on { color: var(--accent-ink); font-weight: 600; }
 .image-picker { position: absolute; z-index: 3; left: 8px; bottom: 8px; display: flex; gap: 4px; }
 .image-picker button { display: inline-flex; align-items: center; gap: 5px; }
 .image-picker button[aria-pressed=true] { outline: 2px solid var(--accent); }

@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { activeId, fail, getTab, notify, placeName, search, showSearch, tabs, THIS_PC } from "../store";
 import type { Tab } from "../store";
 import { SaveItem } from "./SaveItem";
-import { Glyph } from "./Icon";
+import { DrivesArt, Glyph } from "./Icon";
 import { hasFilters, localToday, termLabel, terms, withoutTerm } from "./terms";
 
 /** Searching starts this long after the last key. */
@@ -194,9 +194,9 @@ export function SearchBox({ tab }: { tab: Tab }) {
         <span class="hint"><Glyph name="search" /></span>
       )}
     </div>
-    <button class={everywhere ? "standard all-drives on" : "standard all-drives"} type="button"
+    <button class={everywhere ? "all-drives on" : "all-drives"} type="button"
       aria-pressed={everywhere} title={`${t("allDrivesSearch")} (Ctrl+Shift+F)`} onClick={all}>
-      <Glyph name="monitor" /><span>{t("allDrives")}</span>
+      <DrivesArt /><span>{t("allDrives")}</span>
     </button>
     {tab.query && tab.query === text.trim() && !busy && <SaveItem key={JSON.stringify([tab.path, tab.query])} item={{ kind: "search", path: tab.path, query: tab.query, name: tab.query, folder: tab.place ? placeName(tab.place) : undefined, display: tab.place?.display }} />}
     </>

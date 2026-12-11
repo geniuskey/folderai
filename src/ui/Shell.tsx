@@ -19,7 +19,7 @@ import type { Stop, Tab } from "../store";
 import { diagnosing, moreItems, newItems, palette, setView, toggleDetails, togglePalette, togglePreview } from "./commands";
 import { FileList } from "./FileList";
 import { DetailsPane, useSelectedSize } from "./Details";
-import { dropOn, FileIcon, Glyph, placeIcon, rowIcon } from "./Icon";
+import { dropOn, FileIcon, Glyph, PcArt, placeIcon, rowIcon } from "./Icon";
 import type { GlyphName } from "./Icon";
 import { JobPanel } from "./JobPanel";
 import { dropDown, dropDownLater, Menu, openAt, openClipHistory, openSort, openView } from "./Menu";
@@ -607,7 +607,7 @@ function Crumbs({ tab }: { tab: Tab }) {
       title={tab.place?.display ?? ""}
       onClick={(e) => (e.target === e.currentTarget || e.target === box.current) && editAddress(tab.id)}
     >
-      <span class="where" aria-hidden="true"><Glyph name="monitor" /></span>
+      <span class="where" aria-hidden="true"><PcArt /></span>
       <div ref={box} class={hidden > 0 && hidden === crumbs.length - 1 ? "crumbs single" : "crumbs"}>
         {hidden > 0 && (
           <span class="crumb">

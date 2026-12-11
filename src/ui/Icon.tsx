@@ -98,6 +98,29 @@ function FolderArt() {
   );
 }
 
+/** This PC as Explorer's address shows it: a thin monitor on a stand. Drawn
+ * on every system, since the icon fonts' monitors are heavier. */
+export function PcArt() {
+  return (
+    <svg class="line-art" viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="1.5" y="2.5" width="13" height="9" rx="1.5" />
+      <path d="M8 11.5v2.5M5.25 14h5.5" />
+    </svg>
+  );
+}
+
+/** Every drive: two drives, one on the other. */
+export function DrivesArt() {
+  return (
+    <svg class="line-art" viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="2.5" y="2.5" width="11" height="4.5" rx="1.25" />
+      <rect x="2.5" y="9" width="11" height="4.5" rx="1.25" />
+      <circle class="dot" cx="11" cy="4.75" r="0.8" />
+      <circle class="dot" cx="11" cy="11.25" r="0.8" />
+    </svg>
+  );
+}
+
 /** The shell's mark over a file's icon, if it has one. */
 export function Overlay({ path, size }: { path: PathKey; size: number }) {
   const src = source("overlay", path, size);
