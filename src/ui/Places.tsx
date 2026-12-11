@@ -19,9 +19,9 @@ import { networkItems, openAt, openComputerMenu, openNetworkMenu, openPlaceMenu,
 import { NameEditor } from "./NameEditor";
 import { Splitter } from "./Splitter";
 import { removeItem, savedItems } from "../savedItems";
-import { openWorkspace, showSearch, tabTitle, tabs } from "../store";
-import { SaveItem } from "./SaveItem";
+import { showSearch } from "../store";
 import { TagsSection } from "./Tags";
+import { WorkspacesSection } from "./Workspaces";
 
 function focusNext(e: KeyboardEvent, selector: string, step: number) {
   const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>(selector)];
@@ -59,7 +59,7 @@ function SavedSearch({ item, tab }: { item: Extract<typeof savedItems.value[numb
 }
 
 export function Sidebar({ tab }: { tab: Tab }) {
-  const { showRecentShortcut, showAppFavoritesShortcut, showThisPc, showNetwork, showTags } = layout.value;
+  const { showRecentShortcut, showAppFavoritesShortcut, showThisPc, showNetwork, showTags, showWorkspaces } = layout.value;
   return (
     <div class="sidebar">
       <nav
@@ -123,24 +123,7 @@ export function Sidebar({ tab }: { tab: Tab }) {
             return place && <Favorite key={f} tab={tab} place={place} spot={{ group: null, index: i }} />;
           })}
         </ul>
-        <details class="workspace-list" open>
-          <summary>{t("workspaces")}</summary>
-          <ul aria-label={t("workspaces")}>
-            {savedItems.value.map((item) => item.kind === "workspace" && (
-              <li key={item.key}><div class="entry">
-                <button class="place" onClick={() => void openWorkspace(item.tabs, item.active).catch(fail)}>
-                  <Glyph name="folder" /><span class="text">{item.name}</span>
-                </button>
-                <button class="pin" title={t("removeNamed")} aria-label={`${t("removeNamed")} ${item.name}`}
-                  onClick={() => removeItem(item.key)}><Glyph name="close" /></button>
-              </div></li>
-            ))}
-          </ul>
-          <SaveItem key={tab.id} item={{
-            kind: "workspace", name: tabTitle(tab), tabs: tabs.value.map(({ path, query }) => ({ path, query })),
-            active: tabs.value.findIndex(({ id }) => id === tab.id),
-          }} />
-        </details>
+        {showWorkspaces && <WorkspacesSection tab={tab} />}
         {showThisPc && <>
           <hr />
           <ul id="drives">

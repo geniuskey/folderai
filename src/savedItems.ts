@@ -34,6 +34,15 @@ export function saveItem(item: Item) {
   savedItems.value = read();
 }
 
+/** Changes what is kept under a key, such as a workspace's name or tabs. */
+export function updateItem(key: string, change: Partial<Item>) {
+  const item = savedItems.peek().find((saved) => saved.key === key);
+  if (!item) return;
+  const { key: _, ...kept } = item;
+  localStorage.setItem(key, JSON.stringify({ ...kept, ...change }));
+  savedItems.value = read();
+}
+
 export function removeItem(key: string) {
   localStorage.removeItem(key);
   savedItems.value = read();

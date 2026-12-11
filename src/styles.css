@@ -223,6 +223,15 @@ small { font-size: 12px; }
 #network .glyph-icon { display: grid; place-items: center; width: 16px; color: var(--accent); }
 #network .add .glyph { color: var(--muted); }
 #network .add:hover .glyph { color: var(--accent); }
+#workspaces .glyph-icon { display: grid; place-items: center; width: 16px; color: var(--accent); }
+#workspaces .add .glyph { color: var(--muted); }
+#workspaces .add:hover .glyph { color: var(--accent); }
+/* One level in, as the folders of a location under Network are. */
+#workspaces ul .entry { padding-left: 36px; }
+#workspaces .tab-count { flex: none; margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+/* Removing is offered where the pointer or the keys are. */
+#workspaces .remove { visibility: hidden; }
+#workspaces .entry:hover .remove, #workspaces .entry:focus-within .remove { visibility: visible; }
 .expand, .pin { display: grid; place-items: center; width: 22px; height: 100%; padding: 0; flex: none; color: var(--muted); }
 .expand .glyph { font-size: 10px; }
 .expand:hover:not(:disabled) { color: var(--ink); }
@@ -1269,10 +1278,6 @@ dialog.sync-preview { width: min(780px, 94vw); }
 .log-match { display: flex; gap: 10px; white-space: pre; padding: 2px; }
 .project-rules { display: grid; gap: 5px; }
 .project-rules label { display: grid; grid-template-columns: minmax(6rem, auto) minmax(0, 1fr); gap: 6px; }
-.workspace-list { padding: 5px 8px; }
-.workspace-list > .save-item { display: inline-block; margin: 4px 0; }
-.workspace-list .save-item form { left: 0; right: auto; max-width: 21ch; }
-.workspace-list .save-item input { min-width: 0; }
 .workflow-dialog { width: min(720px, calc(100vw - 40px)); }
 .workflow-dialog .body { max-height: 65vh; overflow: auto; }
 .workflow-field { display: grid; gap: 5px; margin: 8px 0; }

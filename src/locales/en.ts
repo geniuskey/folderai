@@ -14,7 +14,7 @@ const en: Record<Key, string> = {
   projectRulesHelp: "Separate exact folder names and *.ext patterns with commas. A matched folder includes everything under it.",
   projectSource: "Source", projectDependencies: "Dependencies", projectBuild: "Build output", projectData: "Source data",
   projectOutput: "Analysis output", projectOther: "Other", projectFolders: "Largest folders", projectChangedFolders: "Folders with the largest changes",
-  workspaces: "Workspaces", saveWorkspace: "Save open tabs",
+  workspaces: "Workspaces", saveWorkspace: "Save open tabs as a workspace", replaceWorkspace: "Replace with the open tabs", workspaceTabs: "{0} tabs",
   resumeCopy: "Copy or resume…", resumeCopyHelp: "Copy {0} selected items. Existing files that match are reused, and conflicts are reported.",
   copyDestination: "Destination folder path", copyChecksum: "Verify with SHA-256", copyProgress: "{0} files completed · {1} copied",
   copyResults: "{0} copied · {1} reused · {2} problems", copyPaused: "Copy stopped", copyRetry: "Run again",

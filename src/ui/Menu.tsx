@@ -186,11 +186,12 @@ export function networkItems(branch?: { open: boolean; toggle: () => void }): It
 }
 
 export function sidebarVisibilityItems(): Item[] {
-  const { showRecentShortcut, showAppFavoritesShortcut, showThisPc, showNetwork, showTags } = layout.peek();
+  const { showRecentShortcut, showAppFavoritesShortcut, showThisPc, showNetwork, showTags, showWorkspaces } = layout.peek();
   const current = settings.peek();
   return [
     { label: t("recentItems"), checked: showRecentShortcut, run: () => setLayout({ showRecentShortcut: !showRecentShortcut }) },
     { label: t("appFavorites"), checked: showAppFavoritesShortcut, run: () => setLayout({ showAppFavoritesShortcut: !showAppFavoritesShortcut }) },
+    { label: t("workspaces"), checked: showWorkspaces, run: () => setLayout({ showWorkspaces: !showWorkspaces }) },
     { label: t("thisPc"), checked: showThisPc, run: () => setLayout({ showThisPc: !showThisPc }) },
     { label: t("network"), checked: showNetwork, run: () => setLayout({ showNetwork: !showNetwork }) },
     { label: t("tags"), checked: showTags, run: () => setLayout({ showTags: !showTags }) },

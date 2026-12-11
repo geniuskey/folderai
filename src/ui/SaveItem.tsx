@@ -6,7 +6,7 @@ import { fail, notify } from "../store";
 export function SaveItem({ item }: { item: Parameters<typeof saveItem>[0] }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(item.name);
-  const label = t(item.kind === "search" ? "saveSearch" : item.kind === "workspace" ? "saveWorkspace" : "saveRecipe");
+  const label = t(item.kind === "search" ? "saveSearch" : "saveRecipe");
   return <span class="save-item">
     <button type="button" class="standard" title={label} aria-label={label} aria-expanded={open}
       onClick={() => setOpen(!open)}>{item.kind === "search" ? "☆" : label}</button>
