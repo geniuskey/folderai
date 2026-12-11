@@ -434,7 +434,7 @@ export default {
   git: "Git", gitStatus: "Git 상태 표시", gitBranch: "Git 분기: {0}", copyBranch: "분기 이름 복사", openInCode: "VS Code에서 열기",
   showChanged: "변경된 파일만 보기", gitPartial: "변경된 항목이 너무 많아 분기만 표시합니다.", gitAheadBehind: "{0}개 커밋 앞섬, {1}개 커밋 뒤처짐",
   git_modified: "수정됨", git_added: "추가됨", git_deleted: "삭제됨", git_renamed: "이름 바뀜", git_untracked: "추적 안 됨",
-  git_ignored: "무시됨", git_conflict: "충돌", gitInside: "안에 변경 있음",
+  git_ignored: "무시됨", git_conflict: "충돌", gitInside: "하위 {0}개 변경", gitInsideConflict: "하위 {0}개 변경 · 충돌",
   pasteShortcut: "바로 가기 붙여넣기", createShortcut: "바로 가기 만들기", openTargetLocation: "대상 위치 열기",
   openInApp: "연결된 앱에서 열기",
   openWith: "연결 프로그램", openWithMac: "다음으로 열기", defaultApp: "{0} (기본)", noApps: "열 수 있는 앱이 없습니다",

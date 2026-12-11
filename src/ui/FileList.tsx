@@ -1,10 +1,10 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
-import type { Cloud, GitState, RecentSize, Row } from "../api";
+import type { Cloud, RecentSize, Row } from "../api";
 import { dateTime, percent, signedBytes, sizeCell, splitName, typeName } from "../format";
 import { dragFiles, follow, scrollNear } from "../drag";
-import { GIT_LETTERS, gitMark } from "../git";
+import { GIT_LETTERS, type GitMark as Mark, gitMark } from "../git";
 import { errorText, t } from "../i18n";
 import { COLUMNS, layout, moveColumn, setLayout, setWidths, SMALL_ICON_SIZE, widthsOf } from "../layout";
 import type { Column, ColumnWidths, View } from "../layout";
@@ -610,7 +610,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
           )}
           {table && row?.note && <span class="note">{row.note}</span>}
           {cloudMark && row?.cloud && <CloudState cloud={row.cloud} />}
-          {gitInName && git && <GitMark {...git} />}
+          {gitInName && git && git.state !== "ignored" && <GitMark {...git} />}
           {versus && <CompareBadge mark={versus} />}
           {tagDots && <TagDots names={row?.tags} />}
           <MemoMark memo={row?.memo} />
@@ -808,14 +808,15 @@ function CloudState({ cloud, named = false }: { cloud: Cloud; named?: boolean })
   );
 }
 
-const gitLabel = ({ state, inside }: { state: GitState; inside: boolean }) => (inside ? t("gitInside") : t(`git_${state}`));
+const gitLabel = ({ state, below }: Mark) =>
+  below ? t(state === "conflict" ? "gitInsideConflict" : "gitInside", below.toLocaleString()) : t(`git_${state}`);
 
 /** As VS Code marks items: a letter, or a dot for a folder with changes further down, in the color of the state. */
-function GitMark({ state, inside, named = false }: { state: GitState; inside: boolean; named?: boolean }) {
-  const label = gitLabel({ state, inside });
+function GitMark({ state, below, named = false }: Mark & { named?: boolean }) {
+  const label = gitLabel({ state, below });
   return (
     <span class={`git-mark ${state}`} title={label}>
-      <span class="letter" aria-hidden="true">{inside ? "•" : GIT_LETTERS[state]}</span>
+      <span class="letter" aria-hidden="true">{below ? "•" : GIT_LETTERS[state]}</span>
       <span class={named ? "text" : "sr-only"}>{label}</span>
     </span>
   );

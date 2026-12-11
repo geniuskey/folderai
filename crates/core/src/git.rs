@@ -35,6 +35,15 @@ pub enum State {
     Conflict,
 }
 
+/// What is reported further down in a folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Below {
+    /// The most notable of it.
+    pub state: State,
+    /// How many items, not counting ignored ones.
+    pub count: u32,
+}
+
 /// What `git status` printed.
 #[derive(Debug, Default, PartialEq)]
 pub struct Status {
@@ -137,9 +146,8 @@ pub struct View {
     /// The items in the folder that Git reports, by lowercase name, as
     /// Windows ignores case.
     pub items: HashMap<String, State>,
-    /// Folders in it with something reported further down, and the most
-    /// notable of that.
-    pub inside: HashMap<String, State>,
+    /// Folders in it with something reported further down.
+    pub inside: HashMap<String, Below>,
     /// The folder is untracked or ignored as a whole, so all in it is too.
     pub all: Option<State>,
     /// VS Code's `code` command is installed.
@@ -152,7 +160,7 @@ impl View {
             |_| String::new(),
             |rel| rel.components().map(|c| format!("{}/", c.as_os_str().to_string_lossy().to_lowercase())).collect(),
         );
-        let (mut items, mut inside, mut all) = (HashMap::new(), HashMap::<String, State>::new(), None);
+        let (mut items, mut inside, mut all) = (HashMap::new(), HashMap::<String, Below>::new(), None);
         let mut all_depth = 0;
         for (path, state) in &status.items {
             let path = path.to_lowercase();
@@ -166,8 +174,8 @@ impl View {
             let (name, deeper) = rest.split_once('/').unwrap_or((rest, ""));
             if !deeper.is_empty() {
                 if *state != State::Ignored {
-                    let most = inside.entry(name.to_owned()).or_insert(*state);
-                    *most = (*most).max(*state);
+                    let below = inside.entry(name.to_owned()).or_insert(Below { state: *state, count: 0 });
+                    (below.state, below.count) = (below.state.max(*state), below.count + 1);
                 }
             } else if *state != State::Deleted {
                 items.insert(name.to_owned(), *state);
@@ -501,7 +509,8 @@ mod tests {
         let root = Path::new("repo");
         let top = View::of(root, root, &root.join(".git"), &status, false);
         assert_eq!(top.items, HashMap::from([("merge.txt".into(), State::Conflict), ("notes".into(), State::Untracked), ("todo.txt".into(), State::Untracked), ("target".into(), State::Ignored)]));
-        assert_eq!(top.inside, HashMap::from([("src".into(), State::Modified), ("docs".into(), State::Deleted)]));
+        let below = |state, count| Below { state, count };
+        assert_eq!(top.inside, HashMap::from([("src".into(), below(State::Modified, 3)), ("docs".into(), below(State::Deleted, 1))]));
         assert_eq!((top.head.as_str(), top.all), ("main", None));
         let src = View::of(&root.join("SRC"), root, &root.join(".git"), &status, false);
         assert_eq!(src.items.len(), 3);
@@ -542,7 +551,7 @@ mod tests {
         assert_eq!((view.head.as_str(), view.detached, view.dirty, view.ahead_behind), ("work", false, true, None));
         assert_eq!(view.items.get(".gitignore"), Some(&State::Untracked));
         assert_eq!(view.items.get("debug.log"), Some(&State::Ignored));
-        assert_eq!(view.inside.get("src"), Some(&State::Added));
+        assert_eq!(view.inside.get("src"), Some(&Below { state: State::Added, count: 1 }));
         assert_eq!(repos.view(&root.join("src")).unwrap().items.get("a.txt"), Some(&State::Added));
         assert!(repos.view(&root.join(".git")).is_none());
         assert_eq!(repos.changed(root).len(), 2);

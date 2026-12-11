@@ -272,8 +272,8 @@ export type GitView = {
   partial: boolean;
   /** By lowercase name. */
   items: Record<string, GitState>;
-  /** Folders with something reported further down, and the most notable of that. */
-  inside: Record<string, GitState>;
+  /** Folders with something reported further down: the most notable of it, and how many, not counting ignored ones. */
+  inside: Record<string, { state: GitState; count: number }>;
   /** The folder is untracked or ignored as a whole. */
   all: GitState | null;
   /** VS Code's `code` command is installed. */

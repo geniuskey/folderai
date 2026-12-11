@@ -439,7 +439,7 @@ const en: Record<Key, string> = {
   git: "Git", gitStatus: "Show Git status", gitBranch: "Git branch: {0}", copyBranch: "Copy branch name", openInCode: "Open in VS Code",
   showChanged: "Show changed files only", gitPartial: "Too many changed items: only the branch is shown.", gitAheadBehind: "{0} commits ahead, {1} behind",
   git_modified: "Modified", git_added: "Added", git_deleted: "Deleted", git_renamed: "Renamed", git_untracked: "Untracked",
-  git_ignored: "Ignored", git_conflict: "Conflict", gitInside: "Has changes inside",
+  git_ignored: "Ignored", git_conflict: "Conflict", gitInside: "{0} changed inside", gitInsideConflict: "{0} changed inside · conflict",
   pasteShortcut: "Paste shortcut", createShortcut: "Create shortcut", openTargetLocation: "Open target location",
   openInApp: "Open in its app",
   openWith: "Open with", openWithMac: "Open With", defaultApp: "{0} (default)", noApps: "No app can open it",

@@ -8,21 +8,21 @@ const view = (change: Partial<GitView> = {}): GitView => ({
 });
 
 describe("git marks", () => {
-  const git = view({ items: { "readme.md": "modified", node_modules: "ignored" }, inside: { src: "added" } });
+  const git = view({ items: { "readme.md": "modified", node_modules: "ignored" }, inside: { src: { state: "added", count: 2 } } });
 
   it("are found by name whatever its case", () => {
-    expect(gitMark(git, "README.md", false)).toEqual({ state: "modified", inside: false });
-    expect(gitMark(git, "node_modules", true)).toEqual({ state: "ignored", inside: false });
+    expect(gitMark(git, "README.md", false)).toEqual({ state: "modified", below: 0 });
+    expect(gitMark(git, "node_modules", true)).toEqual({ state: "ignored", below: 0 });
     expect(gitMark(git, "other.txt", false)).toBeNull();
   });
 
   it("sum up a folder from what is below it, but not a file of the same name", () => {
-    expect(gitMark(git, "src", true)).toEqual({ state: "added", inside: true });
+    expect(gitMark(git, "src", true)).toEqual({ state: "added", below: 2 });
     expect(gitMark(git, "src", false)).toBeNull();
   });
 
   it("cover everything in an untracked or ignored folder", () => {
-    expect(gitMark(view({ all: "untracked" }), "a.txt", false)).toEqual({ state: "untracked", inside: false });
+    expect(gitMark(view({ all: "untracked" }), "a.txt", false)).toEqual({ state: "untracked", below: 0 });
   });
 });
 
