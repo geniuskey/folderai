@@ -44,7 +44,8 @@ export type ToolGroup = keyof typeof TOOL_GROUPS;
 export type Tool = (typeof TOOL_GROUPS)[ToolGroup][number] | "new-folder" | "more" | "palette" | "settings";
 export const TOOL_GROUP_NAMES = Object.keys(TOOL_GROUPS) as ToolGroup[];
 /** `aside` is shared by the analysis, the preview or details pane, the folder pane and the assistant, which take turns. */
-export type Widths = Record<Column | "side" | "files" | "aside", number>;
+/** `share` and `trend` are the analysis's own columns. */
+export type Widths = Record<Column | "share" | "trend" | "side" | "files" | "aside", number>;
 export type Layout = Widths & {
   /** From left to right. The location is only shown in search results. */
   columns: readonly Column[];
@@ -90,7 +91,7 @@ export type Layout = Widths & {
 
 const KEY = "layout";
 export const DEFAULTS: Layout = {
-  side: 250, files: 540, aside: 380, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, status: 150, git: 80, columns: COLUMNS, view: "details", sort: "name", desc: false, group: null,
+  side: 250, files: 540, aside: 380, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, status: 150, git: 80, share: 150, trend: 148, columns: COLUMNS, view: "details", sort: "name", desc: false, group: null,
   iconSize: null, hiddenColumns: ["created", "status", "git"], chart: "sunburst",
   compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, explorerPane: false, wrap: false, editorSymbols: false, editorMap: false, editorLineNumbers: true, editorGuides: true, editorFont: 13, editorWide: false, tagColumn: false, trendColumn: true,
   showRecentShortcut: true, showAppFavoritesShortcut: true, showThisPc: true, showNetwork: true, showTags: true,

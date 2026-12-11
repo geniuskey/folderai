@@ -509,7 +509,11 @@ export function FileList({ tab }: { tab: Tab }) {
 
   const allSelected = total > 0 && tab.selected.size === total;
 
-  function header(column: Column) {
+  /**
+   * In an analysis the name takes what the other columns leave, so each of
+   * those is sized from its left edge, and the name has no handle of its own.
+   */
+  function header(column: Column, edge: "right" | "left" | null = "right") {
     const on = tab.sort === column;
     const moved = moving?.column === column;
     return (
@@ -542,7 +546,7 @@ export function FileList({ tab }: { tab: Tab }) {
           {on && <Glyph name={tab.desc ? "down" : "ascending"} />}
           <span class="text">{t(column)}</span>
         </button>
-        <Splitter size={column} onFit={table && !analysis ? () => fit([column]) : undefined} />
+        {edge && <Splitter size={column} left={edge === "left"} onFit={table ? () => fit([column]) : undefined} />}
       </div>
     );
   }
@@ -683,20 +687,22 @@ export function FileList({ tab }: { tab: Tab }) {
         singleClick ? " single" : ""
       }`}
       style={{
-        "--columns": shownColumns.map((c) => (c === "name" ? "minmax(120px, var(--name))" : c === "tags" ? `${layout.value.tags}px` : `var(--${c})`)).join(" "),
+        "--columns": analysis
+          ? `minmax(80px, 1fr) var(--share) var(--size)${recent ? " var(--trend)" : ""}`
+          : shownColumns.map((c) => (c === "name" ? "minmax(120px, var(--name))" : c === "tags" ? `${layout.value.tags}px` : `var(--${c})`)).join(" "),
       }}
       aria-label={tab.place ? tabTitle(tab) : ""}
     >
       <div class="head" role="row" onContextMenu={(e) => onHeaderMenu(e, null)}>
         {analysis ? (
           <>
-            {header("name")}
-            <div class="cell share" role="columnheader"><span>{t("shareColumn")}</span></div>
-            {header("size")}
-            {recent && <div class="cell trend" role="columnheader"><span>{t("trendColumn")}</span></div>}
+            {header("name", null)}
+            <div class="cell share" role="columnheader"><span>{t("shareColumn")}</span><Splitter size="share" left /></div>
+            {header("size", "left")}
+            {recent && <div class="cell trend" role="columnheader"><span>{t("trendColumn")}</span><Splitter size="trend" left /></div>}
           </>
         ) : (
-          shownColumns.map(header)
+          shownColumns.map((c) => header(c))
         )}
         {moving && <div class="column-mark" style={{ left: px(moving.mark) }} />}
       </div>

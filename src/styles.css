@@ -411,12 +411,10 @@ dialog.app-picker { height: min(560px, 86vh); }
 .rows:focus-visible .row.cursor { border-color: var(--accent); }
 .row.cut .file-icon { opacity: 0.5; }
 .split .list { container-type: inline-size; border-right: 1px solid var(--line); }
-.split .list .head, .split .list .row { grid-template-columns: minmax(80px, 1fr) 150px 128px; }
 .head .share { align-items: center; padding: 4px 8px 0; color: var(--header); }
 .row .share { display: flex; align-items: center; gap: 8px; }
 .row .share .bar { flex: 1; }
 .row .share .pct { width: 44px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
-.split .list.trended .head, .split .list.trended .row { grid-template-columns: minmax(80px, 1fr) 150px 128px 148px; }
 .head .trend { align-items: center; padding: 4px 8px 0; color: var(--header); }
 .row .trend { display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .row .trend .delta { min-width: 62px; text-align: right; }
@@ -448,8 +446,9 @@ dialog.app-picker { height: min(560px, 86vh); }
   .row .share { gap: 2px; }
   .row .share .bar { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--slot, none); }
   .row .share .bar i { display: none; }
+  /* Too narrow to size the columns by hand. */
+  .split .list .head .splitter { display: none; }
 }
-.split .list .head .splitter { display: none; }
 .split .list .row .size { color: var(--ink); }
 .split .list .row .size:is(.uncomputed, .skipped, .computing, .denied) { color: var(--muted); }
 .list:is(.names, .table) .row .name { padding-left: calc(8px + var(--check, 0px)); }
