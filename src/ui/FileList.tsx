@@ -77,6 +77,10 @@ function shapeOf(view: View, size: number | null): Shape {
 const PAGE = 100;
 /** Space between the edge of the list and its items, as in the stylesheet. */
 const MARGIN = { grid: { x: 0, y: 8 }, rows: { x: 8, y: 0 } };
+/** A row's padding and border, around its columns. */
+const TABLE_FRAME = 2 * 6 + 2;
+/** The least an analysis leaves for the names. */
+const ANALYSIS_NAME = 80;
 /** How far the wheel turns before Ctrl changes the view. */
 const WHEEL_STEP = 60;
 /** A second click this long after the first one renames, as in Explorer. */
@@ -125,9 +129,36 @@ export function FileList({ tab }: { tab: Tab }) {
   const cloudMark = !shownColumns.includes("status");
   const gitInName = !shownColumns.includes("git");
   const compared = !tab.query && panes.value?.includes(tab.id) ? compareViews.value.get(tab.id) : undefined;
+  // Daily size records of the folders in it, if there are any.
+  const trendWanted = analysis && layout.value.trendColumn;
+  const [recent, setRecent] = useState<Map<string, RecentSize> | null>(null);
+  useEffect(() => {
+    setRecent(null);
+    if (!trendWanted) return;
+    let dropped = false;
+    api.trendRecent(tab.path)
+      .then((found) => {
+        // One day's record has nothing to compare with yet.
+        const told = found.some((r) => r.sizes.filter((s) => s !== null).length > 1);
+        if (!dropped && told) setRecent(new Map(found.map((r) => [r.name.toLowerCase(), r])));
+      })
+      .catch(() => {
+        // Without records there is no column.
+      });
+    return () => {
+      dropped = true;
+    };
+  }, [trendWanted, tab.path]);
+
   const margin = grid ? MARGIN.grid : MARGIN.rows;
+  // Each column keeps the width it was given, and the list scrolls sideways when they need more room than it has.
+  // In an analysis the name takes what the others leave, down to its least.
+  const widths = layout.value;
+  const tableWidth = !table ? 0 : TABLE_FRAME + (analysis
+    ? ANALYSIS_NAME + widths.share + widths.size + (recent ? widths.trend : 0)
+    : shownColumns.reduce((sum, c) => sum + widths[c], 0));
   const cell = {
-    width: shape.width ?? Math.max(1, width - 2 * margin.x),
+    width: shape.width ?? Math.max(1, width - 2 * margin.x, tableWidth),
     height: shape.height ?? Math.max(shape.icon + 6, compact ? COMPACT_ROW : ROW),
   };
   // A line is a row, or a column if items run down.
@@ -207,27 +238,6 @@ export function FileList({ tab }: { tab: Tab }) {
   }, [shown]);
   const whole = analysis && tab.focus?.scan === scan ? tab.focus.size : null;
 
-  // Daily size records of the folders in it, if there are any.
-  const trendWanted = analysis && layout.value.trendColumn;
-  const [recent, setRecent] = useState<Map<string, RecentSize> | null>(null);
-  useEffect(() => {
-    setRecent(null);
-    if (!trendWanted) return;
-    let dropped = false;
-    api.trendRecent(tab.path)
-      .then((found) => {
-        // One day's record has nothing to compare with yet.
-        const told = found.some((r) => r.sizes.filter((s) => s !== null).length > 1);
-        if (!dropped && told) setRecent(new Map(found.map((r) => [r.name.toLowerCase(), r])));
-      })
-      .catch(() => {
-        // Without records there is no column.
-      });
-    return () => {
-      dropped = true;
-    };
-  }, [trendWanted, tab.path]);
-
   const rowAt = (i: number) => pages.get(Math.floor(i / PAGE))?.[i % PAGE];
 
   /** Where an item's line starts and ends along the list, and `head` where its group's heading starts if it is the first line. */
@@ -239,7 +249,7 @@ export function FileList({ tab }: { tab: Tab }) {
   /** Draws a selection rectangle until the button is released. */
   function selectByRectangle(start: MouseEvent, base: ReadonlySet<number>, toggle: boolean) {
     const el = box.current!;
-    const right = () => Math.max(el.clientWidth, down ? lines.extent : 0);
+    const right = () => Math.max(el.clientWidth, down ? lines.extent : el.scrollWidth);
     const bottom = () => Math.max(el.clientHeight, down ? 0 : lines.extent + margin.y);
     const limit = (n: number, max: number) => Math.max(0, Math.min(max, n));
     const place = (e: MouseEvent) => {
@@ -435,6 +445,7 @@ export function FileList({ tab }: { tab: Tab }) {
       move(now) {
         const next = places.find(({ box }) => now.clientX < box.left + box.width / 2);
         before = next?.c ?? null;
+        // The heading's cells are moved along with the rows, but not the mark.
         const mark = (next ? next.box.left : places.at(-1)!.box.right) - start;
         setMoving({ column, by: now.clientX - e.clientX, before, mark });
       },
@@ -688,8 +699,9 @@ export function FileList({ tab }: { tab: Tab }) {
       }`}
       style={{
         "--columns": analysis
-          ? `minmax(80px, 1fr) var(--share) var(--size)${recent ? " var(--trend)" : ""}`
-          : shownColumns.map((c) => (c === "name" ? "minmax(120px, var(--name))" : c === "tags" ? `${layout.value.tags}px` : `var(--${c})`)).join(" "),
+          ? `minmax(${ANALYSIS_NAME}px, 1fr) var(--share) var(--size)${recent ? " var(--trend)" : ""}`
+          : shownColumns.map((c) => (c === "tags" ? `${layout.value.tags}px` : `var(--${c})`)).join(" "),
+        ...(table ? { "--table": px(tableWidth), "--scrolled": px(scroll.x) } : {}),
       }}
       aria-label={tab.place ? tabTitle(tab) : ""}
     >

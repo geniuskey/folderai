@@ -395,6 +395,11 @@ dialog.app-picker { height: min(560px, 86vh); }
 }
 .rows::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 .rows:focus-visible { outline: none; }
+/* The columns keep their widths and scroll sideways together, the heading with the rows. */
+.list.table .rows { overflow-x: auto; }
+.list.table .space { min-width: var(--table); }
+.list.table .head { overflow: hidden; overflow: clip; }
+.list.table .head > .cell { translate: calc(-1 * var(--scrolled, 0px)); }
 .space { position: relative; margin: 0 8px; }
 .row { position: absolute; left: 0; right: 0; border: 1px solid transparent; border-radius: 4px; }
 .row:hover { background: var(--row-hover); }
@@ -446,8 +451,9 @@ dialog.app-picker { height: min(560px, 86vh); }
   .row .share { gap: 2px; }
   .row .share .bar { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--slot, none); }
   .row .share .bar i { display: none; }
-  /* Too narrow to size the columns by hand. */
+  /* Too narrow to size the columns by hand, and they fit as they are. */
   .split .list .head .splitter { display: none; }
+  .split .list .space { min-width: 0; }
 }
 .split .list .row .size { color: var(--ink); }
 .split .list .row .size:is(.uncomputed, .skipped, .computing, .denied) { color: var(--muted); }
