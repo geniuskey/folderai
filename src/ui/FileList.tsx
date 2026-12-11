@@ -6,8 +6,8 @@ import { dateTime, percent, signedBytes, sizeCell, splitName, typeName } from ".
 import { dragFiles, follow, scrollNear } from "../drag";
 import { GIT_LETTERS, gitMark } from "../git";
 import { errorText, t } from "../i18n";
-import { COLUMNS, layout, moveColumn, setLayout, SMALL_ICON_SIZE } from "../layout";
-import type { Column, View } from "../layout";
+import { COLUMNS, layout, moveColumn, setLayout, setWidths, SMALL_ICON_SIZE, widthsOf } from "../layout";
+import type { Column, ColumnWidths, View } from "../layout";
 import {
   activeId, analyzing, chart, chartMatches, clearSelection, clipboard, endRename, fail, getTab, goBack, held, inFolder, isRecent, newTab,
   openRow, placeName, renameNext, renaming, select, selectAll, selectedPaths, selectWithin, setSort, settings, startRename, tabTitle,
@@ -91,7 +91,8 @@ const HOVER_DELAY = 400;
 const HANDLE = ".file-icon, .name .text";
 const px = (n: number) => `${n}px`;
 
-export function FileList({ tab }: { tab: Tab }) {
+/** `other` is the right pane of a split view, whose columns have widths of their own. */
+export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState({ x: 0, y: 0 });
   const [{ width, height }, setBox] = useState({ width: 800, height: 600 });
@@ -153,7 +154,7 @@ export function FileList({ tab }: { tab: Tab }) {
   const margin = grid ? MARGIN.grid : MARGIN.rows;
   // Each column keeps the width it was given, and the list scrolls sideways when they need more room than it has.
   // In an analysis the name takes what the others leave, down to its least.
-  const widths = layout.value;
+  const widths = widthsOf(other);
   const tableWidth = !table ? 0 : TABLE_FRAME + (analysis
     ? ANALYSIS_NAME + widths.share + widths.size + (recent ? widths.trend : 0)
     : shownColumns.reduce((sum, c) => sum + widths[c], 0));
@@ -481,12 +482,12 @@ export function FileList({ tab }: { tab: Tab }) {
   }
 
   function fit(columns: readonly Column[]) {
-    const widths: Partial<Record<Column, number>> = {};
+    const fitted: Partial<ColumnWidths> = {};
     for (const c of columns) {
       const w = fitWidth(c);
-      if (w !== null) widths[c] = Math.max(60, Math.min(innerWidth, w));
+      if (w !== null) fitted[c] = Math.max(60, Math.min(innerWidth, w));
     }
-    setLayout(widths);
+    setWidths(other, fitted);
   }
 
   /** As in Explorer: which columns to show, and sizing them to fit. */
@@ -519,6 +520,11 @@ export function FileList({ tab }: { tab: Tab }) {
   }
 
   const allSelected = total > 0 && tab.selected.size === total;
+
+  /** Sizes a column of this pane only. */
+  const columnEdge = (column: keyof ColumnWidths, left: boolean, onFit?: () => void) => (
+    <Splitter size={column} left={left} onFit={onFit} value={widths[column]} onResize={(w) => setWidths(other, { [column]: w })} />
+  );
 
   /**
    * In an analysis the name takes what the other columns leave, so each of
@@ -557,7 +563,7 @@ export function FileList({ tab }: { tab: Tab }) {
           {on && <Glyph name={tab.desc ? "down" : "ascending"} />}
           <span class="text">{t(column)}</span>
         </button>
-        {edge && <Splitter size={column} left={edge === "left"} onFit={table ? () => fit([column]) : undefined} />}
+        {edge && columnEdge(column, edge === "left", table ? () => fit([column]) : undefined)}
       </div>
     );
   }
@@ -699,8 +705,8 @@ export function FileList({ tab }: { tab: Tab }) {
       }`}
       style={{
         "--columns": analysis
-          ? `minmax(${ANALYSIS_NAME}px, 1fr) var(--share) var(--size)${recent ? " var(--trend)" : ""}`
-          : shownColumns.map((c) => (c === "tags" ? `${layout.value.tags}px` : `var(--${c})`)).join(" "),
+          ? `minmax(${ANALYSIS_NAME}px, 1fr) ${widths.share}px ${widths.size}px${recent ? ` ${widths.trend}px` : ""}`
+          : shownColumns.map((c) => `${widths[c]}px`).join(" "),
         ...(table ? { "--table": px(tableWidth), "--scrolled": px(scroll.x) } : {}),
       }}
       aria-label={tab.place ? tabTitle(tab) : ""}
@@ -709,9 +715,9 @@ export function FileList({ tab }: { tab: Tab }) {
         {analysis ? (
           <>
             {header("name", null)}
-            <div class="cell share" role="columnheader"><span>{t("shareColumn")}</span><Splitter size="share" left /></div>
+            <div class="cell share" role="columnheader"><span>{t("shareColumn")}</span>{columnEdge("share", true)}</div>
             {header("size", "left")}
-            {recent && <div class="cell trend" role="columnheader"><span>{t("trendColumn")}</span><Splitter size="trend" left /></div>}
+            {recent && <div class="cell trend" role="columnheader"><span>{t("trendColumn")}</span>{columnEdge("trend", true)}</div>}
           </>
         ) : (
           shownColumns.map((c) => header(c))

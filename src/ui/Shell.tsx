@@ -72,7 +72,7 @@ export function Shell() {
   const server = serverOf(tab);
   const analysis = analyzing(tab);
   const {
-    side, files, aside, assistant, previewPane, detailsPane, name, location, modified, type, size, created, status: statusColumn, git, share, trend, sidebar, compact,
+    side, files, aside, assistant, previewPane, detailsPane, sidebar, compact,
   } = layout.value;
   const status = !launcher && settings.value?.statusBar !== false;
   return (
@@ -80,9 +80,6 @@ export function Shell() {
       class={`shell${sidebar ? "" : " wide"}${compact ? " compact" : ""}${status ? "" : " bare"}`}
       style={{
         "--side": `${side}px`, "--files": `${files}px`, "--aside": `${aside}px`,
-        "--name": `${name}px`, "--location": `${location}px`, "--modified": `${modified}px`,
-        "--type": `${type}px`, "--size": `${size}px`, "--created": `${created}px`, "--status": `${statusColumn}px`, "--git": `${git}px`,
-        "--share": `${share}px`, "--trend": `${trend}px`,
       }}
     >
       <TabBar />

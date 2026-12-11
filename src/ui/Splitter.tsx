@@ -7,19 +7,26 @@ const MIN = 80;
 
 /** Drag handle on the right or left edge of its parent, which must be positioned. */
 /** `onFit` runs on a double click, which sizes a column to what it holds. */
-export function Splitter({ size, left = false, onFit }: { size: keyof Widths; left?: boolean; onFit?: () => void }) {
+/** `value` and `onResize` keep the width elsewhere than in the layout under `size`. */
+export function Splitter({ size, left = false, onFit, value, onResize }: {
+  size: keyof Widths; left?: boolean; onFit?: () => void; value?: number; onResize?: (width: number) => void;
+}) {
   const way = left ? -1 : 1;
   const drag = useRef<{ x: number; width: number } | null>(null);
   // CSS may be limiting the saved width, so always start from the real one.
   const width = (el: HTMLElement) => el.parentElement!.getBoundingClientRect().width;
-  const resize = (px: number) => setLayout({ [size]: Math.round(Math.max(MIN, Math.min(innerWidth, px))) });
+  const resize = (px: number) => {
+    const to = Math.round(Math.max(MIN, Math.min(innerWidth, px)));
+    if (onResize) onResize(to);
+    else setLayout({ [size]: to });
+  };
   return (
     <div
       class={left ? "splitter left" : "splitter"}
       role="separator"
       aria-orientation="vertical"
       aria-label={t("resize")}
-      aria-valuenow={layout.value[size]}
+      aria-valuenow={value ?? layout.value[size]}
       aria-valuemin={MIN}
       tabIndex={0}
       onPointerDown={(e) => {

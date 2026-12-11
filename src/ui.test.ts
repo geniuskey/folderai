@@ -121,6 +121,28 @@ describe("columns", () => {
     }
   });
 
+  it("of the other pane of a split view keep widths of their own", async () => {
+    vi.resetModules();
+    let stored = JSON.stringify({ name: 300, size: 90 });
+    vi.stubGlobal("localStorage", { getItem: () => stored, setItem: (_: string, value: string) => (stored = value) });
+    try {
+      const { layout, setWidths, widthsOf } = await import("./layout");
+      // Before it had any, it starts as the first pane was.
+      expect(widthsOf(true)).toMatchObject({ name: 300, size: 90, modified: 160 });
+      setWidths(true, { name: 500 });
+      setWidths(false, { size: 140 });
+      expect(widthsOf(false)).toMatchObject({ name: 300, size: 140 });
+      expect(widthsOf(true)).toMatchObject({ name: 500, size: 90 });
+      expect(layout.value.name).toBe(300);
+      vi.resetModules();
+      const again = await import("./layout");
+      expect(again.widthsOf(true)).toMatchObject({ name: 500, size: 90 });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it("keep a hidden column where it is", () => {
     const order = ["name", "size", "modified", "type", "location"] as const;
     expect(moveColumn(order, "name", null, "type")).toEqual(["size", "modified", "type", "name", "location"]);

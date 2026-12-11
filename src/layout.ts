@@ -45,8 +45,12 @@ export type Tool = (typeof TOOL_GROUPS)[ToolGroup][number] | "new-folder" | "mor
 export const TOOL_GROUP_NAMES = Object.keys(TOOL_GROUPS) as ToolGroup[];
 /** `aside` is shared by the analysis, the preview or details pane, the folder pane and the assistant, which take turns. */
 /** `share` and `trend` are the analysis's own columns. */
-export type Widths = Record<Column | "share" | "trend" | "side" | "files" | "aside", number>;
+export const COLUMN_WIDTHS = [...COLUMNS, "share", "trend"] as const;
+export type ColumnWidths = Record<(typeof COLUMN_WIDTHS)[number], number>;
+export type Widths = ColumnWidths & Record<"side" | "files" | "aside", number>;
 export type Layout = Widths & {
+  /** The columns of the other pane of a split view, which are sized apart from those of the first. */
+  splitColumns: ColumnWidths;
   /** From left to right. The location is only shown in search results. */
   columns: readonly Column[];
   /** For folders that have not been given their own. */
@@ -96,7 +100,18 @@ export const DEFAULTS: Layout = {
   compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, explorerPane: false, wrap: false, editorSymbols: false, editorMap: false, editorLineNumbers: true, editorGuides: true, editorFont: 13, editorWide: false, tagColumn: false, trendColumn: true,
   showRecentShortcut: true, showAppFavoritesShortcut: true, showThisPc: true, showNetwork: true, showTags: true,
   hiddenToolGroups: [], twoLineToolbar: true,
+  splitColumns: { name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, status: 150, git: 80, share: 150, trend: 148 },
 };
+
+const columnWidths = (from: Record<string, unknown>, base: ColumnWidths): ColumnWidths =>
+  Object.fromEntries(COLUMN_WIDTHS.map((c) => [c, typeof from[c] === "number" ? from[c] : base[c]])) as ColumnWidths;
+
+/** The widths of the columns in the first pane, or in the other pane of a split view. */
+export const widthsOf = (other: boolean): ColumnWidths => (other ? layout.value.splitColumns : layout.value);
+
+export function setWidths(other: boolean, change: Partial<ColumnWidths>) {
+  setLayout(other ? { splitColumns: { ...layout.peek().splitColumns, ...change } } : change);
+}
 
 /** The text editor's font sizes, in pixels. */
 export const EDITOR_FONT = { min: 8, max: 40 } as const;
@@ -127,6 +142,10 @@ function restore(): Layout {
     if (!(GROUPS as readonly unknown[]).includes(saved.group)) saved.group = null;
     saved.iconSize = iconSizeIn(saved.view, saved.iconSize);
     saved.editorFont = editorFont(saved.editorFont);
+    // The other pane starts as the first one was, before it had widths of its own.
+    const first = columnWidths(saved, DEFAULTS);
+    const split = stored.splitColumns;
+    saved.splitColumns = columnWidths(typeof split === "object" && split ? split : first, first);
     // Version 0.3 kept a width for each of them, of which the assistant's was the one most often set.
     if (typeof saved.aside !== "number") saved.aside = typeof saved.chat === "number" ? saved.chat : DEFAULTS.aside;
     delete saved.chat;

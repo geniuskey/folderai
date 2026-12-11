@@ -21,13 +21,14 @@ export function SplitView({ ids }: { ids: readonly [number, number] }) {
       </main>
       <aside id="explorer-pane" class="explorer-pane" aria-label={t("splitView")}>
         <Splitter size="aside" left />
-        {second && <Pane tab={second} on={second.id === activeId.value} close={toggleSplit} />}
+        {second && <Pane tab={second} on={second.id === activeId.value} close={toggleSplit} other />}
       </aside>
     </>
   );
 }
 
-function Pane({ tab, on, close }: { tab: Tab; on: boolean; close?: () => void }) {
+/** `other` is the pane on the right, whose columns are sized apart from the first's. */
+function Pane({ tab, on, close, other = false }: { tab: Tab; on: boolean; close?: () => void; other?: boolean }) {
   const analysis = analyzing(tab);
   const title = tab.place ? tabTitle(tab) : "";
   return (
@@ -57,7 +58,7 @@ function Pane({ tab, on, close }: { tab: Tab; on: boolean; close?: () => void })
       </header>
       <div class={`pane-body${analysis ? " split" : ""}${analysis && on ? " charted" : ""}`}>
         {onAppFavorites(tab) ? <AppFavorites /> : onDrives(tab) ? <Drives tab={tab} />
-          : serverOf(tab) !== null ? <Shares tab={tab} host={serverOf(tab)!} /> : <FileList key={`list-${tab.id}`} tab={tab} />}
+          : serverOf(tab) !== null ? <Shares tab={tab} host={serverOf(tab)!} /> : <FileList key={`list-${tab.id}`} tab={tab} other={other} />}
         {analysis && on && <Analysis key={`analysis-${tab.id}`} tab={tab} />}
       </div>
     </section>
