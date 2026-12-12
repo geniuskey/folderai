@@ -147,11 +147,13 @@ function TileArt({ tile }: { tile: AppTile }) {
   );
 }
 
+const sortItems = (here: string | null): Item[] => [
+  { label: `${t("name")} (${t("ascending")})`, icon: "up", run: () => sortAppTiles(here, false) },
+  { label: `${t("name")} (${t("descending")})`, icon: "down", run: () => sortAppTiles(here, true) },
+];
+
 function sortMenu(button: HTMLElement, here: string | null) {
-  dropDown(button, [
-    { label: `${t("name")} (${t("ascending")})`, icon: "up", run: () => sortAppTiles(here, false) },
-    { label: `${t("name")} (${t("descending")})`, icon: "down", run: () => sortAppTiles(here, true) },
-  ]);
+  dropDown(button, sortItems(here));
 }
 
 const launch = (tile: AppTile) => void api.launchInstalledApp(tile.id).catch(fail);
@@ -298,6 +300,18 @@ export function AppFavorites({ on = true }: { on?: boolean }) {
         else if (!keep.length) clearSelection();
       },
     });
+  }
+
+  /** The empty space between the tiles has the commands for the screen or folder they are on. */
+  function backgroundMenu(e: MouseEvent, here: string | null) {
+    if ((e.target as Element).closest(".app-tile, button, input")) return;
+    e.preventDefault();
+    const count = appsIn(items, here).length;
+    openAt(e.clientX, e.clientY, [
+      { label: t("appAdd"), icon: "add", run: () => setAdding(true) },
+      { label: t("sort"), icon: "sort", disabled: filtering || count < 2, sub: () => sortItems(here) },
+      { label: t("selectAll"), keys: "Ctrl+A", line: true, disabled: filtering || !count, run: () => select(here, appsIn(items, here).map(appTileKey)) },
+    ]);
   }
 
   function clickTile(e: MouseEvent, tile: AppTile, index: number, here: string | null) {
@@ -512,7 +526,8 @@ export function AppFavorites({ on = true }: { on?: boolean }) {
       e.preventDefault();
       e.stopPropagation();
     }}>
-      <div ref={home} class="app-home" inert={!!folder} onMouseDown={(e) => startBand(e, null)}>
+      <div ref={home} class="app-home" inert={!!folder} onMouseDown={(e) => startBand(e, null)}
+        onContextMenu={(e) => backgroundMenu(e, null)}>
         {filtering ? results.length ? grid(null, results) : <p class="app-home-hint muted" role="status">{t("appSearchNone")}</p>
           : items.length ? <>
             {items.length > 1 && <p class="app-home-hint muted">{t("appArrangeHelp")}</p>}
@@ -524,7 +539,7 @@ export function AppFavorites({ on = true }: { on?: boolean }) {
           if (e.target === e.currentTarget && !skipClick.current) openFolder(null);
         }}>
           <section ref={sheet} class="app-folder-sheet" role="dialog" aria-modal="true" aria-label={folder.name}
-            onMouseDown={(e) => startBand(e, folder.id)}>
+            onMouseDown={(e) => startBand(e, folder.id)} onContextMenu={(e) => backgroundMenu(e, folder.id)}>
             <header class="app-home-head">
               <input key={folder.id} class="app-folder-name" aria-label={t("appFolderName")} defaultValue={folder.name} maxLength={80}
                 spellcheck={false}
