@@ -21,6 +21,7 @@ import { mcpChangeText } from "./mcp";
 import { sameNetworkPath, typedServer } from "./network";
 import type { McpChange } from "./mcp";
 import type { Layout, View } from "./layout";
+import { saveItem, savedItems, updateItem } from "./savedItems";
 import { splashStep } from "./splash";
 import { describeStep } from "./ui/proposal";
 import { dateGroupStarts } from "./ui/groups";
@@ -337,8 +338,12 @@ export async function start() {
   const [places] = await Promise.all([api.places(favoritePaths(boot.settings.favorites ?? [])), followOtherWindows(), language]);
   favorites.value = places;
   splashStep("tabs");
-  await openFirstTabs(boot.handoff as Handoff | { parked: Parked } | null, boot.settings.start, boot.first);
+  const handoff = boot.handoff as Handoff | { parked: Parked } | null;
+  const parked = handoff && "parked" in handoff ? handoff.parked.workspace : undefined;
+  const resumed = parked ?? (boot.first && boot.settings.start === "restore" ? lastWorkspace() : null);
+  await openFirstTabs(handoff, boot.settings.start, boot.first, resumed);
   keepSession();
+  keepWorkspace(resumed, boot.first);
   keepOnePanel();
   await watchFolders();
   void readClipboard();
@@ -642,7 +647,9 @@ async function park() {
   if (working) return;
   const packed = await Promise.all(list.map((x) => pack(x.id)));
   if (packed.some((x) => !x)) return;
-  await api.windowPark({ tabs: packed, active: list.findIndex((x) => x.id === activeId.peek()) });
+  await api.windowPark({
+    tabs: packed, active: list.findIndex((x) => x.id === activeId.peek()), workspace: currentWorkspace.peek() ?? undefined,
+  });
 }
 
 /** Takes over a tab from another window. */
@@ -651,12 +658,14 @@ export const receiveTab = (handoff: unknown, index: number) => addTab(handoff as
 const SESSION = "session";
 
 /** What a page left when its minimized window let it go. */
-type Parked = { tabs: Handoff[]; active: number; summon?: boolean };
+type Parked = { tabs: Handoff[]; active: number; summon?: boolean; workspace?: string };
 
 /** The window was brought back to search in, so its page was made for that. */
 export let summonedAtStart = false;
 
-async function openFirstTabs(handoff: Handoff | { parked: Parked } | null, start: Settings["start"], first: boolean) {
+async function openFirstTabs(
+  handoff: Handoff | { parked: Parked } | null, start: Settings["start"], first: boolean, resumed: string | null,
+) {
   if (handoff && "parked" in handoff) {
     const { tabs: kept, active, summon } = handoff.parked;
     summonedAtStart = summon ?? false;
@@ -667,6 +676,12 @@ async function openFirstTabs(handoff: Handoff | { parked: Parked } | null, start
   }
   if (handoff) return addTab(handoff);
   if (start === "computer") return newTab(THIS_PC);
+  const kept = !handoff && workspaceOf(resumed);
+  if (kept) {
+    await Promise.all(kept.tabs.map((stop) => addTab(stop)));
+    activeId.value = (tabs.peek()[kept.active] ?? tabs.peek()[0]).id;
+    return;
+  }
   if (start === "restore" && first) {
     try {
       const saved: { paths: PathKey[]; active: number } = JSON.parse(localStorage.getItem(SESSION) ?? "{}");
@@ -702,6 +717,67 @@ function keepSession() {
   };
   effect(save);
   window.addEventListener("focus", save);
+}
+
+// ---- Workspaces
+
+type Workspace = Extract<typeof savedItems.value[number], { kind: "workspace" }>;
+
+/** The workspace this window works in: its tabs are kept there as they change. */
+export const currentWorkspace = signal<string | null>(null);
+
+const LAST_WORKSPACE = "folderai.workspace";
+
+const workspaceOf = (key: string | null) =>
+  savedItems.peek().find((item): item is Workspace => item.kind === "workspace" && item.key === key);
+
+function lastWorkspace() {
+  try {
+    const key = localStorage.getItem(LAST_WORKSPACE);
+    return workspaceOf(key) ? key : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The open tabs, as a workspace keeps them. */
+export const openStops = () => ({
+  tabs: tabs.peek().map(({ path, query }) => ({ path, query })),
+  active: Math.max(0, tabs.peek().findIndex(({ id }) => id === activeId.peek())),
+});
+
+/** Where a new workspace starts. */
+export const homeStop = (): Stop => ({ path: home, query: "" });
+
+/** A name like "Workspace 2" that no workspace has yet. */
+export function newWorkspaceName() {
+  const names = new Set(savedItems.peek().filter((item) => item.kind === "workspace").map((item) => item.name));
+  let n = 1;
+  while (names.has(t("workspaceName", n))) n++;
+  return t("workspaceName", n);
+}
+
+/** The first window starts in a workspace, made of its tabs if there is none yet. */
+function keepWorkspace(resumed: string | null, first: boolean) {
+  const none = !savedItems.peek().some((item) => item.kind === "workspace");
+  currentWorkspace.value = resumed ?? (first && none ? saveItem({ kind: "workspace", name: newWorkspaceName(), ...openStops() }) : null);
+  effect(() => {
+    const key = currentWorkspace.value;
+    const now = { tabs: tabs.value.map(({ path, query }) => ({ path, query })), active: tabs.value.findIndex((x) => x.id === activeId.value) };
+    const kept = workspaceOf(key);
+    if (!kept || !now.tabs.length || now.active < 0) return;
+    if (JSON.stringify({ tabs: kept.tabs, active: kept.active }) !== JSON.stringify(now)) updateItem(kept.key, now);
+  });
+  const remember = () => {
+    const key = currentWorkspace.value;
+    try {
+      if (key && document.hasFocus()) localStorage.setItem(LAST_WORKSPACE, key);
+    } catch {
+      // The workspace is just not resumed.
+    }
+  };
+  effect(remember);
+  window.addEventListener("focus", remember);
 }
 
 export function cycleTab(step: number) {

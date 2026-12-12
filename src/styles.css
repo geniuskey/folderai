@@ -133,6 +133,13 @@ small { font-size: 12px; }
 .close { display: grid; place-items: center; width: 28px; height: 24px; padding: 0; margin-right: 6px; flex: none; }
 .close .glyph { font-size: 10px; }
 #new-tab { margin: 0 4px; height: 30px; }
+.workspace-button {
+  display: flex; align-items: center; gap: 6px; flex: none; max-width: 180px; height: 28px; margin: 0 2px 2px 6px; padding: 0 6px 0 8px; border-radius: 6px;
+}
+.workspace-button > .glyph:first-child { color: var(--accent); }
+.workspace-button > .glyph:last-child { font-size: 9px; color: var(--muted); }
+.workspace-button .text { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.workspace-button.editing input { width: 140px; }
 #new-tab .glyph { font-size: 12px; }
 .drag { flex: 1; align-self: stretch; min-width: 40px; }
 .window-buttons { display: flex; align-self: start; }
@@ -237,14 +244,6 @@ small { font-size: 12px; }
 #network .glyph-icon { display: grid; place-items: center; width: 16px; color: var(--accent); }
 #network .add .glyph { color: var(--muted); }
 #network .add:hover .glyph { color: var(--accent); }
-#workspaces .glyph-icon { display: grid; place-items: center; width: 16px; color: var(--accent); }
-#workspaces .add .glyph { color: var(--muted); }
-#workspaces .add:hover .glyph { color: var(--accent); }
-/* One level in, as the folders of a location under Network are. */
-#workspaces ul .entry { padding-left: 36px; }
-#workspaces .tab-count { flex: none; margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-/* The open tabs stand for it, which the folder highlight already marks, so its name is only bolder. */
-#workspaces .place[aria-current] .text { font-weight: 600; }
 .expand, .pin { display: grid; place-items: center; width: 22px; height: 100%; padding: 0; flex: none; color: var(--muted); }
 .expand .glyph { font-size: 10px; transition: rotate 0.16s cubic-bezier(0.2, 0, 0, 1); }
 .expand.open .glyph { rotate: 90deg; }

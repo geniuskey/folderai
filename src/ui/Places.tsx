@@ -19,7 +19,6 @@ import { networkItems, openAt, openComputerMenu, openNetworkMenu, openPlaceMenu,
 import { NameEditor } from "./NameEditor";
 import { Splitter } from "./Splitter";
 import { TagsSection } from "./Tags";
-import { WorkspacesSection } from "./Workspaces";
 import { useFold } from "../motion";
 
 function focusNext(e: KeyboardEvent, selector: string, step: number) {
@@ -43,7 +42,7 @@ function editor(path: PathKey, section: Section, icon: Icon) {
 }
 
 export function Sidebar({ tab }: { tab: Tab }) {
-  const { showRecentShortcut, showAppFavoritesShortcut, showThisPc, showNetwork, showTags, showWorkspaces } = layout.value;
+  const { showRecentShortcut, showAppFavoritesShortcut, showThisPc, showNetwork, showTags } = layout.value;
   return (
     <div class="sidebar">
       <nav
@@ -95,7 +94,6 @@ export function Sidebar({ tab }: { tab: Tab }) {
           </li>}
         </ul>
         <FavoritesSection tab={tab} />
-        {showWorkspaces && <WorkspacesSection tab={tab} />}
         {showThisPc && <>
           <hr />
           <ul id="drives">

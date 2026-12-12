@@ -16,6 +16,7 @@ import { dropOn, FileIcon, Glyph, placeIcon } from "./Icon";
 import type { GlyphName } from "./Icon";
 import { openAt } from "./Menu";
 import { togglePalette } from "./commands";
+import { WorkspaceSwitcher } from "./Workspaces";
 import { useFlip } from "../motion";
 
 const THRESHOLD = 5;
@@ -247,6 +248,7 @@ export function TabBar() {
   );
   return (
     <div class="tabs" onContextMenu={openStripMenu}>
+      <WorkspaceSwitcher />
       {overflows && scroll("left", t("scrollTabsLeft"), -1)}
       <div
         ref={list}
