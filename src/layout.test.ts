@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { iconSizeIn, stepFrom } from "./layout";
+import { iconSizeIn, moveLine, stepFrom } from "./layout";
 import type { View } from "./layout";
 
 /** Where Ctrl with the wheel goes, notch by notch, from a view. */
@@ -37,5 +37,21 @@ describe("Ctrl with the wheel", () => {
     expect(iconSizeIn("details", 64)).toBeNull();
     expect(iconSizeIn("large", 100)).toBeNull();
     expect(iconSizeIn("large", "128")).toBeNull();
+  });
+});
+
+describe("a line between columns", () => {
+  const least = [100, 50, 50, 50];
+  it("follows the pointer, taking from the next column", () => {
+    expect(moveLine([200, 100, 100, 100], least, 1, 30)).toEqual([200, 130, 70, 100]);
+    expect(moveLine([200, 100, 100, 100], least, 1, -30)).toEqual([200, 70, 130, 100]);
+  });
+  it("pushes the columns beyond one that is at its least", () => {
+    expect(moveLine([200, 100, 60, 100], least, 1, 40)).toEqual([200, 140, 50, 70]);
+    expect(moveLine([200, 60, 60, 100], least, 2, -40)).toEqual([180, 50, 50, 140]);
+  });
+  it("stops once every column it pushes is at its least", () => {
+    expect(moveLine([200, 100, 60, 60], least, 1, 100)).toEqual([200, 120, 50, 50]);
+    expect(moveLine([100, 50, 100, 100], least, 1, -40)).toEqual([100, 50, 100, 100]);
   });
 });

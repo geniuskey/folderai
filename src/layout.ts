@@ -46,6 +46,9 @@ export const TOOL_GROUP_NAMES = Object.keys(TOOL_GROUPS) as ToolGroup[];
 /** `aside` is shared by the analysis, the preview or details pane, the folder pane and the assistant, which take turns. */
 /** `share` and `trend` are the analysis's own columns. */
 export const COLUMN_WIDTHS = [...COLUMNS, "share", "trend"] as const;
+/** What an analysis shows after the names, which always come first. */
+export const ANALYSIS_COLUMNS = ["share", "size", "trend"] as const;
+export type AnalysisColumn = (typeof ANALYSIS_COLUMNS)[number];
 export type ColumnWidths = Record<(typeof COLUMN_WIDTHS)[number], number>;
 export type Widths = ColumnWidths & Record<"side" | "files" | "aside", number>;
 export type Layout = Widths & {
@@ -53,6 +56,8 @@ export type Layout = Widths & {
   splitColumns: ColumnWidths;
   /** From left to right. The location is only shown in search results. */
   columns: readonly Column[];
+  /** From left to right, after the names. */
+  analysisColumns: readonly AnalysisColumn[];
   /** For folders that have not been given their own. */
   view: View; sort: SortBy; desc: boolean; group: GroupBy | null;
   /** Of the icons, when Ctrl with the wheel has made them other than the view's own. */
@@ -99,12 +104,12 @@ export type Layout = Widths & {
 
 const KEY = "layout";
 export const DEFAULTS: Layout = {
-  side: 250, files: 540, aside: 380, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, status: 150, git: 80, share: 150, trend: 148, columns: COLUMNS, view: "details", sort: "name", desc: false, group: null,
+  side: 250, files: 540, aside: 380, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, status: 150, git: 80, share: 110, trend: 148, columns: COLUMNS, analysisColumns: ANALYSIS_COLUMNS, view: "details", sort: "name", desc: false, group: null,
   iconSize: null, hiddenColumns: ["created", "status", "git"], chart: "sunburst",
   compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, explorerPane: false, wrap: false, metadata: false, editorSymbols: false, editorMap: false, editorLineNumbers: true, editorGuides: true, editorFont: 13, editorWide: false, tagColumn: false, trendColumn: true,
   showRecentShortcut: true, showAppFavoritesShortcut: true, showThisPc: true, showNetwork: true, showTags: true, showWorkspaces: true,
   hiddenToolGroups: [], twoLineToolbar: true,
-  splitColumns: { name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, status: 150, git: 80, share: 150, trend: 148 },
+  splitColumns: { name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, status: 150, git: 80, share: 110, trend: 148 },
 };
 
 const columnWidths = (from: Record<string, unknown>, base: ColumnWidths): ColumnWidths =>
@@ -132,6 +137,9 @@ function restore(): Layout {
     // Columns added since then go last, and start hidden if they are hidden by default.
     const added = known ? COLUMNS.filter((c) => !columns.includes(c)) : [];
     saved.columns = known ? [...columns, ...added] : COLUMNS;
+    const order = saved.analysisColumns;
+    saved.analysisColumns = Array.isArray(order) && order.length === ANALYSIS_COLUMNS.length && ANALYSIS_COLUMNS.every((c) => order.includes(c))
+      ? order : ANALYSIS_COLUMNS;
     const { hiddenColumns } = saved;
     saved.hiddenColumns = Array.isArray(hiddenColumns)
       ? [
@@ -181,7 +189,7 @@ if (typeof window !== "undefined") {
 }
 
 /** Puts a column before another one, or after `last`. */
-export function moveColumn(columns: readonly Column[], moved: Column, before: Column | null, last: Column): Column[] {
+export function moveColumn<C extends string>(columns: readonly C[], moved: C, before: C | null, last: C): C[] {
   if (moved === (before ?? last)) return [...columns];
   const rest = columns.filter((c) => c !== moved);
   return rest.toSpliced(before ? rest.indexOf(before) : rest.indexOf(last) + 1, 0, moved);
@@ -194,4 +202,23 @@ export function setLayout(change: Partial<Layout>) {
   } catch {
     // Sizes still apply until the app closes.
   }
+}
+
+/**
+ * Moves the line after column `line` by `by` pixels, keeping the columns'
+ * total. The column on the side it moves toward gives way first, then the
+ * next one, each down to its least.
+ */
+export function moveLine(widths: readonly number[], least: readonly number[], line: number, by: number): number[] {
+  const out = [...widths];
+  const [give, take] = by > 0 ? [line + 1, line] : [line, line + 1];
+  const step = by > 0 ? 1 : -1;
+  let left = Math.abs(by);
+  for (let i = give; i >= 0 && i < out.length && left > 0; i += step) {
+    const spare = Math.min(left, Math.max(0, out[i] - least[i]));
+    out[i] -= spare;
+    out[take] += spare;
+    left -= spare;
+  }
+  return out;
 }

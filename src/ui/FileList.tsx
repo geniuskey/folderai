@@ -6,8 +6,8 @@ import { dateTime, percent, signedBytes, sizeCell, splitName, typeName } from ".
 import { dragFiles, follow, scrollNear } from "../drag";
 import { GIT_LETTERS, type GitMark as Mark, gitMark } from "../git";
 import { errorText, t } from "../i18n";
-import { COLUMNS, layout, moveColumn, setLayout, setWidths, SMALL_ICON_SIZE, widthsOf } from "../layout";
-import type { Column, ColumnWidths, View } from "../layout";
+import { COLUMNS, layout, moveColumn, moveLine, setLayout, setWidths, SMALL_ICON_SIZE, widthsOf } from "../layout";
+import type { AnalysisColumn, Column, ColumnWidths, View } from "../layout";
 import {
   activeId, analyzing, chart, chartMatches, clearSelection, clipboard, endRename, fail, getTab, goBack, held, inFolder, isRecent, newTab,
   openRow, placeName, renameNext, renaming, select, selectAll, selectedPaths, selectWithin, setSort, settings, startRename, tabTitle,
@@ -95,7 +95,9 @@ const MARGIN = { grid: { x: 0, y: 8 }, rows: { x: 8, y: 0 } };
 /** A row's padding and border, around its columns. */
 const TABLE_FRAME = 2 * 6 + 2;
 /** The least an analysis leaves for the names. */
-const ANALYSIS_NAME = 80;
+const ANALYSIS_NAME = 140;
+/** The least each of an analysis's other columns keeps: the share its percent, the change its line. */
+const ANALYSIS_MIN: Record<AnalysisColumn, number> = { share: 72, size: 72, trend: 90 };
 /** How far the wheel turns before Ctrl changes the view. */
 const WHEEL_STEP = 60;
 /** A second click this long after the first one renames, as in Explorer. */
@@ -110,7 +112,7 @@ const px = (n: number) => `${n}px`;
 export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState({ x: 0, y: 0 });
-  const [{ width, height }, setBox] = useState({ width: 800, height: 600 });
+  const [{ width, height, gutter }, setBox] = useState({ width: 800, height: 600, gutter: 0 });
   const [pages, setPages] = useState<ReadonlyMap<number, Row[]>>(new Map());
   const [band, setBand] = useState<Band | null>(null);
   const typed = useRef({ text: "", at: 0 });
@@ -118,7 +120,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
   const hoverTimer = useRef(0);
   const wheel = useRef(0);
   const headerDragged = useRef(false);
-  const [moving, setMoving] = useState<{ column: Column; by: number; before: Column | null; mark: number } | null>(null);
+  const [moving, setMoving] = useState<{ column: string; by: number; mark: number } | null>(null);
   const { listing, total } = tab;
   const analysis = analyzing(tab);
   const { singleClick, typeToSearch, tooltips, colorSpecial, spaceQuickLook } = settings.value!;
@@ -166,12 +168,19 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
     };
   }, [trendWanted, tab.path]);
 
+  // The change has no column until there are records to show.
+  const analysisOrder = layout.value.analysisColumns.filter((c) => c !== "trend" || recent);
+
   const margin = grid ? MARGIN.grid : MARGIN.rows;
   // Each column keeps the width it was given, and the list scrolls sideways when they need more room than it has.
   // In an analysis the name takes what the others leave, down to its least.
-  const widths = widthsOf(other);
+  const saved = widthsOf(other);
+  const widths = !analysis ? saved : {
+    ...saved,
+    share: Math.max(ANALYSIS_MIN.share, saved.share), size: Math.max(ANALYSIS_MIN.size, saved.size), trend: Math.max(ANALYSIS_MIN.trend, saved.trend),
+  };
   const tableWidth = !table ? 0 : TABLE_FRAME + (analysis
-    ? ANALYSIS_NAME + widths.share + widths.size + (recent ? widths.trend : 0)
+    ? ANALYSIS_NAME + analysisOrder.reduce((sum, c) => sum + widths[c], 0)
     : shownColumns.reduce((sum, c) => sum + widths[c], 0));
   const cell = {
     width: shape.width ?? Math.max(1, width - 2 * margin.x, tableWidth),
@@ -194,7 +203,9 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
 
   useLayoutEffect(() => {
     const el = box.current!;
-    const observer = new ResizeObserver(() => setBox({ width: el.clientWidth, height: el.clientHeight }));
+    // The heading stops where the rows do, short of their scroll bar.
+    const observer = new ResizeObserver(() =>
+      setBox({ width: el.clientWidth, height: el.clientHeight, gutter: el.offsetWidth - el.clientWidth }));
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
@@ -484,14 +495,15 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
     }
   }
 
-  /** A header can be dragged to another place, unless an analysis is shown. */
-  function onHeaderDown(e: MouseEvent, column: Column) {
+  /** A header can be dragged to another place. In an analysis the names stay first. */
+  function onHeaderDown(e: MouseEvent, column: string) {
     headerDragged.current = false;
-    if (analysis || e.button !== 0) return;
+    if (e.button !== 0 || (analysis && column === "name")) return;
     const head = (e.currentTarget as HTMLElement).closest<HTMLElement>(".head")!;
     const start = head.getBoundingClientRect().left;
-    const places = shownColumns.map((c) => ({ c, box: head.querySelector(`.${c}`)!.getBoundingClientRect() }));
-    let before: Column | null | undefined;
+    const order: readonly string[] = analysis ? analysisOrder : shownColumns;
+    const places = order.map((c) => ({ c, box: head.querySelector(`:scope > .${c}`)!.getBoundingClientRect() }));
+    let before: string | null | undefined;
     follow(e, {
       drag: () => (headerDragged.current = true),
       move(now) {
@@ -499,12 +511,18 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
         before = next?.c ?? null;
         // The heading's cells are moved along with the rows, but not the mark.
         const mark = (next ? next.box.left : places.at(-1)!.box.right) - start;
-        setMoving({ column, by: now.clientX - e.clientX, before, mark });
+        setMoving({ column, by: now.clientX - e.clientX, mark });
       },
       end() {
         setMoving(null);
         if (before === undefined) return;
-        setLayout({ columns: moveColumn(layout.peek().columns, column, before, shownColumns.at(-1)!) });
+        if (analysis) {
+          const all = layout.peek().analysisColumns;
+          const at = (c: string | null) => c as AnalysisColumn | null;
+          setLayout({ analysisColumns: moveColumn(all, column as AnalysisColumn, at(before), at(order.at(-1)!)!) });
+        } else {
+          setLayout({ columns: moveColumn(layout.peek().columns, column as Column, before as Column | null, shownColumns.at(-1)!) });
+        }
       },
     });
   }
@@ -573,15 +591,55 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
   const allSelected = total > 0 && tab.selected.size === total;
 
   /** Sizes a column of this pane only. */
-  const columnEdge = (column: keyof ColumnWidths, left: boolean, onFit?: () => void) => (
-    <Splitter size={column} left={left} onFit={onFit} value={widths[column]} onResize={(w) => setWidths(other, { [column]: w })} />
+  const columnEdge = (column: Column) => (
+    <Splitter
+      size={column} onFit={table ? () => fit([column]) : undefined}
+      value={widths[column]} onResize={(w) => setWidths(other, { [column]: w })}
+    />
   );
 
   /**
-   * In an analysis the name takes what the other columns leave, so each of
-   * those is sized from its left edge, and the name has no handle of its own.
+   * In an analysis the name takes what the other columns leave, so a line
+   * between columns follows the pointer, pushing the columns on the side it
+   * moves toward, down to their least, the name last on the left.
    */
-  function header(column: Column, edge: "right" | "left" | null = "right") {
+  const analysisEdge = (line: number) => (
+    <ColumnLine value={widths[analysisOrder[line]]} onMove={(from, by) => {
+      const least = [ANALYSIS_NAME, ...analysisOrder.map((c) => ANALYSIS_MIN[c])];
+      const to = moveLine(from, least, line, by);
+      setWidths(other, Object.fromEntries(analysisOrder.map((c, i) => [c, Math.round(to[i + 1])])));
+    }} />
+  );
+
+  /** The share sorts as the size does, since every share is of the same whole. The change does not sort. */
+  function analysisHeader(column: AnalysisColumn, i: number) {
+    if (column === "size") return header("size", i < analysisOrder.length - 1 ? analysisEdge(i + 1) : null);
+    const sorts = column === "share";
+    const moved = moving?.column === column;
+    return (
+      <div
+        key={column}
+        class={`cell ${column}${moved ? " moving" : ""}`}
+        style={{ transform: moved ? `translateX(${moving.by}px)` : "" }}
+        role="columnheader"
+        aria-sort={sorts && tab.sort === "size" ? (tab.desc ? "descending" : "ascending") : "none"}
+      >
+        <button
+          onMouseDown={(e) => onHeaderDown(e, column)}
+          onClick={() => {
+            if (!headerDragged.current && sorts) void setSort(tab.id, "size");
+            headerDragged.current = false;
+          }}
+        >
+          {sorts && tab.sort === "size" && <Glyph name={tab.desc ? "down" : "ascending"} />}
+          <span class="text">{t(sorts ? "shareColumn" : "trendColumn")}</span>
+        </button>
+        {i < analysisOrder.length - 1 && analysisEdge(i + 1)}
+      </div>
+    );
+  }
+
+  function header(column: Column, edge: ComponentChildren = columnEdge(column)) {
     const on = tab.sort === column;
     const moved = moving?.column === column;
     return (
@@ -614,7 +672,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
           {on && <Glyph name={tab.desc ? "down" : "ascending"} />}
           <span class="text">{t(column)}</span>
         </button>
-        {edge && columnEdge(column, edge === "left", table ? () => fit([column]) : undefined)}
+        {edge}
       </div>
     );
   }
@@ -748,7 +806,9 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
         }}
       >
         {checkboxes && <span class="checkbox" aria-hidden="true">{selected && <Glyph name="check" />}</span>}
-        {analysis ? [cells.name, shareCell, cells.size, trendCell] : shownColumns.map((c) => cells[c])}
+        {analysis
+          ? [cells.name, ...analysisOrder.map((c) => (c === "share" ? shareCell : c === "trend" ? trendCell : cells.size))]
+          : shownColumns.map((c) => cells[c])}
       </div>,
     );
   }
@@ -818,26 +878,17 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
       }`}
       style={{
         "--columns": analysis
-          ? `minmax(${ANALYSIS_NAME}px, 1fr) ${widths.share}px ${widths.size}px${recent ? ` ${widths.trend}px` : ""}`
+          ? [`minmax(${ANALYSIS_NAME}px, 1fr)`, ...analysisOrder.map((c) => `${widths[c]}px`)].join(" ")
           : shownColumns.map((c) => `${widths[c]}px`).join(" "),
-        ...(table ? { "--table": px(tableWidth), "--scrolled": px(scroll.x) } : {}),
+        ...(table ? { "--table": px(tableWidth), "--scrolled": px(scroll.x), "--gutter": px(gutter) } : {}),
       }}
       aria-label={tab.place ? tabTitle(tab) : ""}
     >
       <div class="head" role="row" onContextMenu={(e) => onHeaderMenu(e, null)}>
         {analysis ? (
           <>
-            {header("name", null)}
-            <div class="cell share" role="columnheader" aria-sort={tab.sort === "size" ? (tab.desc ? "descending" : "ascending") : "none"}>
-              {/* Every share is of the same whole, so it goes as the size does. */}
-              <button onClick={() => void setSort(tab.id, "size")}>
-                {tab.sort === "size" && <Glyph name={tab.desc ? "down" : "ascending"} />}
-                <span class="text">{t("shareColumn")}</span>
-              </button>
-              {columnEdge("share", true)}
-            </div>
-            {header("size", "left")}
-            {recent && <div class="cell trend" role="columnheader"><span>{t("trendColumn")}</span>{columnEdge("trend", true)}</div>}
+            {header("name", analysisEdge(0))}
+            {analysisOrder.map(analysisHeader)}
           </>
         ) : (
           shownColumns.map((c) => header(c))
@@ -939,5 +990,37 @@ function GitMark({ state, below, named = false }: Mark & { named?: boolean }) {
       <span class="letter" aria-hidden="true">{below ? "•" : GIT_LETTERS[state]}</span>
       <span class={named ? "text" : "sr-only"}>{label}</span>
     </span>
+  );
+}
+
+/** The line at the right of its column, moved by `by` pixels from the widths of all the columns in its heading. */
+function ColumnLine({ value, onMove }: { value: number; onMove: (from: number[], by: number) => void }) {
+  const drag = useRef<{ x: number; widths: number[] } | null>(null);
+  // CSS may be limiting the saved widths, so always start from the real ones.
+  const widths = (el: HTMLElement) =>
+    [...el.parentElement!.parentElement!.querySelectorAll<HTMLElement>(":scope > .cell")].map((c) => c.getBoundingClientRect().width);
+  return (
+    <div
+      class="splitter"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={t("resize")}
+      aria-valuenow={value}
+      tabIndex={0}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = { x: e.clientX, widths: widths(e.currentTarget) };
+      }}
+      onPointerMove={(e) => drag.current && onMove(drag.current.widths, e.clientX - drag.current.x)}
+      onLostPointerCapture={() => (drag.current = null)}
+      onKeyDown={(e) => {
+        if ((e.key !== "ArrowLeft" && e.key !== "ArrowRight") || e.altKey || e.ctrlKey) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onMove(widths(e.currentTarget), e.key === "ArrowLeft" ? -10 : 10);
+      }}
+    />
   );
 }

@@ -408,7 +408,7 @@ dialog.app-picker { height: min(560px, 86vh); }
 }
 .head button .glyph { position: absolute; top: 0; left: calc(50% - 4px); font-size: 8px; }
 .head button:hover:not(:disabled) { background: var(--row-hover); }
-.head .size button { justify-content: flex-end; }
+.head :is(.size, .trend) button { justify-content: flex-end; }
 .rows { position: relative; overflow-x: hidden; overflow-y: scroll; }
 .rows::-webkit-scrollbar { width: 12px; height: 12px; }
 .rows::-webkit-scrollbar-track { background: var(--footer); }
@@ -421,7 +421,11 @@ dialog.app-picker { height: min(560px, 86vh); }
 /* The columns keep their widths and scroll sideways together, the heading with the rows. */
 .list.table .rows { overflow-x: auto; }
 .list.table .space { min-width: var(--table); }
-.list.table .head { overflow: hidden; overflow: clip; }
+.list.table .head {
+  overflow: hidden; overflow: clip;
+  /* As wide as the rows, which have a border and leave room for their scroll bar. */
+  margin-right: calc(8px + var(--gutter, 0px)); border: solid transparent; border-width: 0 1px;
+}
 .list.table .head > .cell { translate: calc(-1 * var(--scrolled, 0px)); }
 .space { position: relative; margin: 0 8px; }
 .row { position: absolute; left: 0; right: 0; border: 1px solid transparent; border-radius: 4px; }
@@ -443,9 +447,9 @@ dialog.app-picker { height: min(560px, 86vh); }
 .row .share { display: flex; align-items: center; gap: 8px; }
 .row .share .bar { flex: 1; }
 .row .share .pct { width: 44px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
-.head .trend { align-items: center; padding: 4px 8px 0; color: var(--header); }
 .row .trend { display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.row .trend .delta { min-width: 62px; text-align: right; }
+/* A narrow column keeps the line, and cuts the number short. */
+.row .trend .delta { flex: 0 1 62px; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 .row .trend.up .spark { color: var(--danger); }
 .row .trend.down .spark { color: var(--good); }
 .row .trend.up .delta { color: var(--danger); }
