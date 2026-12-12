@@ -10,6 +10,10 @@ export function killShellHelper(app) {
   return execFileSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8" }).trim();
 }
 
+/** Waits until nothing on the page is moving, so a place read from it is where a click lands. Spinners never end, so they don't count. */
+export const settled = (page) =>
+  page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running" || a.effect?.getComputedTiming().endTime === Infinity));
+
 export async function launch(exe, { port = 9333, env = {} } = {}) {
   const started = performance.now();
   const child = spawn(exe, [], {

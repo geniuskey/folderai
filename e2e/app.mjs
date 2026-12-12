@@ -7,7 +7,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { killShellHelper, launch } from "./harness.mjs";
+import { killShellHelper, launch, settled } from "./harness.mjs";
 
 const OUT = path.resolve("e2e/out");
 fs.mkdirSync(OUT, { recursive: true });
@@ -146,6 +146,7 @@ async function choose(name) {
 }
 /** Clicks inside a slice; the center of its box can lie outside a ring. */
 async function clickArc(locator) {
+  await settled(page);
   const p = await locator.evaluate((el) => {
     const mid = (Number(el.dataset.start) + Number(el.dataset.end)) * Math.PI;
     const r = 60 + (Number(el.dataset.depth) - 0.5) * 37;

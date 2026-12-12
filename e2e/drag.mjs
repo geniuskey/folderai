@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
-import { killShellHelper, launch } from "./harness.mjs";
+import { killShellHelper, launch, settled } from "./harness.mjs";
 
 if (process.env.FOLDERAI_REAL_MOUSE !== "1") {
   console.error("This test moves the real mouse. Set FOLDERAI_REAL_MOUSE=1 on a test PC that nobody is using.");
@@ -60,6 +60,7 @@ let explorer;
 
 /** The middle of an element, in screen pixels. */
 async function spot(locator) {
+  await settled(page);
   // There is none while the list puts in its new rows.
   const box = await until(() => locator.boundingBox(), "a place on the screen");
   const scale = await page.evaluate(() => devicePixelRatio);
