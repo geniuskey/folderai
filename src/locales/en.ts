@@ -36,7 +36,7 @@ const en: Record<Key, string> = {
   appFavorites: "App favorites", appAdd: "Add apps", appCatalog: "Installed apps", appFilter: "Search installed apps", appNoMatches: "No apps to add.",
   appEmpty: "Add apps you use often to open them from here.",
   appArrangeHelp: "Drag to reorder. Drop an app right on top of another to make a folder. Ctrl+click or drag across empty space to select several.",
-  appGroupSelected: "New folder from selection",
+  appGroupSelected: "New folder from selection", appGroup: "Group", appSearch: "Search app favorites", appSearchNone: "No apps match.",
   appFolderName: "Folder name", appMove: "Move to folder", appToRoot: "Move to App favorites",
   appEarlier: "Move earlier", appLater: "Move later", appRemove: "Remove from favorites", appDeleteFolder: "Ungroup folder",
   newGroup: "New group", newFavoriteGroup: "New favorites group", moveToGroup: "Move to favorites group", leaveGroup: "Take out of group", ungroupFavorites: "Ungroup",

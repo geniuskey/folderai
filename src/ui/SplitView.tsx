@@ -57,7 +57,7 @@ function Pane({ tab, on, close, other = false }: { tab: Tab; on: boolean; close?
         )}
       </header>
       <div class={`pane-body${analysis ? " split" : ""}${analysis && on ? " charted" : ""}`}>
-        {onAppFavorites(tab) ? <AppFavorites /> : onDrives(tab) ? <Drives tab={tab} />
+        {onAppFavorites(tab) ? <AppFavorites on={on} /> : onDrives(tab) ? <Drives tab={tab} />
           : serverOf(tab) !== null ? <Shares tab={tab} host={serverOf(tab)!} /> : <FileList key={`list-${tab.id}`} tab={tab} other={other} />}
         {analysis && on && <Analysis key={`analysis-${tab.id}`} tab={tab} />}
       </div>

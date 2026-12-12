@@ -2,6 +2,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { JSX } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
+import { appSlots } from "../appFavorites";
 import type { Completion, Crumb, GitView, PathKey } from "../api";
 import { bytes, number } from "../format";
 import { branchText } from "../git";
@@ -216,6 +217,9 @@ function customize(e: MouseEvent) {
   openAt(e.clientX, e.clientY, items);
 }
 
+const searchSlot = (el: HTMLElement | null) => void (appSlots.search.value = el);
+const commandSlot = (el: HTMLElement | null) => void (appSlots.commands.value = el);
+
 function Toolbar({ tab }: { tab: Tab }) {
   const pc = onDrives(tab);
   const launcher = onAppFavorites(tab);
@@ -304,6 +308,14 @@ function Toolbar({ tab }: { tab: Tab }) {
   );
   if (launcher) {
     const settings = !hidden.has("settings") && toggle("settings", "settings", t("settings"), "", settingsPane.value !== null, toggleSettings);
+    // The app favorites put their own commands in the slot.
+    const appCommands = (
+      <div class="commands" role="toolbar" aria-label={t("commands")}>
+        <span class="app-slot" ref={commandSlot} />
+        {settings && <span class="spacer" />}
+        {settings}
+      </div>
+    );
     return (
       <header class={two ? "toolbar two" : "toolbar"}>
         <div class="line">
@@ -312,16 +324,10 @@ function Toolbar({ tab }: { tab: Tab }) {
             {icon("forward", "forward", t("forward"), "Alt+→", () => goForward(tab.id), tab.forward.length === 0)}
           </span>
           <span class="app-address text"><Glyph name="tiles" />{t("appFavorites")}</span>
-          {!two && settings}
+          {!two && appCommands}
+          <span class="app-slot" ref={searchSlot} />
         </div>
-        {two && settings && (
-          <div class="line">
-            <div class="commands" role="toolbar" aria-label={t("commands")}>
-              <span class="spacer" />
-              {settings}
-            </div>
-          </div>
-        )}
+        {two && <div class="line">{appCommands}</div>}
       </header>
     );
   }

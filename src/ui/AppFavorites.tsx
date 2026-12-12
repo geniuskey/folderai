@@ -1,10 +1,14 @@
+import { createPortal } from "preact/compat";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import type { InstalledApp } from "../api";
-import { addAppPin, appsIn, appTileKey, appTiles, groupAppTiles, moveAppTiles, removeAppTiles, renameAppFolder, sortAppTiles } from "../appFavorites";
+import {
+  addAppPin, appSlots, appsIn, appTileKey, appTiles, findApps, groupAppTiles, moveAppTiles, removeAppTiles, renameAppFolder, sortAppTiles,
+} from "../appFavorites";
 import type { AppFolder, AppTile } from "../appFavorites";
 import { follow, scrollNear } from "../drag";
 import { errorText, t } from "../i18n";
+import { layout } from "../layout";
 import { genie } from "../motion";
 import { asError, fail } from "../store";
 import type { Item } from "./commands";
@@ -125,6 +129,7 @@ function AppPicker({ add, close }: { add: (app: InstalledApp) => void; close: ()
   );
 }
 
+type Entry = { tile: AppTile; folder: string | null; index: number };
 type Drop = { folder: string | null; index: number; place: "before" | "after" | "inside" };
 type Ghost = { tiles: AppTile[]; x: number; y: number };
 type Selection = { folder: string | null; keys: Set<string> };
@@ -149,8 +154,12 @@ function sortMenu(button: HTMLElement, here: string | null) {
   ]);
 }
 
-export function AppFavorites() {
+const launch = (tile: AppTile) => void api.launchInstalledApp(tile.id).catch(fail);
+
+/** `on` is false in a split pane that is not in use, which leaves the toolbar to the other. */
+export function AppFavorites({ on = true }: { on?: boolean }) {
   const [openId, setOpen] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
   const [adding, setAdding] = useState(false);
   const [drop, setDrop] = useState<Drop | null>(null);
   const [ghost, setGhost] = useState<Ghost | null>(null);
@@ -168,6 +177,8 @@ export function AppFavorites() {
   const items = appTiles.value;
   const folders = items.filter((item): item is AppFolder => item.kind === "folder");
   const folder = folders.find((item) => item.id === openId);
+  const results = findApps(items, filter);
+  const filtering = filter.trim() !== "";
   const folderArt = (id: string) => home.current?.querySelector(`[data-key="folder:${id}"] .app-tile-art`);
 
   useLayoutEffect(() => {
@@ -220,40 +231,35 @@ export function AppFavorites() {
     void anims[0].finished.then(done, done);
   };
 
+  /** The home screen and the folders that apps from here can go to. */
+  const moveTo = (apps: AppTile[], here: string | null, after = () => {}): Item[] => [
+    ...(here !== null ? [{ label: t("appToRoot"), run: () => (moveAppTiles(apps, here, null), after()) }] : []),
+    ...folders.filter((item) => item.id !== here && !apps.includes(item))
+      .map((item) => ({ label: item.name, run: () => (moveAppTiles(apps, here, item.id), after()) })),
+  ];
+
   function tileMenu(tile: AppTile, index: number, here: string | null): Item[] {
     const count = appsIn(items, here).length;
-    const destinations = folders.filter((item) => item.id !== here);
+    const destinations = moveTo([tile], here);
     return [
       ...(tile.kind === "folder" ? [{ label: t("open"), icon: "open" as const, run: () => openFolder(tile.id) }] : []),
       { label: t("appEarlier"), disabled: index === 0, run: () => moveAppTiles([tile], here, here, index - 1) },
       { label: t("appLater"), disabled: index === count - 1, run: () => moveAppTiles([tile], here, here, index + 1) },
-      ...(tile.kind === "app" && (here !== null || destinations.length > 0) ? [{
-        label: t("appMove"), line: true,
-        sub: () => [
-          ...(here !== null ? [{ label: t("appToRoot"), run: () => moveAppTiles([tile], here, null) }] : []),
-          ...destinations.map((item) => ({ label: item.name, run: () => moveAppTiles([tile], here, item.id) })),
-        ],
-      }] : []),
+      ...(tile.kind === "app" && destinations.length > 0 ? [{ label: t("appMove"), line: true, sub: () => destinations }] : []),
       { label: t(tile.kind === "app" ? "appRemove" : "appDeleteFolder"), line: true, run: () => removeAppTiles([tile], here) },
     ];
   }
 
   function selectionMenu(chosen: AppTile[], here: string | null): Item[] {
     const apps = chosen.filter((tile) => tile.kind === "app");
-    const destinations = folders.filter((item) => item.id !== here && !chosen.includes(item));
+    const destinations = apps.length ? moveTo(apps, here, clearSelection) : [];
     const done = (run: () => unknown) => () => {
       run();
       clearSelection();
     };
     return [
       ...(here === null ? [{ label: t("appGroupSelected"), icon: "folder" as const, run: done(() => groupAppTiles(chosen, t("newFolder"))) }] : []),
-      ...(apps.length && (here !== null || destinations.length > 0) ? [{
-        label: t("appMove"),
-        sub: () => [
-          ...(here !== null ? [{ label: t("appToRoot"), run: done(() => moveAppTiles(apps, here, null)) }] : []),
-          ...destinations.map((item) => ({ label: item.name, run: done(() => moveAppTiles(apps, here, item.id)) })),
-        ],
-      }] : []),
+      ...(destinations.length ? [{ label: t("appMove"), sub: () => destinations }] : []),
       { label: `${t("appRemove")} (${apps.length})`, line: true, disabled: !apps.length, run: done(() => removeAppTiles(apps, here)) },
     ];
   }
@@ -267,7 +273,7 @@ export function AppFavorites() {
 
   /** Dragging across empty space selects the tiles it touches, on top of the selection with Ctrl. */
   function startBand(e: MouseEvent, here: string | null) {
-    if (e.button !== 0 || (e.target as Element).closest(".app-tile, button, input, header")) return;
+    if (e.button !== 0 || filtering || (e.target as Element).closest(".app-tile, button, input, header")) return;
     e.preventDefault();
     const scroller = e.currentTarget as HTMLElement;
     const keep = e.ctrlKey || e.metaKey ? chosenIn(here).map(appTileKey) : [];
@@ -313,7 +319,7 @@ export function AppFavorites() {
     }
     clearSelection();
     if (tile.kind === "folder") openFolder(tile.id);
-    else void api.launchInstalledApp(tile.id).catch(fail);
+    else launch(tile);
   }
 
   /** Apps dragged out of an open folder land on the home screen, where the drag goes on. */
@@ -384,27 +390,29 @@ export function AppFavorites() {
     });
   }
 
-  const grid = (here: string | null) => (
-    <ul class="app-tile-grid" data-app-grid={here ?? ""}>
-      {appsIn(items, here).map((tile, index) => (
-        <li key={appTileKey(tile)} data-app-tile={index}
-          data-target={drop?.folder === here && drop.index === index ? drop.place : undefined}>
+  /** Found apps come from all over, so they are only launched, not arranged. */
+  const grid = (here: string | null, found?: Entry[]) => (
+    <ul class="app-tile-grid" data-app-grid={found ? undefined : here ?? ""}>
+      {(found ?? appsIn(items, here).map((tile, index) => ({ tile, folder: here, index }))).map(({ tile, folder: at, index }) => (
+        <li key={appTileKey(tile)} data-app-tile={found ? undefined : index}
+          data-target={!found && drop?.folder === here && drop.index === index ? drop.place : undefined}>
           <button class={ghost?.tiles.includes(tile) ? "app-tile lifted" : "app-tile"}
             title={tile.name} data-key={appTileKey(tile)}
             data-selected={selection.folder === here && selection.keys.has(appTileKey(tile)) || undefined}
-            onMouseDown={(e) => startMove(e, tile, here)}
+            onMouseDown={found ? undefined : (e) => startMove(e, tile, here)}
             onContextMenu={(e) => {
               e.preventDefault();
-              openAt(e.clientX, e.clientY, menuFor(tile, index, here), undefined, e.currentTarget);
+              openAt(e.clientX, e.clientY, menuFor(tile, index, at), undefined, e.currentTarget);
             }}
             onKeyDown={(e) => {
               if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey)) return;
               e.preventDefault();
               e.stopPropagation();
-              dropDown(e.currentTarget, menuFor(tile, index, here));
+              dropDown(e.currentTarget, menuFor(tile, index, at));
             }}
             onClick={(e) => {
-              if (!skipClick.current) clickTile(e, tile, index, here);
+              if (found) launch(tile);
+              else if (!skipClick.current) clickTile(e, tile, index, here);
             }}>
             <TileArt tile={tile} />
             <span class="app-tile-label">{tile.name}</span>
@@ -414,33 +422,102 @@ export function AppFavorites() {
     </ul>
   );
 
+  const two = layout.value.twoLineToolbar;
+  const named = (text: string) => two && <span class="label">{text}</span>;
+  const here = folder?.id ?? null;
+  const chosen = chosenIn(here);
+  const chosenApps = chosen.filter((tile) => tile.kind === "app");
+  const destinations = moveTo(chosenApps, here, clearSelection);
+  const search = (
+    <div class="search" role="search">
+      <input id="search" type="text" aria-label={t("appSearch")} placeholder={t("appSearch")} title={`${t("appSearch")} (Ctrl+F)`}
+        value={filter} spellcheck={false} autocomplete="off"
+        onInput={(e) => {
+          setFilter(e.currentTarget.value);
+          clearSelection();
+          setAdding(false);
+          setOpen(null);
+        }}
+        onKeyDown={(e) => {
+          // Enter also takes text that is still being composed.
+          if (e.key === "Enter") {
+            e.preventDefault();
+            if (results[0]) launch(results[0].tile);
+          } else if (e.isComposing) {
+            return;
+          } else if (e.key === "ArrowDown") {
+            e.preventDefault();
+            home.current?.querySelector<HTMLElement>(".app-tile")?.focus();
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            setFilter("");
+          }
+        }} />
+      {filter ? (
+        <button class="icon" aria-label={t("clearSearch")} title={t("clearSearch")} onClick={() => setFilter("")}>
+          <Glyph name="close" />
+        </button>
+      ) : <span class="hint"><Glyph name="search" /></span>}
+    </div>
+  );
+  const commands = (
+    <>
+      <button ref={folder ? undefined : addButton} class="icon" aria-label={t("appAdd")} title={t("appAdd")} aria-haspopup="dialog" onClick={() => setAdding(true)}>
+        <Glyph name="add" />{named(t("appAdd"))}
+      </button>
+      <button class="icon picker" aria-label={t("sort")} title={t("sort")} aria-haspopup="menu" disabled={appsIn(items, here).length < 2}
+        onClick={(e) => sortMenu(e.currentTarget, here)}>
+        <Glyph name="sort" />{named(t("sort"))}<Glyph name="down" />
+      </button>
+      {chosen.length > 0 && (
+        <>
+          <span class="divider" />
+          {here === null && (
+            <button class="icon" aria-label={t("appGroupSelected")} title={t("appGroupSelected")} disabled={chosen.length < 2}
+              onClick={() => {
+                groupAppTiles(chosen, t("newFolder"));
+                clearSelection();
+              }}>
+              <Glyph name="folder" />{named(t("appGroup"))}
+            </button>
+          )}
+          <button class="icon picker" aria-label={t("appMove")} title={t("appMove")} aria-haspopup="menu" disabled={!destinations.length}
+            onClick={(e) => dropDown(e.currentTarget, destinations)}>
+            <Glyph name="open" />{named(t("appMove"))}<Glyph name="down" />
+          </button>
+          <button class="icon" aria-label={t("appRemove")} title={t("appRemove")} disabled={!chosenApps.length}
+            onClick={() => {
+              removeAppTiles(chosenApps, here);
+              clearSelection();
+            }}>
+            <Glyph name="unpin" />{named(`${t("appRemove")} (${chosenApps.length})`)}
+          </button>
+        </>
+      )}
+    </>
+  );
+
   return (
     <section ref={panel} class="app-favorites" aria-label={t("appFavorites")} onKeyDown={(e) => {
       if (e.isComposing) return;
-      if (e.key === "a" && (e.ctrlKey || e.metaKey) && !(e.target as Element).closest("input")) {
+      if (e.key === "a" && (e.ctrlKey || e.metaKey) && !filtering && !(e.target as Element).closest("input")) {
         const here = folder?.id ?? null;
         select(here, appsIn(items, here).map(appTileKey));
       } else if (e.key !== "Escape") return;
       else if (selection.keys.size) clearSelection();
       else if (folder) openFolder(null);
+      else if (filtering) setFilter("");
       else return;
       e.preventDefault();
       e.stopPropagation();
     }}>
       <div ref={home} class="app-home" inert={!!folder} onMouseDown={(e) => startBand(e, null)}>
-        <header class="app-home-head">
-          <h1 class="text">{t("appFavorites")}</h1>
-          <div class="app-home-actions">
-            <button ref={folder ? undefined : addButton} class="primary" aria-haspopup="dialog" onClick={() => setAdding(true)}>
-              <Glyph name="add" />{t("appAdd")}
-            </button>
-            <button class="standard" aria-haspopup="menu" disabled={items.length < 2} onClick={(e) => sortMenu(e.currentTarget, null)}>
-              <Glyph name="sort" />{t("sort")}
-            </button>
-          </div>
-        </header>
-        {items.length > 1 && <p class="app-home-hint muted">{t("appArrangeHelp")}</p>}
-        {items.length ? grid(null) : <div class="app-home-empty"><Glyph name="tiles" /><p>{t("appEmpty")}</p></div>}
+        {filtering ? results.length ? grid(null, results) : <p class="app-home-hint muted" role="status">{t("appSearchNone")}</p>
+          : items.length ? <>
+            {items.length > 1 && <p class="app-home-hint muted">{t("appArrangeHelp")}</p>}
+            {grid(null)}
+          </> : <div class="app-home-empty"><Glyph name="tiles" /><p>{t("appEmpty")}</p></div>}
       </div>
       {folder && (
         <div ref={backdrop} class="app-folder-backdrop" onClick={(e) => {
@@ -469,6 +546,8 @@ export function AppFavorites() {
           </section>
         </div>
       )}
+      {on && appSlots.search.value && createPortal(search, appSlots.search.value)}
+      {on && appSlots.commands.value && createPortal(commands, appSlots.commands.value)}
       {adding && <AppPicker add={(item) => addAppPin(item, folder?.id ?? null)} close={closePicker} />}
       {ghost && (
         <div class="app-tile-ghost" style={{ left: `${ghost.x}px`, top: `${ghost.y}px` }}>

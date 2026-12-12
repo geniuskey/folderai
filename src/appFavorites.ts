@@ -104,3 +104,18 @@ export function moveAppTiles(tiles: AppTile[], from: string | null, to: string |
   const without = changeApps(items, from, (apps) => apps.filter((item) => !moved.has(appTileKey(item))));
   write(changeApps(without, to, (apps) => apps.toSpliced(position ?? apps.length, 0, ...moving)));
 }
+
+/** Where the toolbar holds room for the app favorites' search box and commands. */
+export const appSlots = { search: signal<HTMLElement | null>(null), commands: signal<HTMLElement | null>(null) };
+
+/** Apps on the home screen and in folders whose names hold the text, with where each is. */
+export type FoundApp = { tile: AppPin; folder: string | null; index: number };
+
+export function findApps(items: AppTile[], text: string): FoundApp[] {
+  const match = text.trim().toLocaleLowerCase();
+  if (!match) return [];
+  return items.flatMap<FoundApp>((item, index) => item.kind === "app"
+    ? [{ tile: item, folder: null, index }]
+    : item.apps.map((tile, at) => ({ tile, folder: item.id, index: at })))
+    .filter(({ tile }) => tile.name.toLocaleLowerCase().includes(match));
+}

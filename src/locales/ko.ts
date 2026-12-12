@@ -34,7 +34,7 @@ export default {
   appFavorites: "앱 즐겨찾기", appAdd: "앱 추가", appCatalog: "설치된 앱", appFilter: "설치된 앱 검색", appNoMatches: "추가할 앱이 없습니다.",
   appEmpty: "자주 쓰는 앱을 추가해 한 번에 열어보세요.",
   appArrangeHelp: "끌어서 순서를 바꾸고, 앱을 다른 앱 한가운데에 놓으면 폴더가 만들어집니다. Ctrl 클릭이나 빈 곳을 끌어 여러 개를 고를 수 있습니다.",
-  appGroupSelected: "선택한 항목으로 새 폴더 만들기",
+  appGroupSelected: "선택한 항목으로 새 폴더 만들기", appGroup: "폴더로 묶기", appSearch: "앱 즐겨찾기 검색", appSearchNone: "맞는 앱이 없습니다.",
   appFolderName: "폴더 이름", appMove: "폴더로 이동", appToRoot: "앱 즐겨찾기로 이동",
   appEarlier: "앞으로 한 칸", appLater: "뒤로 한 칸", appRemove: "즐겨찾기에서 빼기", appDeleteFolder: "폴더 해제",
   newGroup: "새 그룹", newFavoriteGroup: "새 즐겨찾기 그룹", moveToGroup: "즐겨찾기 그룹으로 이동", leaveGroup: "그룹에서 빼기", ungroupFavorites: "그룹 해제",
