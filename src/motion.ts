@@ -105,27 +105,6 @@ export const wayBetween = (from: PathKey, to: PathKey): Way => (inside(to, from)
 
 // ---- Going into a folder, and back out
 
-/**
- * The folder that was opened lifts off its row and opens its front, as the
- * new folder's items come up from where it was.
- */
-export function openFolder(icon: Element | null, at: DOMRect | null) {
-  if (!animates() || !icon || !at || !seen(at)) return;
-  const ghost = layer("folder-ghost", at);
-  ghost.append(icon.cloneNode(true));
-  const front = ghost.querySelector(".folder-art .front");
-  const timing = { duration: 280, easing: SETTLE, fill: "forwards" as const };
-  removeAfter(
-    ghost,
-    ghost.animate([
-      { transform: "none", opacity: 1 },
-      { transform: "scale(1.5)", opacity: 1, offset: 0.45 },
-      { transform: "scale(2.6)", opacity: 0 },
-    ], timing),
-    front?.animate([{ transform: "none" }, { transform: "skewX(-14deg) scaleY(0.55)", offset: 0.5 }, { transform: "skewX(-18deg) scaleY(0.4)" }], timing),
-  );
-}
-
 /** A folder just come back out of shuts its front. */
 export function shutFolder(icon: Element | null) {
   const front = icon?.querySelector(".folder-art .front");
@@ -133,26 +112,10 @@ export function shutFolder(icon: Element | null) {
   front.animate([{ transform: "skewX(-16deg) scaleY(0.45)" }, { transform: "none" }], { duration: 260, delay: 60, easing: SPRING, fill: "backwards" });
 }
 
-/**
- * The items of a folder just shown: grown from the folder that was opened,
- * or shrunk down from around the one come out of, or faded in.
- */
-export function showFolder(list: HTMLElement, way: Way, from: Box | null) {
-  if (!animates()) return;
-  const box = list.getBoundingClientRect();
-  if (!seen(box)) return;
-  if (way === "aside") {
-    list.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: "ease-out" });
-    return;
-  }
-  const spot = from && seen(from) ? center(from) : center(box);
-  list.style.transformOrigin = `${spot.x - box.left}px ${spot.y - box.top}px`;
-  const scale = way === "in" ? 0.9 : 1.08;
-  const anim = list.animate(
-    [{ opacity: 0, transform: `scale(${scale})` }, { opacity: 1, transform: "none" }],
-    { duration: way === "in" ? 240 : 220, easing: SETTLE },
-  );
-  void anim.finished.then(() => (list.style.transformOrigin = ""), () => {});
+/** The items of a folder just shown fade in, without moving or growing. */
+export function showFolder(list: HTMLElement) {
+  if (!animates() || !seen(list.getBoundingClientRect())) return;
+  list.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "ease-out" });
 }
 
 // ---- An item flying over to the preview

@@ -34,7 +34,7 @@ import { tagsChanged } from "../tags";
 import { colorSlots } from "./sunburst";
 import { WINDOWS } from "../os";
 import {
-  animates, arrive, depart, enter, iconIn, leavingFrom, morph, openFolder, showFolder, shutFolder, slide, wayBetween,
+  animates, arrive, depart, enter, iconIn, leavingFrom, morph, showFolder, shutFolder, slide, wayBetween,
 } from "../motion";
 import type { IconSpots, Leaving, Way } from "../motion";
 
@@ -209,28 +209,23 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
     clearTimeout(hoverTimer.current);
   }, []);
 
-  // Going into a folder grows its items from the folder that was opened, and
-  // coming back out shrinks them down around it. Its items come a moment
-  // after its address, so they are waited for.
+  // A folder's items fade in as it is shown. They come a moment after its
+  // address, so they are waited for.
   const loadedFor = useRef<number | null>(null);
   const drawn = useRef<Drawn>({ here: "", rowsFor: undefined, look: "", spots: new Map(), scrolled: { x: 0, y: 0 } });
   /** Whether the rows last drawn were real ones, rather than ones still to come. */
   const rowsShown = useRef(false);
   /** Copies of the rows of what was taken away, to fly off once the new rows come. */
   const taken = useRef(new Map<PathKey, Leaving>());
-  const went = useRef<{ path: PathKey; query: string; cursor: { path: PathKey; icon: Element; at: DOMRect } | null }>(
-    { path: tab.path, query: tab.query, cursor: null },
-  );
-  const arriving = useRef<{ way: Way; from: PathKey; at: DOMRect | null; since: number } | null>(null);
+  const went = useRef({ path: tab.path, query: tab.query });
+  const arriving = useRef<{ way: Way; from: PathKey; since: number } | null>(null);
   useLayoutEffect(() => {
     const before = went.current;
     const now = performance.now();
     if (before.path !== tab.path || before.query !== tab.query) {
       arriving.current = null;
       if (!tab.query && !before.query && animates()) {
-        const into = before.cursor?.path === tab.path ? before.cursor : null;
-        if (into) openFolder(into.icon, into.at);
-        arriving.current = { way: wayBetween(before.path, tab.path), from: before.path, at: into?.at ?? null, since: now };
+        arriving.current = { way: wayBetween(before.path, tab.path), from: before.path, since: now };
       }
     }
     const come = arriving.current;
@@ -239,13 +234,11 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
       // Too late, it would only hold up what is already late.
       if (now - come.since < ARRIVAL_WAIT) {
         const left = come.way === "out" && rowAt(tab.cursor)?.path === come.from ? iconIn(document.getElementById(rowId(tab.cursor))) : null;
-        showFolder(box.current!, come.way, come.way === "in" ? come.at : (left?.getBoundingClientRect() ?? null));
+        showFolder(box.current!);
         shutFolder(left);
       }
     }
-    const row = animates() ? rowAt(tab.cursor) : undefined;
-    const icon = row ? iconIn(document.getElementById(rowId(tab.cursor))) : null;
-    went.current = { path: tab.path, query: tab.query, cursor: row && icon ? { path: row.path, icon, at: icon.getBoundingClientRect() } : null };
+    went.current = { path: tab.path, query: tab.query };
   });
 
   // Only the visible pages are kept, and folder totals follow a running scan.

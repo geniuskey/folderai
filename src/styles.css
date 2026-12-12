@@ -1330,7 +1330,6 @@ dialog.sync-preview { width: min(780px, 94vw); }
   display: flex; align-items: center; gap: 6px; box-sizing: border-box; padding: 0 10px 0 6px; border-radius: 6px;
   background: var(--surface); color: var(--ink); box-shadow: var(--shadow); outline: 1px solid var(--edge); white-space: nowrap;
 }
-.folder-ghost { display: grid; place-items: center; }
 .burst > b { position: absolute; inset: 0; border: 2px solid var(--accent); border-radius: 50%; }
 .burst > i { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: var(--accent); }
 /* A folder opens and shuts its front from the bottom. */
