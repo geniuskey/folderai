@@ -1507,8 +1507,18 @@ export function chartMatches(tab: Tab, chart: ChartData | null): chart is ChartD
 // ---- File operations
 
 /** Shows the results, and selects what is new if the tab still shows `dest`. */
+/**
+ * What the last operations brought in and took away, for the list to show
+ * them coming and going as it is drawn again. `trash` if they went there.
+ */
+export const lastChange = { added: new Set<PathKey>(), removed: new Set<PathKey>(), trash: false, at: 0 };
+
+const noteRemoved = (paths: PathKey[], trash: boolean) =>
+  Object.assign(lastChange, { removed: new Set(paths), trash, at: performance.now() });
+
 export async function finish(id: number, report: Report, dest: PathKey | null) {
   const created = report.created.length ? report.created : undefined;
+  Object.assign(lastChange, { added: new Set(created), at: performance.now() });
   await Promise.all(tabs.peek().map(async (x) => {
     await reload(x.id, x.id === id && x.path === dest ? created : undefined);
     if (!x.error) await leaveMissing(x.id);
@@ -1874,6 +1884,7 @@ export async function paste(id: number, dest = openFolder(id)) {
 /** Copies or moves files, and asks first if any of them need a decision. */
 export function transfer(id: number, sources: PathKey[], dest: PathKey, mode: Mode, cut: PathKey[] | null = null) {
   return working(async () => {
+    if (mode === "move") noteRemoved(sources, false);
     const { token, plan } = await api.planPaste(sources, dest, mode);
     if (plan.recyclesSources || plan.items.some((x) => x.conflict)) {
       dialog.value = { type: "paste", token, plan, cut };
@@ -2076,6 +2087,7 @@ export function askTrash(id: number, given?: PathKey[], permanent = false) {
   return working(async () => {
     const targets = given ?? (await selectedPaths(id));
     if (!targets.length) return;
+    noteRemoved(targets, !permanent);
     const { token, plan } = await api.planTrash(targets, permanent);
     if (!permanent && settings.peek()?.confirmTrash === false && !plan.rejected.length) {
       return runPlan(id, token, "trash", "skip", null, null);

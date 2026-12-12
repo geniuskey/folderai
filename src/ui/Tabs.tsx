@@ -16,6 +16,7 @@ import { dropOn, FileIcon, Glyph, placeIcon } from "./Icon";
 import type { GlyphName } from "./Icon";
 import { openAt } from "./Menu";
 import { togglePalette } from "./commands";
+import { useFlip } from "../motion";
 
 const THRESHOLD = 5;
 /** Space at either end of the tabs, as in the stylesheet. */
@@ -230,6 +231,9 @@ export function TabBar() {
       el.style.transform = "";
     };
   });
+
+  // The others make way for a tab dragged among them, and close up after one that is closed.
+  useFlip(list, tabs.value.map((x) => x.id).join(","), ".tab", (el) => el.dataset.id!, drag && !drag.out ? String(drag.id) : null);
 
   const others = tabs.value.filter((x) => !drag || x.id !== drag.id);
   const before = at === null ? undefined : others[at]?.id;

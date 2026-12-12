@@ -11,7 +11,7 @@ import type { Column, ColumnWidths, View } from "../layout";
 import {
   activeId, analyzing, chart, chartMatches, clearSelection, clipboard, endRename, fail, getTab, goBack, held, inFolder, isRecent, newTab,
   openRow, placeName, renameNext, renaming, select, selectAll, selectedPaths, selectWithin, setSort, settings, startRename, tabTitle,
-  panes, tick, topRow, compareViews,
+  panes, tick, topRow, compareViews, lastChange,
 } from "../store";
 import { markOf } from "../folderCompare";
 import { CompareBadge } from "./FolderCompare";
@@ -33,8 +33,10 @@ import { MemoMark, TagDots, TagNames } from "./Tags";
 import { tagsChanged } from "../tags";
 import { colorSlots } from "./sunburst";
 import { WINDOWS } from "../os";
-import { animates, iconIn, openFolder, showFolder, shutFolder, wayBetween } from "../motion";
-import type { Way } from "../motion";
+import {
+  animates, arrive, depart, enter, iconIn, leavingFrom, morph, openFolder, showFolder, shutFolder, slide, wayBetween,
+} from "../motion";
+import type { IconSpots, Leaving, Way } from "../motion";
 
 const ROW = 28;
 const COMPACT_ROW = 22;
@@ -77,6 +79,15 @@ function shapeOf(view: View, size: number | null): Shape {
 }
 
 const PAGE = 100;
+/** The listing each set of pages was read from. */
+const pagesOf = new WeakMap<ReadonlyMap<number, Row[]>, number>();
+/** How long after an operation its items are still shown coming and going, in milliseconds. */
+const CHANGE_FRESH = 8000;
+/** Items that move at once when the list is drawn again; the rest just appear. */
+const MAX_MOVING = 150;
+type Spot = { top: number; left: number; index: number };
+/** What the list last drew: for which folder, from which listing, in which view, and where. */
+type Drawn = { here: string; rowsFor: number | undefined; look: string; spots: Map<PathKey, Spot>; scrolled: { x: number; y: number } };
 /** How long a folder's items may take to come and still be shown coming, in milliseconds. */
 const ARRIVAL_WAIT = 800;
 /** Space between the edge of the list and its items, as in the stylesheet. */
@@ -202,6 +213,11 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
   // coming back out shrinks them down around it. Its items come a moment
   // after its address, so they are waited for.
   const loadedFor = useRef<number | null>(null);
+  const drawn = useRef<Drawn>({ here: "", rowsFor: undefined, look: "", spots: new Map(), scrolled: { x: 0, y: 0 } });
+  /** Whether the rows last drawn were real ones, rather than ones still to come. */
+  const rowsShown = useRef(false);
+  /** Copies of the rows of what was taken away, to fly off once the new rows come. */
+  const taken = useRef(new Map<PathKey, Leaving>());
   const went = useRef<{ path: PathKey; query: string; cursor: { path: PathKey; icon: Element; at: DOMRect } | null }>(
     { path: tab.path, query: tab.query, cursor: null },
   );
@@ -241,7 +257,9 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
       .then((loaded) => {
         if (dropped) return;
         loadedFor.current = listing;
-        setPages(new Map(loaded));
+        const next = new Map(loaded);
+        pagesOf.set(next, listing);
+        setPages(next);
       })
       .catch(() => {
         // The listing was replaced; its successor loads on its own.
@@ -611,6 +629,9 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
   const edit = renaming.value?.tab === tab.id ? renaming.value : null;
   const cut = clipboard.value?.mode === "move" ? clipboard.value.paths : [];
   const rows = [];
+  // Where each item is drawn along the list, by its path, to see where it was when the list is drawn again.
+  const animating = animates();
+  const spots = new Map<PathKey, Spot>();
   for (let i = first; i < last; i++) {
     const row = rowAt(i);
     const selected = tab.selected.has(i);
@@ -624,6 +645,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
     const spot = down
       ? { top: (i % perLine) * cell.height, left: Math.floor(i / perLine) * cell.width }
       : (({ at: top, column }) => ({ top, left: column * cell.width }))(placeOf(lines, i));
+    if (row && animating) spots.set(row.path, { ...spot, index: i });
     const place = {
       top: px(spot.top), height: px(cell.height),
       ...(grid ? { left: px(spot.left), width: px(cell.width) } : {}),
@@ -737,6 +759,64 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
       </div>,
     );
   }
+
+  // When the same folder is listed again, as after a change or in another
+  // order, its items slide from where they were to where they are, new ones
+  // pop in and those taken away fly off. When the view changes, the icons
+  // grow or shrink into their new places. What was drawn is read now, before
+  // it is drawn over.
+  const rowsFor = pagesOf.get(pages);
+  const here = `${tab.path}\n${tab.query}`;
+  const look = `${view}:${tab.iconSize}:${compact}:${analysis}`;
+  const was = drawn.current;
+  const sameFolder = animating && was.here === here && rowsFor !== undefined && was.spots.size > 0;
+  // Results that keep coming, or sizes that keep growing, would only jostle.
+  const relisted = sameFolder && was.rowsFor !== rowsFor && !tab.search?.running && !(analysis && tab.scan?.status === "running");
+  const viewChanged = sameFolder && was.look !== look;
+  const changed = performance.now() - lastChange.at < CHANGE_FRESH;
+  const drawnRow = (index: number) => document.getElementById(rowId(index));
+  // The rows of what was taken away are copied while they are still drawn,
+  // which may be a moment before the new rows come.
+  if (animating && changed && was.here === here && rowsShown.current && rowsFor !== was.rowsFor && lastChange.removed.size) {
+    taken.current = new Map([...was.spots].flatMap(([path, at]) => {
+      const copy = lastChange.removed.has(path) ? leavingFrom(drawnRow(at.index)) : null;
+      return copy ? [[path, copy] as const] : [];
+    }));
+  }
+  const leaving = relisted ? [...taken.current].flatMap(([path, copy]) => (spots.has(path) ? [] : [copy])) : [];
+  const iconsWere: IconSpots | null = viewChanged
+    ? new Map([...was.spots].flatMap(([path, at]) => {
+      const rect = iconIn(drawnRow(at.index))?.getBoundingClientRect();
+      return rect ? [[path, rect] as const] : [];
+    }))
+    : null;
+  useLayoutEffect(() => {
+    const el = box.current!;
+    const scrolled = { x: el.scrollLeft, y: el.scrollTop };
+    if (relisted && !viewChanged) {
+      let n = 0;
+      let arrived = 0;
+      for (const [path, now] of spots) {
+        const row = drawnRow(now.index);
+        if (!row || ++n > MAX_MOVING) break;
+        const old = was.spots.get(path);
+        if (old) slide(row, old.left - was.scrolled.x - (now.left - scrolled.x), old.top - was.scrolled.y - (now.top - scrolled.y));
+        else if (changed && lastChange.added.has(path)) arrive(row, arrived++ * 40);
+        else enter(row, Math.min(n, 20) * 8);
+      }
+      depart(leaving, lastChange.trash ? document.getElementById("trash") : null);
+    }
+    if (iconsWere) {
+      morph(iconsWere, [...spots].flatMap(([path, at]) => {
+        const row = drawnRow(at.index);
+        return row ? [{ path, row }] : [];
+      }));
+    }
+    if (relisted || was.here !== here) taken.current = new Map();
+    rowsShown.current = rowsFor !== undefined;
+    // Rows still to come leave what was drawn as it was.
+    if (rowsFor !== undefined || was.here !== here) drawn.current = { here, rowsFor, look, spots, scrolled };
+  });
 
   return (
     <section

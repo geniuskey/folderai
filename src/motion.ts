@@ -41,6 +41,40 @@ function layer(className: string, at: Box): HTMLElement {
   return el;
 }
 
+/** What a copy needs to look like its original, once it no longer has the original's classes. */
+const LOOKS = [
+  "display", "flexDirection", "alignItems", "justifyContent", "gap", "boxSizing", "width", "height", "padding", "fontSize", "fontWeight",
+  "color", "backgroundColor", "border", "borderRadius", "boxShadow", "whiteSpace", "overflow", "textOverflow",
+] as const;
+
+function copyLook(from: Element, to: HTMLElement | SVGElement) {
+  const look = getComputedStyle(from);
+  for (const name of LOOKS) to.style[name] = look[name];
+}
+
+/**
+ * A copy of an element that looks the same but is nothing that the page, or
+ * a test, would look for: without its classes, ids, roles or data. Drawings
+ * keep theirs, as they only color them.
+ */
+function lookalike(el: Element): HTMLElement {
+  const copy = el.cloneNode(true) as HTMLElement;
+  const [from, to] = [[el, ...el.querySelectorAll("*")], [copy, ...copy.querySelectorAll("*")]];
+  from.forEach((original, i) => {
+    const twin = to[i] as HTMLElement;
+    if (original instanceof SVGElement && !(original instanceof SVGSVGElement)) return;
+    copyLook(original, twin);
+    for (const { name } of [...twin.attributes]) {
+      if (name === "class" || name === "id" || name === "role" || name === "title" || name.startsWith("data-") || name.startsWith("aria-")) {
+        if (!(twin instanceof SVGSVGElement && name === "class")) twin.removeAttribute(name);
+      }
+    }
+  });
+  copy.style.transform = "";
+  copy.style.margin = "0";
+  return copy;
+}
+
 const removeAfter = (el: Element, ...anims: (Animation | null | undefined)[]) =>
   void Promise.allSettled(anims.map((a) => a?.finished)).then(() => el.remove());
 
@@ -265,8 +299,11 @@ export function genieBack(sheet: Element | null, backdrop: Element | null, to: E
   if (!sheet || !animates()) return;
   const at = sheet.getBoundingClientRect();
   if (!seen(at)) return;
-  const shade = backdrop ? layer(`${backdrop.className} shade`, { left: 0, top: 0, width: innerWidth, height: innerHeight }) : null;
-  const frame = layer(`${sheet.className} frame`, at);
+  const shade = backdrop ? layer("shade", { left: 0, top: 0, width: innerWidth, height: innerHeight }) : null;
+  if (shade && backdrop) shade.style.backgroundColor = getComputedStyle(backdrop).backgroundColor;
+  const frame = layer("frame", at);
+  copyLook(sheet, frame);
+  Object.assign(frame.style, { width: `${at.width}px`, height: `${at.height}px`, padding: "0" });
   const anims = shade && to ? genie(shade, frame, to, SHRINK) : [];
   if (anims.length) {
     anims.forEach((anim) => anim.reverse());
@@ -352,4 +389,230 @@ function fold(el: HTMLElement, opening: boolean): Animation {
     );
   }
   return anim;
+}
+
+// ---- Items of a list moving, coming and going
+
+/** Slides an element from where it was drawn, `dx` and `dy` away, to where it is. */
+export function slide(el: Element, dx: number, dy: number, delay = 0) {
+  if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+  el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 260, delay, easing: SETTLE, fill: "backwards" });
+}
+
+/** Something that was not there a moment ago, such as an item come into view. */
+export function enter(el: Element, delay = 0) {
+  el.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], {
+    duration: 220, delay, easing: SETTLE, fill: "backwards",
+  });
+}
+
+const accent = () => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#0067c0";
+
+/** A new item pops into its place, lit up for a moment, with a ring spreading from it. */
+export function arrive(el: HTMLElement, delay = 0) {
+  el.animate([
+    { transform: "scale(0.85)", opacity: 0 },
+    { transform: "scale(1.03)", opacity: 1, offset: 0.6 },
+    { transform: "none", opacity: 1 },
+  ], { duration: 340, delay, easing: "ease-out", fill: "backwards" });
+  const tint = `color-mix(in srgb, ${accent()} 28%, transparent)`;
+  el.animate([{ backgroundColor: tint }, { backgroundColor: tint, offset: 0.3 }, { backgroundColor: getComputedStyle(el).backgroundColor }], {
+    duration: 1100, delay, easing: "ease-in",
+  });
+  el.animate([{ boxShadow: `0 0 0 0 ${accent()}` }, { boxShadow: "0 0 0 7px transparent" }], { duration: 700, delay: delay + 180, easing: "ease-out" });
+}
+
+/** What an item that went away looked like in its row, taken while the row still showed it. */
+export type Leaving = { icon: Node | null; name: string; at: DOMRect };
+
+/** The icon and name of a row, as it is drawn now. */
+export function leavingFrom(row: Element | null): Leaving | null {
+  const name = row?.querySelector(".cell.name");
+  const at = name?.getBoundingClientRect();
+  if (!name || !at || !seen(at)) return null;
+  return { icon: iconIn(name)?.cloneNode(true) ?? null, name: name.querySelector(".text")?.textContent ?? "", at };
+}
+
+/** At most this many copies fly at once; more would only be a blur. */
+const MAX_LEAVING = 12;
+
+/**
+ * Items taken away: copies of them fly into the Recycle Bin's button, which
+ * takes them in, or fall away where they were.
+ */
+export function depart(items: readonly Leaving[], into: Element | null) {
+  if (!animates() || !items.length) return;
+  const bin = into?.getBoundingClientRect();
+  const toBin = !!bin && seen(bin);
+  items.slice(0, MAX_LEAVING).forEach((item, i) => {
+    const ghost = layer("fly-ghost leaving", { left: item.at.left, top: item.at.top, width: 0, height: item.at.height });
+    if (item.icon) ghost.append(item.icon);
+    const label = document.createElement("span");
+    label.textContent = item.name;
+    ghost.append(label);
+    ghost.style.width = "";
+    const delay = i * 35;
+    if (!toBin) {
+      removeAfter(ghost, ghost.animate([
+        { transform: "none", opacity: 1 },
+        { transform: "translateY(10px) scale(0.92)", opacity: 0 },
+      ], { duration: 240, delay, easing: "ease-in", fill: "both" }));
+      return;
+    }
+    const card = ghost.getBoundingClientRect();
+    const start = center(card);
+    const land = center(bin!);
+    const peak = { x: (start.x + land.x) / 2, y: Math.min(start.y, land.y) - 50 };
+    const steps = 12;
+    const frames: Keyframe[] = Array.from({ length: steps + 1 }, (_, k) => {
+      const t = (k / steps) ** 1.6;
+      const u = 1 - t;
+      const x = u * u * start.x + 2 * u * t * peak.x + t * t * land.x - start.x;
+      const y = u * u * start.y + 2 * u * t * peak.y + t * t * land.y - start.y;
+      return { offset: k / steps, transform: `translate(${x}px, ${y}px) scale(${1 - 0.85 * t})`, opacity: k === steps ? 0 : 1 };
+    });
+    removeAfter(ghost, ghost.animate(frames, { duration: 420, delay, easing: "linear", fill: "both" }));
+  });
+  if (toBin) gulp(into, 380 + Math.min(items.length, MAX_LEAVING) * 35);
+}
+
+/** A folder, or the Recycle Bin, taking in what was dropped on it. */
+export function gulp(el: Element | null | undefined, delay = 0) {
+  if (!animates() || !el) return;
+  el.animate([
+    { transform: "none" },
+    { transform: "scale(0.9)", offset: 0.3 },
+    { transform: "scale(1.06)", offset: 0.65 },
+    { transform: "none" },
+  ], { duration: 380, delay, easing: "ease-out" });
+  el.querySelector(".folder-art .front")?.animate([
+    { transform: "none" },
+    { transform: "skewX(-14deg) scaleY(0.5)", offset: 0.35 },
+    { transform: "none" },
+  ], { duration: 440, delay, easing: "ease-in-out" });
+}
+
+// ---- Keyed items, such as tabs, changing places
+
+type Placed = Map<string, { el: HTMLElement; at: DOMRect }>;
+
+function placed(container: HTMLElement, items: string, keyOf: (el: HTMLElement) => string): Placed {
+  return new Map(Array.from(container.querySelectorAll<HTMLElement>(items), (el) => [keyOf(el), { el, at: el.getBoundingClientRect() }]));
+}
+
+/**
+ * As the keys of a container's items change, those that stay slide from
+ * where they were to where they are, new ones come in, and copies of those
+ * gone fall away. `still` is one that moves by itself, such as one dragged.
+ * Many new ones at once, as when a window opens, just appear.
+ */
+export function useFlip(
+  container: { current: HTMLElement | null }, keys: string, items: string, keyOf: (el: HTMLElement) => string, still: string | null = null,
+) {
+  const last = useRef(keys);
+  const before = useRef<Placed | null>(null);
+  const gone = useRef(new Map<string, HTMLElement>());
+  // Where they are drawn as they are about to change, any slide still under way
+  // included, and copies of those about to go, while they can still be copied.
+  if (keys !== last.current && container.current && animates()) {
+    before.current = placed(container.current, items, keyOf);
+    const staying = new Set(keys.split(","));
+    gone.current = new Map([...before.current].flatMap(([key, { el }]) => (staying.has(key) ? [] : [[key, lookalike(el)] as const])));
+  }
+
+  useLayoutEffect(() => {
+    const was = before.current;
+    before.current = null;
+    last.current = keys;
+    const box = container.current;
+    if (!was || !box) return;
+    for (const { el } of was.values()) for (const anim of el.getAnimations()) anim.cancel();
+    const now = placed(box, items, keyOf);
+    const fresh = [...now.keys()].filter((k) => !was.has(k));
+    for (const [key, { el, at }] of now) {
+      const old = was.get(key);
+      if (key === still) continue;
+      if (old) slide(el, old.at.left - at.left, old.at.top - at.top);
+      else if (fresh.length <= 3) enter(el);
+    }
+    const copies = gone.current;
+    gone.current = new Map();
+    for (const [key, { at }] of was) {
+      const copy = copies.get(key);
+      if (now.has(key) || !copy || !seen(at)) continue;
+      const ghost = layer("leaving", at);
+      copy.style.width = "100%";
+      ghost.append(copy);
+      removeAfter(ghost, ghost.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(6px) scale(0.9)" }], {
+        duration: 180, easing: "ease-in", fill: "forwards",
+      }));
+    }
+  }, [keys]);
+}
+
+// ---- Going in and out of a chart
+
+/**
+ * A chart just drawn for another folder: grown out of the piece that was
+ * opened, or shrunk down into the piece of the one come back out of.
+ */
+export function zoomChart(chart: SVGElement | null, kind: "treemap" | "sunburst", way: "in" | "out", piece: Box | null) {
+  if (!animates() || !chart) return;
+  const box = chart.getBoundingClientRect();
+  if (!seen(box)) return;
+  const timing: KeyframeAnimationOptions = { duration: 360, easing: SETTLE };
+  if (!piece || !seen(piece)) {
+    chart.animate([{ opacity: 0, transform: `scale(${way === "in" ? 0.9 : 1.1})` }, { opacity: 1, transform: "none" }], { ...timing, duration: 240 });
+    return;
+  }
+  chart.style.transformOrigin = "0 0";
+  let from: string;
+  if (kind === "treemap") {
+    // The piece stands for the whole of the other folder.
+    const [sx, sy] = [piece.width / box.width, piece.height / box.height];
+    from = way === "in"
+      ? `translate(${piece.left - box.left}px, ${piece.top - box.top}px) scale(${sx}, ${sy})`
+      : `translate(${-(piece.left - box.left) / sx}px, ${-(piece.top - box.top) / sy}px) scale(${1 / sx}, ${1 / sy})`;
+  } else {
+    // Rings only grow from where the piece was, or shrink back toward it.
+    const spot = center(piece);
+    const [ox, oy] = [spot.x - box.left, spot.y - box.top];
+    const s = way === "in" ? 0.3 : 2.2;
+    from = `translate(${ox * (1 - s)}px, ${oy * (1 - s)}px) scale(${s})`;
+  }
+  // Grown past its frame, it is cut at the frame's edges.
+  const frame = chart.parentElement;
+  if (frame) frame.style.overflow = "clip";
+  const anim = chart.animate([{ transform: from, opacity: way === "in" ? 0.3 : 0 }, { transform: "none", opacity: 1 }], timing);
+  const done = () => {
+    chart.style.transformOrigin = "";
+    if (frame) frame.style.overflow = "";
+  };
+  void anim.finished.then(done, done);
+}
+
+// ---- Icons changing size with the view
+
+/** Where an item's icon was, by its path, before the view changed. */
+export type IconSpots = Map<PathKey, DOMRect>;
+
+/** Each icon grows or shrinks from where it was to where it is, and the rest of its item fades in around it. */
+export function morph(before: IconSpots, now: Iterable<{ path: PathKey; row: HTMLElement }>) {
+  if (!animates()) return;
+  let n = 0;
+  for (const { path, row } of now) {
+    if (++n > 200) return;
+    const icon = iconIn(row);
+    const old = before.get(path);
+    const at = icon?.getBoundingClientRect();
+    if (!icon || !old || !at || !seen(at)) {
+      enter(row);
+      continue;
+    }
+    const [a, b] = [center(old), center(at)];
+    icon.animate([{ transform: `translate(${a.x - b.x}px, ${a.y - b.y}px) scale(${old.width / at.width})` }, { transform: "none" }], {
+      duration: 300, easing: SETTLE,
+    });
+    for (const text of row.querySelectorAll(".text")) text.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, delay: 60, easing: "ease-out", fill: "backwards" });
+  }
 }

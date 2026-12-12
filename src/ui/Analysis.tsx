@@ -18,6 +18,7 @@ import { fitText, FONT, measurer } from "./label";
 import { arcLabel, arcPath, CENTER, colorSlots, RING } from "./sunburst";
 import { HEADER, treemap } from "./treemap";
 import { Splitter } from "./Splitter";
+import { zoomChart } from "../motion";
 
 /** Size text that never shows an unreadable or skipped item as zero. */
 function nodeSize(n: NodeView): string {
@@ -136,6 +137,24 @@ function Chart({ tab, chart, slots }: ChartProps) {
     return () => observer.disconnect();
   }, [view]);
 
+  // Going into a folder grows its chart out of the piece that was clicked, and
+  // coming back out shrinks the chart down into the piece of the folder left.
+  const opened = useRef<{ id: number; at: DOMRect } | null>(null);
+  const drawnFocus = useRef<{ scan: number; id: number } | null>(null);
+  const drawn = !!chart && size.width > 0 && size.height > 0;
+  useLayoutEffect(() => {
+    if (!chart || !drawn) return;
+    const was = drawnFocus.current;
+    drawnFocus.current = { scan: chart.scan, id: chart.focus.id };
+    const clicked = opened.current?.id === chart.focus.id ? opened.current.at : null;
+    opened.current = null;
+    if (!was || was.scan !== chart.scan || was.id === chart.focus.id) return;
+    const svg = plot.current!.querySelector<SVGElement>("#chart");
+    const left = plot.current!.querySelector(`[data-id="${was.id}"]`);
+    if (left) zoomChart(svg, view, "out", left.getBoundingClientRect());
+    else zoomChart(svg, view, "in", clicked);
+  }, [chart?.scan, chart?.focus.id, drawn]);
+
   const upTo = tab.focus?.parent ?? null;
   const goUp = () => {
     if (upTo !== null) void enterNode(tab.id, upTo);
@@ -160,10 +179,13 @@ function Chart({ tab, chart, slots }: ChartProps) {
       "data-bytes": a.size,
       "data-name": a.name,
       onMouseMove: (e: MouseEvent) => setTip({ arc: a, x: e.clientX, y: e.clientY }),
-      onClick: () => {
+      onClick: (e: MouseEvent) => {
         setTip(null);
         if (a.id === null) void showOther(tab.id, a);
-        else if (a.kind === "dir") void enterNode(tab.id, a.id);
+        else if (a.kind === "dir") {
+          opened.current = { id: a.id, at: (e.currentTarget as Element).getBoundingClientRect() };
+          void enterNode(tab.id, a.id);
+        }
         else void selectNode(tab.id, a.id);
       },
     });
@@ -230,7 +252,7 @@ type DrawProps = {
   marks: (drawn: readonly ArcData[]) => (a: ArcData) => {
     class: string;
     onMouseMove: (e: MouseEvent) => void;
-    onClick: () => void;
+    onClick: (e: MouseEvent) => void;
   };
 };
 

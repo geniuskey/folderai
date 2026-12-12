@@ -5,6 +5,7 @@ import type { Spot } from "./favorites";
 import { t } from "./i18n";
 import { activeId, attach, busy, createShortcuts, dialog, fail, held, placeFavorites, transfer } from "./store";
 import { openAt } from "./ui/Menu";
+import { gulp } from "./motion";
 
 type DragEvent =
   | { type: "over" | "drop"; session: number; x: number; y: number }
@@ -205,7 +206,7 @@ function leave() {
 }
 
 async function drop(session: number, x: number, y: number) {
-  const { dest } = find(x, y);
+  const { dest, target } = find(x, y);
   const id = activeId.peek();
   leave();
   try {
@@ -216,14 +217,14 @@ async function drop(session: number, x: number, y: number) {
       const sources = await api.dragAttach(session);
       if (sources) await placeFavorites(sources, dest.favorite);
     } else if (dest) {
-      await accept(session, x, y, dest.folder);
+      await accept(session, x, y, dest.folder, target);
     }
   } finally {
     await api.dragRelease(session);
   }
 }
 
-async function accept(session: number, x: number, y: number, dest: PathKey) {
+async function accept(session: number, x: number, y: number, dest: PathKey, target: Element | null) {
   const id = activeId.peek();
   // Contents from another program may take a while to arrive.
   busy.value = true;
@@ -231,6 +232,8 @@ async function accept(session: number, x: number, y: number, dest: PathKey) {
   if (!dropped) return;
   const { sources, action, ask, actions } = dropped;
   const chosen = ask ? await choose(x, y, action, actions) : action;
+  // The folder takes them in, unless they are only dropped into the one already open.
+  if (chosen && !target?.matches(".rows")) gulp(target);
   if (chosen === "link") await createShortcuts(id, sources, dest);
   else if (chosen) await transfer(id, sources, dest, chosen);
 }

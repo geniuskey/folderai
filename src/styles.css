@@ -1324,6 +1324,5 @@ dialog.sync-preview { width: min(780px, 94vw); }
 .folder-ghost { display: grid; place-items: center; }
 .burst > b { position: absolute; inset: 0; border: 2px solid var(--accent); border-radius: 50%; }
 .burst > i { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: var(--accent); }
-.quick-look.frame { animation: none; }
 /* A folder opens and shuts its front from the bottom. */
 .folder-art .front { transform-box: fill-box; transform-origin: 50% 100%; }
