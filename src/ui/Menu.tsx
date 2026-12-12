@@ -441,8 +441,9 @@ export function Menu() {
     el.style.left = `${Math.max(4, Math.min(open.x, innerWidth - el.offsetWidth - 4))}px`;
     el.style.top = `${Math.max(4, Math.min(open.y, innerHeight - el.offsetHeight - 4))}px`;
     // Never start on the strip: Enter must not cut or delete by accident.
-    const first = el.querySelector<HTMLButtonElement>(".items button[data-main]:not(:disabled)")
-      ?? el.querySelector<HTMLButtonElement>(".items button:not(:disabled)");
+    // Only its own items: the last menu's submenu is still drawn until `setSub(null)` lands.
+    const first = el.querySelector<HTMLButtonElement>(":scope > .items > button[data-main]:not(:disabled)")
+      ?? el.querySelector<HTMLButtonElement>(":scope > .items > button:not(:disabled)");
     first?.focus();
   }, [open]);
 
