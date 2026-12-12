@@ -37,7 +37,7 @@ export default {
   appGroupSelected: "선택한 항목으로 새 폴더 만들기",
   appFolderName: "폴더 이름", appMove: "폴더로 이동", appToRoot: "앱 즐겨찾기로 이동",
   appEarlier: "앞으로 한 칸", appLater: "뒤로 한 칸", appRemove: "즐겨찾기에서 빼기", appDeleteFolder: "폴더 해제",
-  newGroup: "새 그룹", newFavoriteGroup: "새 즐겨찾기 그룹", moveToGroup: "그룹으로 이동", leaveGroup: "그룹에서 빼기", ungroupFavorites: "그룹 해제",
+  newGroup: "새 그룹", newFavoriteGroup: "새 즐겨찾기 그룹", moveToGroup: "즐겨찾기 그룹으로 이동", leaveGroup: "그룹에서 빼기", ungroupFavorites: "그룹 해제",
   removeFavorite: "즐겨찾기에서 제거", removeRecent: "최근 항목에서 제거", clearRecent: "최근 항목 지우기", clear: "지우기",
   clearRecentConfirm: "이 앱의 기록과 Windows의 최근 항목을 모두 지웁니다. 파일과 폴더는 그대로 남습니다.", settings: "설정", close: "닫기", cancel: "취소", ok: "확인", save: "저장",
   name: "이름", modified: "수정한 날짜", type: "유형", size: "크기", folder: "폴더", file: "파일", link: "링크",

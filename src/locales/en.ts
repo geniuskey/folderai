@@ -39,7 +39,7 @@ const en: Record<Key, string> = {
   appGroupSelected: "New folder from selection",
   appFolderName: "Folder name", appMove: "Move to folder", appToRoot: "Move to App favorites",
   appEarlier: "Move earlier", appLater: "Move later", appRemove: "Remove from favorites", appDeleteFolder: "Ungroup folder",
-  newGroup: "New group", newFavoriteGroup: "New favorites group", moveToGroup: "Move to group", leaveGroup: "Take out of group", ungroupFavorites: "Ungroup",
+  newGroup: "New group", newFavoriteGroup: "New favorites group", moveToGroup: "Move to favorites group", leaveGroup: "Take out of group", ungroupFavorites: "Ungroup",
   removeFavorite: "Remove from favorites", removeRecent: "Remove from Recent", clearRecent: "Clear Recent", clear: "Clear",
   clearRecentConfirm: "This clears the app's record and Windows' recent items. The files and folders stay where they are.", settings: "Settings", close: "Close", cancel: "Cancel", ok: "OK", save: "Save",
   name: "Name", modified: "Date modified", type: "Type", size: "Size", folder: "Folder", file: "File", link: "Link",
