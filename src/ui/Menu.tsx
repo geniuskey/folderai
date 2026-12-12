@@ -422,7 +422,7 @@ function close() {
 /** How long the pointer rests on an item before its menu opens, as in Windows. */
 const SUB_DELAY = 300;
 
-type Sub = { index: number; items: Item[]; x: number; y: number; left: number };
+type Sub = { index: number; items: Item[]; grid?: number; x: number; y: number; left: number };
 
 const buttons = (panel: Element) =>
   [...panel.querySelectorAll<HTMLButtonElement>(":scope > .strip > button:not(:disabled), :scope > .items > button:not(:disabled)")];
@@ -490,7 +490,7 @@ export function Menu() {
     clearTimeout(timer.current);
     if (sub?.index !== index) {
       const { right, left, top } = button.getBoundingClientRect();
-      setSub({ index, items: item.sub!(), x: right - 2, y: top - 5, left: left + 2 });
+      setSub({ index, items: item.sub!(), grid: item.grid, x: right - 2, y: top - 5, left: left + 2 });
     }
     if (focus) requestAnimationFrame(() => subBox.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus());
   };
@@ -506,7 +506,7 @@ export function Menu() {
 
   const list = (items: Item[], nested: boolean) => {
     const checks = items.some((x) => x.checked !== undefined);
-    const icons = items.some((x) => x.icon || x.dot || x.file);
+    const icons = items.some((x) => x.icon || x.dot || x.file || x.art);
     return (
       <div class="items">
         {items.map((item, i) => (
@@ -519,7 +519,7 @@ export function Menu() {
             aria-expanded={item.sub ? !nested && sub?.index === i : undefined}
             disabled={item.disabled}
             data-main={item.main || undefined}
-            onClick={(e) => (item.sub ? showSub(i, item, e.currentTarget, e.detail === 0) : choose(item))}
+            onClick={(e) => (item.sub && !item.run ? showSub(i, item, e.currentTarget, e.detail === 0) : choose(item))}
             onMouseEnter={(e) => {
               if (nested) return;
               clearTimeout(timer.current);
@@ -535,13 +535,16 @@ export function Menu() {
                   <Glyph name={item.icon} />
                 ) : item.file ? (
                   <FileIcon icon={item.file} />
+                ) : item.art ? (
+                  item.art
                 ) : (
                   item.dot && <span class="tag-dot" style={{ background: item.dot }} />
                 )}
               </span>
             )}
             <span class={item.main ? "grow main-item" : "grow"}>{item.label}</span>
-            {item.sub ? <Glyph name="right" /> : <kbd>{item.keys && shortcut(item.keys)}</kbd>}
+            {(!item.sub || item.keys) && <kbd>{item.keys && shortcut(item.keys)}</kbd>}
+            {item.sub && <Glyph name="right" />}
           </button>
         ))}
       </div>
@@ -559,6 +562,16 @@ export function Menu() {
         const focused = document.activeElement as HTMLElement | null;
         const panel = focused?.closest(".panel") ?? box.current!;
         const nested = panel !== box.current;
+        const columns = nested ? sub?.grid : undefined;
+        if (columns && e.key.startsWith("Arrow")) {
+          e.preventDefault();
+          const all = buttons(panel);
+          const at = all.indexOf(focused as HTMLButtonElement);
+          const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: columns, ArrowUp: -columns }[e.key] ?? 0;
+          if (e.key === "ArrowLeft" && at % columns === 0) hideSub(true);
+          else all[Math.max(0, Math.min(all.length - 1, at + step))]?.focus();
+          return;
+        }
         if (e.key === "Escape" || (e.key === "ArrowLeft" && nested)) {
           e.preventDefault();
           if (nested) hideSub(true);
@@ -572,7 +585,8 @@ export function Menu() {
         }
         if (e.key === "ArrowRight" && !nested && focused?.getAttribute("aria-haspopup")) {
           e.preventDefault();
-          focused.click();
+          const at = [...box.current!.querySelectorAll(":scope > .items > button")].indexOf(focused);
+          showSub(at, open.items[at], focused, true);
           return;
         }
         const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
@@ -613,7 +627,18 @@ export function Menu() {
           role="menu"
           onMouseEnter={() => clearTimeout(timer.current)}
         >
-          {list(sub.items, true)}
+          {sub.grid ? (
+            <div class="items grid" style={{ gridTemplateColumns: `repeat(${sub.grid}, 34px)` }}>
+              {sub.items.map((item, i) => (
+                <button
+                  key={`${i}:${item.label}`} role="menuitemradio" aria-checked={item.checked ?? false} aria-label={item.label} title={item.label}
+                  disabled={item.disabled} onClick={() => choose(item)}
+                >
+                  {item.art ?? item.label}
+                </button>
+              ))}
+            </div>
+          ) : list(sub.items, true)}
         </div>
       )}
     </div>

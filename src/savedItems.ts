@@ -1,7 +1,7 @@
 import { signal } from "@preact/signals";
 
 type Item =
-  | { kind: "workspace"; name: string; tabs: { path: string; query: string }[]; active: number }
+  | { kind: "workspace"; name: string; icon?: string; tabs: { path: string; query: string }[]; active: number }
   | { kind: "recipe"; name: string; prompt: string };
 
 const prefix = "folderai.saved.";

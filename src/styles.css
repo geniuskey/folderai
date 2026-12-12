@@ -133,12 +133,9 @@ small { font-size: 12px; }
 .close { display: grid; place-items: center; width: 28px; height: 24px; padding: 0; margin-right: 6px; flex: none; }
 .close .glyph { font-size: 10px; }
 #new-tab { margin: 0 4px; height: 30px; }
-.workspace-button {
-  display: flex; align-items: center; gap: 6px; flex: none; max-width: 180px; height: 28px; margin: 0 2px 2px 6px; padding: 0 6px 0 8px; border-radius: 6px;
-}
-.workspace-button > .glyph:first-child { color: var(--accent); }
-.workspace-button > .glyph:last-child { font-size: 9px; color: var(--muted); }
-.workspace-button .text { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.workspace-button { flex: none; height: 30px; margin: 0 0 1px 6px; }
+.workspace-button > .glyph { color: var(--accent); }
+.workspace-button.editing { display: flex; align-items: center; gap: 6px; padding: 0 6px; }
 .workspace-button.editing input { width: 140px; }
 #new-tab .glyph { font-size: 12px; }
 .drag { flex: 1; align-self: stretch; min-width: 40px; }
@@ -617,6 +614,10 @@ dialog.app-picker { height: min(560px, 86vh); }
 .items .grow { overflow: hidden; text-overflow: ellipsis; }
 .items .mark { width: 16px; height: 16px; flex: none; }
 .items .lined { position: relative; margin-top: 9px; }
+.items.grid { display: grid; gap: 2px; }
+.items.grid button { justify-content: center; width: 34px; min-height: 34px; padding: 0; }
+.items.grid button[aria-checked="true"] { background: var(--press); box-shadow: inset 0 0 0 1px var(--accent); }
+.menu.sub:has(.grid) { min-width: 0; }
 .items .lined::before { content: ""; position: absolute; inset: -6px -6px auto; border-top: 1px solid var(--line); }
 .items .main-item { font-weight: 600; }
 .menu-picture { display: grid; gap: 4px; margin-bottom: 4px; border-bottom: 1px solid var(--line); padding: 4px 4px 6px; }
@@ -1159,6 +1160,7 @@ dialog .body .diag-item p { margin: 4px 0 0; }
 .row .tags { display: flex; align-items: center; gap: 10px; color: var(--muted); }
 .tag-name { display: inline-flex; align-items: center; gap: 4px; }
 .menu .mark .tag-dot { vertical-align: middle; }
+.menu .mark .workspace-icon { display: block; }
 .memo-mark { flex: none; margin-left: 4px; color: var(--muted); font-size: 12px; }
 .memo-text { width: min(480px, 70vw); resize: vertical; font: inherit; white-space: pre-wrap; }
 #tags .place { padding-left: 24px; }

@@ -9,6 +9,7 @@ import {
   inFolder, invertSelection, mapDrive, newTypeName, newTypes, onAppFavorites, onDrives, placeAt, placeProperties, resetFolderView, saveSettings, selectAll, setGroup, setTabView, settings,
   showProperties, sortBy, THIS_PC, toggleFavorite, toggleViewBelow, undo,
 } from "../store";
+import type { JSX } from "preact";
 import type { GlyphName, Icon } from "./Icon";
 import { toggleSplit } from "../split";
 import { dialog, openDetails, openPreview } from "../store";
@@ -39,7 +40,7 @@ export type Item = {
   text?: Key;
   icon?: GlyphName;
   keys?: string;
-  /** Items with `sub` need none. */
+  /** Items with `sub` need none. With both, a click runs it and resting on it, or Right, opens the menu. */
   run?: () => unknown;
   disabled?: boolean;
   checked?: boolean;
@@ -47,12 +48,16 @@ export type Item = {
   main?: boolean;
   /** Draws a line above this item. */
   line?: boolean;
+  /** A drawing of its own in place of an icon, as for workspaces. */
+  art?: JSX.Element;
   /** A colored dot in place of an icon, as for tags. */
   dot?: string;
   /** Windows' own icon, in place of a glyph. */
   file?: Icon;
   /** Opens a menu of these instead of running. */
   sub?: () => Item[];
+  /** Lays that menu out in this many columns, each item only its art. */
+  grid?: number;
 };
 
 export function sortItems(id: number): Item[] {
