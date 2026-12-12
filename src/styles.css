@@ -243,9 +243,8 @@ small { font-size: 12px; }
 /* One level in, as the folders of a location under Network are. */
 #workspaces ul .entry { padding-left: 36px; }
 #workspaces .tab-count { flex: none; margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-/* Removing is offered where the pointer or the keys are. */
-#workspaces .remove { visibility: hidden; }
-#workspaces .entry:hover .remove, #workspaces .entry:focus-within .remove { visibility: visible; }
+/* The open tabs stand for it, which the folder highlight already marks, so its name is only bolder. */
+#workspaces .place[aria-current] .text { font-weight: 600; }
 .expand, .pin { display: grid; place-items: center; width: 22px; height: 100%; padding: 0; flex: none; color: var(--muted); }
 .expand .glyph { font-size: 10px; transition: rotate 0.16s cubic-bezier(0.2, 0, 0, 1); }
 .expand.open .glyph { rotate: 90deg; }

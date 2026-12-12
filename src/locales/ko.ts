@@ -12,7 +12,7 @@ export default {
   projectRulesHelp: "폴더 이름이나 *.확장자를 쉼표로 구분해 입력하세요. 일치하는 폴더의 하위 항목도 같은 분류에 포함됩니다.",
   projectSource: "소스", projectDependencies: "의존성", projectBuild: "빌드 결과", projectData: "원본 데이터",
   projectOutput: "분석 산출물", projectOther: "기타", projectFolders: "용량이 큰 폴더", projectChangedFolders: "변화량이 큰 폴더",
-  workspaces: "작업 공간", saveWorkspace: "열린 탭을 작업 공간으로 저장", replaceWorkspace: "지금 열린 탭으로 바꾸기", workspaceTabs: "탭 {0}개",
+  workspaces: "작업 공간", saveWorkspace: "열린 탭을 작업 공간으로 저장", replaceWorkspace: "지금 열린 탭으로 바꾸기", workspaceTabs: "탭 {0}개", switchWorkspace: "이 작업 공간으로 전환", addWorkspaceTabs: "열린 탭 옆에 추가", workspaceNameTaken: "같은 이름의 작업 공간이 있습니다: {0}",
   resumeCopy: "복사 또는 이어받기…", resumeCopyHelp: "선택한 항목 {0}개를 복사합니다. 이미 일치하는 파일은 건너뛰고 충돌은 결과에 표시합니다.",
   copyDestination: "대상 폴더 경로", copyChecksum: "SHA-256으로 검증", copyProgress: "파일 {0}개 완료 · {1} 복사",
   copyResults: "{0}개 복사 · {1}개 건너뜀 · 문제 {2}개", copyPaused: "복사 중단됨", copyRetry: "다시 실행",

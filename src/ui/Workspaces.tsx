@@ -1,3 +1,4 @@
+import { signal } from "@preact/signals";
 import { useRef, useState } from "preact/hooks";
 import { t } from "../i18n";
 import { useFold } from "../motion";
@@ -17,6 +18,19 @@ function openTabs(tab: Tab) {
     active: Math.max(0, tabs.value.findIndex(({ id }) => id === tab.id)),
   };
 }
+
+/** The workspace this window last switched to or saved, which the open tabs stand for. */
+const current = signal<string | null>(null);
+
+const sameName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "accent" }) === 0;
+
+const switchTo = (item: Workspace) =>
+  void openWorkspace(item.tabs, item.active, false, () => (current.value = item.key)).catch(fail);
+
+const forget = (key: string) => {
+  removeItem(key);
+  if (current.peek() === key) current.value = null;
+};
 
 /** Each tab of a workspace on a line of its own, for its tooltip. */
 const outline = (item: Workspace) =>
@@ -50,11 +64,19 @@ export function WorkspacesSection({ tab }: { tab: Tab }) {
     setEditing(null);
     const named = name?.trim();
     if (key === null || !named) return;
+    const taken = items.find((item) => item.key !== key && sameName(item.name, named));
     try {
-      if (key === "") {
-        saveItem({ kind: "workspace", name: named, ...openTabs(tab) });
-        notify(named + " ✓");
-      } else updateItem(key, { name: named });
+      if (key !== "") {
+        if (taken) notify(t("workspaceNameTaken", named));
+        else updateItem(key, { name: named });
+        return;
+      }
+      // Saving under a name in use keeps the open tabs there.
+      if (taken) {
+        updateItem(taken.key, openTabs(tab));
+        current.value = taken.key;
+      } else current.value = saveItem({ kind: "workspace", name: named, ...openTabs(tab) });
+      notify(named + " ✓");
     } catch (error) { fail(error); }
   };
 
@@ -72,10 +94,14 @@ export function WorkspacesSection({ tab }: { tab: Tab }) {
     e.preventDefault();
     e.stopPropagation();
     openAt(e.clientX, e.clientY, [
-      { label: t("open"), icon: "open", main: true, run: () => openWorkspace(item.tabs, item.active).catch(fail) },
+      { label: t("switchWorkspace"), icon: "open", main: true, run: () => switchTo(item) },
+      { label: t("addWorkspaceTabs"), icon: "add", run: () => void openWorkspace(item.tabs, item.active, true).catch(fail) },
       { label: t("rename"), icon: "rename", run: () => startRenaming(item.key), line: true },
-      { label: t("replaceWorkspace"), icon: "refresh", run: () => updateItem(item.key, openTabs(tab)) },
-      { label: t("removeNamed"), icon: "trash", run: () => removeItem(item.key), line: true },
+      { label: t("replaceWorkspace"), icon: "refresh", run: () => {
+        updateItem(item.key, openTabs(tab));
+        current.value = item.key;
+      } },
+      { label: t("removeNamed"), icon: "trash", run: () => forget(item.key), line: true },
     ], undefined, (e.currentTarget as HTMLElement).querySelector<HTMLElement>(".place") ?? undefined);
   };
 
@@ -122,9 +148,9 @@ export function WorkspacesSection({ tab }: { tab: Tab }) {
               {items.map((item) => (
                 <li key={item.key}>
                   <div class="entry" onContextMenu={(e) => itemMenu(e, item)}>
-                    {editing === item.key ? editor(item.name) : <>
-                      <button class="place" title={outline(item)}
-                        onClick={() => void openWorkspace(item.tabs, item.active).catch(fail)}
+                    {editing === item.key ? editor(item.name) : (
+                      <button class="place" title={outline(item)} aria-current={current.value === item.key ? "true" : undefined}
+                        onClick={() => switchTo(item)}
                         onKeyDown={(e) => {
                           if (e.key !== "F2" || e.altKey || e.ctrlKey) return;
                           e.preventDefault();
@@ -135,11 +161,7 @@ export function WorkspacesSection({ tab }: { tab: Tab }) {
                         <span class="text">{item.name}</span>
                         <span class="tab-count" aria-label={t("workspaceTabs", item.tabs.length)}>{item.tabs.length}</span>
                       </button>
-                      <button class="pin remove" title={t("removeNamed")} aria-label={`${t("removeNamed")} ${item.name}`}
-                        onClick={() => removeItem(item.key)}>
-                        <Glyph name="close" />
-                      </button>
-                    </>}
+                    )}
                   </div>
                 </li>
               ))}

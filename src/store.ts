@@ -474,10 +474,20 @@ export async function newTab(path = active()?.path ?? home) {
   await addTab({ path, query: "" });
 }
 
-export async function openWorkspace(stops: readonly Stop[], focused: number) {
-  const restored: number[] = [];
-  for (const stop of stops) restored.push(await addTab(stop));
-  if (restored[focused] !== undefined) activeId.value = restored[focused];
+/**
+ * Opens a workspace's tabs in place of the open ones, which can be reopened as closed tabs,
+ * or after them if `keep` is set. `opened` runs once no unsaved edit holds the switch back.
+ */
+export async function openWorkspace(stops: readonly Stop[], focused: number, keep = false, opened?: () => void) {
+  const old = keep ? [] : tabs.peek();
+  if (old.some((tab) => holding(tab.id, () => void openWorkspace(stops, focused, keep, opened).catch(fail)))) return;
+  opened?.();
+  const first = tabs.peek().length;
+  // Each tab is placed at once, so they keep their order while they load.
+  const loading = Promise.all(stops.map((stop) => addTab(stop)));
+  activeId.value = tabs.peek()[first + focused]?.id ?? activeId.peek();
+  for (const tab of old) closeTab(tab.id);
+  await loading;
 }
 
 async function pack(id: number): Promise<Handoff | null> {

@@ -27,9 +27,12 @@ if (typeof window !== "undefined") window.addEventListener("storage", (event) =>
   if (!event.key || event.key.startsWith(prefix)) savedItems.value = read();
 });
 
+/** Returns the key it is kept under. */
 export function saveItem(item: Item) {
-  localStorage.setItem(prefix + crypto.randomUUID(), JSON.stringify(item));
+  const key = prefix + crypto.randomUUID();
+  localStorage.setItem(key, JSON.stringify(item));
   savedItems.value = read();
+  return key;
 }
 
 /** Changes what is kept under a key, such as a workspace's name or tabs. */
