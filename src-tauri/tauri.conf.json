@@ -21,7 +21,7 @@
         "dragDropEnabled": true,
         "decorations": false,
         "scrollBarStyle": "fluentOverlay",
-        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-low-end-device-mode"
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-low-end-device-mode --no-proxy-server"
       }
     ],
     "security": {
