@@ -907,52 +907,6 @@ impl Scan {
         Ok(Chart { scan: self.id, focus: self.view(&tree, focus), arcs })
     }
 
-    /// Largest matching items below `focus`. `direct` limits to its children.
-    pub fn top(
-        &self,
-        focus: NodeId,
-        kind: Kind,
-        direct: bool,
-        before: Option<i64>,
-        limit: usize,
-    ) -> Result<Vec<NodeId>> {
-        let tree = self.read();
-        Self::check(&tree, focus)?;
-        let mut hits = Vec::new();
-        let mut stack = vec![focus];
-        while let Some(id) = stack.pop() {
-            for c in tree.children(id) {
-                let n = &tree.nodes[c];
-                let old = before.is_none_or(|t| n.modified != NO_TIME && n.modified < t);
-                if n.kind == kind && n.size > 0 && old {
-                    hits.push(c);
-                }
-                if !direct && n.kind == Kind::Dir {
-                    stack.push(c);
-                }
-            }
-        }
-        Ok(largest(&tree, hits, limit))
-    }
-
-    /// Sum of the given nodes, counting nested ones once.
-    pub fn combined_size(&self, ids: &[NodeId]) -> u64 {
-        let tree = self.read();
-        let set: std::collections::HashSet<_> =
-            ids.iter().copied().filter(|i| (*i as usize) < tree.nodes.len()).collect();
-        let nested = |id: NodeId| {
-            let mut at = id;
-            while at != ROOT {
-                at = tree.nodes[at].parent;
-                if set.contains(&at) {
-                    return true;
-                }
-            }
-            false
-        };
-        set.iter().filter(|i| !nested(**i)).map(|i| tree.nodes[*i].size).sum()
-    }
-
     /// Compares a scanned item with the disk, without opening its contents.
     pub fn presence(&self, id: NodeId) -> Result<Presence> {
         let (path, kind, size, modified) = {

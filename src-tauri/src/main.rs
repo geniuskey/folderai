@@ -21,7 +21,7 @@ use folderai_core::cloud;
 use folderai_core::git::{self, Repos};
 use folderai_core::network;
 use folderai_core::edit;
-use folderai_core::ai::{self, Answer};
+use folderai_core::ai;
 use folderai_core::history::{self, Available, History, Preview};
 use folderai_core::icon::{self, Icon};
 use folderai_core::image_info::{self, ImageInfo};
@@ -1774,23 +1774,6 @@ async fn ai_models(app: State<'_, Shared>, endpoint: String, headers: String) ->
     pool(app, move |_| ai::models(&endpoint, &headers)).await
 }
 
-#[tauri::command]
-async fn ai_ask(
-    app: State<'_, Shared>,
-    scan: u64,
-    node: NodeId,
-    question: String,
-    korean: bool,
-) -> Result<Answer> {
-    pool(app, move |app| {
-        let settings = lock(&app.settings).ai.clone();
-        let now_ms = now_ms();
-        let scan = app.scan(scan)?;
-        ai::ask(&scan, node, &ai::Request { settings: &settings, question: &question, korean, now_ms })
-    })
-    .await
-}
-
 /// An id to follow and cancel a request to the assistant by.
 #[tauri::command]
 async fn agent_start(app: State<'_, Shared>) -> Result<u64> {
@@ -2434,7 +2417,6 @@ fn main() {
             agent_pending,
             agent_decide,
             ai_models,
-            ai_ask,
             tags_list,
             tags_of,
             tags_assign,

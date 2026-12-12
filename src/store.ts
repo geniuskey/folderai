@@ -4,7 +4,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
 import type {
-  AgentEvent, AgentReply, Answer, AppError, ArcData, ChartData, Chosen, Clip, CompareOptions, CompareSummary, CompareView, Draft, Drive, Favorite, GitView, Group, GroupBy, History, Located, MenuCommand, MenuTarget, Mode, NewType, OnConflict, PastePlan, PathKey, Place, PlanStep, Preview, Report, Row,
+  AgentEvent, AgentReply, AppError, ArcData, ChartData, Chosen, Clip, CompareOptions, CompareSummary, CompareView, Draft, Drive, Favorite, GitView, Group, GroupBy, History, Located, MenuCommand, MenuTarget, Mode, NewType, OnConflict, PastePlan, PathKey, Place, PlanStep, Preview, Report, Row,
   Rule, SearchSummary, Settings, SortBy, Status, Summary, SyncPlan, TrashPlan, Turn, Update,
 } from "./api";
 import { withIds } from "./batchRename";
@@ -74,10 +74,6 @@ export type Tab = Stop & {
   locating: boolean;
   /** Item selected across list, tree and chart. */
   node: Located | null;
-  question: string;
-  asking: boolean;
-  answer: Answer | null;
-  aiError: AppError | null;
   chat: Message[];
   /** The earlier part of the chat in a folder, summed up by the model. */
   summary: ChatSummary | null;
@@ -451,7 +447,7 @@ export const ungroupFavorites = (at: number) => changeFavorites((list) => ungrou
 
 /** What a tab keeps when it moves to another window, or comes back. */
 type Handoff = Partial<
-  Pick<Tab, "back" | "forward" | "sort" | "desc" | "view" | "iconSize" | "group" | "analysis" | "order" | "scan" | "question" | "answer" | "chat" | "summary" | "prompt" | "attached">
+  Pick<Tab, "back" | "forward" | "sort" | "desc" | "view" | "iconSize" | "group" | "analysis" | "order" | "scan" | "chat" | "summary" | "prompt" | "attached">
 > & Stop & { selected?: PathKey[] };
 
 /** Opens a tab at `index`, or after the last one. */
@@ -462,7 +458,7 @@ async function addTab({ selected, ...kept }: Handoff, index = tabs.peek().length
     id, place: null, back: [], forward: [], search: null, listing: null, total: 0, error: null, loading: true,
     sort, desc, view, iconSize: iconSizeIn(view, size), group, groups: [], selected: new Set(), anchor: 0, cursor: 0, still: false, contains: null,
     analysis: false,
-    order: null, scan: null, scanStarting: null, focus: null, locating: false, node: null, question: "", asking: false, answer: null, aiError: null,
+    order: null, scan: null, scanStarting: null, focus: null, locating: false, node: null,
     chat: [], summary: null, compacting: false, prompt: "", agent: null, queued: [], attached: [], onlySelected: true, git: null,
     ...kept,
   };
@@ -488,11 +484,11 @@ async function pack(id: number): Promise<Handoff | null> {
   const selected = await selectedPaths(id).catch(() => []);
   const tab = getTab(id);
   if (!tab) return null;
-  const { path, query, back, forward, sort, desc, view, iconSize, group, analysis, order, scan, question, answer, summary, prompt, attached } = tab;
+  const { path, query, back, forward, sort, desc, view, iconSize, group, analysis, order, scan, summary, prompt, attached } = tab;
   // What is still running only reports back to this window.
   const chat = tab.chat.map((m): Message => (m.reply || m.error ? m : { ...m, error: { code: "cancelled", detail: "" } }));
   return {
-    path, query, back, forward, sort, desc, view, iconSize, group, analysis, order, scan, question, answer, chat, summary, prompt,
+    path, query, back, forward, sort, desc, view, iconSize, group, analysis, order, scan, chat, summary, prompt,
     attached, selected,
   };
 }
@@ -632,7 +628,7 @@ async function park() {
   const list = tabs.peek();
   const working = busy.peek() || job.peek() || dialog.peek() || renaming.peek() || renamingPlace.peek() || held.peek()
     || panes.peek() || comparing.peek() || [...keepers].some((busy) => busy())
-    || list.some((x) => x.agent || x.compacting || x.asking || x.queued.length);
+    || list.some((x) => x.agent || x.compacting || x.queued.length);
   if (working) return;
   const packed = await Promise.all(list.map((x) => pack(x.id)));
   if (packed.some((x) => !x)) return;
@@ -2264,19 +2260,6 @@ export async function placeShellMenu(
 }
 
 // ---- AI
-
-export async function ask(id: number, question: string) {
-  const tab = getTab(id);
-  if (!tab?.scan || !tab.focus || !question.trim()) return;
-  const current = begin(id, "ask");
-  patch(id, { asking: true, question, answer: null, aiError: null });
-  try {
-    const answer = await api.aiAsk(tab.scan.scan, tab.focus.id, question, locale.peek() === "ko");
-    if (current()) patch(id, { answer, asking: false });
-  } catch (e) {
-    if (current()) patch(id, { aiError: asError(e), asking: false });
-  }
-}
 
 /** Checks the disk before pointing at an item from an answer. */
 export async function showAnswerItem(id: number, scan: number, node: number) {

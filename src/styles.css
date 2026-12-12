@@ -603,18 +603,7 @@ dialog.app-picker { height: min(560px, 86vh); }
 .details > :only-child { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .details .path { user-select: text; }
 
-.ai { max-height: min(250px, 26vh); overflow: auto; border-top: 1px solid var(--line); padding: 10px 16px; background: var(--raised); }
-.ai.off { display: flex; flex-wrap: wrap; gap: 2px 8px; color: var(--muted); }
-.ai form { display: flex; align-items: center; gap: 8px; }
-.ai form label { font-weight: 600; }
-.ai form input { flex: 1; }
-.examples { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.ai p { margin: 8px 0; user-select: text; }
 .chip { border-color: var(--accent); padding: 0 7px; color: var(--accent); }
-.pick { display: grid; grid-template-columns: minmax(0, 1.2fr) 80px minmax(0, 1fr); gap: 10px; width: 100%; text-align: left; }
-.pick strong { text-align: right; font-weight: 600; }
-.pick .muted { overflow: hidden; text-overflow: ellipsis; }
-.pick.selected { background: var(--select); }
 
 .menu {
   position: fixed; z-index: 20; min-width: 200px; max-width: min(420px, 90vw); max-height: calc(100vh - 8px); overflow: hidden auto;
@@ -1105,8 +1094,6 @@ pre.wrap .hl .c { contain-intrinsic-width: auto 0px; }
   .scanline { flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; }
   .scaninfo { order: 1; flex: 1 0 100%; }
   .total strong { font-size: 16px; }
-  .ai { padding: 6px 12px; }
-  .examples { display: none; }
 }
 /* With animations off, as set or as the system asks: nothing moves, and a bar of unknown progress stands full. */
 :root[data-motion="off"] *, :root[data-motion="off"] ::before, :root[data-motion="off"] ::after { animation: none !important; transition: none !important; }
@@ -1114,7 +1101,7 @@ pre.wrap .hl .c { contain-intrinsic-width: auto 0px; }
 @media (forced-colors: active) {
   .rows::-webkit-scrollbar-track { forced-color-adjust: none; background: Canvas; }
   .rows::-webkit-scrollbar-thumb { forced-color-adjust: none; background: ButtonText; border-color: Canvas; }
-  .row.selected, .pick.selected, .entry.on, .drive:focus, .option[aria-selected="true"] {
+  .row.selected, .entry.on, .drive:focus, .option[aria-selected="true"] {
     forced-color-adjust: none; background: Highlight; color: HighlightText;
   }
   .arc, .label, .bar, .usage, .file-icon { forced-color-adjust: none; }

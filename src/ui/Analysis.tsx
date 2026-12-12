@@ -9,7 +9,6 @@ import {
   cancelScan, chart as chartData, chartMatches, dialog, enterNode, panes, selectNode, showOther, startScan, tick,
 } from "../store";
 import type { Tab } from "../store";
-import { AiPanel } from "./AiPanel";
 import { Compare } from "./Compare";
 import { SpaceTools } from "./Space";
 import { Glyph } from "./Icon";
@@ -71,7 +70,6 @@ export function Analysis({ tab: actual }: { tab: Tab }) {
       )}
       {/* Stays mounted during a rescan, so typing is not interrupted. */}
       {tab.scan && <SpaceTools key={tab.id} tab={tab} />}
-      {tab.scan && <AiPanel tab={tab} />}
     </section>
   );
 }

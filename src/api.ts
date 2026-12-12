@@ -472,19 +472,6 @@ export type Report = {
   done: number; skipped: number; cancelled: boolean; failures: Failure[]; created: PathKey[];
   movedFolders?: [PathKey, PathKey][];
 };
-export type Pick = { item: Located; relative: string; reason: string | null };
-export type Answer = {
-  scan: number;
-  focus: number;
-  text: ({ type: "text"; text: string } | { type: "item"; id: number })[] | null;
-  picks: Pick[];
-  candidates: Pick[];
-  pickedBytes: number;
-  targetBytes: number | null;
-  rejected: number;
-  partial: boolean;
-  stale: boolean;
-};
 
 /** One change that the assistant suggests. The app checked it, but has not made it. */
 export type Step = {
@@ -857,8 +844,6 @@ export const api = {
   /** Runs only the steps at these positions, or none of them for `null`, which ends the request. */
   agentDecide: (job: number, picked: number[] | null) => invoke<void>("agent_decide", { job, picked }),
   aiModels: (endpoint: string, headers: string) => invoke<string[]>("ai_models", { endpoint, headers }),
-  aiAsk: (scan: number, node: number, question: string, korean: boolean) =>
-    invoke<Answer>("ai_ask", { scan, node, question, korean }),
   /** The latest release on GitHub, if it is newer than this app. */
   updateCheck: () => invoke<Update | null>("update_check"),
   /** Downloads it as job `job` (from `agentStart`), starts the installer and closes the app. */

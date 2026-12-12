@@ -202,16 +202,6 @@ fn presence_notices_edits_and_moves() {
     assert_eq!(s.presence(id).unwrap(), Presence::Missing);
 }
 
-#[test]
-fn combined_size_counts_nested_items_once() {
-    let tmp = tempfile::tempdir().unwrap();
-    write(&tmp.path().join("a/x"), 70);
-    write(&tmp.path().join("y"), 5);
-    let s = scan(tmp.path());
-    let id = |p: &str| s.locate(&tmp.path().join(p)).unwrap();
-    assert_eq!(s.combined_size(&[id("a"), id("a/x"), id("y"), 9999]), 75);
-}
-
 #[cfg(unix)]
 #[test]
 fn links_are_skipped_and_recorded() {
