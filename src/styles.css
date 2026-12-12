@@ -200,14 +200,14 @@ small { font-size: 12px; }
 .search .icon.smart .glyph { font-size: 14px; }
 /* Beside the search box, as tall as it: a scope that lights up while it holds. */
 .all-drives {
-  display: inline-flex; align-items: center; gap: 6px; flex: none; height: 28px; margin-left: 4px; padding: 0 10px 0 8px;
-  border-color: var(--edge); border-radius: 14px; background: var(--field); color: var(--muted); font-size: 12px;
+  display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; margin-left: 4px; padding: 0;
+  border-color: var(--edge); border-radius: 14px; background: var(--field); color: var(--muted);
 }
 .all-drives .line-art { width: 15px; height: 15px; }
 .all-drives:hover:not(:disabled) { background: var(--field); border-color: var(--accent); color: var(--ink); }
 .all-drives:hover:not(:disabled) .line-art { color: var(--accent); }
 .all-drives.on, .all-drives.on:hover:not(:disabled) {
-  border-color: transparent; background: color-mix(in srgb, var(--accent) 14%, var(--field)); color: var(--accent); font-weight: 600;
+  border-color: transparent; background: color-mix(in srgb, var(--accent) 14%, var(--field)); color: var(--accent);
 }
 .filter-chips { flex-wrap: wrap; gap: 4px; padding: 3px 8px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .filter-chip {
@@ -450,7 +450,7 @@ dialog.app-picker { height: min(560px, 86vh); }
 .rows:focus-visible .row.cursor { border-color: var(--accent); }
 .row.cut .file-icon { opacity: 0.5; }
 .split .list { container-type: inline-size; border-right: 1px solid var(--line); }
-.head .share { align-items: center; padding: 4px 8px 0; color: var(--header); }
+.head .share { align-items: center; color: var(--header); }
 .row .share { display: flex; align-items: center; gap: 8px; }
 .row .share .bar { flex: 1; }
 .row .share .pct { width: 44px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }

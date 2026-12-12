@@ -835,7 +835,14 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
         {analysis ? (
           <>
             {header("name", null)}
-            <div class="cell share" role="columnheader"><span>{t("shareColumn")}</span>{columnEdge("share", true)}</div>
+            <div class="cell share" role="columnheader" aria-sort={tab.sort === "size" ? (tab.desc ? "descending" : "ascending") : "none"}>
+              {/* Every share is of the same whole, so it goes as the size does. */}
+              <button onClick={() => void setSort(tab.id, "size")}>
+                {tab.sort === "size" && <Glyph name={tab.desc ? "down" : "ascending"} />}
+                <span class="text">{t("shareColumn")}</span>
+              </button>
+              {columnEdge("share", true)}
+            </div>
             {header("size", "left")}
             {recent && <div class="cell trend" role="columnheader"><span>{t("trendColumn")}</span>{columnEdge("trend", true)}</div>}
           </>

@@ -195,8 +195,8 @@ export function SearchBox({ tab }: { tab: Tab }) {
       )}
     </div>
     <button class={everywhere ? "all-drives on" : "all-drives"} type="button"
-      aria-pressed={everywhere} title={`${t("allDrivesSearch")} (Ctrl+Shift+F)`} onClick={all}>
-      <DrivesArt /><span>{t("allDrives")}</span>
+      aria-pressed={everywhere} aria-label={t("allDrives")} title={`${t("allDrivesSearch")} (Ctrl+Shift+F)`} onClick={all}>
+      <DrivesArt />
     </button>
     {tab.query && tab.query === text.trim() && !busy && <SaveItem key={JSON.stringify([tab.path, tab.query])} item={{ kind: "search", path: tab.path, query: tab.query, name: tab.query, folder: tab.place ? placeName(tab.place) : undefined, display: tab.place?.display }} />}
     </>
