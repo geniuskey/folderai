@@ -979,7 +979,10 @@ try {
 
     await rescan();
     await page.waitForFunction(() => document.querySelector("#chart")?.dataset.bytes === "5");
-    // Saved results come first, and the disk is read again right after.
+    // The bar shows the totals of the folder the chart is in, and the whole scan at its top.
+    await page.waitForSelector('.scanbar[data-bytes="5"]');
+    await page.click("#chart-center");
+    await waitAt(root);
     await page.waitForSelector(`.scanbar[data-bytes="${EXPECTED - 2 * MB}"]`);
     assert.equal(await page.locator(".scanbar").getAttribute("data-stale"), "false");
   });
