@@ -78,6 +78,11 @@ small { font-size: 12px; }
 .folder-art .back { fill: #e0a024; }
 .folder-art .front { fill: #ffc83d; }
 .folder-art .shine { stroke: #ffe08a; stroke-width: 0.8; stroke-linecap: round; }
+.group-art { display: block; width: 100%; height: 100%; }
+.group-art .rear { fill: #c98a14; }
+.group-art .back { fill: #e0a024; }
+.group-art .front { fill: #ffc83d; }
+.group-art .shine { stroke: #ffe08a; stroke-width: 0.8; stroke-linecap: round; }
 /* The arrow Explorer puts on links. */
 .file-icon.link::after {
   content: "\e8ad"; position: absolute; bottom: -1px; left: -1px; width: 45%; max-width: 24px; aspect-ratio: 1;
@@ -146,6 +151,10 @@ small { font-size: 12px; }
 .toolbar { position: relative; z-index: 4; grid-area: tools; background: var(--raised); }
 .line { display: flex; align-items: center; gap: 2px; padding: 3px 6px; }
 .toolbar .line { border-bottom: 1px solid var(--line); }
+/* Every line of tools is as tall, whatever it holds. */
+.toolbar .line:not(.filter-chips) { height: 35px; }
+.toolbar .save-item { display: flex; flex: none; margin-left: 4px; }
+.toolbar .save-item > button { width: 30px; height: 28px; min-height: 0; padding: 0; }
 .toolbar .icon { width: 30px; height: 28px; flex: none; }
 .toolbar .icon .glyph { font-size: 14px; }
 .commands { display: flex; align-items: center; gap: 1px; flex: none; margin-left: 4px; overflow: hidden; }

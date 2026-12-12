@@ -13,7 +13,7 @@ import {
   newTab, placeFavorites, placeName, renamingGroup, renamingPlace, ungroupFavorites, fail, isFixed, isRecent, onAppFavorites, showAppFavorites, showRecent, newWindow, notify, placeAt, placeProperties, reveal, settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
 } from "../store";
 import type { Section, Tab } from "../store";
-import { dropOn, FileIcon, Glyph, placeIcon, rowIcon } from "./Icon";
+import { dropOn, FileIcon, Glyph, GroupArt, placeIcon, rowIcon } from "./Icon";
 import type { Icon } from "./Icon";
 import { networkItems, openAt, openComputerMenu, openNetworkMenu, openPlaceMenu, sidebarVisibilityItems } from "./Menu";
 import { NameEditor } from "./NameEditor";
@@ -210,7 +210,7 @@ function GroupBranch({ tab, group, at }: { tab: Tab; group: FavoriteGroup; at: n
         </button>
         {renamingGroup.value === at ? (
           <span class="place">
-            <span class="glyph-icon"><Glyph name="folder" /></span>
+            <GroupArt />
             <NameEditor key={group.name} text={group.name} whole done={endRenameGroup} />
           </span>
         ) : (
@@ -232,7 +232,7 @@ function GroupBranch({ tab, group, at }: { tab: Tab; group: FavoriteGroup; at: n
               e.stopPropagation();
             }}
           >
-            <span class="glyph-icon"><Glyph name="folder" /></span>
+            <GroupArt />
             <span class="text">{group.name}</span>
           </button>
         )}
