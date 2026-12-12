@@ -923,6 +923,7 @@ mod imp {
         match code {
             ERROR_SUCCESS => Ok(()),
             ERROR_CANCELLED => Err(Code::Cancelled.into()),
+            windows::Win32::Foundation::ERROR_SESSION_CREDENTIAL_CONFLICT => Err(Error::new(Code::CredentialConflict, unc)),
             c => Err(Error::new(Code::OpenFailed, format!("{unc}: {}", std::io::Error::from_raw_os_error(c.0 as i32)))),
         }
     }

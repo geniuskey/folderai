@@ -421,6 +421,7 @@ saveRecipe: "Save organizing request", savedRecipes: "Saved organizing requests"
   driveLetter: "Drive letter", noDriveLetter: "None (add to Network)",
   networkLocationHelp: "Enter a WebDAV address starting with https:// or a shared folder such as \\\\server\\share. Windows asks for and keeps any name and password; the app never stores them. Without a drive letter it goes under Network in the navigation pane; with one, it reconnects when you sign in.",
   err_webClient: "Connecting to WebDAV needs Windows' WebClient service to be running. Start WebClient in the Services app (services.msc), or run `sc config WebClient start= auto` and `net start WebClient` in an administrator terminal, then try again.",
+  err_credentialConflict: "This server is already connected under another account. Windows allows one account per server name, so the app also tried its IP address, which failed too. Enter the server's full name (such as server.example.local), or disconnect the other connection, and try again.",
   shareAddress: "Shared folder address",
   shareHelpMac: "Enter smb://server/share or \\\\server\\share. macOS asks for any name and password and keeps them in the Keychain; the app never stores them. It is mounted under /Volumes and goes under Network in the navigation pane.",
   shareHelpLinux: "Enter smb://server/share or \\\\server\\share. The desktop asks for any name and password and keeps them in its keyring; the app never stores them. It is mounted through GVfs and goes under Network in the navigation pane.",

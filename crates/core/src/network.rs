@@ -279,8 +279,35 @@ fn reach_unc(window: isize, text: &str) -> Result<Option<PathKey>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => {}
     }
-    platform::connect_network(window, &share_root(&remote.unc), None)?;
-    Ok(Some(PathKey(path)))
+    let unc = connect_server(&remote.unc, |unc| platform::connect_network(window, &share_root(unc), None))?;
+    Ok(Some(PathKey(PathBuf::from(unc))))
+}
+
+/// Connects `unc`, or the same place by the server's IPv4 address when
+/// Windows already has a session with the server under another name and
+/// password: it keeps one per server name, and the address counts as
+/// another. The UNC path that was connected comes back.
+fn connect_server(unc: &str, connect: impl Fn(&str) -> Result<()>) -> Result<String> {
+    match connect(unc) {
+        Err(e) if e.code == Code::CredentialConflict => {
+            let other = by_address(unc).ok_or(e)?;
+            connect(&other)?;
+            Ok(other)
+        }
+        connected => connected.map(|()| unc.to_owned()),
+    }
+}
+
+/// `\\server\share\folder` as `\\192.0.2.1\share\folder`. `None` when the
+/// server is named by its address already, is a WebDAV site, or does not resolve.
+fn by_address(unc: &str) -> Option<String> {
+    use std::net::{IpAddr, ToSocketAddrs};
+    let (host, rest) = unc.strip_prefix(r"\\")?.split_once('\\')?;
+    if host.contains('@') || host.parse::<IpAddr>().is_ok() {
+        return None;
+    }
+    let ip = (host, 445).to_socket_addrs().ok()?.find(|a| a.is_ipv4())?.ip();
+    Some(format!(r"\\{ip}\{rest}"))
 }
 
 /// `\\server\share` of `\\server\share\folder`, which is what Windows connects to.
@@ -298,7 +325,7 @@ fn mount(window: isize, share: &Share) -> Result<PathKey> {
 
 fn connect_unc(window: isize, input: &str, letter: Option<char>) -> Result<Connected> {
     let remote = remote(input)?;
-    platform::connect_network(window, &remote.unc, letter).map_err(|e| {
+    let unc = connect_server(&remote.unc, |unc| platform::connect_network(window, unc, letter)).map_err(|e| {
         if remote.webdav && e.code != Code::Cancelled && !platform::web_client_running() {
             Error::new(Code::WebClient, e.detail)
         } else {
@@ -307,9 +334,9 @@ fn connect_unc(window: isize, input: &str, letter: Option<char>) -> Result<Conne
     })?;
     let path = PathKey(PathBuf::from(match letter {
         Some(l) => format!(r"{l}:\"),
-        None => remote.unc.clone(),
+        None => unc.clone(),
     }));
-    Ok(Connected { address: remote.unc, path })
+    Ok(Connected { address: unc, path })
 }
 
 #[cfg(test)]
@@ -378,6 +405,20 @@ mod tests {
         }
         assert_eq!(share_root(r"\\server\share\a\b"), r"\\server\share");
         assert_eq!(share_root(r"\\server\share"), r"\\server\share");
+    }
+
+    #[test]
+    fn servers_are_reached_again_by_their_address() {
+        assert_eq!(by_address(r"\\localhost\share\folder").as_deref(), Some(r"\\127.0.0.1\share\folder"));
+        assert_eq!(by_address(r"\\127.0.0.1\share"), None);
+        assert_eq!(by_address(r"\\host@SSL\DavWWWRoot"), None);
+        let tried = std::cell::RefCell::new(Vec::new());
+        let unc = connect_server(r"\\localhost\share", |unc| {
+            tried.borrow_mut().push(unc.to_owned());
+            if unc.contains("localhost") { Err(Error::new(Code::CredentialConflict, unc)) } else { Ok(()) }
+        });
+        assert_eq!(unc.unwrap(), r"\\127.0.0.1\share");
+        assert_eq!(tried.borrow().len(), 2);
     }
 
     #[test]

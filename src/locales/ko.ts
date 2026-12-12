@@ -416,6 +416,7 @@ saveRecipe: "정리 요청 저장", savedRecipes: "저장한 정리 요청", sav
   driveLetter: "드라이브 문자", noDriveLetter: "없음 (네트워크에 추가)",
   networkLocationHelp: "https://로 시작하는 WebDAV 주소나 \\\\서버\\공유 같은 공유 폴더를 입력하세요. 이름과 암호는 Windows가 묻고 보관하며, 앱은 저장하지 않습니다. 드라이브 문자 없이 연결하면 사이드바의 네트워크에 추가되고, 드라이브 문자를 고르면 로그인할 때 다시 연결됩니다.",
   err_webClient: "WebDAV에 연결하려면 Windows의 WebClient 서비스가 실행 중이어야 합니다. 서비스 앱(services.msc)에서 WebClient를 시작하거나, 관리자 터미널에서 `sc config WebClient start= auto`와 `net start WebClient`를 실행한 뒤 다시 시도하세요.",
+  err_credentialConflict: "이 서버에는 이미 다른 계정으로 연결되어 있습니다. Windows는 서버 이름 하나에 계정 하나만 쓸 수 있어 IP 주소로도 다시 시도했지만 실패했습니다. 서버의 전체 이름(예: server.example.local)으로 입력하거나, 기존 연결을 끊은 뒤 다시 시도하세요.",
   shareAddress: "공유 폴더 주소",
   shareHelpMac: "smb://서버/공유 또는 \\\\서버\\공유 형식으로 입력하세요. 이름과 암호는 macOS가 묻고 키체인에 보관하며, 앱은 저장하지 않습니다. /Volumes 아래에 연결되고 사이드바의 네트워크에 추가됩니다.",
   shareHelpLinux: "smb://서버/공유 또는 \\\\서버\\공유 형식으로 입력하세요. 이름과 암호는 데스크톱이 묻고 키링에 보관하며, 앱은 저장하지 않습니다. GVfs로 연결되고 사이드바의 네트워크에 추가됩니다.",
