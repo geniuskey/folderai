@@ -1,7 +1,7 @@
 /* Preview colors adapted from Notepad++'s default light and dark themes.
    Embedded code starts with its own palette, including scripts and styles inside HTML. */
 :where(.preview-text pre, .hl [class^="language-"]) {
-  --hl-ink: light-dark(#181818, #dcdccc);
+  --hl-ink: light-dark(#000000, #dcdccc);
   --hl-keyword: light-dark(#0000ff, #dfc47d);
   --hl-type: light-dark(#8000ff, #cedf99);
   --hl-builtin: var(--hl-type);
@@ -39,11 +39,14 @@
   --hl-class: var(--hl-ink);
 }
 [data-code-language="json"], .hl .language-json {
-  --hl-string: light-dark(#800000, #dcdccc);
-  --hl-boolean: light-dark(#087f67, #dfc47d);
+  --hl-attr: var(--hl-ink);
+  --hl-string: light-dark(#808080, #cc9393);
+  --hl-numeric: light-dark(#ff8000, #8cd0d3);
+  --hl-boolean: light-dark(#0000ff, #dfc47d);
   --hl-escape: light-dark(#0000ff, #dca3a3);
-  --hl-operator: light-dark(#181818, #aba978);
+  --hl-operator: light-dark(#000000, #aba978);
 }
+:is([data-code-language="json"], .hl .language-json) :is(.hljs-punctuation, .hljs-literal) { font-weight: 700; }
 [data-code-language="html"], [data-code-language="xml"], .hl .language-xml {
   --hl-tag: light-dark(#0000ff, #e3ceab);
   --hl-attr: light-dark(#c61818, #bec89e);
@@ -118,13 +121,13 @@
   --hl-variable: var(--hl-keyword);
 }
 
-.hl :is(.hljs-keyword, .hljs-log-info) { color: var(--hl-keyword); font-weight: 600; }
+.hl :is(.hljs-keyword, .hljs-log-info) { color: var(--hl-keyword); font-weight: 700; }
 .hl :is(.hljs-literal, .hljs-literal .hljs-keyword) { color: var(--hl-boolean); }
 .hl .hljs-built_in { color: var(--hl-builtin); }
 .hl .hljs-type { color: var(--hl-type); }
 .hl .hljs-title { color: var(--hl-title); }
 .hl .hljs-title.class_ { color: var(--hl-class); }
-.hl .hljs-section { color: var(--hl-section); font-weight: 600; }
+.hl .hljs-section { color: var(--hl-section); font-weight: 700; }
 .hl :is(.hljs-string, .hljs-template-tag) { color: var(--hl-string); }
 .hl :is(.hljs-char.escape_, .hljs-escape) { color: var(--hl-escape); }
 .hl :is(.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-log-warn) { color: var(--hl-numeric); }
@@ -144,6 +147,6 @@
 .hl .hljs-addition { background: light-dark(#ddffdd, #1f3d24); }
 .hl .hljs-deletion { background: light-dark(#ffdddd, #4b1f22); }
 .hl .hljs-emphasis { font-style: italic; }
-.hl :is(.hljs-strong, .hljs-log-error, .hljs-log-warn) { font-weight: 600; }
+.hl :is(.hljs-strong, .hljs-log-error, .hljs-log-warn) { font-weight: 700; }
 .hl .hljs-link { text-decoration: underline; }
 .hl .hljs-log-error { color: var(--danger); }

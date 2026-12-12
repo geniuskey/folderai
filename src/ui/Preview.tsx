@@ -721,7 +721,7 @@ function TextReader({ row, tab, force, quick = false }: { row: Row; tab: number;
           <Glyph name="wrap" />
         </button>
       </div>
-      <pre class={wrap ? "wrap" : ""} tabIndex={0} style={`--digits: ${String(code.lines).length}`}
+      <pre class={wrap ? "wrap" : ""} tabIndex={0} style={`--digits: ${String(code.lines).length}; --cols: ${code.cols}`}
         data-code-language={previewLanguage(code, row.name, row.ext)}>
         <code class="hl" dangerouslySetInnerHTML={{ __html: code.html }} />
       </pre>
@@ -748,7 +748,7 @@ const bitDepths = new Set(["System.Image.BitDepth", "kMDItemBitsPerSample"]);
 function Metadata({ row, image, dimensions, duration }: {
   row: Row; image: boolean; dimensions: [number, number] | null; duration: number | null;
 }) {
-  const [requested, setRequested] = useState(false);
+  const requested = layout.value.metadata;
   const [properties, setProperties] = useState<Property[] | null>(null);
   const [imageInfo, setImageInfo] = useState<ImageInfo | null>(null);
   useEffect(() => {
@@ -780,7 +780,8 @@ function Metadata({ row, image, dimensions, duration }: {
     )),
   ];
   return (
-    <details class="preview-metadata" onToggle={(e) => { if (e.currentTarget.open) setRequested(true); }}>
+    <details class="preview-metadata" open={requested}
+      onToggle={(e) => { if (e.currentTarget.open !== layout.peek().metadata) setLayout({ metadata: e.currentTarget.open }); }}>
       <summary><span aria-hidden="true" />{t("previewMetadata")}</summary>
       <div class="preview-metadata-body">
         <dl class="details-facts">

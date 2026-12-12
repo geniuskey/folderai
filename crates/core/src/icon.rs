@@ -36,8 +36,9 @@ impl Icon {
         Some((icon, args.get("size")?.parse::<u32>().ok()?.clamp(16, 256)))
     }
 
-    pub fn is_generic(&self) -> bool {
-        !matches!(self, Self::Path(_) | Self::Overlay(_) | Self::App(_))
+    /// Icons of types and of apps change rarely, unlike a single file's.
+    pub fn is_lasting(&self) -> bool {
+        !matches!(self, Self::Path(_) | Self::Overlay(_))
     }
 }
 
@@ -53,7 +54,7 @@ pub fn load(icon: &Icon, size: u32) -> Option<Arc<Vec<u8>>> {
         return Some(Arc::clone(hit));
     }
     let bmp = Arc::new(platform::icon(icon, size)?.into_bmp());
-    if icon.is_generic() {
+    if icon.is_lasting() {
         let mut cache = lock(&CACHE);
         let cache = cache.get_or_insert_default();
         if cache.values().map(|b| b.len()).sum::<usize>() + bmp.len() > CACHE_BYTES {

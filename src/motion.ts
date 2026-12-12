@@ -2,6 +2,8 @@ import { computed, effect, signal } from "@preact/signals";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { PathKey } from "./api";
 import { settings } from "./store";
+import { arcPath } from "./ui/sunburst";
+import { HEADER } from "./ui/treemap";
 
 // ---- Whether to move at all
 
@@ -515,43 +517,172 @@ export function useFlip(
 
 // ---- Going in and out of a chart
 
+/** How long a chart takes to zoom into a piece of it, or back out. */
+const ZOOM = 520;
+const ZOOM_EASING = "cubic-bezier(0.65, 0, 0.35, 1)";
+
+/** The chart as it was drawn, taken just before it is drawn for another folder. */
+export type ChartShot = { svg: SVGSVGElement; at: DOMRect; from: number; to: number; spot: DOMRect | null };
+
+/** A copy of the chart for the folder `from`, and where the piece of `to` was in it. */
+export function shootChart(svg: SVGSVGElement | null, from: number, to: number): ChartShot | null {
+  if (!svg || !animates()) return null;
+  const at = svg.getBoundingClientRect();
+  if (!seen(at)) return null;
+  const spot = svg.querySelector(`[data-id="${to}"]`)?.getBoundingClientRect() ?? null;
+  return { svg: svg.cloneNode(true) as SVGSVGElement, at, from, to, spot };
+}
+
+type Ring = { start: number; end: number; depth: number };
+type Rect = { x: number; y: number; width: number; height: number };
+
+const ringOf = (el: Element): Ring => ({ start: +el.getAttribute("data-start")!, end: +el.getAttribute("data-end")!, depth: +el.getAttribute("data-depth")! });
+const rectOf = (el: Element): Rect => ({
+  x: +el.getAttribute("x")!, y: +el.getAttribute("y")!, width: +el.getAttribute("width")!, height: +el.getAttribute("height")!,
+});
+/** Where a cell's items are drawn, below its name. `rect` is drawn a pixel inside the cell. */
+const itemsOf = (rect: Rect): Rect => {
+  const [x, y, w, h] = [rect.x - 1, rect.y - 1, rect.width + 2, rect.height + 2];
+  return h - HEADER - 2 >= 4 ? { x: x + 2, y: y + HEADER, width: w - 4, height: h - HEADER - 2 } : { x, y, width: w, height: h };
+};
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
+
+/** Attributes of a chart's pieces moved frame by frame, each piece left alone once the chart redraws it. */
+type Tween = { el: Element; name: string; final: string; at: (t: number) => string; wrote?: string };
+let tweening: (() => void) | null = null;
+
+function play(tweens: Tween[]) {
+  tweening?.();
+  // Counted from the first frame shown, so work done before it, such as
+  // drawing a long list, does not eat into the zoom.
+  let begun: number | null = null;
+  let frame = 0;
+  const step = (now: number) => {
+    const t = begun === null ? 0 : Math.min(1, (now - begun) / ZOOM);
+    if (begun === null && now > 0) begun = now;
+    const e = easeInOut(t);
+    for (const tw of tweens) {
+      if (tw.wrote !== undefined && tw.el.getAttribute(tw.name) !== tw.wrote) continue;
+      tw.wrote = t === 1 ? tw.final : tw.at(e);
+      tw.el.setAttribute(tw.name, tw.wrote);
+    }
+    frame = t < 1 ? requestAnimationFrame(step) : 0;
+    if (!frame) tweening = null;
+  };
+  tweening = () => {
+    cancelAnimationFrame(frame);
+    begun ??= 0;
+    step(begun + ZOOM);
+  };
+  step(0);
+}
+
+/** The copy of the chart that was, over the one drawn now, moving the way its pieces go as it fades. */
+function ghostOf(shot: ChartShot, kind: "treemap" | "sunburst", to: Keyframe, hide: (el: Element) => boolean) {
+  const frame = layer(`plot ${kind}`, shot.at);
+  frame.style.overflow = "hidden";
+  const copy = shot.svg;
+  for (const el of [copy, ...copy.querySelectorAll("*")]) {
+    if (el.classList.contains("arc") && hide(el)) el.setAttribute("visibility", "hidden");
+  }
+  for (const el of [copy, ...copy.querySelectorAll("*")]) {
+    for (const { name } of [...el.attributes]) {
+      if (name === "id") el.id = `was-${el.id}`;
+      else if (name === "href") el.setAttribute("href", `#was-${el.getAttribute("href")!.slice(1)}`);
+      else if (name === "role" || name.startsWith("aria-") || name.startsWith("data-")) el.removeAttribute(name);
+    }
+  }
+  copy.setAttribute("aria-hidden", "true");
+  Object.assign(copy.style, { width: "100%", height: "100%", display: "block", transformOrigin: "0 0" });
+  frame.append(copy);
+  removeAfter(frame, copy.animate([{ transform: "none", opacity: 1 }, { opacity: 0.6, offset: 0.35 }, { ...to, opacity: 0 }], {
+    duration: ZOOM, easing: ZOOM_EASING, fill: "forwards",
+  }));
+}
+
 /**
- * A chart just drawn for another folder: grown out of the piece that was
- * opened, or shrunk down into the piece of the one come back out of.
+ * A chart just drawn for another folder. Going in, the pieces of the folder
+ * opened spread out of its slice to fill the chart while the rest is pushed
+ * out of sight; coming back out, they gather back into the folder's slice
+ * as the pieces around it come back in.
  */
-export function zoomChart(chart: SVGElement | null, kind: "treemap" | "sunburst", way: "in" | "out", piece: Box | null) {
-  if (!animates() || !chart) return;
-  const box = chart.getBoundingClientRect();
+export function zoomChart(svg: SVGSVGElement | null, kind: "treemap" | "sunburst", shot: ChartShot | null) {
+  if (!animates() || !svg) return;
+  const box = svg.getBoundingClientRect();
   if (!seen(box)) return;
-  const timing: KeyframeAnimationOptions = { duration: 360, easing: SETTLE };
-  if (!piece || !seen(piece)) {
-    chart.animate([{ opacity: 0, transform: `scale(${way === "in" ? 0.9 : 1.1})` }, { opacity: 1, transform: "none" }], { ...timing, duration: 240 });
+  const opened = shot?.svg.querySelector(`.arc[data-id="${shot.to}"]`) ?? null;
+  const left = shot && !opened ? svg.querySelector(`.arc[data-id="${shot.from}"]`) : null;
+  if (!shot || (!opened && !left)) {
+    tweening?.();
+    svg.animate([{ opacity: 0, transform: "scale(0.96)" }, { opacity: 1, transform: "none" }], { duration: 240, easing: SETTLE });
     return;
   }
-  chart.style.transformOrigin = "0 0";
-  let from: string;
-  if (kind === "treemap") {
-    // The piece stands for the whole of the other folder.
-    const [sx, sy] = [piece.width / box.width, piece.height / box.height];
-    from = way === "in"
-      ? `translate(${piece.left - box.left}px, ${piece.top - box.top}px) scale(${sx}, ${sy})`
-      : `translate(${-(piece.left - box.left) / sx}px, ${-(piece.top - box.top) / sy}px) scale(${1 / sx}, ${1 / sy})`;
+  const way = opened ? "in" : "out";
+  const tweens: Tween[] = [];
+  const late = (el: Element | null, delay = 0.55) =>
+    el?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ZOOM * (1 - delay) + 80, delay: ZOOM * delay, easing: "ease-out", fill: "backwards" });
+
+  if (kind === "sunburst") {
+    const piece = ringOf((opened ?? left)!);
+    const span = piece.end - piece.start || 1;
+    const from = (r: Ring): Ring => way === "in"
+      ? { start: piece.start + span * r.start, end: piece.start + span * r.end, depth: r.depth + piece.depth }
+      : { start: clamp01((r.start - piece.start) / span), end: clamp01((r.end - piece.start) / span), depth: Math.max(0, r.depth - piece.depth) };
+    for (const el of svg.querySelectorAll(".arc")) {
+      const final = ringOf(el);
+      const was = from(final);
+      tweens.push({
+        el, name: "d", final: el.getAttribute("d")!,
+        at: (t) => arcPath({ start: lerp(was.start, final.start, t), end: lerp(was.end, final.end, t), depth: lerp(was.depth, final.depth, t) }),
+      });
+    }
+    late(svg.querySelector(".labels"));
+    svg.querySelector(".center")?.animate(
+      [{ transform: `scale(${way === "in" ? 0.4 : 1.3})`, opacity: 0 }, { transform: "none", opacity: 1 }],
+      { duration: ZOOM * 0.6, delay: ZOOM * 0.3, easing: SPRING, fill: "backwards" },
+    );
+    // Going in, the old chart swells away from the slice opened, without the
+    // pieces that now spread out of it; coming out, it sinks into the middle.
+    const spot = way === "in" && shot.spot ? center(shot.spot) : center(shot.at);
+    const [ox, oy] = [spot.x - shot.at.left, spot.y - shot.at.top];
+    const s = way === "in" ? 1.35 : 0.55;
+    const inside = (el: Element) => {
+      if (way !== "in") return false;
+      const r = ringOf(el);
+      return r.depth > piece.depth && r.start >= piece.start - 1e-9 && r.end <= piece.end + 1e-9;
+    };
+    ghostOf(shot, kind, { transform: `translate(${ox * (1 - s)}px, ${oy * (1 - s)}px) scale(${s})` }, inside);
   } else {
-    // Rings only grow from where the piece was, or shrink back toward it.
-    const spot = center(piece);
-    const [ox, oy] = [spot.x - box.left, spot.y - box.top];
-    const s = way === "in" ? 0.3 : 2.2;
-    from = `translate(${ox * (1 - s)}px, ${oy * (1 - s)}px) scale(${s})`;
+    const piece = itemsOf(rectOf((opened ?? left)!));
+    const [w, h] = [box.width, box.height];
+    const [kx, ky] = [piece.width / w, piece.height / h];
+    const from = (r: Rect): Rect => way === "in"
+      ? { x: piece.x + r.x * kx, y: piece.y + r.y * ky, width: r.width * kx, height: r.height * ky }
+      : { x: (r.x - piece.x) / kx, y: (r.y - piece.y) / ky, width: r.width / kx, height: r.height / ky };
+    for (const cell of svg.querySelectorAll("g")) {
+      const rect = cell.querySelector(".arc");
+      if (!rect) continue;
+      const final = rectOf(rect);
+      const was = from(final);
+      for (const name of ["x", "y", "width", "height"] as const) {
+        tweens.push({ el: rect, name, final: rect.getAttribute(name)!, at: (t) => lerp(was[name], final[name], t).toFixed(2) });
+      }
+      const text = cell.querySelector("text");
+      if (!text) continue;
+      const [tx, ty] = [+text.getAttribute("x")!, +text.getAttribute("y")!];
+      tweens.push({ el: text, name: "x", final: text.getAttribute("x")!, at: (t) => lerp(was.x + (tx - final.x), tx, t).toFixed(2) });
+      tweens.push({ el: text, name: "y", final: text.getAttribute("y")!, at: (t) => lerp(was.y + (ty - final.y), ty, t).toFixed(2) });
+      late(text, 0.45);
+    }
+    // The old map goes the way its pieces go: blown up past the frame from the
+    // cell opened, or shrunk down into the cell of the folder left.
+    const to = way === "in"
+      ? `translate(${-piece.x / kx}px, ${-piece.y / ky}px) scale(${1 / kx}, ${1 / ky})`
+      : `translate(${piece.x}px, ${piece.y}px) scale(${kx}, ${ky})`;
+    ghostOf(shot, kind, { transform: to }, () => false);
   }
-  // Grown past its frame, it is cut at the frame's edges.
-  const frame = chart.parentElement;
-  if (frame) frame.style.overflow = "clip";
-  const anim = chart.animate([{ transform: from, opacity: way === "in" ? 0.3 : 0 }, { transform: "none", opacity: 1 }], timing);
-  const done = () => {
-    chart.style.transformOrigin = "";
-    if (frame) frame.style.overflow = "";
-  };
-  void anim.finished.then(done, done);
+  play(tweens);
 }
 
 // ---- Icons changing size with the view

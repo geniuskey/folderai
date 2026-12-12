@@ -260,7 +260,7 @@ function ReportDialog({ d }: { d: Of<"report"> }) {
 function IssuesDialog({ d }: { d: Of<"issues"> }) {
   const [rows, setRows] = useState<{ issue: Issue; path: string }[]>([]);
   const load = () =>
-    api.scanIssues(d.scan, rows.length, 200).then((next) => setRows((r) => [...r, ...next]), () => {});
+    api.scanIssues(d.scan, d.node, rows.length, 200).then((next) => setRows((r) => [...r, ...next]), () => {});
   useEffect(() => void load(), []);
   return (
     <Modal

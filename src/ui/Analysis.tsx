@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
-import type { ArcData, ChartData, NodeView } from "../api";
+import type { ArcData, ChartData, NodeView, Scope } from "../api";
 import { bytes, dateTime, number, percent } from "../format";
 import { locale, t } from "../i18n";
 import { layout, setLayout } from "../layout";
@@ -18,14 +18,20 @@ import { fitText, FONT, measurer } from "./label";
 import { arcLabel, arcPath, CENTER, colorSlots, RING } from "./sunburst";
 import { HEADER, treemap } from "./treemap";
 import { Splitter } from "./Splitter";
-import { zoomChart } from "../motion";
+import { shootChart, zoomChart } from "../motion";
+import type { ChartShot } from "../motion";
 
 /** Size text that never shows an unreadable or skipped item as zero. */
 function nodeSize(n: NodeView): string {
   return n.coverage === "denied" || n.coverage === "skipped" ? t(n.coverage) : bytes(n.size);
 }
 
-export function Analysis({ tab }: { tab: Tab }) {
+export function Analysis({ tab: actual }: { tab: Tab }) {
+  // While another folder of the same scan is being found, the one before
+  // stays, so the chart can go from it to the next instead of starting over.
+  const kept = useRef<Tab["focus"]>(null);
+  if (actual.focus || !actual.locating || kept.current?.scan !== actual.scan?.scan) kept.current = actual.focus;
+  const tab = actual.focus === kept.current ? actual : { ...actual, focus: kept.current };
   const chart = chartData.value;
   const scan = tab.scan?.scan ?? null;
   const focus = tab.focus?.id ?? null;
@@ -42,7 +48,11 @@ export function Analysis({ tab }: { tab: Tab }) {
     };
   }, [scan, focus, live, tab.scan?.status]);
 
-  const shown = chartMatches(tab, chart) ? chart : null;
+  // The chart drawn stays until the next one comes.
+  const last = useRef<ChartData | null>(null);
+  if (chartMatches(tab, chart)) last.current = chart;
+  else if (last.current?.scan !== scan) last.current = null;
+  const shown = last.current;
   const slots = useMemo(() => colorSlots(shown), [shown]);
 
   return (
@@ -66,35 +76,64 @@ export function Analysis({ tab }: { tab: Tab }) {
   );
 }
 
+/** The totals of the folder the chart is in, or of the whole scan at its top. */
+function useScope(tab: Tab): Scope | null {
+  const s = tab.scan;
+  const scan = s?.scan ?? null;
+  const focus = tab.focus?.scan === scan ? tab.focus?.id ?? 0 : 0;
+  const live = tick.value;
+  const [scope, setScope] = useState<Scope | null>(null);
+  useEffect(() => {
+    if (scan === null || focus === 0) return;
+    let dropped = false;
+    api.scanScope(scan, focus).then((c) => {
+      if (!dropped) setScope(c);
+    }, () => {});
+    return () => {
+      dropped = true;
+    };
+  }, [scan, focus, live, s?.status]);
+  if (!s) return null;
+  if (focus !== 0 && scope) return scope;
+  return {
+    scan: s.scan, node: 0, size: s.size, files: s.files, dirs: s.dirs, partial: s.partial, issue: s.rootIssue,
+    issues: s.issues,
+  };
+}
+
 function ScanBar({ tab }: { tab: Tab }) {
   const s = tab.scan;
-  if (!s) return null;
-  const missed = Object.values(s.issues).reduce((a, b) => a + (b ?? 0), 0);
+  const scope = useScope(tab);
+  if (!s || !scope) return null;
+  const missed = Object.values(scope.issues).reduce((a, b) => a + (b ?? 0), 0);
   const status =
     s.status === "running" ? t("scanning") : s.status === "cancelled" ? t("scanCancelled") : t("scanDone");
   return (
     <div
-      class="scanbar" data-scan={s.scan} data-status={s.status} data-stale={s.stale} data-partial={s.partial}
-      data-bytes={s.size}
+      class="scanbar" data-scan={s.scan} data-node={scope.node} data-status={s.status} data-stale={s.stale}
+      data-partial={scope.partial} data-bytes={scope.size}
     >
       <div class="scanline">
         <span title={t("sizeSumHelp")} class="total">
           <span class="muted">{t("sizeSum")}</span>
-          <strong>{s.rootIssue === "denied" ? t("denied") : bytes(s.size)}</strong>
+          <strong>{scope.issue === "denied" && (scope.node === 0 || scope.files === 0) ? t("denied") : bytes(scope.size)}</strong>
         </span>
         <div class="scaninfo">
           <span class="state">
             <span class={`dot ${s.status}`} aria-hidden="true" />
             <span role="status">{status}</span>
-            {s.partial && s.status === "done" && <span class="badge">{t("partial")}</span>}
+            {scope.partial && s.status === "done" && <span class="badge">{t("partial")}</span>}
             {s.cached !== null && <span class="badge" title={t("scanCachedHelp")}>{t("scanCached", dateTime(s.cached))}</span>}
             {s.refreshing && <span class="badge">{t("scanRefreshing")}</span>}
             {s.live && s.status === "done" && !s.refreshing && <span class="note" title={t("scanLiveHelp")}>{t("scanLive")}</span>}
           </span>
-          <span class="muted">{t("scanStats", number(s.files), number(s.dirs), number(s.elapsedMs / 1000, 1))}</span>
-          {s.cloud ? <span class="muted">{t("cloudOnly", bytes(s.cloud))}</span> : null}
+          <span class="muted">{t("scanStats", number(scope.files), number(scope.dirs), number(s.elapsedMs / 1000, 1))}</span>
+          {s.cloud && scope.node === 0 ? <span class="muted">{t("cloudOnly", bytes(s.cloud))}</span> : null}
           {missed > 0 && (
-            <button class="link" onClick={() => (dialog.value = { type: "issues", scan: s.scan, total: missed })}>
+            <button
+              class="link"
+              onClick={() => (dialog.value = { type: "issues", scan: s.scan, node: scope.node, total: missed })}
+            >
               {t("issuesFound", number(missed))}
             </button>
           )}
@@ -137,22 +176,25 @@ function Chart({ tab, chart, slots }: ChartProps) {
     return () => observer.disconnect();
   }, [view]);
 
-  // Going into a folder grows its chart out of the piece that was clicked, and
-  // coming back out shrinks the chart down into the piece of the folder left.
-  const opened = useRef<{ id: number; at: DOMRect } | null>(null);
+  // Going into a folder spreads its pieces out of the one clicked, and coming
+  // back out gathers them back into the piece of the folder left.
   const drawnFocus = useRef<{ scan: number; id: number } | null>(null);
+  const shot = useRef<ChartShot | null>(null);
   const drawn = !!chart && size.width > 0 && size.height > 0;
+  // Taken as soon as the chart drawn is to go, which may be well before the
+  // next one comes, as the folder changes before its chart is ready.
+  const last = drawnFocus.current;
+  if (last && (chart?.scan !== last.scan || chart.focus.id !== last.id) && shot.current?.from !== last.id) {
+    shot.current = shootChart(plot.current?.querySelector<SVGSVGElement>("#chart") ?? null, last.id, tab.focus?.id ?? -1);
+  }
   useLayoutEffect(() => {
     if (!chart || !drawn) return;
+    const taken = shot.current?.to === chart.focus.id ? shot.current : null;
+    shot.current = null;
     const was = drawnFocus.current;
     drawnFocus.current = { scan: chart.scan, id: chart.focus.id };
-    const clicked = opened.current?.id === chart.focus.id ? opened.current.at : null;
-    opened.current = null;
     if (!was || was.scan !== chart.scan || was.id === chart.focus.id) return;
-    const svg = plot.current!.querySelector<SVGElement>("#chart");
-    const left = plot.current!.querySelector(`[data-id="${was.id}"]`);
-    if (left) zoomChart(svg, view, "out", left.getBoundingClientRect());
-    else zoomChart(svg, view, "in", clicked);
+    zoomChart(plot.current!.querySelector<SVGSVGElement>("#chart"), view, taken);
   }, [chart?.scan, chart?.focus.id, drawn]);
 
   const upTo = tab.focus?.parent ?? null;
@@ -179,13 +221,10 @@ function Chart({ tab, chart, slots }: ChartProps) {
       "data-bytes": a.size,
       "data-name": a.name,
       onMouseMove: (e: MouseEvent) => setTip({ arc: a, x: e.clientX, y: e.clientY }),
-      onClick: (e: MouseEvent) => {
+      onClick: () => {
         setTip(null);
         if (a.id === null) void showOther(tab.id, a);
-        else if (a.kind === "dir") {
-          opened.current = { id: a.id, at: (e.currentTarget as Element).getBoundingClientRect() };
-          void enterNode(tab.id, a.id);
-        }
+        else if (a.kind === "dir") void enterNode(tab.id, a.id);
         else void selectNode(tab.id, a.id);
       },
     });
@@ -293,7 +332,7 @@ function Sunburst({ chart, size, color, marks, goUp }: DrawProps & { goUp: (() =
           data-end={a.end}
         />
       ))}
-      <g aria-hidden="true" font-size={FONT / scale} text-anchor="middle">
+      <g class="labels" aria-hidden="true" font-size={FONT / scale} text-anchor="middle">
         {labels.map(({ arc, label }) => {
           const key = arcKey(arc);
           const look = { class: `label ${color(arc)}`, style: { "--tone": `${tone(arc)}%` } };

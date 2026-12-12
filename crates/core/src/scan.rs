@@ -366,6 +366,20 @@ pub struct Summary {
     pub freshness: Freshness,
 }
 
+/// The totals of one folder in a scan, as the summary gives them for the root.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Scope {
+    pub scan: u64,
+    pub node: NodeId,
+    pub size: u64,
+    pub files: u64,
+    pub dirs: u64,
+    pub partial: bool,
+    pub issue: Option<Issue>,
+    pub issues: BTreeMap<Issue, u64>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeView {
@@ -737,9 +751,35 @@ impl Scan {
         Ok(Page { scan: self.id, node: id, offset, total, rows })
     }
 
-    pub fn issues(&self, offset: usize, limit: usize) -> Vec<IssueRow> {
+    /// The totals of the folder `id` and what is in it.
+    pub fn scope(&self, id: NodeId) -> Result<Scope> {
         let tree = self.read();
-        let rows = tree.issues.iter().skip(offset).take(limit.min(MAX_PAGE));
+        Self::check(&tree, id)?;
+        let n = &tree.nodes[id];
+        let mut issues = BTreeMap::new();
+        for (_, issue) in tree.issues.iter().filter(|(at, _)| id == ROOT || keep::is_below(&tree, *at, id)) {
+            *issues.entry(*issue).or_insert(0) += 1;
+        }
+        Ok(Scope {
+            scan: self.id,
+            node: id,
+            size: n.size,
+            files: tree.files(id),
+            dirs: if id == ROOT { tree.dirs } else { keep::dirs_below(&tree, id) },
+            partial: n.incomplete || tree.pending(id) > 0,
+            issue: n.issue,
+            issues,
+        })
+    }
+
+    /// Items that could not be counted in the folder `under` and below it.
+    pub fn issues(&self, under: NodeId, offset: usize, limit: usize) -> Vec<IssueRow> {
+        let tree = self.read();
+        if (under as usize) >= tree.nodes.len() {
+            return Vec::new();
+        }
+        let rows = tree.issues.iter().filter(|(at, _)| under == ROOT || keep::is_below(&tree, *at, under));
+        let rows = rows.skip(offset).take(limit.min(MAX_PAGE));
         rows.map(|(id, issue)| IssueRow {
             issue: *issue,
             path: self.path_in(&tree, *id).to_string_lossy().into_owned(),

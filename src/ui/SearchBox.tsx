@@ -5,7 +5,6 @@ import { api } from "../api";
 import { t } from "../i18n";
 import { activeId, fail, getTab, notify, placeName, search, showSearch, tabs, THIS_PC } from "../store";
 import type { Tab } from "../store";
-import { SaveItem } from "./SaveItem";
 import { DrivesArt, Glyph } from "./Icon";
 import { hasFilters, localToday, termLabel, terms, withoutTerm } from "./terms";
 
@@ -198,7 +197,6 @@ export function SearchBox({ tab }: { tab: Tab }) {
       aria-pressed={everywhere} aria-label={t("allDrives")} title={`${t("allDrivesSearch")} (Ctrl+Shift+F)`} onClick={all}>
       <DrivesArt />
     </button>
-    {tab.query && tab.query === text.trim() && !busy && <SaveItem key={JSON.stringify([tab.path, tab.query])} item={{ kind: "search", path: tab.path, query: tab.query, name: tab.query, folder: tab.place ? placeName(tab.place) : undefined, display: tab.place?.display }} />}
     </>
   );
 }

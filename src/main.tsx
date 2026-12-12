@@ -10,8 +10,23 @@ import "./motion";
 import { Shell } from "./ui/Shell";
 import { focusSearch, followSummons } from "./ui/SearchBox";
 import { OS } from "./os";
-import { loadGlyphs } from "./ui/Icon";
+import { loadGlyphs, preloadIcon } from "./ui/Icon";
+import { appTiles } from "./appFavorites";
 import { receiveTabs } from "./ui/Tabs";
+
+/** Favorite apps' icons, at the sizes their tiles show them, and the code of the page. */
+function preloadAppFavorites() {
+  const tiles = appTiles.peek();
+  if (!tiles.length) return;
+  void import("./ui/AppFavorites");
+  for (const tile of tiles) {
+    if (tile.kind === "app") preloadIcon({ kind: "app", value: tile.id }, 58);
+    else {
+      for (const app of tile.apps.slice(0, 4)) preloadIcon({ kind: "app", value: app.id }, 21);
+      for (const app of tile.apps) preloadIcon({ kind: "app", value: app.id }, 58);
+    }
+  }
+}
 
 const root = document.getElementById("app")!;
 document.documentElement.dataset.os = OS;
@@ -29,6 +44,7 @@ Promise.all([receiveTabs().then(start), loadGlyphs()]).then(([covered]) => cover
       requestAnimationFrame(() => requestAnimationFrame(hideSplash));
     }
     void api.windowReady();
+    requestIdleCallback(preloadAppFavorites);
     void receiveDrops();
     void followSummons();
     if (summonedAtStart) focusSearch();

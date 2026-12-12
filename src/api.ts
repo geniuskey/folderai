@@ -322,6 +322,17 @@ export type Summary = {
   live: boolean;
   version: number;
 };
+/** The totals of one folder in a scan, as the summary gives them for the root. */
+export type Scope = {
+  scan: number;
+  node: number;
+  size: number;
+  files: number;
+  dirs: number;
+  partial: boolean;
+  issue: Issue | null;
+  issues: Partial<Record<Issue, number>>;
+};
 /** An earlier analysis, or with `day` a daily size record that holds the folder. */
 /** A folder's sizes in the last month of daily records, oldest first, and its change in a week. */
 export type RecentSize = {
@@ -700,8 +711,9 @@ export const api = {
   scanChart: (scan: number, node: number) => invoke<ChartData>("scan_chart", { scan, node }),
   scanNode: (scan: number, node: number) => invoke<Located>("scan_node", { scan, node }),
   scanLocate: (scan: number, path: PathKey) => invoke<Located | null>("scan_locate", { scan, path }),
-  scanIssues: (scan: number, offset: number, limit: number) =>
-    invoke<{ issue: Issue; path: string }[]>("scan_issues", { scan, offset, limit }),
+  scanIssues: (scan: number, node: number, offset: number, limit: number) =>
+    invoke<{ issue: Issue; path: string }[]>("scan_issues", { scan, node, offset, limit }),
+  scanScope: (scan: number, node: number) => invoke<Scope>("scan_scope", { scan, node }),
   scanPresence: (scan: number, node: number) =>
     invoke<"present" | "changed" | "missing">("scan_presence", { scan, node }),
   scanSaved: (scan: number) => invoke<SavedScan[]>("scan_saved", { scan }),

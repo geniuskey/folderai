@@ -289,7 +289,7 @@ export default {
   searchSyntax: "a|b는 둘 중 하나, !a는 제외, <a|b> c는 묶음입니다. regex:, case:, ww:(단어 전체), path:(전체 경로), parent:, depth:, len:, startwith:, endwith:, attrib:, dm:today, dc:lastweek, size:huge 등을 쓸 수 있습니다. \\가 들어간 단어는 전체 경로에서 찾습니다.",
   searchContentsHelp: "이 컴퓨터에 있는 8MB 이하의 텍스트 파일(UTF-8, UTF-16)만 읽습니다. 검색이 느려질 수 있습니다.",
   replacePrompt: "작성 중인 요청 바꾸기",
-  saveSearch: "검색 즐겨찾기에 저장", saveRecipe: "정리 요청 저장", savedRecipes: "저장한 정리 요청", savedName: "저장할 이름", saveNamed: "저장", removeNamed: "삭제",
+saveRecipe: "정리 요청 저장", savedRecipes: "저장한 정리 요청", savedName: "저장할 이름", saveNamed: "저장", removeNamed: "삭제",
   searchHelp: "띄어 쓴 단어가 이름에 모두 들어 있는 항목을 찾습니다. \"내 문서\"처럼 따옴표로 묶거나, *.txt처럼 *와 ?를 쓸 수 있습니다. tag:이름으로 태그를 단 항목을 찾고, tag:업무 tag:급함처럼 다른 조건과 함께 쓸 수 있습니다. recent:는 최근에 연 항목입니다. 의미 검색을 켜면 about:계약서처럼 내용이 그 주제에 관한 문서를 관련도 순으로 찾습니다. git:changed는 Git 작업 폴더에서 변경된 항목입니다.",
   assistant: "AI 도우미", newChat: "새 대화", openFolder: "현재 폴더",
   agentOff: "AI가 꺼져 있습니다. 모델을 연결하면 파일 이름 변경, 정리, 폴더 구조 제안을 요청할 수 있습니다.",

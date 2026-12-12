@@ -1,7 +1,7 @@
 /** What the text preview colors a file as. `lang` is a highlight.js name or alias. */
 export type Guess = { lang: string | null; auto: boolean };
 
-export type Code = { html: string; lines: number; language: string | null; languageId: string | null };
+export type Code = { html: string; lines: number; cols: number; language: string | null; languageId: string | null };
 
 /** Detecting a language reads the whole text with every grammar, so only short ones. */
 export const AUTO_LIMIT = 64 * 1024;
@@ -70,9 +70,22 @@ export function previewLanguage(code: Code, filename: string, ext: string): stri
   return code.languageId ?? undefined;
 }
 
+/** Lines per block; a block off screen is not laid out, which keeps long files quick to show. */
+export const CHUNK = 200;
+
+/** The longest line in characters, tabs counted as 4, so the width is known before every block is laid out. */
+export function widest(source: string): number {
+  let most = 0;
+  for (const line of source.split("\n")) {
+    const width = line.length + (line.includes("\t") ? line.split("\t").length * 3 - 3 : 0);
+    if (width > most) most = width;
+  }
+  return most;
+}
+
 /**
- * One `div` per line, for numbering them. A span that goes on over a line
- * break, such as a block comment, is closed and opened again around it.
+ * One `div` per line, for numbering them, in blocks of `CHUNK` lines. A span
+ * that goes on over a line break, such as a block comment, is closed and opened again around it.
  */
 export function toLines(html: string): { html: string; lines: number } {
   const out: string[] = [];
@@ -89,9 +102,16 @@ export function toLines(html: string): { html: string; lines: number } {
     }
   }
   out.push(line + "</span>".repeat(open.length));
-  return { html: out.map((l) => `<div class="l">${l}</div>`).join(""), lines: out.length };
+  const blocks: string[] = [];
+  for (let start = 0; start < out.length; start += CHUNK) {
+    const lines = out.slice(start, start + CHUNK);
+    const first = start ? `<div class="l" style="counter-reset:line ${start}">` : '<div class="l">';
+    blocks.push(`<div class="c" style="--n:${lines.length}">${first}${lines.join('</div><div class="l">')}</div></div>`);
+  }
+  return { html: blocks.join(""), lines: out.length };
 }
 
-export const plainCode = (text: string): Code => ({
-  ...toLines(escapeHtml(normalize(text))), language: null, languageId: null,
-});
+export const plainCode = (text: string): Code => {
+  const source = normalize(text);
+  return { ...toLines(escapeHtml(source)), cols: widest(source), language: null, languageId: null };
+};

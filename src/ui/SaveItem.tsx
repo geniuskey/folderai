@@ -6,10 +6,10 @@ import { fail, notify } from "../store";
 export function SaveItem({ item }: { item: Parameters<typeof saveItem>[0] }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(item.name);
-  const label = t(item.kind === "search" ? "saveSearch" : "saveRecipe");
+  const label = t("saveRecipe");
   return <span class="save-item">
     <button type="button" class="standard" title={label} aria-label={label} aria-expanded={open}
-      onClick={() => setOpen(!open)}>{item.kind === "search" ? "☆" : label}</button>
+      onClick={() => setOpen(!open)}>{label}</button>
     {open && <form onSubmit={e => {
       e.preventDefault();
       if (!name.trim()) return;

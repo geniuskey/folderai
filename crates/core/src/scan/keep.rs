@@ -513,7 +513,7 @@ impl Scan {
     }
 }
 
-fn is_below(tree: &Tree, mut id: NodeId, at: NodeId) -> bool {
+pub(super) fn is_below(tree: &Tree, mut id: NodeId, at: NodeId) -> bool {
     loop {
         if id == at {
             return true;
@@ -526,7 +526,7 @@ fn is_below(tree: &Tree, mut id: NodeId, at: NodeId) -> bool {
 }
 
 /// Folders below `at`, not counting itself.
-fn dirs_below(tree: &Tree, at: NodeId) -> u64 {
+pub(super) fn dirs_below(tree: &Tree, at: NodeId) -> u64 {
     let mut count = 0;
     let mut stack = vec![at];
     while let Some(id) = stack.pop() {

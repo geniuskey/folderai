@@ -1,6 +1,6 @@
 import hljs from "highlight.js";
 import type { LanguageFn } from "highlight.js";
-import { AUTO_LANGUAGES, AUTO_LIMIT, normalize, plainCode, toLines } from "./highlight";
+import { AUTO_LANGUAGES, AUTO_LIMIT, normalize, plainCode, toLines, widest } from "./highlight";
 import type { Code, Guess } from "./highlight";
 
 const log: LanguageFn = () => ({
@@ -31,9 +31,9 @@ hljs.registerLanguage("gitignore", gitignore);
 
 const languageIds = new Map(hljs.listLanguages().map((id) => [hljs.getLanguage(id), id]));
 
-function colored(value: string, lang: string): Code {
+function colored(value: string, lang: string, source: string): Code {
   const grammar = hljs.getLanguage(lang);
-  return { ...toLines(value), language: grammar?.name ?? lang, languageId: languageIds.get(grammar) ?? lang };
+  return { ...toLines(value), cols: widest(source), language: grammar?.name ?? lang, languageId: languageIds.get(grammar) ?? lang };
 }
 
 function highlight(text: string, { lang, auto }: Guess): Code {
@@ -41,12 +41,12 @@ function highlight(text: string, { lang, auto }: Guess): Code {
   const known = lang ? hljs.getLanguage(lang) : undefined;
   if (known && lang !== "plaintext") {
     const { value } = hljs.highlight(source, { language: lang!, ignoreIllegals: true });
-    return colored(value, lang!);
+    return colored(value, lang!, source);
   }
   if (auto && source.length <= AUTO_LIMIT) {
     const found = hljs.highlightAuto(source, AUTO_LANGUAGES);
     if (found.language && found.relevance >= 10) {
-      return colored(found.value, found.language);
+      return colored(found.value, found.language, source);
     }
   }
   return plainCode(text);

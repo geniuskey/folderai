@@ -66,6 +66,16 @@ const REVISION = "3";
 const source = (kind: Icon["kind"] | "overlay", value: string, size: number) =>
   `${base}?${new URLSearchParams({ kind, value, size: String(size), rev: REVISION })}`;
 
+const kept: HTMLImageElement[] = [];
+
+/** Read and decoded ahead, so that where it is shown later it appears at once. */
+export function preloadIcon(icon: Icon, size: number) {
+  const image = new Image();
+  image.src = source(icon.kind, icon.value ?? "", Math.round(size * devicePixelRatio));
+  kept.push(image);
+  image.decode().catch(() => {});
+}
+
 /** The icon Windows itself uses, at the exact pixel size of this screen. */
 export function FileIcon({ icon, size = 16, loading }: { icon: Icon; size?: number; loading?: "eager" | "lazy" }) {
   const [broken, setBroken] = useState("");

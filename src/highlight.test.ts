@@ -1,6 +1,6 @@
 import hljs from "highlight.js";
 import { describe, expect, it, vi } from "vitest";
-import { AUTO_LANGUAGES, escapeHtml, guessLanguage, plainCode, previewLanguage, toLines } from "./highlight";
+import { AUTO_LANGUAGES, escapeHtml, guessLanguage, plainCode, previewLanguage, toLines, widest } from "./highlight";
 import type { Code, Guess } from "./highlight";
 
 const lang = (name: string, text = "") => {
@@ -44,10 +44,19 @@ describe("highlighting", () => {
     expect(divs[1]).toContain('<span class="hljs-comment">y */</span>');
   });
 
+  it("puts lines in blocks that carry on the numbering", () => {
+    const { html, lines } = toLines(Array.from({ length: 450 }, (_, i) => i).join("\n"));
+    expect(lines).toBe(450);
+    expect(html.match(/<div class="c"/g)).toHaveLength(3);
+    expect(html).toContain('<div class="c" style="--n:50"><div class="l" style="counter-reset:line 400">400</div>');
+    expect(widest("ab\n\tcd")).toBe(6);
+  });
+
   it("escapes plain text", () => {
     expect(escapeHtml(`<a href="x">&'`)).toBe("&lt;a href=&quot;x&quot;&gt;&amp;&#x27;");
     expect(plainCode("a\r\n<b>")).toEqual({
-      html: '<div class="l">a</div><div class="l">&lt;b&gt;</div>', lines: 2, language: null, languageId: null,
+      html: '<div class="c" style="--n:2"><div class="l">a</div><div class="l">&lt;b&gt;</div></div>', lines: 2, cols: 3,
+      language: null, languageId: null,
     });
   });
 

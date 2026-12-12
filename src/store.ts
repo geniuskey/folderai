@@ -70,6 +70,8 @@ export type Tab = Stop & {
   scanStarting: PathKey | null;
   /** Current folder within the scan, if the scan covers it. */
   focus: Located | null;
+  /** The folder changed and where it is in the scan is not known yet. */
+  locating: boolean;
   /** Item selected across list, tree and chart. */
   node: Located | null;
   question: string;
@@ -138,7 +140,7 @@ export type Dialog =
   | { type: "paste"; token: number; plan: PastePlan; cut: PathKey[] | null }
   | { type: "undo"; preview: Preview; redo: boolean }
   | { type: "report"; report: Report }
-  | { type: "issues"; scan: number; total: number }
+  | { type: "issues"; scan: number; node: number; total: number }
   | { type: "clearRecent" }
   | { type: "networkLocation" }
   | { type: "batchRename"; tab: number; items: Source[] }
@@ -460,7 +462,7 @@ async function addTab({ selected, ...kept }: Handoff, index = tabs.peek().length
     id, place: null, back: [], forward: [], search: null, listing: null, total: 0, error: null, loading: true,
     sort, desc, view, iconSize: iconSizeIn(view, size), group, groups: [], selected: new Set(), anchor: 0, cursor: 0, still: false, contains: null,
     analysis: false,
-    order: null, scan: null, scanStarting: null, focus: null, node: null, question: "", asking: false, answer: null, aiError: null,
+    order: null, scan: null, scanStarting: null, focus: null, locating: false, node: null, question: "", asking: false, answer: null, aiError: null,
     chat: [], summary: null, compacting: false, prompt: "", agent: null, queued: [], attached: [], onlySelected: true, git: null,
     ...kept,
   };
@@ -734,15 +736,15 @@ async function load(
   const group = own ? (own.group ?? null) : tab.group;
   patch(id, {
     path, query, sort, desc, group, ...(own ? shownAs(own) : {}), loading: true,
-    ...(moved ? { listing: null, total: 0, groups: [], error: null, selected: new Set<number>(), cursor: 0, anchor: 0, contains: null, focus: null, place: null, search: null, scanStarting: null, git: null } : {}),
+    ...(moved ? { listing: null, total: 0, groups: [], error: null, selected: new Set<number>(), cursor: 0, anchor: 0, contains: null, focus: null, locating: true, place: null, search: null, scanStarting: null, git: null } : {}),
     ...(moved && !keepNode ? { node: null } : {}),
   });
-  if (onAppFavorites({ path, query }) || serverOf({ path, query }) !== null) return patch(id, { place: thisPc, loading: false });
+  if (onAppFavorites({ path, query }) || serverOf({ path, query }) !== null) return patch(id, { place: thisPc, loading: false, locating: false });
   if (path === THIS_PC) {
     patch(id, { place: thisPc });
     drives.value = await api.drives().catch(() => drives.peek());
     if (!current()) return;
-    if (!query) return patch(id, { loading: false });
+    if (!query) return patch(id, { loading: false, locating: false });
   } else {
     const [place] = await api.places([path]).catch(() => [null]);
     if (!current()) return;
@@ -1260,13 +1262,13 @@ export async function enterNode(id: number, node: number) {
 
 async function syncFocus(id: number, autoScan = false) {
   const tab = getTab(id);
-  if (!tab || !inFolder(tab)) return patch(id, { focus: null });
+  if (!tab || !inFolder(tab)) return patch(id, { focus: null, locating: false });
   const current = begin(id, "focus");
   const scan = tab.scan?.scan;
   const focus = scan === undefined ? null : await api.scanLocate(scan, tab.path).catch(() => null);
   const now = getTab(id);
   if (!now || now.scan?.scan !== scan || now.path !== tab.path || !inFolder(now)) return;
-  if (current()) patch(id, { focus });
+  if (current()) patch(id, { focus, locating: false });
   if (!autoScan || !analyzing(now) || focus || now.scanStarting !== null || now.scan?.root === now.path) return;
   // A running ancestor scan can still reach this folder.
   if (now.scan?.status === "running" && now.place?.crumbs.some(({ path }) => path === now.scan?.root)) return;

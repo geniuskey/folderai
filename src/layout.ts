@@ -80,6 +80,8 @@ export type Layout = Widths & {
   /** The other tab of the split, in the place of those panes instead of beside the first. */
   explorerPane: boolean;
   wrap: boolean;
+  /** Whether the preview's metadata is open, for every file after it. */
+  metadata: boolean;
   /** The text editor: spaces, tabs and line ends drawn as symbols, the map of the whole text beside it, */
   editorSymbols: boolean;
   editorMap: boolean;
@@ -99,7 +101,7 @@ const KEY = "layout";
 export const DEFAULTS: Layout = {
   side: 250, files: 540, aside: 380, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, status: 150, git: 80, share: 150, trend: 148, columns: COLUMNS, view: "details", sort: "name", desc: false, group: null,
   iconSize: null, hiddenColumns: ["created", "status", "git"], chart: "sunburst",
-  compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, explorerPane: false, wrap: false, editorSymbols: false, editorMap: false, editorLineNumbers: true, editorGuides: true, editorFont: 13, editorWide: false, tagColumn: false, trendColumn: true,
+  compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, explorerPane: false, wrap: false, metadata: false, editorSymbols: false, editorMap: false, editorLineNumbers: true, editorGuides: true, editorFont: 13, editorWide: false, tagColumn: false, trendColumn: true,
   showRecentShortcut: true, showAppFavoritesShortcut: true, showThisPc: true, showNetwork: true, showTags: true, showWorkspaces: true,
   hiddenToolGroups: [], twoLineToolbar: true,
   splitColumns: { name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, status: 150, git: 80, share: 150, trend: 148 },

@@ -291,7 +291,7 @@ const en: Record<Key, string> = {
   searchSyntax: "a|b finds either, !a leaves out, <a|b> c groups. Also regex:, case:, ww: (whole word), path: (full path), parent:, depth:, len:, startwith:, endwith:, attrib:, dm:today, dc:lastweek, size:huge and more. A word with \\ is looked for in the full path.",
   searchContentsHelp: "Only reads text files (UTF-8, UTF-16) of up to 8 MB that are on this computer. This can make searches slower.",
   replacePrompt: "Replace current request",
-  saveSearch: "Save search to favorites", saveRecipe: "Save organizing request", savedRecipes: "Saved organizing requests", savedName: "Name to save", saveNamed: "Save", removeNamed: "Remove",
+saveRecipe: "Save organizing request", savedRecipes: "Saved organizing requests", savedName: "Name to save", saveNamed: "Save", removeNamed: "Remove",
   searchHelp: "Finds items whose name has every word. Use quotes for a phrase, like \"my file\", or * and ?, like *.txt. Use tag:name for tagged items, also with other terms, like tag:work tag:urgent. recent: finds recently opened items. With search by meaning on, about:contract finds documents on that subject, closest first. git:changed finds what Git reports as changed in a working tree.",
   assistant: "Assistant", newChat: "New chat", openFolder: "This folder",
   agentOff: "AI is off. Connect a model to rename and sort files, or to get ideas for a better folder structure.",

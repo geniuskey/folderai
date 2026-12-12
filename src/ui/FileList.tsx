@@ -876,7 +876,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
             )}
           </div>
         ) : total === 0 ? (
-          <p class="empty">
+          <p class={tab.loading && !tab.search?.running ? "empty wait" : "empty"}>
             {t(tab.search?.running ? "searching" : tab.loading ? "loading" : tab.query ? "noResults" : "emptyFolder")}
           </p>
         ) : (

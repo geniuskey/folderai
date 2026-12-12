@@ -37,7 +37,7 @@ use folderai_core::platform::{self, Accent, Drive};
 use folderai_core::preview::{self as file_preview, Media};
 use folderai_core::progress::{Progress, Status};
 use folderai_core::query::{Query, Set};
-use folderai_core::scan::{Baseline, Chart, IssueRow, Located, NodeId, Page, Presence, Scan, Summary};
+use folderai_core::scan::{Baseline, Chart, IssueRow, Located, NodeId, Page, Presence, Scan, Scope, Summary};
 use folderai_core::index::{Exclude, Index, IndexStatus};
 use folderai_core::scan_cache::{SavedScan, ScanCache};
 use folderai_core::trend::{self, Recorder, TrendStore};
@@ -927,8 +927,19 @@ async fn scan_locate(app: State<'_, Shared>, scan: u64, path: PathKey) -> Result
 }
 
 #[tauri::command]
-async fn scan_issues(app: State<'_, Shared>, scan: u64, offset: usize, limit: usize) -> Result<Vec<IssueRow>> {
-    pool(app, move |app| Ok(app.scan(scan)?.issues(offset, limit))).await
+async fn scan_issues(
+    app: State<'_, Shared>,
+    scan: u64,
+    node: NodeId,
+    offset: usize,
+    limit: usize,
+) -> Result<Vec<IssueRow>> {
+    pool(app, move |app| Ok(app.scan(scan)?.issues(node, offset, limit))).await
+}
+
+#[tauri::command]
+async fn scan_scope(app: State<'_, Shared>, scan: u64, node: NodeId) -> Result<Scope> {
+    pool(app, move |app| app.scan(scan)?.scope(node)).await
 }
 
 #[tauri::command]
@@ -1987,7 +1998,7 @@ fn handle(window: &WebviewWindow) -> isize {
 
 fn icon_response(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let image = request.uri().query().and_then(Icon::from_query).and_then(|(icon, size)| {
-        let cache = if icon.is_generic() { "max-age=86400" } else { "max-age=60" };
+        let cache = if icon.is_lasting() { "max-age=86400" } else { "max-age=60" };
         Some((icon::load(&icon, size)?, cache))
     });
     let mut response = Response::new(Vec::new());
@@ -2179,6 +2190,8 @@ fn main() {
             let settings_file = config_dir.join("settings.json");
             std::thread::spawn(|| transfer::sweep(&std::env::temp_dir()));
             std::thread::spawn(|| archive::entries::sweep(&std::env::temp_dir()));
+            // Favorite apps' icons look their apps up here, so it is read before they are shown.
+            std::thread::spawn(|| platform::installed_apps(false));
             let page = app.handle().clone();
             let git = Arc::new(Repos::default());
             let read = Arc::clone(&git);
@@ -2316,6 +2329,7 @@ fn main() {
             scan_node,
             scan_locate,
             scan_issues,
+            scan_scope,
             scan_presence,
             scan_saved,
             scan_compare,

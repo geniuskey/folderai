@@ -18,8 +18,6 @@ import type { Icon } from "./Icon";
 import { networkItems, openAt, openComputerMenu, openNetworkMenu, openPlaceMenu, sidebarVisibilityItems } from "./Menu";
 import { NameEditor } from "./NameEditor";
 import { Splitter } from "./Splitter";
-import { removeItem, savedItems } from "../savedItems";
-import { showSearch } from "../store";
 import { TagsSection } from "./Tags";
 import { WorkspacesSection } from "./Workspaces";
 import { useFold } from "../motion";
@@ -42,21 +40,6 @@ function editor(path: PathKey, section: Section, icon: Icon) {
       <NameEditor key={edit.text} text={edit.text} whole done={endRenamePlace} />
     </span>
   );
-}
-
-function SavedSearch({ item, tab }: { item: Extract<typeof savedItems.value[number], { kind: "search" }>; tab: Tab }) {
-  const [place, setPlace] = useState<Awaited<ReturnType<typeof placeAt>> | null>(null);
-  useEffect(() => {
-    if (item.folder || item.path === THIS_PC) return;
-    let active = true;
-    void placeAt(item.path).then(result => { if (active) setPlace(result); }).catch(() => {});
-    return () => { active = false; };
-  }, [item.path, item.folder]);
-  const folder = item.path === THIS_PC ? t("thisPc") : item.folder || (place && placeName(place));
-  return <button class="place" title={[item.query, item.display || place?.display || folder].filter(Boolean).join("\n")}
-    onClick={() => void showSearch(tab.id, item.path, item.query).catch(fail)}>
-    <Glyph name="search" /><span class="text">{item.name}{folder && ` · ${folder}`}</span>
-  </button>;
 }
 
 export function Sidebar({ tab }: { tab: Tab }) {
@@ -112,12 +95,6 @@ export function Sidebar({ tab }: { tab: Tab }) {
           </li>}
         </ul>
         <ul id="favorites" aria-label={t("favorites")} data-count={settings.value?.favorites?.length ?? 0}>
-          {savedItems.value.map(item => item.kind === "search" && (
-            <li key={item.key}><div class="entry">
-              <SavedSearch item={item} tab={tab} />
-              <button class="pin" title={t("removeFavorite")} aria-label={t("removeFavorite") + " " + item.name} onClick={() => removeItem(item.key)}><Glyph name="pinnedFill" /><Glyph name="pinned" /></button>
-            </div></li>
-          ))}
           {(settings.value?.favorites ?? []).map((f, i) => {
             if (isGroup(f)) return <GroupBranch key={`group-${i}`} tab={tab} group={f} at={i} />;
             const place = placeOf(f);
