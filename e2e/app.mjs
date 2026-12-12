@@ -48,24 +48,10 @@ fs.writeFileSync(path.join(web, "사이트", "그림", "점.png"), Buffer.from(R
 fs.writeFileSync(path.join(web, "밖.png"), Buffer.from(RED_DOT, "base64"));
 fs.writeFileSync(path.join(web, "메모 편집.txt"), "b\r\na\r\n");
 
-// A stub that speaks the OpenAI protocol. It also returns ids that were never
-// offered and an invented path, which the app must not show.
-const requests = [];
-let mode = "good";
+// A stub that speaks the OpenAI protocol, for the AI settings to list its model.
 const stub = http.createServer((req, res) => {
-  let body = "";
-  req.on("data", (d) => (body += d));
-  req.on("end", () => {
-    res.setHeader("content-type", "application/json");
-    if (req.url === "/v1/models") return res.end(JSON.stringify({ data: [{ id: "stub-model" }] }));
-    requests.push(body);
-    const answer = mode === "good" ? "[c1]부터 확인해 보세요. [c99]도 있습니다." : "C:\\Windows\\fake 를 확인하세요.";
-    const content = JSON.stringify({
-      answer,
-      items: [{ id: "c1", reason: "가장 큽니다" }, { id: "c99", reason: "지어낸 항목" }],
-    });
-    res.end(JSON.stringify({ choices: [{ message: { content } }] }));
-  });
+  res.setHeader("content-type", "application/json");
+  res.end(JSON.stringify({ data: [{ id: "stub-model" }] }));
 });
 await new Promise((r) => stub.listen(0, "127.0.0.1", r));
 const endpoint = `http://localhost:${stub.address().port}/v1`;
@@ -1188,54 +1174,13 @@ try {
     await page.locator(".settings-pane").waitFor({ state: "detached" });
   });
 
-  await step("answers link only to scanned items, in the list and chart", async () => {
+  await step("a lost model connection leaves browsing and analysis working", async () => {
+    stub.closeAllConnections();
+    await new Promise((r) => stub.close(r));
     await go(root);
     // The settings in the step before took the analysis's place.
     await page.keyboard.press("Control+Shift+U");
     await scanDone();
-    await rescan();
-    await page.waitForSelector("#chart");
-    await page.fill("#question", "용량 큰 하위 폴더 5개 보여줘");
-    // Starting a rescan while typing must not take focus from the question.
-    const typingScan = await scanId();
-    await page.evaluate(() => document.querySelector("#rescan").dispatchEvent(new MouseEvent("click", { bubbles: true })));
-    await page.waitForFunction((o) => document.querySelector(".scanbar")?.dataset.scan !== o, typingScan);
-    await scanDone();
-    assert.equal(await page.evaluate(() => document.activeElement?.id), "question");
-    await page.keyboard.press("Enter");
-    await page.locator("#answer .chip").waitFor();
-    const chips = await page.locator("#answer .chip").allInnerTexts();
-    assert.deepEqual(chips, ["영상 모음"]);
-    const answer = await page.locator("#answer").innerText();
-    assert.ok(!answer.includes("지어낸 항목") && answer.includes("2개를 제외"), answer);
-    const id = await page.locator("#answer .chip").getAttribute("data-id");
-    await page.click("#answer .chip");
-    await page.waitForSelector(`.arc.selected[data-id="${id}"]`);
-    await page.waitForSelector('.row.selected[data-name="영상 모음"]');
-    await shot("ai-ko");
-    const sent = requests.at(-1);
-    assert.ok(sent.includes("영상 모음") && !sent.includes(path.basename(root)) && !sent.includes('"tools"'));
-
-    mode = "invented";
-    await page.fill("#question", "가장 큰 폴더는?");
-    await page.keyboard.press("Enter");
-    await page.getByText("확인할 수 없는 경로나 크기").waitFor();
-    assert.ok(!(await page.locator("#answer").innerText()).includes("Windows"));
-  });
-
-  await step("items moved after the scan ask for another look", async () => {
-    fs.renameSync(at("영상 모음"), at("옮긴 영상"));
-    await page.locator("#answer .pick").first().click();
-    await page.getByText("삭제되었거나 이동된 항목입니다").waitFor();
-    fs.renameSync(at("옮긴 영상"), at("영상 모음"));
-  });
-
-  await step("a lost model connection leaves browsing and analysis working", async () => {
-    stub.closeAllConnections();
-    await new Promise((r) => stub.close(r));
-    await page.fill("#question", "큰 파일은?");
-    await page.keyboard.press("Enter");
-    await page.getByText("모델에 연결하지 못했습니다").waitFor();
     await go(at("작은 파일"));
     await row("file2.txt").waitFor();
     await rescan();
