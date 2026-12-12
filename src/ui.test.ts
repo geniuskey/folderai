@@ -306,6 +306,12 @@ describe("sunburst", () => {
     expect(arcPath({ start: 0, end: 1, depth: 1 }).match(/M/g)).toHaveLength(2);
   });
 
+  it("squeezes a ring sinking into the middle, and draws nothing once it is gone", () => {
+    expect(arcPath({ start: 0, end: 0.25, depth: 0.5 })).toMatch(/A77\.5 77\.5 0 0 1/);
+    expect(arcPath({ start: 0, end: 0.25, depth: 0 })).toBe("");
+    expect(arcPath({ start: 0.3, end: 0.3, depth: 1 })).toBe("");
+  });
+
   it("gives children their branch color and never reuses one", () => {
     const top = Array.from({ length: 10 }, (_, i) => arc(i + 1, 0, 1, i / 10, (i + 1) / 10));
     const chart = { scan: 1, focus: {}, arcs: [arc(20, 2, 2, 0.1, 0.2), arc(30, 10, 2, 0.9, 1), ...top] };

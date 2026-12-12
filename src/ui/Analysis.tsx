@@ -15,7 +15,7 @@ import { SpaceTools } from "./Space";
 import { Glyph } from "./Icon";
 import type { GlyphName } from "./Icon";
 import { fitText, FONT, measurer } from "./label";
-import { arcLabel, arcPath, CENTER, colorSlots, RING } from "./sunburst";
+import { arcLabel, arcPath, colorSlots, edgeOf } from "./sunburst";
 import { HEADER, treemap } from "./treemap";
 import { Splitter } from "./Splitter";
 import { shootChart, zoomChart } from "../motion";
@@ -306,8 +306,7 @@ const svgProps = ({ scan, focus }: ChartData, name: string) => ({
 
 function Sunburst({ chart, size, color, marks, goUp }: DrawProps & { goUp: (() => void) | null }) {
   const { focus, arcs } = chart;
-  // Fill the space even when the folders are not deep.
-  const edge = CENTER + Math.max(2, ...arcs.map((a) => a.depth)) * RING + 4;
+  const edge = edgeOf(arcs);
   const scale = Math.min(size.width, size.height) / (edge * 2);
   const labels = useMemo(() => {
     const measure = measurer();

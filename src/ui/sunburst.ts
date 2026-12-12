@@ -6,11 +6,19 @@ export const CENTER = 60;
 export const RING = 37;
 export const SLOTS = 8;
 
-/** Ring segment, clockwise from the top. */
+/** How far out the chart reaches: it fills the space even when the folders are not deep. */
+export const edgeOf = (arcs: Iterable<{ depth: number }>) => {
+  let deepest = 2;
+  for (const a of arcs) deepest = Math.max(deepest, a.depth);
+  return CENTER + deepest * RING + 4;
+};
+
+/** Ring segment, clockwise from the top. A ring at a depth below 1, on its way into the middle, is squeezed against it. */
 export function arcPath(arc: Pick<ArcData, "start" | "end" | "depth">): string {
-  const inner = CENTER + (arc.depth - 1) * RING + 1;
-  const outer = inner + RING - 2;
+  const inner = CENTER + Math.max(0, arc.depth - 1) * RING + 1;
+  const outer = CENTER + Math.max(0, arc.depth) * RING - 1;
   const sweep = arc.end - arc.start;
+  if (outer <= inner || sweep <= 0) return "";
   // An SVG arc cannot describe a full circle, so draw two whole rings.
   if (sweep > 0.99999) return `${circle(outer)}${circle(inner)}`;
   const a = arc.start * 2 * Math.PI;
