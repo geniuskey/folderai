@@ -78,11 +78,6 @@ small { font-size: 12px; }
 .folder-art .back { fill: #e0a024; }
 .folder-art .front { fill: #ffc83d; }
 .folder-art .shine { stroke: #ffe08a; stroke-width: 0.8; stroke-linecap: round; }
-.group-art { display: block; width: 100%; height: 100%; }
-.group-art .rear { fill: #c98a14; }
-.group-art .back { fill: #e0a024; }
-.group-art .front { fill: #ffc83d; }
-.group-art .shine { stroke: #ffe08a; stroke-width: 0.8; stroke-linecap: round; }
 /* The arrow Explorer puts on links. */
 .file-icon.link::after {
   content: "\e8ad"; position: absolute; bottom: -1px; left: -1px; width: 45%; max-width: 24px; aspect-ratio: 1;
@@ -241,6 +236,10 @@ small { font-size: 12px; }
   content: ""; position: absolute; left: 4px; right: 4px; top: var(--insert); height: 2px; margin-top: -1px;
   border-radius: 1px; background: var(--accent); pointer-events: none;
 }
+#favorite-places .glyph-icon { display: grid; place-items: center; width: 16px; flex: none; color: var(--accent); }
+#favorite-places .glyph-icon .line-art { width: 16px; height: 16px; }
+#favorite-places .add .glyph { color: var(--muted); }
+#favorite-places .add:hover .glyph { color: var(--accent); }
 #recent .glyph-icon { display: grid; place-items: center; width: 16px; color: var(--accent); }
 #network .glyph-icon { display: grid; place-items: center; width: 16px; color: var(--accent); }
 #network .add .glyph { color: var(--muted); }

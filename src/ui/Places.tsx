@@ -94,13 +94,7 @@ export function Sidebar({ tab }: { tab: Tab }) {
             </div>
           </li>}
         </ul>
-        <ul id="favorites" aria-label={t("favorites")} data-count={settings.value?.favorites?.length ?? 0}>
-          {(settings.value?.favorites ?? []).map((f, i) => {
-            if (isGroup(f)) return <GroupBranch key={`group-${i}`} tab={tab} group={f} at={i} />;
-            const place = placeOf(f);
-            return place && <Favorite key={f} tab={tab} place={place} spot={{ group: null, index: i }} />;
-          })}
-        </ul>
+        <FavoritesSection tab={tab} />
         {showWorkspaces && <WorkspacesSection tab={tab} />}
         {showThisPc && <>
           <hr />
@@ -118,9 +112,70 @@ export function Sidebar({ tab }: { tab: Tab }) {
 
 const placeOf = (path: PathKey) => favorites.value.find((f) => f.path === path);
 
+/** The favorites under a heading of their own, which folds like Network's. */
+function FavoritesSection({ tab }: { tab: Tab }) {
+  const [open, setOpen] = useState(true);
+  const items = settings.value?.favorites ?? [];
+  const expandable = items.length > 0;
+  const shown = open && expandable;
+  const fold = useFold<HTMLUListElement>(shown);
+  const addGroup = () => {
+    setOpen(true);
+    void newFavoriteGroup([]);
+  };
+  return (
+    <ul id="favorite-places" aria-label={t("favorites")}>
+      <li>
+        <div class="entry" onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openAt(e.clientX, e.clientY, [
+            ...(expandable ? [{ label: t(shown ? "collapse" : "expand"), icon: shown ? "up" as const : "down" as const, run: () => setOpen(!shown) }] : []),
+            { label: t("newFavoriteGroup"), icon: "add", run: addGroup },
+            ...sidebarVisibilityItems().map((item, i) => (i ? item : { ...item, line: true })),
+          ], undefined, e.currentTarget.querySelector<HTMLElement>(".place") ?? undefined);
+        }}>
+          <button class={shown ? "expand open" : "expand"} tabIndex={-1} disabled={!expandable} aria-label={`${t(shown ? "collapse" : "expand")}: ${t("favorites")}`}
+            onClick={() => setOpen(!shown)}>
+            {expandable && <Glyph name="right" />}
+          </button>
+          <button class="place" title={t("favorites")} aria-expanded={expandable ? shown : undefined}
+            onClick={() => expandable && setOpen(!shown)}
+            onKeyDown={(e) => {
+              if (e.altKey || e.ctrlKey) return;
+              if (e.key === "ArrowRight" && expandable) {
+                if (!shown) setOpen(true);
+                else e.currentTarget.closest("li")!.querySelector<HTMLElement>(":scope > ul > li > .entry button.place")?.focus();
+              } else if (e.key === "ArrowLeft" && shown) setOpen(false);
+              else return;
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+          >
+            <span class="glyph-icon"><Glyph name="pinned" /></span>
+            <span class="text">{t("favorites")}</span>
+          </button>
+          <button class="pin add" title={t("newFavoriteGroup")} aria-label={t("newFavoriteGroup")} onClick={addGroup}>
+            <Glyph name="add" />
+          </button>
+        </div>
+        {fold.shown && (
+          <ul ref={fold.ref} id="favorites" data-count={items.length} inert={fold.closing}>
+            {items.map((f, i) => {
+              if (isGroup(f)) return <GroupBranch key={`group-${i}`} tab={tab} group={f} at={i} />;
+              const place = placeOf(f);
+              return place && <Favorite key={f} tab={tab} place={place} spot={{ group: null, index: i }} />;
+            })}
+          </ul>
+        )}
+      </li>
+    </ul>
+  );
+}
+
 function Favorite({ tab, place, spot }: { tab: Tab; place: Place; spot: Spot }) {
   return (
-    <Branch tab={tab} path={place.path} name={placeName(place)} icon={placeIcon(place)} level={spot.group === null ? 0 : 1}
+    <Branch tab={tab} path={place.path} name={placeName(place)} icon={placeIcon(place)} level={spot.group === null ? 1 : 2}
       section="favorites" favorite={spot} title={place.display} />
   );
 }
@@ -180,7 +235,7 @@ function GroupBranch({ tab, group, at }: { tab: Tab; group: FavoriteGroup; at: n
   };
   return (
     <li>
-      <div class="entry favorite-group" data-favorite="" data-index={at} data-folders={group.folders.length} onContextMenu={menu}>
+      <div class="entry favorite-group" style={{ paddingLeft: "14px" }} data-favorite="" data-index={at} data-folders={group.folders.length} onContextMenu={menu}>
         <button class={shown ? "expand open" : "expand"} tabIndex={-1} disabled={!expandable} aria-label={`${t(shown ? "collapse" : "expand")}: ${group.name}`}
           onClick={() => setOpen(!shown)}>
           {expandable && <Glyph name="right" />}

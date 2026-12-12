@@ -1,5 +1,5 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { useId, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import type { PathKey, Place, Row } from "../api";
 import { OS } from "../os";
 import { THIS_PC } from "../store";
@@ -108,21 +108,13 @@ function FolderArt() {
   );
 }
 
-/** A group of favorites: a folder in front of another, in the folders' colours. */
+/** A group of favorites: the outline of a folder in front of another. */
 export function GroupArt() {
-  const gap = useId();
-  const front = "M1.5 7.5A1.5 1.5 0 0 1 3 6h3.09c.4 0 .78.16 1.06.44L8.4 7.7h5.1A1.5 1.5 0 0 1 15 9.2v6.3a1.5 1.5 0 0 1-1.5 1.5H3a1.5 1.5 0 0 1-1.5-1.5z";
   return (
-    <span class="file-icon" style={{ width: "16px", height: "16px" }}>
-      <svg class="group-art" viewBox="0 0 20 20" aria-hidden="true">
-        <mask id={gap}>
-          <rect width="20" height="20" fill="#fff" />
-          <path d={front} fill="#000" stroke="#000" stroke-width="2.4" stroke-linejoin="round" />
-        </mask>
-        <path class="rear" mask={`url(#${gap})`} d="M5 3.5A1.5 1.5 0 0 1 6.5 2h2.6c.4 0 .78.16 1.06.44L11.4 3.7h5.6A1.5 1.5 0 0 1 18.5 5.2v7.3a1.5 1.5 0 0 1-1.5 1.5H5z" />
-        <path class="back" d={front} />
-        <path class="front" d="M1.5 10.3A1.5 1.5 0 0 1 3 8.8h10.5a1.5 1.5 0 0 1 1.5 1.5v5.2a1.5 1.5 0 0 1-1.5 1.5H3a1.5 1.5 0 0 1-1.5-1.5z" />
-        <path class="shine" d="M3 9.3h10.5" />
+    <span class="glyph-icon">
+      <svg class="line-art" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M4.5 5.5v-2a1 1 0 0 1 1-1h2.6l1.3 1.3h4.6a1 1 0 0 1 1 1v5.2a1 1 0 0 1-1 1H12" />
+        <path d="M1.5 6.5a1 1 0 0 1 1-1h2.6l1.3 1.3h4.6a1 1 0 0 1 1 1v5.2a1 1 0 0 1-1 1h-8.5a1 1 0 0 1-1-1z" />
       </svg>
     </span>
   );

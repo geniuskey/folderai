@@ -186,8 +186,11 @@ function update() {
   const box = at?.closest(".rows, .sidebar nav, .this-pc");
   if (box) scrollNear(box, over.x / devicePixelRatio, over.y / devicePixelRatio);
 
+  // Folded favorites open as soon as something is brought over their heading.
+  at?.closest('#favorite-places > li > .entry:has(> .place[aria-expanded="false"])')?.querySelector<HTMLElement>(".expand")?.click();
+
   // Resting on a tab shows it, and resting on a closed folder opens it.
-  const on = at?.closest('[data-tab]:not([aria-selected="true"]), .entry:has(> .place[aria-expanded="false"])') ?? null;
+  const on =at?.closest('[data-tab]:not([aria-selected="true"]), .entry:has(> .place[aria-expanded="false"])') ?? null;
   if (!on) resting = null;
   else if (resting?.on !== on) resting = { on, since: performance.now() };
   else if (performance.now() - resting.since > 800) {
