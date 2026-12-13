@@ -89,20 +89,7 @@ h1 .big { display: block; margin-block: 0.09em 0.24em; font-size: 2.15em; font-w
 .pct { color: var(--soft); font-size: 0.92rem; }
 .gb { font-weight: 650; }
 
-.ask { display: grid; grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr); gap: 20px 48px; margin-top: 36px; border-top: 2px solid var(--ink); padding-top: 24px; }
-.ask h2 { font-size: 1.6rem; }
-.questions { display: grid; gap: 8px; margin-block: 14px 12px; justify-items: start; }
-.questions button { border: 1.5px solid var(--teal); border-radius: 22px; padding: 8px 17px; line-height: 1.35; }
-.questions button:hover { background: color-mix(in srgb, var(--teal) 10%, transparent); }
-.questions [aria-pressed="true"], .questions [aria-pressed="true"]:hover { background: var(--teal); color: var(--on-teal); }
-#reply { display: grid; gap: 12px; align-content: start; min-height: 300px; }
-#reply > p:first-child { font-size: 1.15rem; }
-.chip { color: var(--teal); font-weight: 650; text-decoration: underline; text-underline-offset: 0.2em; }
-#reply li button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; width: 100%; border-bottom: 1px solid var(--line); padding: 7px 6px; }
-#reply li button:hover { background: color-mix(in srgb, var(--teal) 9%, transparent); }
-#reply li span { font-family: var(--mono); font-size: 0.88rem; }
-#reply li small { grid-column: 1; color: var(--soft); }
-.sum, .fine { color: var(--soft); font-size: 0.92rem; }
+.fine { color: var(--soft); font-size: 0.92rem; }
 
 /* Reading sections */
 main > section { padding-block: clamp(64px, 9vw, 120px); }
@@ -156,7 +143,7 @@ footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; g
   .top nav { column-gap: 20px; }
   .stage { grid-template: "pitch" "rings" "files" / minmax(0, 1fr); gap: 28px; }
   .ringbox { margin-inline: auto; width: min(100%, 560px); }
-  .ask, .blank, .flow, .safe, .start { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .blank, .flow, .safe, .start { grid-template-columns: minmax(0, 1fr); gap: 32px; }
   .figure { grid-template-columns: minmax(0, 1fr); }
   .blank { padding-top: 0; }
 }

@@ -71,7 +71,7 @@
       <li><a href="#assistant">AI and the assistant</a></li>
       <li><a href="#preview">Preview and editing</a></li>
       <li><a href="#split">Split view</a></li>
-      <li><a href="#tags">Tags and Recent</a></li>
+      <li><a href="#tags">Tags, memos and Recent</a></li>
       <li><a href="#settings">Settings and Windows integration</a></li>
       <li><a href="#shortcuts">Keyboard shortcuts</a></li>
       <li><a href="#faq">Troubleshooting</a></li>
@@ -98,7 +98,7 @@
     <li>Drag a tab to reorder it, drop it outside the window to give it a window of its own, or drop it on another window&rsquo;s tabs to merge it. Its history and size analysis go with it.</li>
     <li>Right-click a tab for <strong>Duplicate tab</strong>, <strong>Refresh</strong>, favorites, <strong>Copy path of this folder</strong>, <strong>Tidy this folder with the assistant</strong>, <strong>Properties</strong>, <strong>Move tab to new window</strong> and <strong>Close other tabs</strong>, <strong>Close tabs to the left</strong> or <strong>to the right</strong>. The empty part of the tab bar has its own menu too.</li>
     <li>Each tab keeps its own history, selection and analysis.</li>
-    <li>The square at the start of the tabs is the <strong>workspace</strong> this window works in: a set of tabs that is saved as they change and opened again next time. Click it to switch to another workspace, which opens its tabs in place of the open ones; closed tabs can still be reopened. Choose <strong>New workspace</strong>, or <strong>New workspace from the open tabs</strong>. Rest on a workspace for <strong>Add to the open tabs</strong>, <strong>Replace with the open tabs</strong>, <strong>Rename</strong> and <strong>Remove</strong>, and use <strong>Change icon</strong> to pick one of 36 icons. Press <kbd>F2</kbd> on the square to rename the current workspace.</li>
+    <li>The square at the start of the tabs is the <strong>workspace</strong> this window works in: a set of tabs that is saved as they change. The last one used opens again when FolderAI starts only if <strong>Open at startup</strong> in Settings is set to <strong>Tabs of the last used window</strong>. Click the square to switch to another workspace, which opens its tabs in place of the open ones; closed tabs can still be reopened. Choose <strong>New workspace</strong>, or <strong>New workspace from the open tabs</strong>. Rest on a workspace for <strong>Add to the open tabs</strong>, <strong>Replace with the open tabs</strong>, <strong>Rename</strong> and <strong>Remove</strong>, and use <strong>Change icon</strong> to pick one of 36 icons. Press <kbd>F2</kbd> on the square to rename the current workspace.</li>
   </ul>
   <figure class="shot">
     <img src="../help/img/overview-en.webp" width="1920" height="1200" loading="lazy" decoding="async" alt="Three tabs, Work, Footage and Photos, above a file list of the Work folder, with favorites and drives in the navigation pane.">
@@ -129,8 +129,11 @@
   <ul>
     <li><strong>New folder</strong> (<kbd>Ctrl+Shift+N</kbd>) and <strong>Rename</strong> (<kbd>F2</kbd>) edit the name right in the list. The <strong>New</strong> menu also lists shortcuts, a text document and the document types your programs registered. On macOS and Linux it lists a text document, a Markdown document and the files in your templates folder (Templates in your home folder, <code>~/Templates</code> on macOS); picking one copies that file.</li>
     <li><strong>Copy</strong>, <strong>Cut</strong> and <strong>Paste</strong> work with Windows File Explorer in both directions. Long operations show progress, speed and time left, and can be cancelled; you can keep browsing meanwhile.</li>
+    <li><strong>Clipboard history</strong> (<kbd>Ctrl+Shift+V</kbd>, also on the right-click menu of empty space and in the command palette) lists the last 10 sets of files you copied or cut, here or in other programs, so you can paste an earlier one. Cut files drop out once they are pasted. The list is kept only while the window is open.</li>
+    <li><strong>Copy or resume&hellip;</strong> on the right-click menu or in the command palette copies the selected items into the <strong>Destination folder path</strong> you enter, and picks up a copy that stopped partway. A file already there with the same size is kept, not copied again, if its date modified or its SHA-256 hash matches; <strong>Verify with SHA-256</strong> always compares the hashes and checks every new copy too. A file there that differs is listed as a problem, never replaced, and links and files that are only in the cloud are skipped. <strong>Run again</strong> retries.</li>
     <li><kbd>Delete</kbd> moves items to the Recycle Bin. If an item can&rsquo;t go there, it stays where it is and you see an error. <kbd>Shift+Delete</kbd> deletes permanently and always asks first.</li>
     <li>The file menu also has <strong>Open with</strong>, <strong>Run as administrator</strong>, <strong>Set as desktop background</strong>, <strong>Create shortcut</strong>, <strong>Open target location</strong> for shortcuts, <strong>Copy as path</strong> (<kbd>Ctrl+Shift+C</kbd>), <strong>Compress to ZIP file</strong> and <strong>Extract all</strong> for ZIP, 7z and RAR.</li>
+    <li><strong>Image conversion</strong> on the right-click menu of PNG, JPEG, WebP, GIF, BMP, ICO, AVIF and SVG images saves converted copies of the selected images next to the originals, named like <code>photo (converted).png</code>: <strong>Convert format</strong> to PNG, JPEG or WebP, <strong>Resize</strong> (leave the width or height blank to keep the proportions), <strong>Rotate</strong> or <strong>Flip</strong>. Animated images are saved as a still frame.</li>
     <li><strong>Show more options</strong> (<kbd>Shift+F10</kbd>) opens the Windows menu with entries from your other programs. <strong>Properties</strong> (<kbd>Alt+Enter</kbd>) opens the Windows properties window. On macOS the menu has <strong>Share…</strong> and your own <strong>Quick Actions</strong>; on Linux it has the <strong>Scripts</strong> from the Nautilus, Nemo and Caja script folders. Pictures can be set as the desktop background on all three.</li>
   </ul>
   <figure class="shot">
@@ -193,9 +196,8 @@
     <li>Press <kbd>Ctrl+F</kbd>, <kbd>Ctrl+E</kbd> or <kbd>F3</kbd> and type. In a folder, FolderAI searches it and its subfolders. From This PC, it searches every drive.</li>
     <li>File and folder names on fixed local drives are indexed, so results appear as you type. The index follows changes and is saved for the next start. You can turn it off or leave folders out in Settings &gt; Search.</li>
     <li>Items must contain every word you type. Use quotes for a phrase and <code>*</code> or <code>?</code> as wildcards, such as <code>*.txt</code>.</li>
-    <li>Filters: <code>ext:pdf</code>, <code>type:folder</code>, <code>size:&gt;=1gb</code>, <code>modified:2024-03</code>, <code>content:"budget"</code>, <code>tag:work</code> and <code>recent:</code>. Searching file contents can also be turned on in Settings.</li>
+    <li>Filters: <code>ext:pdf</code>, <code>type:folder</code>, <code>size:&gt;=1gb</code>, <code>modified:2024-03</code>, <code>content:"budget"</code>, <code>tag:work</code>, <code>memo:</code> and <code>recent:</code>. Searching file contents can also be turned on in Settings.</li>
     <li>Everything syntax also works: <code>a|b</code> for either, <code>!a</code> to leave out, <code>&lt;a|b&gt; c</code> to group, and <code>regex:</code>, <code>case:</code>, <code>ww:</code>, <code>path:</code>, <code>file:</code>, <code>folder:</code>, <code>parent:</code>, <code>depth:</code>, <code>len:</code>, <code>startwith:</code>, <code>endwith:</code>, <code>attrib:h</code>, <code>dm:today</code>, <code>dc:lastweek</code>, <code>size:huge</code>. A word with <code>\</code> is looked for in the full path.</li>
-    <li>Press the star in the search box to <strong>Save search to favorites</strong>; it then appears under Favorites.</li>
   </ul>
   <h3>Search in plain words</h3>
   <p>Type something like &ldquo;videos over 1 GB from last month&rdquo; and press <kbd>Ctrl+Enter</kbd>, or the light bulb button. FolderAI turns it into filters and shows them as chips; remove a chip to drop that filter. Common phrases about dates, sizes, file types and contents work without AI. With AI on, the model understands more. While the model reads the request, <kbd>Esc</kbd> stops it and keeps the plain search.</p>
@@ -212,8 +214,8 @@
 
   <h2 id="analysis">Size analysis</h2>
   <figure class="shot">
-    <img src="../site/analysis-light.webp" width="2560" height="1600" loading="lazy" alt="A file list that shows each folder&rsquo;s share, a sunburst chart beside it, and an AI answer below.">
-    <figcaption>Size analysis with a sunburst chart and an answer about the folder. Files, folders and the answer are examples.</figcaption>
+    <img src="../site/analysis-light.webp" width="2560" height="1600" loading="lazy" alt="A file list that shows each folder&rsquo;s share, a sunburst chart beside it, and below the chart the path, size and date of a file picked in it.">
+    <figcaption>Size analysis with a sunburst chart. Files and folders are examples.</figcaption>
   </figure>
   <ul>
     <li>Press <strong>Analyze size</strong> (<kbd>Ctrl+Shift+U</kbd>). The list sorts by size and shows each item&rsquo;s <strong>Share</strong> in the same colors as the chart. Drag the <strong>Share</strong> and <strong>Recent change</strong> headers to reorder them or their dividers to resize them; the names stay first. Turn analysis off to get your usual sort and view back.</li>
@@ -222,7 +224,9 @@
     <li>The total is the sum of logical file sizes, which can differ from the space you would free. If something was skipped, the total is marked <strong>Partial</strong>; see why under <strong>Items not counted</strong>. Folder sizes show <strong>Not calculated</strong>, <strong>Calculating</strong>, <strong>No access</strong> or 0 bytes.</li>
     <li><strong>Compare with an earlier analysis</strong> to see what grew, shrank, appeared or disappeared. With folder size history on, the <strong>Recent change</strong> column shows the last 7 days and a month&rsquo;s trend, and FolderAI tells you when a drive&rsquo;s free space drops fast.</li>
     <li><strong>Duplicates</strong> finds files with the same contents, ordered by the space you could free, and always keeps one file in each group. <strong>Similar photos</strong> groups bursts and near-identical photos taken close together, without AI, and suggests keeping the sharpest, best-exposed one; choose <strong>Strict</strong>, <strong>Normal</strong> or <strong>Loose</strong>, and press Space on a photo to compare them in Quick Look. It is also in the command palette as <strong>Find similar photos</strong>. <strong>Cleanup</strong> lists old installers in Downloads, rebuildable folders such as <code>node_modules</code>, and old temporary files and caches. Items you pick go to the Recycle Bin, so you can undo.</li>
+    <li><strong>Project storage</strong>, next to Duplicates, sorts a project&rsquo;s space into <strong>Source</strong>, <strong>Dependencies</strong>, <strong>Build output</strong>, <strong>Source data</strong>, <strong>Analysis output</strong> and <strong>Other</strong>, and lists the <strong>Largest folders</strong>. Pick a saved analysis under <strong>Compare with</strong> to see how each group changed and the <strong>Folders with the largest changes</strong>. Under <strong>Classification rules</strong>, set the folder names and <code>*.ext</code> patterns of each group.</li>
     <li><strong>Diagnose drive</strong> (right-click a drive on This PC or in the navigation pane, the command palette, or the free-space alert) measures what fills the drive and lists it by size: the Recycle Bin, old temporary files, developer caches such as npm, pip, Cargo and Hugging Face, browser caches, WSL and Docker disks, Windows Update files, hiberfil.sys and more, each with how safe it is to remove. What can go is sent to the Recycle Bin after you confirm. What Windows manages is never deleted: you get Disk Cleanup, Storage settings or the exact command to run. It also shows the largest folders from a saved analysis and what grew last week, and <strong>Copy summary to share</strong> copies a short summary with your user folder written as <code>%USERPROFILE%</code>.</li>
+    <li>When you pick items in Duplicates, Cleanup or Diagnose drive, <strong>Estimate disk space</strong> shows their file size, the space they take on disk, and about how much emptying the Recycle Bin would free after you recycle them.</li>
   </ul>
   <figure class="shot">
     <img src="../site/treemap-light.webp" width="2560" height="1600" loading="lazy" decoding="async" alt="The same folder as a treemap, with each rectangle sized by how much space it takes.">
@@ -245,7 +249,7 @@
     <img src="../site/assistant.gif" width="1280" height="800" loading="lazy" decoding="async" alt="Asking the assistant to put archives and videos in separate folders: it proposes three moves into two new folders, and after Apply the folders appear in the list.">
     <figcaption>The assistant proposes the changes; Apply makes them.</figcaption>
   </figure>
-  <p>Only names, sizes, dates and relative paths are sent by default. Two options under <strong>Data sharing</strong> are off until you turn them on: <strong>Send parts of file contents to the AI</strong> and <strong>Show photos and pictures to the AI</strong>. See the <a href="../privacy/">privacy policy</a> for what is sent.</p>
+  <p>Only names, sizes, dates, relative paths and your memos on those items are sent by default. Two options under <strong>Data sharing</strong> are off until you turn them on: <strong>Send parts of file contents to the AI</strong> and <strong>Show photos and pictures to the AI</strong>. See the <a href="../privacy/">privacy policy</a> for what is sent.</p>
   <h3>Assistant</h3>
   <ul>
     <li>Press <kbd>Ctrl+I</kbd> to open the <strong>Assistant</strong> and describe what to do, such as &ldquo;Sort the files by type&rdquo; or &ldquo;Move photos to folders by year and month&rdquo;. It looks through the folder first, then suggests changes folder by folder.</li>
@@ -289,9 +293,12 @@
     <li>Press <kbd>Alt+P</kbd> to show the <strong>Preview</strong> of the selected file: text, images, PDFs, video and audio. Office and Hangul documents show the Windows thumbnail when the app that opens them is installed.</li>
     <li>Press <kbd>Space</kbd> in the file list for <strong>Quick Look</strong>, as on a Mac: the focused item, large, over the window, drawn the same way as in the preview pane. The arrow keys move to the next or previous item and Quick Look follows; with several items selected, it shows only those. <kbd>Enter</kbd> opens the item, and <kbd>Space</kbd>, <kbd>Esc</kbd> or a click outside closes it. Text is read-only here, and video and audio wait for you to play them. It is also on the right-click menu and in the command palette. If you would rather have <kbd>Space</kbd> select the focused item as in File Explorer, turn off <strong>Open Quick Look with Space</strong> in Settings &gt; View.</li>
     <li>Choose how each extension is shown at the bottom of the preview or in Settings &gt; Preview, for example to show <code>.ini</code> or <code>.cfg</code> files as text. Text is shown with syntax highlighting, and Korean files saved as CP949 are read correctly.</li>
+    <li>CSV, TSV, JSONL, NDJSON and Parquet files are shown as a table of <strong>Sample rows</strong>: the first 50 rows and up to 128 columns, with the first row of a CSV or TSV file used as headers. <strong>Count all rows</strong> reads the whole file; Parquet files show their column types and row count right away.</li>
+    <li>Log files (<code>.log</code>) open at the <strong>End of file</strong>, the last 256 KB. <strong>Follow</strong> adds lines as they are written, and <strong>Find in whole log (case-sensitive)</strong> searches the whole file and lists up to 200 matching lines. For these files and the tables above, except Parquet, <strong>View as text</strong> shows the plain text instead.</li>
     <li>Press <strong>Edit</strong> to edit a text file in an editor much like Notepad++. Hold <kbd>Alt</kbd> and drag to select a column across lines, or hold <kbd>Ctrl</kbd> and click to add cursors. The <strong>Editing tools</strong> menu has bookmarks (click the margin or press <kbd>Ctrl+F2</kbd>, then cut, copy or remove the bookmarked lines or the others), <strong>Find all</strong> with a list of every matching line, highlighting in five colors, the <strong>Column editor</strong> for text or counted numbers, sorting, reversing and shuffling lines, case and space tools, dates, Base64, URL and HTML conversion, and folding. The status bar shows and changes the indentation, line endings and encoding. <strong>Reload from disk</strong> takes in another program&rsquo;s changes, and undo brings your edits back.</li>
     <li>Select a folder to see what is inside, or a ZIP, 7z or RAR file to see its contents as a tree. Drag items out or copy them with <kbd>Ctrl+C</kbd> to extract only those.</li>
     <li>For images, <strong>Edit</strong> adds a pen, highlighter, rectangle, arrow and text, plus crop and rotate. Save over the original (it goes to the Recycle Bin and can be undone) or <strong>Save as copy</strong>. The preview can also <strong>Copy the image to the clipboard</strong>.</li>
+    <li>To pick a color from an image, press <strong>Eyedropper</strong> in the preview and click the image. The color appears as an <code>rgb()</code> value; click it to <strong>Copy color</strong>.</li>
   </ul>
 
   <h2 id="split">Split view</h2>
@@ -312,13 +319,15 @@
     <li>Outside split view, right-click a folder and choose <strong>Compare with&hellip;</strong> to open it in the other pane.</li>
   </ul>
 
-  <h2 id="tags">Tags and Recent</h2>
+  <h2 id="tags">Tags, memos and Recent</h2>
   <h3>Tags</h3>
   <ul>
     <li>Right-click items and choose <strong>New tag&hellip;</strong> or an existing tag, or use <strong>Toggle tag on selection</strong> in the command palette. Tags have colors and show as a dot or in the <strong>Tags column</strong>.</li>
     <li>Click a tag under <strong>Tags</strong> in the navigation pane, or search <code>tag:name</code>. Combine them: <code>tag:work tag:urgent</code>, <code>tag:work !tag:done</code>, <code>tag:work ext:pdf</code>.</li>
     <li>Right-click a tag to rename it; giving it the name of another tag merges the two. Tags follow items that are renamed or moved within the same drive.</li>
   </ul>
+  <h3>Memos</h3>
+  <p>Right-click one item and choose <strong>Memo&hellip;</strong>, or use the command palette, to keep a note of up to 2,000 characters on it. Items with a memo get a mark in the list; point at it to read the memo, which the details pane also shows. Search <code>memo:</code> for every item with a memo, or <code>memo:word</code> for memos with that word, or choose <strong>Items with memos</strong> in the command palette. Memos stay on this PC and follow items as tags do. When the assistant looks at an item, it sees the item&rsquo;s memo too, up to 300 characters.</p>
   <h3>Recent</h3>
   <p><strong>Recent</strong> at the top of the navigation pane lists files and folders recently opened in Windows and in FolderAI, newest first, up to 500 that still exist on local drives. Search inside it with <code>recent:</code>, as in <code>recent: *.pdf</code>.</p>
 
@@ -331,7 +340,7 @@
     <li><strong>Open FolderAI with Win+E and the taskbar&rsquo;s File Explorer</strong>: off by default. Turning it off or removing FolderAI brings back File Explorer.</li>
     <li><strong>View</strong>: folder options such as protected operating system files, hidden items, <strong>Hide empty drives</strong>, the status bar and toolbar button sets.</li>
     <li><strong>Search</strong>: the index, folders left out of it, file content search and <strong>Folder size history</strong>.</li>
-    <li><strong>Updates</strong>: the installer edition checks GitHub at startup and installs with <strong>Install and restart</strong>. The portable edition doesn&rsquo;t check; the Microsoft Store edition is updated by the Store.</li>
+    <li><strong>Updates</strong>: the installer edition, and the app on macOS, check GitHub at startup and install with <strong>Install and restart</strong>. On Linux, the .deb and AppImage builds tell you about a new version, and <strong>Download in browser</strong> opens its release page. Turn off <strong>Check for updates at startup</strong> to check only when you ask. The portable edition doesn&rsquo;t check; the Microsoft Store edition is updated by the Store, and the Flatpak by Flatpak.</li>
   </ul>
 
   <h2 id="shortcuts">Keyboard shortcuts</h2>
@@ -380,6 +389,7 @@
         <tr><td>Copy / cut / paste</td><td><kbd>Ctrl+C</kbd> / <kbd>Ctrl+X</kbd> / <kbd>Ctrl+V</kbd></td></tr>
         <tr><td>Select all</td><td><kbd>Ctrl+A</kbd></td></tr>
         <tr><td>Copy as path</td><td><kbd>Ctrl+Shift+C</kbd></td></tr>
+        <tr><td>Paste from clipboard history</td><td><kbd>Ctrl+Shift+V</kbd></td></tr>
         <tr><td>Move to Recycle Bin</td><td><kbd>Delete</kbd>, <kbd>Ctrl+D</kbd></td></tr>
         <tr><td>Delete permanently (always asks, can&rsquo;t be undone)</td><td><kbd>Shift+Delete</kbd></td></tr>
         <tr><td>Undo / redo</td><td><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd>, <kbd>Ctrl+Shift+Z</kbd></td></tr>
@@ -412,6 +422,7 @@
     <li>Installer edition: use <strong>Check for updates</strong> in Settings. If a company proxy blocks the download, choose <strong>Download in browser</strong>, or <strong>Copy connection report</strong> for your IT department.</li>
     <li>Portable edition: quit FolderAI from the notification area, then extract the new ZIP into the same folder. Keep <code>portable.txt</code>; settings are in the <code>data</code> folder next to <code>folderai.exe</code>.</li>
     <li>Microsoft Store edition: updates come from the Store.</li>
+    <li>macOS: as with the installer edition. On Linux, install the new .deb or AppImage from the release page; the Flatpak is updated with <code>flatpak update</code>.</li>
   </ul>
   <h3>Recent is empty</h3>
   <p>To see items opened in other programs, turn on &ldquo;Show recent items in jump lists and File Explorer&rdquo; in Windows Settings &gt; Personalization &gt; Start (on Windows 10, &ldquo;Show recently opened items in Jump Lists on Start or the taskbar and in File Explorer Quick Access&rdquo;), then open a local file and refresh Recent.</p>

@@ -71,7 +71,7 @@
       <li><a href="#assistant">AI와 AI 도우미</a></li>
       <li><a href="#preview">미리 보기와 편집</a></li>
       <li><a href="#split">분할 보기</a></li>
-      <li><a href="#tags">태그와 최근 항목</a></li>
+      <li><a href="#tags">태그, 메모, 최근 항목</a></li>
       <li><a href="#settings">설정과 Windows 연동</a></li>
       <li><a href="#shortcuts">단축키</a></li>
       <li><a href="#faq">문제 해결</a></li>
@@ -98,7 +98,7 @@
     <li>탭을 끌어 순서를 바꾸거나, 창 밖에 놓아 새 창으로 떼어 내거나, 다른 창의 탭 표시줄에 놓아 합칠 수 있습니다. 탐색 기록과 용량 분석 결과도 탭을 따라갑니다.</li>
     <li>탭을 우클릭하면 <strong>탭 복제</strong>, <strong>새로 고침</strong>, 즐겨찾기, <strong>현재 폴더 경로 복사</strong>, <strong>AI 도우미로 이 폴더 정리</strong>, <strong>속성</strong>, <strong>새 창으로 탭 이동</strong>, <strong>다른 탭 닫기</strong>, <strong>왼쪽 탭 닫기</strong>, <strong>오른쪽 탭 닫기</strong>를 쓸 수 있습니다. 탭 표시줄의 빈 곳에도 우클릭 메뉴가 있습니다.</li>
     <li>탐색 기록, 선택, 분석 결과는 탭마다 따로 유지됩니다.</li>
-    <li>탭 맨 앞의 네모 단추는 이 창이 쓰는 <strong>작업 공간</strong>입니다. 작업 공간은 탭 묶음으로, 탭이 바뀔 때마다 저장되고 다음에 다시 열립니다. 단추를 눌러 다른 작업 공간으로 전환하면 열린 탭 대신 그 작업 공간의 탭이 열리며, 닫힌 탭은 다시 열 수 있습니다. <strong>새 작업 공간</strong>이나 <strong>열린 탭으로 새 작업 공간</strong>을 고를 수 있고, 작업 공간에 마우스를 올리면 <strong>열린 탭 옆에 추가</strong>, <strong>지금 열린 탭으로 바꾸기</strong>, <strong>이름 바꾸기</strong>, <strong>삭제</strong>가 나옵니다. <strong>아이콘 바꾸기</strong>에서 36가지 아이콘 중 하나를 고르고, 단추에서 <kbd>F2</kbd>를 누르면 지금 작업 공간의 이름을 바꿉니다.</li>
+    <li>탭 맨 앞의 네모 단추는 이 창이 쓰는 <strong>작업 공간</strong>입니다. 작업 공간은 탭 묶음으로, 탭이 바뀔 때마다 저장됩니다. 마지막에 쓴 작업 공간은 설정의 <strong>시작할 때 열 위치</strong>가 <strong>마지막에 쓰던 창의 탭</strong>일 때만 FolderAI를 시작할 때 다시 열립니다. 단추를 눌러 다른 작업 공간으로 전환하면 열린 탭 대신 그 작업 공간의 탭이 열리며, 닫힌 탭은 다시 열 수 있습니다. <strong>새 작업 공간</strong>이나 <strong>열린 탭으로 새 작업 공간</strong>을 고를 수 있고, 작업 공간에 마우스를 올리면 <strong>열린 탭 옆에 추가</strong>, <strong>지금 열린 탭으로 바꾸기</strong>, <strong>이름 바꾸기</strong>, <strong>삭제</strong>가 나옵니다. <strong>아이콘 바꾸기</strong>에서 36가지 아이콘 중 하나를 고르고, 단추에서 <kbd>F2</kbd>를 누르면 지금 작업 공간의 이름을 바꿉니다.</li>
   </ul>
   <figure class="shot">
     <img src="../../help/img/overview-ko.webp" width="1920" height="1200" loading="lazy" decoding="async" alt="Work, Footage, Photos 탭 세 개와 Work 폴더의 파일 목록. 탐색 창에 즐겨찾기와 드라이브가 있습니다.">
@@ -129,8 +129,11 @@
   <ul>
     <li><strong>새 폴더</strong>(<kbd>Ctrl+Shift+N</kbd>)와 <strong>이름 바꾸기</strong>(<kbd>F2</kbd>)는 목록에서 바로 이름을 편집합니다. <strong>새로 만들기</strong> 메뉴에는 바로 가기, 새 텍스트 문서, 설치한 프로그램이 등록한 문서 형식도 나옵니다. macOS와 Linux에서는 텍스트 문서와 Markdown 문서, 그리고 템플릿 폴더(Linux는 홈의 ‘템플릿’ 폴더, macOS는 <code>~/Templates</code>)에 넣어 둔 파일이 나오고, 고르면 그 파일을 복사해 만듭니다.</li>
     <li><strong>복사</strong>, <strong>잘라내기</strong>, <strong>붙여넣기</strong>는 Windows 탐색기와 서로 주고받을 수 있습니다. 오래 걸리는 작업은 진행률, 속도, 남은 시간을 보여 주고 중간에 취소할 수 있으며, 그동안 다른 폴더를 볼 수 있습니다.</li>
+    <li><strong>클립보드 기록</strong>(<kbd>Ctrl+Shift+V</kbd>, 빈 곳의 우클릭 메뉴와 명령 팔레트에도 있음)은 이 앱이나 다른 프로그램에서 복사하거나 잘라낸 파일 묶음을 최근 10개까지 보여 주며, 그중 하나를 골라 다시 붙여넣을 수 있습니다. 잘라낸 파일은 붙여넣으면 목록에서 빠집니다. 기록은 창이 열려 있는 동안만 유지됩니다.</li>
+    <li>우클릭 메뉴나 명령 팔레트의 <strong>복사 또는 이어받기…</strong>는 선택한 항목을 입력한 <strong>대상 폴더 경로</strong>로 복사하며, 중간에 멈춘 복사를 이어서 할 수 있습니다. 대상에 크기가 같은 파일이 이미 있으면 수정한 날짜나 SHA-256 해시가 같을 때 다시 복사하지 않고 건너뜁니다. <strong>SHA-256으로 검증</strong>을 켜면 항상 해시를 비교하고, 새로 복사한 파일도 해시로 확인합니다. 내용이 다른 파일은 덮어쓰지 않고 문제로 표시하며, 링크와 클라우드에만 있는 파일은 복사하지 않습니다. <strong>다시 실행</strong>으로 다시 시도합니다.</li>
     <li><kbd>Delete</kbd>는 항목을 휴지통으로 보냅니다. 휴지통으로 보낼 수 없는 항목은 그대로 두고 오류를 표시합니다. <kbd>Shift+Delete</kbd>는 영구 삭제하며 항상 먼저 확인합니다.</li>
     <li>파일 메뉴에는 <strong>연결 프로그램</strong>, <strong>관리자 권한으로 실행</strong>, <strong>바탕 화면 배경으로 설정</strong>, <strong>바로 가기 만들기</strong>, 바로 가기의 <strong>대상 위치 열기</strong>, <strong>경로로 복사</strong>(<kbd>Ctrl+Shift+C</kbd>), <strong>ZIP 파일로 압축</strong>, ZIP·7z·RAR의 <strong>모두 압축 풀기</strong>도 있습니다.</li>
+    <li>PNG, JPEG, WebP, GIF, BMP, ICO, AVIF, SVG 이미지의 우클릭 메뉴에 있는 <strong>이미지 변환</strong>은 선택한 이미지를 변환한 사본을 원본 옆에 <code>photo (변환).png</code> 같은 이름으로 저장합니다. <strong>포맷 변환</strong>(PNG, JPEG, WebP), <strong>크기 변환</strong>(너비나 높이 한쪽만 입력하면 비율 유지), <strong>회전</strong>, <strong>뒤집기</strong>를 고를 수 있습니다. 움직이는 이미지는 한 프레임을 저장합니다.</li>
     <li><strong>추가 옵션 표시</strong>(<kbd>Shift+F10</kbd>)를 누르면 다른 프로그램의 항목까지 있는 Windows 메뉴가 열립니다. <strong>속성</strong>(<kbd>Alt+Enter</kbd>)은 Windows의 속성 창을 엽니다. macOS에서는 메뉴에 <strong>공유…</strong>와 직접 만든 <strong>빠른 동작</strong>이 나오고, Linux에서는 Nautilus·Nemo·Caja 스크립트 폴더의 <strong>스크립트</strong>가 나옵니다. 사진은 세 운영체제 모두 바탕 화면 배경으로 설정할 수 있습니다.</li>
   </ul>
   <figure class="shot">
@@ -197,9 +200,8 @@
     <li><kbd>Ctrl+F</kbd>, <kbd>Ctrl+E</kbd>, <kbd>F3</kbd>을 누르고 입력합니다. 폴더에서는 그 폴더와 하위 폴더를, 내 PC에서는 모든 드라이브를 검색합니다.</li>
     <li>고정 로컬 드라이브의 파일과 폴더 이름을 색인해 두므로 입력하는 대로 결과가 나옵니다. 색인은 변경을 따라가고 다음 실행을 위해 저장됩니다. 설정의 검색 탭에서 끄거나 뺄 폴더를 지정할 수 있습니다.</li>
     <li>띄어 쓴 단어가 이름에 모두 들어 있는 항목을 찾습니다. 따옴표로 묶어 구절을 찾거나, <code>*.txt</code>처럼 <code>*</code>와 <code>?</code>를 쓸 수 있습니다.</li>
-    <li>조건: <code>ext:pdf</code>, <code>type:folder</code>, <code>size:&gt;=1gb</code>, <code>modified:2024-03</code>, <code>content:"예산"</code>, <code>tag:중요</code>, <code>recent:</code>. 파일 내용 검색은 설정에서 켤 수 있습니다.</li>
+    <li>조건: <code>ext:pdf</code>, <code>type:folder</code>, <code>size:&gt;=1gb</code>, <code>modified:2024-03</code>, <code>content:"예산"</code>, <code>tag:중요</code>, <code>memo:</code>, <code>recent:</code>. 파일 내용 검색은 설정에서 켤 수 있습니다.</li>
     <li>Everything 검색 문법도 씁니다. <code>a|b</code>는 둘 중 하나, <code>!a</code>는 제외, <code>&lt;a|b&gt; c</code>는 묶음이며, <code>regex:</code>, <code>case:</code>, <code>ww:</code>, <code>path:</code>, <code>file:</code>, <code>folder:</code>, <code>parent:</code>, <code>depth:</code>, <code>len:</code>, <code>startwith:</code>, <code>endwith:</code>, <code>attrib:h</code>, <code>dm:today</code>, <code>dc:lastweek</code>, <code>size:huge</code> 등이 있습니다. <code>\</code>가 들어간 단어는 전체 경로에서 찾습니다.</li>
-    <li>검색 창의 별 단추로 <strong>검색 즐겨찾기에 저장</strong>하면 즐겨찾기에 나옵니다.</li>
   </ul>
   <h3>자연어로 검색</h3>
   <p>&ldquo;지난달에 받은 1GB 넘는 동영상&rdquo;처럼 입력하고 <kbd>Ctrl+Enter</kbd>나 전구 단추를 누릅니다. 입력한 내용을 조건으로 바꿔 칩으로 보여 주며, 칩을 지우면 그 조건이 빠집니다. 날짜, 크기, 파일 종류, 내용 같은 흔한 표현은 AI 없이 해석하고, AI를 켜면 더 다양한 표현을 이해합니다. 모델이 해석하는 동안 <kbd>Esc</kbd>를 누르면 기다리지 않고 원래 검색을 그대로 둡니다.</p>
@@ -216,8 +218,8 @@
 
   <h2 id="analysis">용량 분석</h2>
   <figure class="shot">
-    <img src="../../site/analysis-ko.webp" width="1920" height="1200" loading="lazy" alt="용량 비율이 나오는 파일 목록, 선버스트 차트, AI 답변. 답변에서 고른 파일이 차트에 표시되어 있습니다.">
-    <figcaption>선버스트 차트와 현재 폴더에 대한 답변이 나온 용량 분석 화면. 파일, 폴더, 답변은 예시입니다.</figcaption>
+    <img src="../../site/analysis-ko.webp" width="1920" height="1200" loading="lazy" alt="용량 비율이 나오는 파일 목록과 선버스트 차트. 차트에서 고른 파일이 표시되어 있고, 차트 아래에 그 파일의 경로, 크기, 날짜가 나옵니다.">
+    <figcaption>선버스트 차트가 나온 용량 분석 화면. 파일과 폴더는 예시입니다.</figcaption>
   </figure>
   <ul>
     <li><strong>용량 분석</strong>(<kbd>Ctrl+Shift+U</kbd>)을 누르면 목록을 큰 항목부터 정렬하고, 각 항목의 <strong>비율</strong>을 차트와 같은 색으로 보여 줍니다. <strong>비율</strong>과 <strong>최근 변화</strong> 머리글을 끌어 순서를 바꾸고 구분선을 끌어 너비를 바꿀 수 있으며, 이름 열은 맨 앞에 남습니다. 분석을 끄면 원래 정렬과 보기로 돌아갑니다.</li>
@@ -226,11 +228,13 @@
     <li>합계는 파일의 논리적 크기를 더한 값이라 실제로 확보되는 공간과 다를 수 있습니다. 건너뛴 항목이 있으면 <strong>부분 집계</strong>로 표시하며, 원인은 <strong>집계하지 못한 항목</strong>에서 봅니다. 폴더 크기는 <strong>미계산</strong>, <strong>계산 중</strong>, <strong>접근 불가</strong>, 0바이트를 구분합니다.</li>
     <li><strong>이전 분석과 비교</strong>로 무엇이 커지고 줄었는지, 생기고 없어졌는지 봅니다. 폴더 용량 기록이 켜져 있으면 <strong>최근 변화</strong> 열에 지난 7일의 변화와 한 달 추이가 나오고, 여유 공간이 빠르게 줄면 알려 줍니다.</li>
     <li><strong>중복 파일</strong>은 내용이 같은 파일을 확보할 수 있는 용량 순으로 보여 주며, 그룹마다 한 개는 꼭 남깁니다. <strong>비슷한 사진</strong>은 AI 없이 연속 촬영이나 비슷한 시간에 찍은 거의 같은 사진을 묶고, 가장 선명하고 노출이 좋은 사진을 남기도록 추천합니다. 묶는 기준은 엄격, 보통, 느슨 중에서 고르고, 사진에서 Space를 누르면 빠른 보기로 비교합니다. 명령 팔레트의 <strong>비슷한 사진 찾기</strong>로도 엽니다. <strong>정리 후보</strong>는 다운로드 폴더의 오래된 설치 파일, <code>node_modules</code> 같은 다시 만들 수 있는 폴더, 오래된 임시 파일과 캐시를 보여 줍니다. 고른 항목은 휴지통으로 보내므로 되돌릴 수 있습니다.</li>
+    <li>중복 파일 옆의 <strong>프로젝트 용량</strong>은 프로젝트 폴더의 용량을 <strong>소스</strong>, <strong>의존성</strong>, <strong>빌드 결과</strong>, <strong>원본 데이터</strong>, <strong>분석 산출물</strong>, <strong>기타</strong>로 나누고 <strong>용량이 큰 폴더</strong>를 보여 줍니다. <strong>비교 기준</strong>에서 저장된 분석을 고르면 분류마다 얼마나 바뀌었는지와 <strong>변화량이 큰 폴더</strong>를 봅니다. <strong>분류 규칙</strong>에서 분류마다 폴더 이름과 <code>*.확장자</code> 패턴을 정합니다.</li>
     <li><strong>드라이브 진단</strong>(내 PC나 탐색 창에서 드라이브 우클릭, 명령 팔레트, 여유 공간 알림)은 드라이브를 채운 항목을 재서 큰 순서로 보여 줍니다. 휴지통, 오래된 임시 파일, npm, pip, Cargo, Hugging Face 같은 개발 도구 캐시, 브라우저 캐시, WSL과 Docker 디스크, Windows 업데이트 파일, hiberfil.sys 등을 지워도 되는 정도와 함께 보여 줍니다. 지워도 되는 항목은 확인을 받은 뒤 휴지통으로 보내고, Windows가 관리하는 항목은 지우지 않고 디스크 정리, 저장소 설정, 실행할 명령을 안내합니다. 저장된 분석의 가장 큰 폴더와 지난주에 늘어난 폴더도 보여 주며, <strong>공유용 요약 복사</strong>는 사용자 폴더를 <code>%USERPROFILE%</code>로 바꾼 짧은 요약을 복사합니다.</li>
+    <li>중복 파일, 정리 후보, 드라이브 진단에서 항목을 고르면 <strong>디스크 점유량 계산</strong>으로 파일 크기, 실제 디스크 점유량, 휴지통으로 보낸 뒤 휴지통을 비우면 확보될 대략의 공간을 볼 수 있습니다.</li>
   </ul>
   <figure class="shot movie">
-    <img src="../../images/analysis-ko.gif" width="1280" height="800" loading="lazy" decoding="async" alt="용량 분석을 누르자 선버스트 차트가 나타나고, Footage 조각을 눌러 들어갔다가 가운데를 눌러 돌아온 뒤, 질문에 대한 답변에서 고른 파일이 차트에 표시됩니다.">
-    <figcaption>차트에서 폴더로 들어갔다 나오고, AI에게 묻고, 답변에서 파일을 고릅니다.</figcaption>
+    <img src="../../images/analysis-ko.gif" width="1280" height="800" loading="lazy" decoding="async" alt="용량 분석을 누르자 선버스트 차트가 나타나고, Footage 조각을 눌러 들어간 뒤 raw-001.mov 조각을 누르자 차트 아래에 경로, 크기, 날짜가 나오고, 가운데를 눌러 다시 위로 돌아옵니다.">
+    <figcaption>차트에서 폴더로 들어가 파일을 고르고, 가운데를 눌러 돌아옵니다.</figcaption>
   </figure>
 
   <h2 id="assistant">AI와 AI 도우미</h2>
@@ -249,7 +253,7 @@
     <img src="../../images/assistant-ko.gif" width="1280" height="800" loading="lazy" decoding="async" alt="다운로드 폴더에서 압축 파일과 동영상을 따로 모아 달라고 하자 새 폴더 두 개로 옮기는 변경 3개를 제안하고, 적용하자 목록에 폴더가 생깁니다.">
     <figcaption>도우미가 변경을 제안하고, 적용을 눌러야 실행됩니다.</figcaption>
   </figure>
-  <p>기본으로는 이름, 크기, 날짜, 상대 경로만 보냅니다. <strong>데이터 공유</strong>의 두 옵션, <strong>파일 내용 일부를 AI에 보내기</strong>와 <strong>사진과 이미지를 AI에 보여 주기</strong>는 켜기 전까지 꺼져 있습니다. 보내는 정보는 <a href="../../privacy/#ko">개인정보 처리방침</a>을 참고하세요.</p>
+  <p>기본으로는 이름, 크기, 날짜, 상대 경로와 그 항목에 남긴 메모만 보냅니다. <strong>데이터 공유</strong>의 두 옵션, <strong>파일 내용 일부를 AI에 보내기</strong>와 <strong>사진과 이미지를 AI에 보여 주기</strong>는 켜기 전까지 꺼져 있습니다. 보내는 정보는 <a href="../../privacy/#ko">개인정보 처리방침</a>을 참고하세요.</p>
   <h3>AI 도우미</h3>
   <ul>
     <li><kbd>Ctrl+I</kbd>로 <strong>AI 도우미</strong>를 열고 &ldquo;파일을 종류별로 정리해줘&rdquo;, &ldquo;사진을 연도와 월별 폴더로 옮겨줘&rdquo;처럼 할 일을 입력합니다. 도우미는 먼저 폴더를 살펴본 뒤 폴더별로 변경을 제안합니다.</li>
@@ -293,9 +297,12 @@
     <li><kbd>Alt+P</kbd>로 <strong>미리 보기</strong>를 열면 선택한 파일의 텍스트, 이미지, PDF, 동영상, 오디오를 바로 봅니다. Office나 한글 문서는 그 형식을 여는 앱이 설치되어 있으면 Windows 썸네일을 보여 줍니다.</li>
     <li>파일 목록에서 <kbd>Space</kbd>를 누르면 Mac처럼 <strong>빠른 보기</strong>가 열려, 커서가 있는 항목을 창 위에 크게 미리 보기 창과 같은 방식으로 보여 줍니다. 화살표 키로 다음이나 이전 항목으로 넘기면 빠른 보기도 따라가고, 여러 항목을 골랐다면 그 항목만 넘겨 봅니다. <kbd>Enter</kbd>는 항목을 열고, <kbd>Space</kbd>나 <kbd>Esc</kbd>를 누르거나 바깥을 누르면 닫힙니다. 여기서 텍스트는 읽기만 하고, 동영상과 오디오는 재생을 누를 때까지 기다립니다. 우클릭 메뉴와 명령 팔레트에도 있습니다. <kbd>Space</kbd>가 탐색기처럼 항목을 선택하는 편이 좋다면 설정의 보기 탭에서 <strong>Space로 빠른 보기</strong>를 끄세요.</li>
     <li>확장명마다 보기 방식을 미리 보기 창 아래나 설정의 미리 보기 탭에서 바꿀 수 있습니다. 예를 들어 <code>.ini</code>, <code>.cfg</code> 파일을 텍스트로 볼 수 있습니다. 텍스트는 구문 강조로 보여 주고, CP949로 저장한 한글 파일도 읽습니다.</li>
+    <li>CSV, TSV, JSONL, NDJSON, Parquet 파일은 <strong>샘플 행</strong> 표로 보여 줍니다. 앞의 50행과 최대 128열을 보여 주며, CSV와 TSV는 첫 행을 열 이름으로 씁니다. <strong>전체 행 수 계산</strong>을 누르면 파일 전체를 읽고, Parquet 파일은 열 형식과 행 수를 바로 보여 줍니다.</li>
+    <li>로그 파일(<code>.log</code>)은 <strong>파일 끝</strong>의 마지막 256KB를 보여 줍니다. <strong>추가 내용 따라가기</strong>를 켜면 새로 쓰이는 줄을 이어서 보여 주고, <strong>전체 로그 검색 (대소문자 구분)</strong>은 파일 전체에서 찾아 일치하는 줄을 200개까지 보여 줍니다. 로그와 위의 표 파일은 Parquet을 빼고 <strong>텍스트로 보기</strong>로 원래 텍스트를 볼 수도 있습니다.</li>
     <li><strong>편집</strong>을 누르면 Notepad++와 비슷한 편집기에서 텍스트 파일을 고칠 수 있습니다. <kbd>Alt</kbd>를 누른 채 끌면 여러 줄을 세로로 고르고, <kbd>Ctrl</kbd>을 누른 채 누르면 커서를 더합니다. <strong>편집 도구</strong> 메뉴에는 북마크(여백을 누르거나 <kbd>Ctrl+F2</kbd>, 북마크한 줄이나 나머지 줄을 잘라내기·복사·삭제), 일치하는 줄을 목록으로 보여 주는 <strong>모두 찾기</strong>, 다섯 가지 색의 강조 표시, 텍스트나 일련번호를 넣는 <strong>열 편집기</strong>, 줄 정렬·뒤집기·섞기, 대소문자와 공백 도구, 날짜 넣기, Base64·URL·HTML 변환, 접기가 있습니다. 상태 표시줄에서 들여쓰기, 줄 끝 문자, 인코딩을 보고 바꿉니다. <strong>디스크에서 다시 불러오기</strong>로 다른 프로그램이 바꾼 내용을 불러오고, 실행 취소하면 편집 내용이 돌아옵니다.</li>
     <li>폴더를 선택하면 하위 항목을, ZIP, 7z, RAR 파일을 선택하면 압축된 항목을 트리로 보여 줍니다. 항목을 끌어 놓거나 <kbd>Ctrl+C</kbd>로 복사하면 고른 것만 풉니다.</li>
     <li>이미지는 <strong>편집</strong>에서 펜, 형광펜, 사각형, 화살표, 텍스트를 그리고 자르거나 회전합니다. 원본을 바꾸거나(원본은 휴지통으로 가며 실행 취소할 수 있습니다) <strong>사본으로 저장</strong>합니다. <strong>이미지를 클립보드에 복사</strong>할 수도 있습니다.</li>
+    <li>이미지에서 색을 따려면 미리 보기의 <strong>스포이드</strong>를 누르고 이미지를 누릅니다. 색이 <code>rgb()</code> 값으로 나오며, 값을 누르면 <strong>색상 복사</strong>를 합니다.</li>
   </ul>
 
   <h2 id="split">분할 보기</h2>
@@ -316,13 +323,15 @@
     <li>분할 보기가 아닐 때는 폴더를 우클릭해 <strong>다른 폴더와 비교&hellip;</strong>를 고르면 그 폴더를 다른 패널에 엽니다.</li>
   </ul>
 
-  <h2 id="tags">태그와 최근 항목</h2>
+  <h2 id="tags">태그, 메모, 최근 항목</h2>
   <h3>태그</h3>
   <ul>
     <li>항목을 우클릭해 <strong>새 태그&hellip;</strong>나 이미 있는 태그를 고르거나, 명령 팔레트에서 <strong>선택 항목에 태그 지정/해제</strong>를 씁니다. 태그에는 색이 있고, 목록에 색 점이나 <strong>태그 열</strong>로 표시됩니다.</li>
     <li>탐색 창의 <strong>태그</strong>에서 태그를 누르거나 <code>tag:이름</code>으로 검색합니다. <code>tag:업무 tag:급함</code>, <code>tag:업무 !tag:완료</code>, <code>tag:업무 ext:pdf</code>처럼 조건을 함께 쓸 수 있습니다.</li>
     <li>태그를 우클릭하면 이름을 바꿉니다. 이미 있는 태그의 이름을 주면 두 태그를 합칩니다. 같은 드라이브 안에서 이름을 바꾸거나 옮겨도 태그가 따라갑니다.</li>
   </ul>
+  <h3>메모</h3>
+  <p>항목 하나를 우클릭해 <strong>메모…</strong>를 고르거나 명령 팔레트를 쓰면 그 항목에 2,000자까지 메모를 남길 수 있습니다. 메모가 있는 항목은 목록에 표시가 붙고, 마우스를 올리면 메모가 나오며 세부 정보 창에도 나옵니다. <code>memo:</code>로 검색하면 메모가 있는 모든 항목을, <code>memo:단어</code>로 검색하면 메모에 그 단어가 있는 항목을 찾고, 명령 팔레트의 <strong>메모가 있는 항목</strong>으로도 볼 수 있습니다. 메모는 이 PC에만 저장되며 태그처럼 항목을 따라갑니다. AI 도우미가 항목을 살펴볼 때는 그 항목의 메모도 300자까지 함께 봅니다.</p>
   <h3>최근 항목</h3>
   <p>탐색 창 맨 위의 <strong>최근 항목</strong>은 Windows와 FolderAI에서 최근에 연 파일과 폴더를 마지막에 연 것부터 보여 줍니다. 로컬 드라이브에 지금도 있는 항목만 500개까지 나옵니다. <code>recent: *.pdf</code>처럼 <code>recent:</code>로 그 안에서 검색할 수 있습니다.</p>
 
@@ -339,7 +348,7 @@
     <li><strong>Win+E와 작업 표시줄의 파일 탐색기로 FolderAI 열기</strong>: 기본으로 꺼져 있습니다. 끄거나 FolderAI를 제거하면 다시 Windows 탐색기가 열립니다.</li>
     <li><strong>보기</strong>: 보호된 운영 체제 파일, 숨김 항목, <strong>빈 드라이브 숨기기</strong>, 상태 표시줄, 도구 모음 버튼 세트 같은 폴더 옵션.</li>
     <li><strong>검색</strong>: 검색 색인, 색인에서 뺄 폴더, 파일 내용 검색, <strong>폴더 용량 기록</strong>.</li>
-    <li><strong>업데이트</strong>: 설치판은 시작할 때 GitHub에서 새 버전을 확인하고 <strong>설치 후 다시 시작</strong>으로 설치합니다. 포터블판은 확인하지 않고, Microsoft Store판은 Store가 업데이트합니다.</li>
+    <li><strong>업데이트</strong>: 설치판과 macOS용 앱은 시작할 때 GitHub에서 새 버전을 확인하고 <strong>설치 후 다시 시작</strong>으로 설치합니다. Linux의 .deb와 AppImage는 새 버전을 알려 주고, <strong>브라우저에서 받기</strong>로 릴리스 페이지를 엽니다. <strong>시작할 때 업데이트 확인</strong>을 끄면 직접 확인할 때만 확인합니다. 포터블판은 확인하지 않고, Microsoft Store판은 Store가, Flatpak은 Flatpak이 업데이트합니다.</li>
   </ul>
 
   <h2 id="shortcuts">단축키</h2>
@@ -388,6 +397,7 @@
         <tr><td>복사 / 잘라내기 / 붙여넣기</td><td><kbd>Ctrl+C</kbd> / <kbd>Ctrl+X</kbd> / <kbd>Ctrl+V</kbd></td></tr>
         <tr><td>모두 선택</td><td><kbd>Ctrl+A</kbd></td></tr>
         <tr><td>경로로 복사</td><td><kbd>Ctrl+Shift+C</kbd></td></tr>
+        <tr><td>클립보드 기록에서 붙여넣기</td><td><kbd>Ctrl+Shift+V</kbd></td></tr>
         <tr><td>휴지통으로 이동</td><td><kbd>Delete</kbd>, <kbd>Ctrl+D</kbd></td></tr>
         <tr><td>영구 삭제 (항상 확인, 되돌릴 수 없음)</td><td><kbd>Shift+Delete</kbd></td></tr>
         <tr><td>실행 취소 / 다시 실행</td><td><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd>, <kbd>Ctrl+Shift+Z</kbd></td></tr>
@@ -420,6 +430,7 @@
     <li>설치판: 설정의 <strong>업데이트 확인</strong>을 누릅니다. 회사 프록시 때문에 받지 못하면 <strong>브라우저에서 받기</strong>를 고르거나, <strong>연결 진단 정보 복사</strong>로 IT 부서에 전달하세요.</li>
     <li>포터블판: 알림 영역에서 FolderAI를 끝낸 뒤 같은 폴더에 새 ZIP을 덮어 풉니다. <code>portable.txt</code>는 지우지 마세요. 설정은 <code>folderai.exe</code> 옆 <code>data</code> 폴더에 있습니다.</li>
     <li>Microsoft Store판: Store가 업데이트합니다.</li>
+    <li>macOS: 설치판과 같습니다. Linux에서는 릴리스 페이지에서 새 .deb나 AppImage를 받아 설치하고, Flatpak은 <code>flatpak update</code>로 업데이트합니다.</li>
   </ul>
   <h3>최근 항목이 비어 있습니다</h3>
   <p>다른 프로그램에서 연 항목도 보려면 Windows 설정의 개인 설정 &gt; 시작에서 &lsquo;점프 목록 및 파일 탐색기에 최근 항목 표시&rsquo;(Windows 10에서는 &lsquo;시작 메뉴, 작업 표시줄의 점프 목록 및 파일 탐색기 즐겨찾기에서 최근에 연 항목 표시&rsquo;)를 켜고, 로컬 파일을 새로 연 뒤 최근 항목을 새로 고치세요.</p>

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>FolderAI: Windows 11 폴더 용량 분석 파일 탐색기</title>
-<meta name="description" content="Windows 11용 무료 오픈소스 파일 탐색기이자 디스크 용량 분석기. 폴더 크기를 선버스트와 트리맵으로 보고, 내 PC의 AI 모델에 어디부터 정리할지 물어보세요.">
+<meta name="description" content="Windows 11용 무료 오픈소스 파일 탐색기이자 디스크 용량 분석기. 폴더 크기를 선버스트와 트리맵으로 보고, 내 PC의 AI 모델로 도는 도우미에게 정리를 맡겨 보세요.">
 <link rel="canonical" href="https://pages.euiyun.com/folderai/ko/">
 <link rel="alternate" hreflang="en" href="https://pages.euiyun.com/folderai/">
 <link rel="alternate" hreflang="ko" href="https://pages.euiyun.com/folderai/ko/">
@@ -16,8 +16,8 @@
 <meta property="og:site_name" content="FolderAI">
 <meta property="og:locale" content="ko_KR">
 <meta property="og:locale:alternate" content="en_US">
-<meta property="og:title" content="큰 게 보이고, 어디부터 지울지 물어볼 수 있습니다">
-<meta property="og:description" content="Windows 11용 오픈소스 파일 탐색기. 폴더 크기 선버스트 차트와 내 PC의 AI 모델이 주는 답변.">
+<meta property="og:title" content="큰 게 보이고, 정리는 말로 맡길 수 있습니다">
+<meta property="og:description" content="Windows 11용 오픈소스 파일 탐색기. 폴더 크기 선버스트 차트와 내 PC의 AI 모델로 도는 도우미.">
 <meta property="og:url" content="https://pages.euiyun.com/folderai/ko/">
 <meta property="og:image" content="https://pages.euiyun.com/folderai/site/og.png">
 <meta property="og:image:width" content="1200">
@@ -29,7 +29,7 @@
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "FolderAI",
-  "description": "Windows 11용 오픈소스 파일 탐색기이자 디스크 용량 분석기. 폴더 크기를 선버스트와 트리맵 차트로 보여 주고, 내 PC의 AI 모델이 답합니다.",
+  "description": "Windows 11용 오픈소스 파일 탐색기이자 디스크 용량 분석기. 폴더 크기를 선버스트와 트리맵 차트로 보여 주고, 내 PC의 AI 모델로 도는 도우미가 정리를 돕습니다.",
   "url": "https://pages.euiyun.com/folderai/ko/",
   "image": "https://pages.euiyun.com/folderai/site/og.png",
   "applicationCategory": "UtilitiesApplication",
@@ -63,8 +63,8 @@
 
     <div class="stage">
       <div class="pitch">
-        <h1>무엇이 <span class="big">큰지</span> 보고, 어디부터 지울지 물어보세요.</h1>
-        <p class="lead">FolderAI는 디스크 공간이 어디로 갔는지 보여 주는 Windows 11용 파일 탐색기이자 폴더 용량 분석기입니다. 고리를 눌러 들어가 보거나, 내 PC의 AI 모델에 어디부터 볼지 물어보세요.</p>
+        <h1>무엇이 <span class="big">큰지</span> 보고, 정리는 말로 맡기세요.</h1>
+        <p class="lead">FolderAI는 디스크 공간이 어디로 갔는지 보여 주는 Windows 11용 파일 탐색기이자 폴더 용량 분석기입니다. 고리를 눌러 큰 항목을 찾고, 내 PC의 AI 모델로 도는 도우미에게 분류, 이름 바꾸기, 정리를 맡겨 보세요. 적용하기 전에는 아무것도 바뀌지 않습니다.</p>
         <div class="actions">
           <a class="cta" href="https://github.com/geniuskey/folderai/releases/latest/download/FolderAI_x64-setup.exe">설치 파일 받기 (권장)</a>
           <a href="https://github.com/geniuskey/folderai/releases/latest/download/FolderAI_x64-portable.zip">포터블 ZIP 받기</a>
@@ -91,30 +91,17 @@
         <noscript><p>데모는 JavaScript가 있어야 동작합니다. 페이지의 나머지 부분은 JavaScript 없이도 볼 수 있습니다.</p></noscript>
       </section>
     </div>
-
-    <section class="ask" aria-labelledby="ask-title">
-      <div>
-        <h2 id="ask-title">D:\Work에 대해 물어보기</h2>
-        <div class="questions">
-          <button type="button" data-ask="big" aria-pressed="false">가장 큰 하위 폴더 5개 보여 줘</button>
-          <button type="button" data-ask="old" aria-pressed="false">오래된 대용량 파일은 어디 있어?</button>
-          <button type="button" data-ask="ten" aria-pressed="false">10&nbsp;GB 정도 비우려면 어디부터 봐야 해?</button>
-        </div>
-        <p class="fine">이 데모의 답변은 미리 정해 둔 것입니다. 앱에서는 사용자가 고른 로컬 모델이 답합니다. 결과를 누르면 고리에서 찾아 줍니다.</p>
-      </div>
-      <div id="reply" aria-live="polite"></div>
-    </section>
   </div>
 </header>
 
 <main id="app">
-  <section class="wrap" aria-label="18초로 보는 FolderAI">
+  <section class="wrap" aria-label="15초로 보는 FolderAI">
     <figure class="shot">
       <picture>
         <source srcset="../site/intro-ko.png" media="(prefers-reduced-motion: reduce)">
-        <img src="../images/intro-ko.gif" width="1280" height="800" loading="lazy" alt="디스크 공간이 부족해지고, 탐색기에서는 폴더 크기가 비어 있습니다. FolderAI는 폴더를 크기순으로 정렬해 선버스트 차트로 보여 주고, 오래된 대용량 파일이 어디 있는지 묻자 답변에 나온 두 파일을 차트에 표시합니다. 이어서 실제 앱에서 &lsquo;10GB 넘는 동영상&rsquo;을 검색해 동영상 8개를 찾고, AI 도우미가 다운로드 폴더의 파일을 새 폴더 두 개로 정리합니다.">
+        <img src="../images/intro-ko.gif" width="1280" height="800" loading="lazy" alt="디스크 공간이 부족해지고, 탐색기에서는 폴더 크기가 비어 있습니다. FolderAI는 폴더를 크기순으로 정렬해 선버스트 차트로 보여 줍니다. 이어서 실제 앱에서 &lsquo;10GB 넘는 동영상&rsquo;을 검색해 동영상 8개를 찾고, AI 도우미가 다운로드 폴더의 파일을 새 폴더 두 개로 정리합니다.">
       </picture>
-      <figcaption>검색과 AI 도우미 장면은 FolderAI의 실제 화면을 녹화했고, 나머지는 같은 예시 폴더로 그렸습니다. 파일과 드라이브는 예시이며, AI 답변은 미리 정해 둔 것입니다.</figcaption>
+      <figcaption>검색과 AI 도우미 장면은 FolderAI의 실제 화면을 녹화했고, 나머지는 같은 예시 폴더로 그렸습니다. 파일과 드라이브는 예시이며, AI의 응답은 미리 정해 둔 것입니다.</figcaption>
     </figure>
   </section>
 
@@ -125,8 +112,8 @@
       <p class="lead">한 보기에서 항목을 고르면 다른 보기에서도 찾아 줍니다. 하위 폴더를 열면 이미 해 둔 스캔을 다시 씁니다.</p>
     </div>
     <figure class="shot">
-      <img src="../site/analysis-ko.webp" width="1920" height="1200" loading="lazy" alt="용량 비율이 나오는 파일 목록, 선버스트 차트, AI 답변. 답변에서 고른 파일이 차트에 표시되어 있습니다.">
-      <figcaption>FolderAI의 실제 화면이며, 파일과 폴더, 드라이브는 예시입니다. AI 답변은 미리 정해 둔 것입니다.</figcaption>
+      <img src="../site/analysis-ko.webp" width="1920" height="1200" loading="lazy" alt="용량 비율이 나오는 파일 목록과 그 옆의 선버스트 차트. 차트에서 고른 파일이 표시되어 있고, 차트 아래에 그 파일의 경로, 크기, 날짜가 나오며, 파일이 든 폴더가 목록에 표시되어 있습니다.">
+      <figcaption>FolderAI의 실제 화면이며, 파일과 폴더, 드라이브는 예시입니다.</figcaption>
     </figure>
   </section>
 
@@ -192,29 +179,25 @@
   <section class="local" id="ai">
     <div class="wrap">
       <div class="intro">
-        <h2>계산은 앱이 하고, 모델은 어디를 볼지 제안합니다</h2>
-        <p class="lead">Ollama, LM Studio 같은 OpenAI 호환 서버를 연결하세요. 내 PC에서 돌려도 되고, https나 사설 네트워크로 접속하는 다른 컴퓨터여도 됩니다. AI는 아무것도 옮기거나 지우거나 열 수 없습니다. 도우미는 변경을 제안만 하고, FolderAI는 사용자가 고른 변경만 적용합니다.</p>
+        <h2>모델은 제안하고, FolderAI는 확인하고, 결정은 내가 합니다</h2>
+        <p class="lead">Ollama, LM Studio 같은 OpenAI 호환 서버를 연결하세요. 내 PC에서 돌려도 되고, https나 사설 네트워크로 접속하는 다른 컴퓨터여도 됩니다. AI는 직접 아무것도 옮기거나 지우거나 열 수 없습니다. 도우미는 변경을 제안하고, FolderAI는 사용자가 적용한 변경만 실행합니다.</p>
       </div>
       <div class="flow">
         <ol class="steps">
-          <li class="step"><div><h3>FolderAI가 후보를 찾습니다</h3><p>스캔 결과를 정렬해 질문에 맞는 항목을 최대 20개 고릅니다.</p></div></li>
-          <li class="step"><div><h3>모델이 그 목록에서 고릅니다</h3><p>모델은 이름과 크기 같은 정보를 받지만 파일 내용은 받지 않습니다. 항목은 <code>c1</code> 같은 짧은 ID로 가리킵니다.</p></div></li>
-          <li class="step"><div><h3>FolderAI가 답변을 확인합니다</h3><p>목록에 없는 ID는 지웁니다. 답변이 파일이나 경로 이름을 대는 것 같거나 질문에 없던 크기를 말하면 숨깁니다. 합계는 모두 FolderAI가 직접 계산합니다.</p></div></li>
-          <li class="step"><div><h3>눌러서 항목을 봅니다</h3><p>FolderAI는 항목이 아직 그 자리에 있는지 먼저 확인한 뒤 목록과 차트에 보여 줍니다. 옮겨졌다면 다시 스캔하라고 알려 줍니다.</p></div></li>
+          <li class="step"><div><h3>도우미가 먼저 살펴봅니다</h3><p>폴더 목록을 보고, 이름으로 파일을 찾고, 크기, 종류, 날짜별 합계를 FolderAI에 요청합니다. 파일 내용 일부를 읽거나 사진을 보는 일은 설정에서 허용했을 때만 합니다.</p></div></li>
+          <li class="step"><div><h3>변경을 제안합니다</h3><p>옮기기, 이름 바꾸기, 새 폴더, 목록이나 요약 같은 새 텍스트 파일, 휴지통에 보낼 항목을 제안합니다. 항목은 <code>i3</code> 같은 짧은 ID나 <code>*.zip</code> 같은 패턴으로 가리킵니다.</p></div></li>
+          <li class="step"><div><h3>FolderAI가 변경을 하나하나 확인합니다</h3><p>변경은 열린 폴더 안, 또는 고른 항목 안에서만 합니다. 드라이브, 문서 같은 알려진 폴더, 열린 폴더 자체는 그대로 둡니다. 확장명은 바꾸지 않고, 이미 있는 이름에는 번호를 붙이므로 아무것도 덮어쓰지 않습니다.</p></div></li>
+          <li class="step"><div><h3>적용할 변경은 내가 고릅니다</h3><p>먼저 목록을 보여 줍니다. 변경을 바로 적용하도록 할 수도 있지만, 휴지통으로 보내는 일은 항상 묻습니다. <span class="mono">Ctrl+Z</span>로 한 번에 적용한 변경을 통째로 되돌립니다.</p></div></li>
         </ol>
         <div class="payload">
-          <h3>모델이 파일 하나에 대해 받는 정보</h3>
-<pre tabindex="0" aria-label="후보 데이터 예시"><code>{
-  "id": "c1",
-  "path": "Virtual machines\\win10-test.vhdx",
-  "kind": "file",
-  "bytes": 55834574848,
-  "size": "52.0 GB",
-  "files": 1,
-  "modified": "2022-01-20",
-  "partial": false
-}</code></pre>
-          <p class="fine">이 밖에 질문, 오늘 날짜, 질문에 있는 기간이나 크기 목표, 부분 집계 여부도 받습니다. 현재 폴더의 전체 경로는 보내지 않습니다. 답변 확인은 규칙이라 모든 실수를 잡지는 못합니다. FolderAI는 모델 서버가 데이터를 다른 곳에 보내는지 알 수 없으니, 믿을 수 있는 서버만 연결하세요.</p>
+          <h3>모델이 폴더에 대해 받는 정보</h3>
+<pre tabindex="0" aria-label="모델이 받는 정보 예시"><code>Today: 2026-12-13
+Open folder: "Downloads"
+i1 "dataset.zip" 14.6 GB, 2024-02-27
+i2 "fonts.zip" 3.1 GB, 2025-03-11
+i3 "installer.iso" 6.2 GB, 2023-08-15, the user's note on it: "새 노트북 설정 끝날 때까지 보관"
+i4 "webinar.mp4" 5.1 GB, 2025-01-30</code></pre>
+          <p class="fine">이렇게 최대 120개 항목을 보내고 나머지는 확장명별 개수로 보내며, 항목에 남긴 <a href="help/#tags">메모</a>도 300자까지 함께 보냅니다. 그 밖에 요청, 최근 대화, 그리고 도우미가 살펴본 결과(다른 폴더 목록, 패턴에 맞는 이름, 종류·확장명·연도별 합계)를 받습니다. 파일 앞부분과 읽거나 검색한 파일의 줄은 <strong>파일 내용 일부를 AI에 보내기</strong>를 켰을 때만, 사진은 <strong>사진과 이미지를 AI에 보여 주기</strong>를 켰을 때만 보냅니다. 열린 폴더의 전체 경로는 보내지 않습니다. FolderAI는 모델 서버가 데이터를 다른 곳에 보내는지 알 수 없으니, 믿을 수 있는 서버만 연결하세요.</p>
         </div>
       </div>
     </div>
@@ -226,7 +209,7 @@
       <ul class="rules">
         <li><h3>확인한 것만</h3><p>휴지통에 가거나 덮어쓸 항목은 모두 미리 보여 줍니다. 휴지통 확인은 설정에서 끌 수 있지만, 덮어쓰기 확인은 끌 수 없습니다. 목록이 나온 뒤 파일이 바뀌면 FolderAI는 그 파일을 건드리지 않습니다.</p></li>
         <li><h3>영구 삭제는 늘 묻습니다</h3><p><span class="mono">Delete</span>는 휴지통을 씁니다. 휴지통에 못 가는 항목은 그 자리에 남고 오류가 표시됩니다. <span class="mono">Shift+Delete</span>만 휴지통을 건너뛰며, 이때도 늘 목록을 먼저 보여 줍니다.</p></li>
-        <li><h3>폴더는 병합하지 않습니다</h3><p>확인하면 파일을 다른 파일로 덮어쓸 수 있습니다. 이전 내용은 휴지통에 가지 않으며, FolderAI가 미리 알려 줍니다.</p></li>
+        <li><h3>병합하면 덮어쓸 파일을 보여 줍니다</h3><p>폴더는 직접 고를 때만 병합하고, 병합이나 붙여넣기로 덮어쓸 파일은 모두 먼저 보여 줍니다. 이전 내용은 휴지통에 가지 않으며, FolderAI가 미리 알려 줍니다.</p></li>
       </ul>
     </div>
     <aside class="trap" aria-labelledby="trap-title">
@@ -265,8 +248,8 @@ pnpm install --frozen-lockfile
 pnpm tauri build</code></pre>
       <dl class="status">
         <div><dt>필요한 것</dt><dd>Windows 11 또는 Windows 10 버전 1809 이상(x64), Rust, C++가 포함된 Visual Studio Build Tools, Node.js 22.12 이상, pnpm 12. 자세한 내용은 <a href="https://github.com/geniuskey/folderai#readme">README</a>에 있습니다.</dd></div>
-        <div><dt>아직 없는 것</dt><dd>서명된 설치 파일(그래서 SmartScreen 경고가 나올 수 있습니다). ZIP 외 압축 파일 미리 보기.</dd></div>
-        <div><dt>크기를 세는 방식</dt><dd>합계는 디스크에서 차지하는 공간이 아니라 파일 크기를 더한 값입니다. 항목을 지워서 확보되는 공간은 이와 다를 수 있습니다.</dd></div>
+        <div><dt>아직 없는 것</dt><dd>서명된 설치 파일(그래서 SmartScreen 경고가 나올 수 있습니다).</dd></div>
+        <div><dt>크기를 세는 방식</dt><dd>합계는 디스크에서 차지하는 공간이 아니라 파일 크기를 더한 값입니다. 항목을 지워서 확보되는 공간은 이와 다를 수 있습니다. 중복 파일, 정리 후보, 드라이브 진단에서 고른 항목은 <strong>디스크 점유량 계산</strong>으로 디스크에서 차지하는 공간을 볼 수 있습니다.</dd></div>
       </dl>
     </div>
   </section>

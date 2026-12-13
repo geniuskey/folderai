@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>FolderAI: Folder Size Analyzer and File Explorer for Windows 11</title>
-<meta name="description" content="Free, open-source file explorer and disk space analyzer for Windows 11. See folder sizes as a sunburst or treemap, and ask a local AI model where to start cleaning up.">
+<meta name="description" content="Free, open-source file explorer and disk space analyzer for Windows 11. See folder sizes as a sunburst or treemap, and have an assistant on a local AI model propose how to tidy up.">
 <meta name="theme-color" content="#e4f3ee" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0b2523" media="(prefers-color-scheme: dark)">
 <link rel="canonical" href="https://pages.euiyun.com/folderai/">
@@ -16,8 +16,8 @@
 <meta property="og:site_name" content="FolderAI">
 <meta property="og:locale" content="en_US">
 <meta property="og:locale:alternate" content="ko_KR">
-<meta property="og:title" content="See what's big. Ask where to start.">
-<meta property="og:description" content="An open-source file explorer for Windows 11, with a folder size sunburst and answers from a local AI model.">
+<meta property="og:title" content="See what's big. Then tidy up.">
+<meta property="og:description" content="An open-source file explorer for Windows 11, with a folder size sunburst and an assistant that runs on a local AI model.">
 <meta property="og:url" content="https://pages.euiyun.com/folderai/">
 <meta property="og:image" content="https://pages.euiyun.com/folderai/site/og.png">
 <meta property="og:image:width" content="1200">
@@ -29,7 +29,7 @@
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "FolderAI",
-  "description": "An open-source file explorer and disk space analyzer for Windows 11, with folder size sunburst and treemap charts and answers from a local AI model.",
+  "description": "An open-source file explorer and disk space analyzer for Windows 11, with folder size sunburst and treemap charts and an assistant that runs on a local AI model.",
   "url": "https://pages.euiyun.com/folderai/",
   "image": "https://pages.euiyun.com/folderai/site/og.png",
   "applicationCategory": "UtilitiesApplication",
@@ -63,8 +63,8 @@
 
     <div class="stage">
       <div class="pitch">
-        <h1>See what&rsquo;s <span class="big">big.</span> Ask where to start.</h1>
-        <p class="lead">FolderAI is a file explorer and disk space analyzer for Windows 11 that shows where your disk space went. Click through the rings, or ask a local AI model where to look first.</p>
+        <h1>See what&rsquo;s <span class="big">big.</span> Then tidy up.</h1>
+        <p class="lead">FolderAI is a file explorer and disk space analyzer for Windows 11 that shows where your disk space went. Click through the rings to find it, then ask an assistant on a local AI model to sort, rename or clean up. Nothing changes until you apply it.</p>
         <div class="actions">
           <a class="cta" href="https://github.com/geniuskey/folderai/releases/latest/download/FolderAI_x64-setup.exe">Download installer (recommended)</a>
           <a href="https://github.com/geniuskey/folderai/releases/latest/download/FolderAI_x64-portable.zip">Download portable ZIP</a>
@@ -91,30 +91,17 @@
         <noscript><p>The demo needs JavaScript. The rest of this page works without it.</p></noscript>
       </section>
     </div>
-
-    <section class="ask" aria-labelledby="ask-title">
-      <div>
-        <h2 id="ask-title">Ask about D:\Work</h2>
-        <div class="questions">
-          <button type="button" data-ask="big" aria-pressed="false">Show the 5 largest subfolders</button>
-          <button type="button" data-ask="old" aria-pressed="false">Where are the large old files?</button>
-          <button type="button" data-ask="ten" aria-pressed="false">Where should I look first to clear about 10&nbsp;GB?</button>
-        </div>
-        <p class="fine">Answers in this demo are scripted. In the app, they come from the local model you choose. Click a result to find it in the rings.</p>
-      </div>
-      <div id="reply" aria-live="polite"></div>
-    </section>
   </div>
 </header>
 
 <main id="app">
-  <section class="wrap" aria-label="FolderAI in 18 seconds">
+  <section class="wrap" aria-label="FolderAI in 15 seconds">
     <figure class="shot">
       <picture>
         <source srcset="site/intro.png" media="(prefers-reduced-motion: reduce)">
-        <img src="site/intro.gif" width="1280" height="800" loading="lazy" alt="A drive runs out of space, and File Explorer leaves folder sizes blank. FolderAI sorts the folders by size and draws them as a sunburst. Asked where the large old files are, it answers, and the two files from the answer are outlined in the chart. Then, in the real app, a search for &ldquo;videos over 10 GB&rdquo; finds eight videos, and the assistant sorts the files in a Downloads folder into two new folders.">
+        <img src="site/intro.gif" width="1280" height="800" loading="lazy" alt="A drive runs out of space, and File Explorer leaves folder sizes blank. FolderAI sorts the folders by size and draws them as a sunburst. Then, in the real app, a search for &ldquo;videos over 10 GB&rdquo; finds eight videos, and the assistant sorts the files in a Downloads folder into two new folders.">
       </picture>
-      <figcaption>The search and assistant scenes are recorded in FolderAI&rsquo;s real interface, and the rest is drawn from the same sample folder. Files and drives are made up, and the AI answers are scripted.</figcaption>
+      <figcaption>The search and assistant scenes are recorded in FolderAI&rsquo;s real interface, and the rest is drawn from the same sample folder. Files and drives are made up, and the AI replies are scripted.</figcaption>
     </figure>
   </section>
 
@@ -127,9 +114,9 @@
     <figure class="shot">
       <picture>
         <source srcset="site/analysis-dark.webp" media="(prefers-color-scheme: dark)">
-        <img src="site/analysis-light.webp" width="2560" height="1600" loading="lazy" alt="FolderAI with a file list that shows each folder&rsquo;s share, a sunburst chart beside it, and an AI answer below. The file picked from the answer is outlined in the chart, and the folder that holds it is outlined in the list.">
+        <img src="site/analysis-light.webp" width="2560" height="1600" loading="lazy" alt="FolderAI with a file list that shows each folder&rsquo;s share and a sunburst chart beside it. A file picked in the chart is outlined there, its path, size and date appear below the chart, and the folder that holds it is outlined in the list.">
       </picture>
-      <figcaption>FolderAI&rsquo;s real interface, with made-up files, folders and drives. The AI answer is scripted.</figcaption>
+      <figcaption>FolderAI&rsquo;s real interface, with made-up files, folders and drives.</figcaption>
     </figure>
   </section>
 
@@ -201,29 +188,25 @@
   <section class="local" id="ai">
     <div class="wrap">
       <div class="intro">
-        <h2>The app does the math. The model suggests where to look.</h2>
-        <p class="lead">Connect Ollama, LM Studio or another OpenAI-compatible server, on your PC or on a machine you reach over https or a private network. The AI can&rsquo;t move, delete or open anything. The assistant only suggests changes, and you choose which ones FolderAI makes.</p>
+        <h2>The model proposes. FolderAI checks. You decide.</h2>
+        <p class="lead">Connect Ollama, LM Studio or another OpenAI-compatible server, on your PC or on a machine you reach over https or a private network. The AI can&rsquo;t move, delete or open anything itself. The assistant proposes changes, and FolderAI makes only the ones you apply.</p>
       </div>
       <div class="flow">
         <ol class="steps">
-          <li class="step"><div><h3>FolderAI finds the candidates</h3><p>It sorts your scan results and picks up to 20 items that fit your question.</p></div></li>
-          <li class="step"><div><h3>The model chooses from that list</h3><p>It gets details such as names and sizes, but never file contents. It refers to items by short IDs such as <code>c1</code>.</p></div></li>
-          <li class="step"><div><h3>FolderAI checks the answer</h3><p>IDs that aren&rsquo;t on the list are removed. If the text seems to name a file or path, or gives a size that wasn&rsquo;t in your question, FolderAI hides it. It calculates every total itself.</p></div></li>
-          <li class="step"><div><h3>You click to see the item</h3><p>FolderAI first checks that it&rsquo;s still there, then shows it in the list and chart. If it has moved, you&rsquo;re told to scan again.</p></div></li>
+          <li class="step"><div><h3>The assistant looks around</h3><p>It lists folders, finds files by name, and asks FolderAI to add up sizes, kinds and dates. It reads parts of files or looks at pictures only if you allow that in settings.</p></div></li>
+          <li class="step"><div><h3>It proposes changes</h3><p>Moves, renames, new folders, new text files such as lists or summaries, and items for the Recycle Bin. It names items by short IDs such as <code>i3</code>, or by patterns such as <code>*.zip</code>.</p></div></li>
+          <li class="step"><div><h3>FolderAI checks every change</h3><p>Changes stay inside the open folder, or inside the items you picked. Drives, known folders such as Documents, and the open folder itself stay where they are. Extensions don&rsquo;t change, and a name that&rsquo;s taken gets a number, so nothing is replaced.</p></div></li>
+          <li class="step"><div><h3>You choose what to apply</h3><p>You see the list first. You can let changes apply right away, but anything bound for the Recycle Bin always asks. <span class="mono">Ctrl+Z</span> undoes a whole batch.</p></div></li>
         </ol>
         <div class="payload">
-          <h3>What the model sees for one file</h3>
-<pre tabindex="0" aria-label="Example candidate data"><code>{
-  "id": "c1",
-  "path": "Virtual machines\\win10-test.vhdx",
-  "kind": "file",
-  "bytes": 55834574848,
-  "size": "52.0 GB",
-  "files": 1,
-  "modified": "2022-01-20",
-  "partial": false
-}</code></pre>
-          <p class="fine">It also gets your question, today&rsquo;s date, any age or size target in your question, and whether the results are partial. FolderAI doesn&rsquo;t add the current folder&rsquo;s full path. The text checks are rules, so they can&rsquo;t catch every mistake. Connect only servers you trust, because FolderAI can&rsquo;t tell whether a model server sends data elsewhere.</p>
+          <h3>What the model sees of a folder</h3>
+<pre tabindex="0" aria-label="Example of what the model sees"><code>Today: 2026-12-13
+Open folder: "Downloads"
+i1 "dataset.zip" 14.6 GB, 2024-02-27
+i2 "fonts.zip" 3.1 GB, 2025-03-11
+i3 "installer.iso" 6.2 GB, 2023-08-15, the user's note on it: "Keep until the new laptop is set up"
+i4 "webinar.mp4" 5.1 GB, 2025-01-30</code></pre>
+          <p class="fine">Up to 120 items are listed this way, with the rest counted by extension, and your <a href="help/#tags">memos</a> go along, up to 300 characters each. The model also gets your request, the recent chat, and the results of what it looks at: other folders, names that match a pattern, and totals by kind, extension and year. Only with <strong>Send parts of file contents to the AI</strong> on does it get the start of files and lines from files it reads or searches, and only with <strong>Show photos and pictures to the AI</strong> on does it see pictures. FolderAI doesn&rsquo;t send the open folder&rsquo;s full path. Connect only servers you trust, because FolderAI can&rsquo;t tell whether a model server sends data elsewhere.</p>
         </div>
       </div>
     </div>
@@ -274,8 +257,8 @@ pnpm install --frozen-lockfile
 pnpm tauri build</code></pre>
       <dl class="status">
         <div><dt>What you need</dt><dd>Windows 11 or Windows 10 version 1809 or later (x64), Rust, Visual Studio Build Tools with C++, Node.js 22.12 or later, and pnpm 12. The <a href="https://github.com/geniuskey/folderai#readme">README</a> has the details (in Korean).</dd></div>
-        <div><dt>Not here yet</dt><dd>A signed installer, so Windows may show a SmartScreen warning. Previews of archives other than ZIP.</dd></div>
-        <div><dt>How sizes are counted</dt><dd>Totals add up file sizes, not the space used on disk. Deleting an item may free a different amount.</dd></div>
+        <div><dt>Not here yet</dt><dd>A signed installer, so Windows may show a SmartScreen warning.</dd></div>
+        <div><dt>How sizes are counted</dt><dd>Totals add up file sizes, not the space used on disk. Deleting an item may free a different amount. For items you pick in Duplicates, Cleanup or Diagnose drive, <strong>Estimate disk space</strong> shows the space they take on disk.</dd></div>
       </dl>
     </div>
   </section>

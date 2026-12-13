@@ -35,4 +35,3 @@ export const nodes = [];
 })(raw, null, 0);
 
 export const root = nodes[0];
-export const find = (name) => nodes.find((n) => n.name === name);
