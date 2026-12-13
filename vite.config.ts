@@ -10,5 +10,5 @@ export default defineConfig({
   // Tauri names the system it builds for; empty in a plain `pnpm build` or test.
   define: { __PLATFORM__: JSON.stringify(process.env.TAURI_ENV_PLATFORM ?? "") },
   // The app loads only the language in use; tests check text in both.
-  test: { setupFiles: ["./vitest.setup.ts"] },
+  test: { setupFiles: ["./vitest.setup.ts"], exclude: ["**/node_modules/**", "target/**", "src-tauri/target/**"] },
 });
