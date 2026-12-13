@@ -2,7 +2,7 @@
 // Nothing about this PC may appear in them: the sample folder is shown as
 // D:\Work, and drives and favorites are made up. It puts the app's settings
 // back, but is best used with a build that has its own identifier. The GIFs
-// and the site's WebP screenshots need ffmpeg on the PATH. Names, such as analysis or ask-gif, take only those.
+// and the site's WebP screenshots need ffmpeg on the PATH. Names, such as analysis or analysis-gif, take only those.
 // The help pages' pictures are taken with the name help, or help-<scene>.
 // Usage: node e2e/shots.mjs <folderai.exe> [name,...]
 import assert from "node:assert/strict";
@@ -13,7 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { nodes } from "../docs/site/sample.js";
-import { launch } from "./harness.mjs";
+import { launch, settled } from "./harness.mjs";
 
 const GB = 1024 ** 3;
 const WORK = "D:\\Work";
@@ -53,8 +53,6 @@ stamp();
 
 const words = {
   en: {
-    text: (a, b) => `Review [${a}] first, then [${b}].`, reasons: ["Largest old file", "Large and unchanged since 2023"],
-    question: "Where are the large old files?",
     search: "videos over 10 GB",
     request: "Put the archives in one folder and the videos in another",
     plan: "The two archives go into Archives and the video into Videos. The disk image stays where it is.",
@@ -64,8 +62,6 @@ const words = {
     pattern: "launch-{n}",
   },
   ko: {
-    text: (a, b) => `[${a}]부터 확인하고, 그다음 [${b}]도 살펴보세요.`, reasons: ["가장 큰 오래된 파일", "2023년 이후 바뀌지 않은 큰 파일"],
-    question: "오래된 대용량 파일은 어디 있어?",
     search: "10GB 넘는 동영상",
     request: "압축 파일은 한 폴더에 모으고 동영상은 따로 빼 줘",
     plan: "압축 파일 2개는 ‘압축 파일’ 폴더로, 동영상은 ‘동영상’ 폴더로 옮깁니다. 디스크 이미지는 그대로 둡니다.",
@@ -93,9 +89,7 @@ function reply(system, rest) {
     const move = (items, folder) => ({ op: "move", items, folder, name: "" });
     return { ...empty, say: w.plan, do: "propose", changes: [move(["*.zip"], w.folders[0]), move(["*.mp4"], w.folders[1])], next: w.next };
   }
-  const { candidates } = JSON.parse(rest[0].content);
-  const ids = ["win10-test.vhdx", "raw-001.mov"].map((name) => candidates.find((c) => c.path.endsWith(name)).id);
-  return { answer: w.text(...ids), items: ids.map((id, i) => ({ id, reason: w.reasons[i] })) };
+  return null;
 }
 
 const stub = http.createServer((req, res) => {
@@ -103,7 +97,14 @@ const stub = http.createServer((req, res) => {
   req.on("data", (d) => (body += d));
   req.on("end", () => {
     const { messages, stream } = JSON.parse(body);
-    const content = JSON.stringify(reply(messages[0].content, messages.slice(1)));
+    const said = reply(messages[0].content, messages.slice(1));
+    if (!said) {
+      console.error(`The sample model has no reply for: ${messages[0].content.slice(0, 80)}`);
+      res.statusCode = 500;
+      res.end();
+      return;
+    }
+    const content = JSON.stringify(said);
     if (!stream) {
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify({ choices: [{ message: { content } }] }));
@@ -347,10 +348,11 @@ const screens = {
   async analysis() {
     await page.click("#analyze");
     await page.waitForSelector('.scanbar[data-status="done"]');
-    await page.fill("#question", words[language].question);
-    await page.keyboard.press("Enter");
-    await page.locator("#answer .chip").first().click();
-    await page.waitForSelector(".arc.selected");
+    await settled(page);
+    await click(page.locator('.plot .arc[data-name="win10-test.vhdx"]'));
+    await page.waitForSelector('.arc.selected[data-name="win10-test.vhdx"]');
+    await page.locator("#details[data-id]").waitFor();
+    await row("Virtual machines").and(page.locator(".contains")).waitFor();
   },
   async treemap() {
     await page.click("#analyze");
@@ -375,21 +377,24 @@ const screens = {
 /** Recorded in Korean for the README, and in English for the site, which has its own chart demo. */
 const movies = {
   async "analysis-gif"() {
+    const center = (name) =>
+      page.waitForFunction((want) => document.querySelector("#chart-center .name")?.textContent === want, name);
+    // The pauses only give viewers time to look; each step waits for what it changed.
     await click(page.locator("#analyze"));
     await page.waitForSelector('.scanbar[data-status="done"]');
-    await sleep(1500);
+    await settled(page);
+    await sleep(1200);
     await click(page.locator('.plot .arc[data-name="Footage"]'));
-    await page.waitForFunction(() => document.querySelector("#chart-center .name")?.textContent === "Footage");
-    await sleep(1500);
+    await center("Footage");
+    await settled(page);
+    await sleep(1000);
+    await click(page.locator('.plot .arc[data-name="raw-001.mov"]'));
+    await page.waitForSelector('.arc.selected[data-name="raw-001.mov"]');
+    await page.locator("#details[data-id]").waitFor();
+    await sleep(1800);
     await click(page.locator("#chart-center"));
-    await page.waitForFunction(() => document.querySelector("#chart-center .name")?.textContent === "Work");
-    await sleep(800);
-    await click(page.locator("#question"));
-    await typing(words[language].question);
-    await page.keyboard.press("Enter");
-    await sleep(900);
-    await click(page.locator("#answer .chip").first());
-    await page.waitForSelector(".arc.selected");
+    await center("Work");
+    await settled(page);
   },
   async "search-gif"() {
     await press("Control+f");

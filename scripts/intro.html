@@ -31,11 +31,9 @@ body { position: relative; font-family: var(--body); color: var(--text); word-br
 :lang(en) #h-full { font-size: 140px; }
 #h-blank { top: 96px; font-size: 92px; }
 :lang(en) #h-blank { font-size: 96px; font-stretch: 72%; }
-#h-see, #h-ask { top: 104px; font-size: 76px; }
+#h-see { top: 104px; font-size: 76px; }
 #h-see .ln:nth-child(2) { font-size: 150px; line-height: 0.98; }
 :lang(en) #h-see .ln:nth-child(2) { font-size: 176px; font-stretch: 150%; letter-spacing: -0.045em; line-height: 0.9; }
-#h-ask .ln:nth-child(2) { font-size: 116px; }
-:lang(en) #h-ask .ln:nth-child(2) { font-size: 118px; font-stretch: 92%; }
 
 #brand { position: absolute; left: 96px; top: 40px; display: flex; align-items: center; gap: 12px; font: 800 30px/1 Anybody, sans-serif; letter-spacing: -0.01em; transform-origin: left center; }
 #brand img { width: 38px; height: 38px; }
@@ -68,26 +66,10 @@ body { position: relative; font-family: var(--body); color: var(--text); word-br
 .row .pc { right: 116px; font: 500 20px/56px var(--body); color: var(--soft); font-variant-numeric: tabular-nums; }
 #sizecol { position: absolute; z-index: 60; top: -8px; height: 392px; width: 190px; right: -14px; border: 3px dashed var(--sun); border-radius: 14px; }
 
-/* A question and its answer */
-#ask { position: absolute; left: 96px; top: 350px; width: 560px; height: 420px; }
-#ask .lbl { font: 600 21px/1 var(--body); color: var(--soft); }
-#ask .box { position: absolute; top: 34px; left: 0; width: 560px; height: 64px; border-radius: 14px; background: var(--panel); border: 2px solid var(--line); }
-#ask .typed { position: absolute; left: 20px; top: 0; font: 500 25px/60px var(--body); white-space: nowrap; }
-#ask .caret { display: inline-block; width: 3px; height: 30px; margin-left: 2px; vertical-align: -6px; background: var(--sun); }
-#ask .send { position: absolute; right: 8px; top: 8px; height: 44px; padding: 0 20px; border-radius: 10px; background: var(--teal); color: var(--bg); font: 800 21px/44px var(--body); }
-#ask .ans { position: absolute; top: 118px; left: 0; width: 560px; font: 500 22px/1.55 var(--body); }
-.chip { display: inline-block; margin: 2px 0; padding: 0 8px; border: 2px solid var(--teal); border-radius: 8px; color: var(--teal); font-weight: 700; line-height: 1.3; }
-.pick { position: absolute; left: 0; width: 560px; height: 74px; border-radius: 12px; background: var(--panel); }
-.pick.lit { box-shadow: inset 0 0 0 2px var(--sun); }
-.pick b { position: absolute; left: 18px; top: 11px; font: 600 21px/1.2 var(--body); white-space: nowrap; }
-.pick em { position: absolute; right: 18px; top: 9px; font: 900 25px/1.2 var(--num); font-style: normal; color: var(--sun); }
-.pick small { position: absolute; left: 18px; top: 42px; font: 500 18px/1.2 var(--body); color: var(--soft); white-space: nowrap; }
-
 #sun { position: absolute; left: 668px; top: 152px; width: 600px; height: 600px; overflow: visible; }
 #sun text { text-anchor: middle; }
 .hub-name { font: 600 19px var(--body); fill: var(--soft); }
 .hub-size { font: 900 44px var(--num); font-stretch: 92%; fill: var(--text); }
-.hub-note { font: 500 16px var(--body); fill: var(--soft); }
 
 /* Recordings of the real app, with a caption over their empty part */
 #frame { position: absolute; left: 0; top: 0; width: 1280px; height: 800px; }
@@ -126,7 +108,6 @@ body { position: relative; font-family: var(--body); color: var(--text); word-br
   <div class="hl" id="h-full"><div class="ln"><span></span></div><div class="ln"><span class="red"></span></div></div>
   <div class="hl" id="h-blank"><div class="ln"><span></span></div><div class="ln"><span></span></div></div>
   <div class="hl" id="h-see"><div class="ln"><span></span></div><div class="ln"><span class="sun"></span></div></div>
-  <div class="hl" id="h-ask"><div class="ln"><span></span></div><div class="ln"><span class="sun"></span></div></div>
   <div id="drive">
     <div class="head">
       <svg width="46" height="34" viewBox="0 0 46 34"><rect x="1" y="6" width="44" height="22" rx="4" fill="#3d6f68" stroke="#a9cfc6" stroke-width="2"/><circle cx="36" cy="17" r="3" fill="#7fd6c6"/><rect x="8" y="15" width="16" height="4" rx="2" fill="#a9cfc6"/></svg>
@@ -136,12 +117,7 @@ body { position: relative; font-family: var(--body); color: var(--text); word-br
     <div class="free"></div>
   </div>
   <div id="list"><div id="lhead"><span class="nm"></span><span class="dt"></span><span class="ty"></span><span class="sz"></span></div><div id="sizecol"></div></div>
-  <div id="ask">
-    <div class="lbl"></div>
-    <div class="box"><div class="typed"><span></span><i class="caret"></i></div><div class="send"></div></div>
-    <div class="ans"></div>
-  </div>
-  <svg id="sun" viewBox="-300 -300 600 600"><g id="burst"></g><circle id="wave" fill="none" stroke="#ffd166"/><g id="hub"><circle r="90" fill="#0f2e2b"/><text class="hub-name" y="-26"></text><text class="hub-size" y="20"></text><text class="hub-note" y="48"></text></g></svg>
+  <svg id="sun" viewBox="-300 -300 600 600"><g id="burst"></g><circle id="wave" fill="none" stroke="#ffd166"/><g id="hub"><circle r="90" fill="#0f2e2b"/><text class="hub-name" y="-26"></text><text class="hub-size" y="20"></text></g></svg>
 </div>
 
 <div id="foot" class="layer">
@@ -176,15 +152,11 @@ document.documentElement.lang = lang;
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
-// The answers, file names and reasons are those of the scripted model in e2e/shots.mjs.
 const WORDS = {
   ko: {
     full: ["디스크가 또", "꽉 찼다."], warn: "디스크 공간 부족", free: (gb) => `465GB 중 ${gb}GB 사용 가능`,
     blank: ["탐색기는 폴더 크기를", "안 보여 준다."], cols: ["이름", "수정한 날짜", "유형", "크기"], date: "2026-11-24 오전 10:30", type: "파일 폴더",
-    see: ["무엇이 큰지", "한눈에."], ask: ["어디부터 지울지", "물어보세요."],
-    askLabel: "현재 폴더에 질문하기", question: "오래된 대용량 파일은 어디 있어?", send: "질문",
-    answer: ["", "win10-test.vhdx", "부터 확인하고, 그다음 ", "raw-001.mov", "도 살펴보세요."],
-    picks: [["Virtual machines\\win10-test.vhdx", "52 GB", "가장 큰 오래된 파일"], ["Footage\\Iceland trip\\raw-001.mov", "38 GB", "2023년 이후 바뀌지 않은 큰 파일"]],
+    see: ["무엇이 큰지", "한눈에."],
     search: { kicker: "자연어 검색", head: "파일은 말로 찾고,", query: "10GB 넘는 동영상", found: "동영상 8개" },
     tidy: { kicker: "AI 도우미", head: ["정리는", "말 한마디로."], sub: "바꿀 내용을 먼저 보여 주고, 적용은 내가 고릅니다.", undo: "한 번에 되돌리기" },
     end: { tag: ["폴더 크기를 한눈에 보고,", "파일은 말로 찾는 윈도우 탐색기"], pills: ["무료 오픈소스", "로컬 AI", "Windows 11 · 10"] },
@@ -192,13 +164,10 @@ const WORDS = {
   en: {
     full: ["Disk full.", "Again."], warn: "Low disk space", free: (gb) => `${gb} GB free of 465 GB`,
     blank: ["File Explorer won't", "show folder sizes."], cols: ["Name", "Date modified", "Type", "Size"], date: "11/24/2026 10:30 AM", type: "File folder",
-    see: ["See what's", "big."], ask: ["Ask where", "to start."],
-    askLabel: "Ask about this folder", question: "Where are the large old files?", send: "Ask",
-    answer: ["Review ", "win10-test.vhdx", " first, then ", "raw-001.mov", "."],
-    picks: [["Virtual machines\\win10-test.vhdx", "52 GB", "Largest old file"], ["Footage\\Iceland trip\\raw-001.mov", "38 GB", "Large and unchanged since 2023"]],
+    see: ["See what's", "big."],
     search: { kicker: "Search", head: "Find files in plain words.", query: "videos over 10 GB", found: "8 videos" },
     tidy: { kicker: "AI assistant", head: ["Tidy up", "in one sentence."], sub: "You see every change first, and pick what gets applied.", undo: "undoes it all" },
-    end: { tag: ["See what's big.", "Ask where to start."], pills: ["Free & open source", "Local AI", "Windows 11 · 10"] },
+    end: { tag: ["See what's big.", "Then tidy up."], pills: ["Free & open source", "Local AI", "Windows 11 · 10"] },
   },
 };
 const w = WORDS[lang];
@@ -223,9 +192,9 @@ const CLIPS = {
 
 // When each scene starts, in seconds. The GIF opens on the finished end card,
 // so that its first frame, which some places show alone, says what this is.
-const T = { full: 1.0, blank: 2.3, see: 3.75, ask: 6.05, search: 9.35, tidy: 12.25, end: 15.55, loop: 18.3 };
+const T = { full: 1.0, blank: 2.3, see: 3.75, search: 6.35, tidy: 9.25, end: 12.55, loop: 15.3 };
 window.DURATION = T.loop;
-// The still shown instead to those who ask for less motion: the chart with the answer.
+// The still shown instead to those who ask for less motion: the folders by size beside the chart.
 window.STILL = T.search - 0.3;
 
 const clamp = (x) => Math.min(1, Math.max(0, x));
@@ -246,12 +215,10 @@ const chars = (s) => Array.from(s);
 
 /* ---------- Words ---------- */
 const fill = (sel, lines) => $$(`${sel} .ln > span`).forEach((s, i) => (s.textContent = lines[i]));
-fill("#h-full", w.full); fill("#h-blank", w.blank); fill("#h-see", w.see); fill("#h-ask", w.ask);
+fill("#h-full", w.full); fill("#h-blank", w.blank); fill("#h-see", w.see);
 $("#drive .warn").textContent = w.warn;
 const [headName, headDate, headType, headSize] = $$("#lhead span");
 [headName.textContent, headDate.textContent, headType.textContent, headSize.textContent] = w.cols;
-$("#ask .lbl").textContent = w.askLabel;
-$("#ask .send").textContent = w.send;
 $("#p-search .kicker span").textContent = w.search.kicker;
 $("#p-search .hl span").textContent = w.search.head;
 $("#p-search .found").textContent = w.search.found;
@@ -323,15 +290,13 @@ const rows = top.map((n, rank) => {
 });
 const list = $("#list"), lhead = $("#lhead"), sizecol = $("#sizecol");
 function folders(t) {
-  const v = t - T.blank, x = t - T.see, q = t - T.ask;
-  const on = v >= 0 && q < 0.6;
+  const v = t - T.blank, x = t - T.see;
+  const on = v >= 0 && t < T.search + 0.5;
   show(list, on);
   if (!on) return;
   list.style.width = `${lerp(1088, 560, outExpo(prog(x, 0.05, 0.5)))}px`;
   const headIn = outExpo(prog(v, 0.08, 0.4));
-  const headOut = inCubic(prog(q, 0, 0.18));
-  lhead.style.clipPath = `inset(0 ${(1 - headIn) * 100}% ${headOut * 100}% 0)`;
-  lhead.style.transform = `translateY(${headOut * 40}px)`;
+  lhead.style.clipPath = `inset(0 ${(1 - headIn) * 100}% 0 0)`;
   // Date and type make way for the size.
   const away = prog(x, 0, 0.14);
   for (const el of [headDate, headType, ...rows.flatMap((r) => [r.dt, r.ty])]) {
@@ -343,12 +308,11 @@ function folders(t) {
   const sort = inOutCubic(prog(x, 0.85, 1.35));
   for (const r of rows) {
     const enter = outExpo(prog(v, 0.14 + r.alpha * 0.035, 0.5 + r.alpha * 0.035));
-    const leave = inCubic(prog(q, r.rank * 0.02, 0.2 + r.rank * 0.02));
     r.el.style.top = `${40 + lerp(r.alpha, r.rank, sort) * 56}px`;
     // Rows that move up pass over the others.
     r.el.style.zIndex = String(30 + (r.alpha - r.rank) * 2);
-    r.el.style.transform = `translateY(${(1 - enter) * 34 + leave * 60}px)`;
-    r.el.style.clipPath = `inset(0 0 ${Math.max(1 - enter, leave) * 100}% 0)`;
+    r.el.style.transform = `translateY(${(1 - enter) * 34}px)`;
+    r.el.style.clipPath = `inset(0 0 ${(1 - enter) * 100}% 0)`;
     const swap = outCubic(prog(x, 0.04 + r.alpha * 0.02, 0.2 + r.alpha * 0.02));
     r.ico.style.transform = `scale(${1 - swap})`;
     r.dot.style.transform = `scale(${swap})`;
@@ -397,39 +361,23 @@ function slices(group) {
   });
 }
 /** Ring k shows the first `sweep[k]` of the circle, clockwise from the top. */
-function drawRings(all, sweep, style = () => ({})) {
+function drawRings(all, sweep) {
   for (const { n, path } of all) {
     const end = Math.min(n.x1, sweep[n.depth - 1]);
     if (end - n.x0 < 0.0008) { path.setAttribute("d", ""); continue; }
     path.setAttribute("d", arc(n.depth, n.x0, end));
-    const { fill, stroke, shift } = style(n);
-    path.setAttribute("fill", fill ?? tint(n));
-    if (stroke) { path.setAttribute("stroke", stroke); path.setAttribute("stroke-width", "3.5"); }
-    else path.removeAttribute("stroke");
-    const mid = ((n.x0 + n.x1) / 2) * TAU;
-    if (shift) path.setAttribute("transform", `translate(${(shift * Math.sin(mid)).toFixed(2)} ${(-shift * Math.cos(mid)).toFixed(2)})`);
-    else path.removeAttribute("transform");
+    path.setAttribute("fill", tint(n));
   }
 }
 const sun = $("#sun"), burst = $("#burst"), wave = $("#wave"), hub = $("#hub");
 const sunSlices = slices(burst);
-const [hubName, hubSize, hubNote] = $$("#hub text");
-const PICKS = ["win10-test.vhdx", "raw-001.mov"];
-// Picked slices are drawn last, so their outline is on top.
-for (const s of sunSlices) if (PICKS.includes(s.n.name)) burst.append(s.path);
+const [hubName, hubSize] = $$("#hub text");
 function sunburst(t) {
-  const x = t - T.see, q = t - T.ask;
+  const x = t - T.see;
   const on = x >= 0.2 && t < T.search + 0.5;
   show(sun, on);
   if (!on) return;
-  const sweep = [0, 1, 2].map((k) => outExpo(prog(x, 0.25 + k * 0.08, 0.95 + k * 0.08)));
-  const lit = prog(q, 1.38, 1.5);
-  const pop = outBack(prog(q, 1.42, 1.68));
-  drawRings(sunSlices, sweep, (n) => {
-    if (lit <= 0) return {};
-    if (PICKS.includes(n.name)) return { stroke: pop > 0 ? "#ffffff" : null, shift: pop * 9 };
-    return { fill: mix(tint(n), "#0b2523", 0.6 * lit) };
-  });
+  drawRings(sunSlices, [0, 1, 2].map((k) => outExpo(prog(x, 0.25 + k * 0.08, 0.95 + k * 0.08))));
   const grow = outBack(prog(x, 0.25, 0.8));
   const turn = (1 - outExpo(prog(x, 0.25, 1.0))) * -28;
   burst.setAttribute("transform", `rotate(${turn.toFixed(2)}) scale(${lerp(0.8, 1, grow).toFixed(4)})`);
@@ -439,55 +387,8 @@ function sunburst(t) {
   wave.setAttribute("stroke-width", lerp(7, 1, ring).toFixed(2));
   wave.setAttribute("stroke-opacity", (1 - ring).toFixed(3));
   hub.setAttribute("transform", `scale(${outBack(prog(x, 0.22, 0.5)).toFixed(4)})`);
-  if (q >= 1.42) {
-    hubName.textContent = PICKS[0];
-    hubSize.textContent = w.picks[0][1];
-    hubNote.textContent = w.picks[0][2];
-  } else {
-    hubName.textContent = root.name.split("\\").at(-1);
-    hubSize.textContent = `${Math.round(root.size * outCubic(prog(x, 0.3, 1.05)))} GB`;
-    hubNote.textContent = "";
-  }
-}
-
-/* ---------- A question and its answer ---------- */
-const ask = $("#ask"), typed = $("#ask .typed span"), caret = $("#ask .caret"), send = $("#ask .send"), ans = $("#ask .ans");
-const picks = w.picks.map(([name, size, why], i) => {
-  const el = document.createElement("div");
-  el.className = `pick${i ? "" : " lit"}`;
-  el.style.top = `${206 + i * 84}px`;
-  el.innerHTML = "<b></b><em></em><small></small>";
-  [$("b", el).textContent, $("em", el).textContent, $("small", el).textContent] = [name, size, why];
-  ask.append(el);
-  return el;
-});
-const answerLength = chars(w.answer.join("")).length;
-function question(t) {
-  const q = t - T.ask;
-  const on = q >= 0.28 && t < T.search + 0.5;
-  show(ask, on);
-  if (!on) return;
-  ask.style.clipPath = `inset(-10px ${(1 - outExpo(prog(q, 0.3, 0.62))) * 100}% -10px -10px)`;
-  const letters = chars(w.question);
-  typed.textContent = letters.slice(0, Math.round(letters.length * prog(q, 0.62, 1.2))).join("");
-  caret.style.visibility = q < 1.28 && (Math.floor(q * 4) % 2 === 0 || (q > 0.62 && q < 1.2)) ? "visible" : "hidden";
-  send.style.background = q >= 1.24 && q < 1.38 ? "#ffd166" : "";
-  // The answer streams in, and its two file names are chips.
-  let left = Math.round(answerLength * prog(q, 1.38, 1.78));
-  ans.replaceChildren(...w.answer.flatMap((part, i) => {
-    const take = chars(part).slice(0, Math.max(0, left)).join("");
-    left -= chars(part).length;
-    if (!take) return [];
-    const span = document.createElement("span");
-    if (i % 2) span.className = "chip";
-    span.textContent = take;
-    return [span];
-  }));
-  picks.forEach((el, i) => {
-    const s = outExpo(prog(q, 1.64 + i * 0.1, 2.04 + i * 0.1));
-    el.style.clipPath = `inset(0 ${(1 - s) * 100}% 0 0)`;
-    el.style.transform = `translateX(${(1 - s) * -30}px)`;
-  });
+  hubName.textContent = root.name.split("\\").at(-1);
+  hubSize.textContent = `${Math.round(root.size * outCubic(prog(x, 0.3, 1.05)))} GB`;
 }
 
 /* ---------- Recordings of the real app ---------- */
@@ -582,14 +483,12 @@ window.render = async (t) => {
   show($("#pine"), pine);
   headline($("#h-full"), t, T.full + 0.02, T.blank);
   headline($("#h-blank"), t, T.blank + 0.14, T.see);
-  headline($("#h-see"), t, T.see + 0.14, T.ask);
-  headline($("#h-ask"), t, T.ask + 0.14);
+  headline($("#h-see"), t, T.see + 0.14);
   show(brand, pine && t >= T.see);
   brand.style.transform = `scale(${outBack(prog(t, T.see, T.see + 0.3))})`;
   disk(t);
   folders(t);
   sunburst(t);
-  question(t);
   footage(t);
   endCard(t);
   await pending;
