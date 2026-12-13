@@ -592,11 +592,11 @@ dialog.app-picker { height: min(560px, 86vh); }
 }
 .details {
   display: flex; align-items: center; gap: 12px; min-height: 34px; border-top: 1px solid var(--line);
-  padding: 4px 16px; white-space: nowrap;
+  flex-wrap: wrap; row-gap: 2px; padding: 4px 16px; white-space: nowrap;
 }
 .details > :not(.path) { flex: none; }
 .details > :only-child { flex: 1; overflow: hidden; text-overflow: ellipsis; }
-.details .path { user-select: text; }
+.details .path { flex: 1 1 10em; user-select: text; }
 
 .chip { border-color: var(--accent); padding: 0 7px; color: var(--accent); }
 
