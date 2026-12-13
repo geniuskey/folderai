@@ -422,6 +422,7 @@ saveRecipe: "정리 요청 저장", savedRecipes: "저장한 정리 요청", sav
   shareHelpLinux: "smb://서버/공유 또는 \\\\서버\\공유 형식으로 입력하세요. 이름과 암호는 데스크톱이 묻고 키링에 보관하며, 앱은 저장하지 않습니다. GVfs로 연결되고 사이드바의 네트워크에 추가됩니다.",
   err_gvfs: "SMB 공유 폴더를 열려면 GVfs의 SMB 백엔드와 FUSE 연결이 필요합니다. gvfs-backends(또는 gvfs-smb)와 gvfs-fuse 패키지를 설치한 뒤 다시 로그인하세요.",
   err_notSynced: "OneDrive 같은 클라우드 동기화 폴더에 있는 항목이 아닙니다.",
+  err_unread: "저장해 둔 설정이나 태그, 규칙 파일을 읽지 못해, 그 내용을 잃지 않도록 저장하지 않았습니다. 잠시 뒤 다시 시도하거나 앱을 다시 시작하세요.",
   status: "상태", cloud_online: "클라우드에만 있음", cloud_local: "이 장치에서 사용 가능", cloud_pinned: "이 장치에 항상 유지",
   keepOnDevice: "이 장치에 항상 유지", freeUpSpace: "공간 확보",
   job_keepOnDevice: "항목 {0}개를 이 장치에 내려받는 중", job_freeUpSpace: "항목 {0}개의 공간 확보 중",

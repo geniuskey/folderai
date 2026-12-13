@@ -129,7 +129,9 @@ impl agent::Gate for Asking<'_> {
 }
 
 struct App {
-    settings_file: PathBuf,
+    /// `None` when the settings were there but could not be read, so that
+    /// the defaults in their place are never written over them.
+    settings_file: Option<PathBuf>,
     settings: Mutex<Settings>,
     scans: Mutex<HashMap<u64, Arc<Scan>>>,
     scan_cache: Arc<ScanCache>,
@@ -347,14 +349,19 @@ async fn boot(app: State<'_, Shared>, window: WebviewWindow) -> Result<Boot> {
     windows::prepare(&window).await?;
     let version = window.package_info().version.to_string();
     pool(app, move |app| {
-        let mut settings = lock(&app.settings).clone();
-        if settings.favorites.is_none() {
+        if lock(&app.settings).favorites.is_none() {
             let folders = platform::known_folders().into_iter().map(|(_, path)| path);
-            settings.favorites = Some(folders.filter(|p| paths::io(p).is_dir()).map(|p| Favorite::Folder(PathKey(p))).collect());
-            // Not fatal: the folders are offered again next time.
-            let _ = settings.save(&app.settings_file);
-            *lock(&app.settings) = settings.clone();
+            let favorites = folders.filter(|p| paths::io(p).is_dir()).map(|p| Favorite::Folder(PathKey(p))).collect();
+            let mut settings = lock(&app.settings);
+            if settings.favorites.is_none() {
+                settings.favorites = Some(favorites);
+                // Not fatal: the folders are offered again next time.
+                if let Some(file) = &app.settings_file {
+                    let _ = settings.save(file);
+                }
+            }
         }
+        let settings = lock(&app.settings).clone();
         let drives = platform::drives();
         let home = platform::home().map(PathKey).or_else(|| drives.first().map(|d| d.path.clone()));
         let home = home.ok_or_else(|| Error::from(Code::NotFound))?;
@@ -379,6 +386,7 @@ async fn drives(app: State<'_, Shared>) -> Result<Vec<Drive>> {
 #[tauri::command]
 async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settings: Settings) -> Result<()> {
     pool(app, move |app| {
+        let file = app.settings_file.as_ref().ok_or(Code::Unread)?;
         settings.preview = settings.preview.normalized();
         if settings.ai.enabled {
             ai::endpoint_base(&settings.ai.endpoint)?;
@@ -397,7 +405,7 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
         if current.hotkey != settings.hotkey {
             app.hotkey.store(tray::set_hotkey(window.app_handle(), &settings.hotkey), Ordering::SeqCst);
         }
-        settings.save(&app.settings_file)?;
+        settings.save(file)?;
         if !settings.ai.send_images {
             vision::forget();
         }
@@ -2183,11 +2191,16 @@ fn main() {
                 let folders: Vec<_> = folders.into_iter().map(PathKey).collect();
                 let _ = page.emit("changed", folders);
             });
-            let mut settings = Settings::load(&settings_file);
+            let loaded = Settings::load(&settings_file);
+            let read = loaded.is_some();
+            let mut settings = loaded.unwrap_or_default();
             let _ = tray::sync(app.handle(), &settings);
             if is_installed(app.handle()) {
-                let _ = tray::run_at_login(settings.autostart);
-                let _ = tray::take_explorer(settings.win_e);
+                // Defaults in place of settings that could not be read would turn these off.
+                if read {
+                    let _ = tray::run_at_login(settings.autostart);
+                    let _ = tray::take_explorer(settings.win_e);
+                }
             } else if package::is_packaged() {
                 // The user can also turn the startup task off in Windows' settings.
                 // Read on a thread of its own, as this one must not wait on WinRT.
@@ -2226,7 +2239,7 @@ fn main() {
             }
             app.manage(Arc::new(App {
                 settings: Mutex::new(settings),
-                settings_file: settings_file.clone(),
+                settings_file: read.then(|| settings_file.clone()),
                 scans: Mutex::default(),
                 scan_cache: Arc::new(ScanCache::new(data_dir.join("scans"))),
                 index,

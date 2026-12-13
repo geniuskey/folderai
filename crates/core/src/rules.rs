@@ -17,7 +17,7 @@ use crate::progress::Progress;
 use crate::query::{Item, Query, Set};
 use crate::scan::{kind_of, modified_ms, Kind};
 use crate::search::{attributes, lower};
-use crate::{lock, paths, platform, Code, Error, PathKey, Result};
+use crate::{lock, paths, platform, settings, Code, Error, PathKey, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
@@ -347,22 +347,31 @@ struct Data {
 pub struct RuleStore {
     file: PathBuf,
     data: Data,
+    /// The file was there but could not be read, so it is not written over.
+    unread: bool,
 }
 
 impl RuleStore {
-    /// A missing file means no rules. An unreadable one is kept as `.bad`.
+    /// A missing file means no rules, and a damaged one is kept as `.bad`.
     pub fn load(file: &Path) -> Self {
-        let data = match fs::read(file) {
-            Ok(text) => serde_json::from_slice(&text).unwrap_or_else(|_| {
-                let _ = fs::rename(file, file.with_extension("json.bad"));
-                Data::default()
-            }),
-            Err(_) => Data::default(),
-        };
-        Self { file: file.to_path_buf(), data }
+        let data = settings::read_kept(file, &settings::READ_WAITS);
+        Self { file: file.to_path_buf(), unread: data.is_none(), data: data.unwrap_or_default() }
+    }
+
+    /// Reads the file again if it could not be read before. Until it is,
+    /// nothing changes.
+    fn ready(&mut self) -> Result<()> {
+        if self.unread {
+            self.data = settings::read_kept(&self.file, &[]).ok_or(Code::Unread)?;
+            self.unread = false;
+        }
+        Ok(())
     }
 
     fn save(&self) -> Result<()> {
+        if self.unread {
+            return Err(Code::Unread.into());
+        }
         if let Some(dir) = self.file.parent() {
             fs::create_dir_all(dir)?;
         }
@@ -393,6 +402,7 @@ impl RuleStore {
 
     /// Adds a rule, or replaces the one with its id.
     pub fn put(&mut self, mut rule: Rule) -> Result<Rule> {
+        self.ready()?;
         rule.name = rule.name.trim().to_owned();
         rule.query = rule.query.trim().to_owned();
         rule.target = rule.target.trim().to_owned();
@@ -409,6 +419,7 @@ impl RuleStore {
     }
 
     pub fn remove(&mut self, id: u64) -> Result<()> {
+        self.ready()?;
         self.data.rules.retain(|r| r.id != id);
         self.save()
     }
@@ -441,6 +452,7 @@ impl RuleStore {
 
     /// Keeps what a run did, and leaves what it put in place alone from now on.
     pub fn record(&mut self, mut done: Done) -> Result<Done> {
+        self.ready()?;
         done.id = self.data.log.iter().map(|d| d.id).max().unwrap_or(0) + 1;
         if done.act != Act::Tag {
             self.place(done.items.iter().map(|(_, to)| to.clone()));
@@ -455,6 +467,7 @@ impl RuleStore {
     /// Marks a run as undone. The files it put back are left alone, or the
     /// rule would do it again right away.
     pub fn undone(&mut self, id: u64, back: impl IntoIterator<Item = PathKey>) -> Result<()> {
+        self.ready()?;
         let done = self.data.log.iter_mut().find(|d| d.id == id).ok_or(Code::Expired)?;
         done.undone = true;
         done.history = None;
@@ -650,6 +663,25 @@ mod tests {
         let log = store.log();
         assert!(log[0].undone && log[0].history.is_none());
         assert_eq!(store.placed().len(), 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rules_that_cannot_be_read_are_not_written_over() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("rules.json");
+        RuleStore::load(&file).put(rule(tmp.path(), "*.pdf", Act::Move, "문서")).unwrap();
+        let before = fs::read(&file).unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+        let mut store = RuleStore::load(&file);
+        assert!(store.rules().is_empty());
+        assert_eq!(store.put(rule(tmp.path(), "*.zip", Act::Tag, "압축")).unwrap_err().code, Code::Unread);
+        drop(held);
+        assert_eq!(fs::read(&file).unwrap(), before);
+        // Once it can be read, it is, before the change.
+        store.put(rule(tmp.path(), "*.zip", Act::Tag, "압축")).unwrap();
+        assert_eq!(RuleStore::load(&file).rules().len(), 2);
     }
 
     #[test]

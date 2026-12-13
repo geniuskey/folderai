@@ -1,8 +1,40 @@
 use crate::listing::Shown;
 use crate::preview::PreviewSettings;
-use crate::{paths::PathKey, Result};
-use serde::{Deserialize, Serialize};
-use std::{fs, io::Write, path::Path};
+use crate::paths::{self, PathKey};
+use crate::Result;
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::io::{ErrorKind, Write};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{fs, path::Path};
+
+/// How long to wait before each new try at a file of the app's that is there
+/// but can't be read, such as one an antivirus holds for a moment.
+pub(crate) const READ_WAITS: [u64; 3] = [50, 150, 300];
+
+/// Reads one of the app's files, trying again after each of `waits` in
+/// milliseconds. A missing file gives defaults, and so does a damaged one,
+/// which is kept as `.bad` beside any kept before. `None` when the file is
+/// there but could not be read or set aside, or its drive or share is not
+/// there yet, which also says not found: it must not be written over then.
+pub(crate) fn read_kept<T: DeserializeOwned + Default>(file: &Path, waits: &[u64]) -> Option<T> {
+    let mut waits = waits.iter();
+    let reachable = || file.ancestors().last().is_some_and(|root| fs::metadata(paths::io(root)).is_ok());
+    loop {
+        match fs::read(file) {
+            Ok(text) => {
+                return match serde_json::from_slice(&text) {
+                    Ok(data) => Some(data),
+                    Err(_) => {
+                        let ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
+                        fs::rename(file, file.with_extension(format!("json.{ms}.bad"))).ok().map(|()| T::default())
+                    }
+                };
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound && reachable() => return Some(T::default()),
+            Err(_) => std::thread::sleep(Duration::from_millis(*waits.next()?)),
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -244,13 +276,11 @@ impl Settings {
         Shown { hidden: self.show_hidden, system: self.show_system }
     }
 
-    /// Missing settings mean defaults. An unreadable file is kept as `.bad`.
-    pub fn load(file: &Path) -> Self {
-        let Ok(text) = fs::read(file) else { return Self::default() };
-        serde_json::from_slice(&text).unwrap_or_else(|_| {
-            let _ = fs::rename(file, file.with_extension("json.bad"));
-            Self::default()
-        })
+    /// Missing settings mean defaults, and damaged ones are kept as `.bad`.
+    /// `None` when they are there but can't be read: the defaults that take
+    /// their place must not be written over them then.
+    pub fn load(file: &Path) -> Option<Self> {
+        read_kept(file, &READ_WAITS)
     }
 
     pub fn save(&self, file: &Path) -> Result<()> {
@@ -274,7 +304,7 @@ mod tests {
     fn ai_is_off_by_default_and_settings_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("설정").join("settings.json");
-        let mut s = Settings::load(&file);
+        let mut s = Settings::load(&file).unwrap();
         assert!(!s.ai.enabled);
         assert_eq!(s.language, Language::System);
         let folder = PathKey(dir.path().join("즐겨찾기 ⭐"));
@@ -282,7 +312,7 @@ mod tests {
         s.favorites = Some(vec![Favorite::Folder(folder), group]);
         s.save(&file).unwrap();
         s.save(&file).unwrap();
-        assert_eq!(Settings::load(&file).favorites, s.favorites);
+        assert_eq!(Settings::load(&file).unwrap().favorites, s.favorites);
     }
 
     #[test]
@@ -296,7 +326,7 @@ mod tests {
             "indexSkipDrives": ["relative"],
         });
         fs::write(&file, text.to_string()).unwrap();
-        let s = Settings::load(&file);
+        let s = Settings::load(&file).unwrap();
         assert!(file.exists(), "not set aside as broken");
         assert_eq!(s.language, Language::Ko);
         let good = PathKey(good);
@@ -314,7 +344,7 @@ mod tests {
         let old = r#"{"language":"ko","showHidden":true,"favorites":["D:/Work"],
             "ai":{"enabled":false,"endpoint":"http://127.0.0.1:1/v1","model":"m"}}"#;
         fs::write(&file, old).unwrap();
-        let s = serde_json::to_value(Settings::load(&file)).unwrap();
+        let s = serde_json::to_value(Settings::load(&file).unwrap()).unwrap();
         assert!(file.exists());
         // In parts, as one macro call this long goes past its limit.
         let mut expected = serde_json::json!({
@@ -333,16 +363,46 @@ mod tests {
         }
         assert_eq!(s, expected);
         fs::write(&file, r#"{"start":"computer","tooltips":false}"#).unwrap();
-        let s = Settings::load(&file);
+        let s = Settings::load(&file).unwrap();
         assert_eq!((s.start, s.tooltips, s.status_bar), (Start::Computer, false, true));
     }
 
     #[test]
-    fn damaged_settings_fall_back_and_are_kept() {
+    fn damaged_settings_fall_back_and_every_copy_is_kept() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("settings.json");
-        fs::write(&file, "{nope").unwrap();
-        assert!(!Settings::load(&file).ai.enabled);
-        assert!(dir.path().join("settings.json.bad").exists());
+        for text in ["{nope", "{again"] {
+            fs::write(&file, text).unwrap();
+            assert!(!Settings::load(&file).unwrap().ai.enabled);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut kept: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| fs::read_to_string(e.unwrap().path()).unwrap())
+            .collect();
+        kept.sort();
+        assert_eq!(kept, ["{again", "{nope"]);
+        let names = fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap());
+        assert!(names.into_iter().all(|n| n.starts_with("settings.json.") && n.ends_with(".bad")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn settings_that_cannot_be_read_are_not_taken_for_missing() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        fs::write(&file, r#"{"language":"ko"}"#).unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+        assert!(Settings::load(&file).is_none());
+        drop(held);
+        assert_eq!(Settings::load(&file).unwrap().language, Language::Ko);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "nothing set aside");
+
+        // A drive or share that is not there yet, as at sign-in, says not found too.
+        let free = ('D'..='Z').map(|c| std::path::PathBuf::from(format!(r"{c}:\"))).find(|root| fs::metadata(root).is_err());
+        if let Some(root) = free {
+            assert!(Settings::load(&root.join("FolderAI").join("settings.json")).is_none());
+        }
     }
 }

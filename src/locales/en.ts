@@ -427,6 +427,7 @@ saveRecipe: "Save organizing request", savedRecipes: "Saved organizing requests"
   shareHelpLinux: "Enter smb://server/share or \\\\server\\share. The desktop asks for any name and password and keeps them in its keyring; the app never stores them. It is mounted through GVfs and goes under Network in the navigation pane.",
   err_gvfs: "Opening SMB shared folders needs GVfs's SMB backend and its FUSE bridge. Install gvfs-backends (or gvfs-smb) and gvfs-fuse, sign in again, and try again.",
   err_notSynced: "It is not in a folder that a cloud provider such as OneDrive syncs.",
+  err_unread: "The saved settings, tags or rules could not be read, so nothing was saved, to keep them from being lost. Try again in a moment, or restart the app.",
   status: "Status", cloud_online: "Available when online", cloud_local: "Available on this device", cloud_pinned: "Always available on this device",
   keepOnDevice: "Always keep on this device", freeUpSpace: "Free up space",
   job_keepOnDevice: "Downloading {0} items to this device", job_freeUpSpace: "Freeing up space of {0} items",
