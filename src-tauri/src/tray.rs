@@ -57,7 +57,7 @@ pub fn korean(settings: &Settings) -> bool {
     match settings.language {
         Language::Ko => true,
         Language::En => false,
-        Language::System => platform::is_korean_system() != Some(false),
+        Language::System => platform::is_korean_system().unwrap_or(false),
     }
 }
 

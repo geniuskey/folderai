@@ -2060,8 +2060,38 @@ mod imp {
         None
     }
 
+    /// From the locale variables, as the webview reads them, and on a Mac
+    /// from the preferred languages, which apps opened from Finder go by.
     pub fn is_korean_system() -> Option<bool> {
-        None
+        static KOREAN: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+        *KOREAN.get_or_init(|| {
+            let vars = ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"].map(|v| std::env::var(v).ok());
+            let from_env = locale_is_korean(vars.iter().flatten().map(String::as_str));
+            #[cfg(target_os = "macos")]
+            if from_env.is_none() {
+                let out = std::process::Command::new("defaults").args(["read", "-g", "AppleLanguages"]).output().ok()?;
+                let text = String::from_utf8_lossy(&out.stdout);
+                let first = text.split(|c: char| matches!(c, '(' | ')' | ',' | '"') || c.is_whitespace()).find(|s| !s.is_empty());
+                return locale_is_korean(first.into_iter());
+            }
+            from_env
+        })
+    }
+
+    /// The first locale that is set decides, as `C` and `POSIX` mean English.
+    pub(crate) fn locale_is_korean<'a>(values: impl Iterator<Item = &'a str>) -> Option<bool> {
+        let first = values.flat_map(|v| v.split(':')).map(str::trim).find(|v| !v.is_empty())?;
+        Some(first.to_ascii_lowercase().starts_with("ko"))
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn the_first_set_locale_decides() {
+        assert_eq!(locale_is_korean(["", "ko_KR.UTF-8", "en_US.UTF-8"].into_iter()), Some(true));
+        assert_eq!(locale_is_korean(["en:ko"].into_iter()), Some(false));
+        assert_eq!(locale_is_korean(["C.UTF-8"].into_iter()), Some(false));
+        assert_eq!(locale_is_korean(["", " "].into_iter()), None);
+        assert_eq!(locale_is_korean(["ko-KR"].into_iter()), Some(true));
     }
 
     pub fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
