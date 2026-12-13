@@ -122,7 +122,7 @@ export default {
   aiVisionModelHelp: "대화 모델이 이미지를 이해하지 못하면, 같은 서버에 불러온 비전 모델을 고르세요.",
   groupMcp: "외부 에이전트(MCP)", mcpEnable: "외부 에이전트가 FolderAI를 쓰도록 허용",
   mcpEnableHelp: "Claude Code, Claude Desktop 같은 MCP 클라이언트가 folderai.exe --mcp로 실행 중인 FolderAI에 연결해 색인으로 검색하고, 폴더 용량, 최근 항목, 태그, 용량 변화, 드라이브 진단을 봅니다. 이 컴퓨터의 현재 사용자만 연결할 수 있고, 고정 로컬 드라이브 밖과 색인에서 뺀 드라이브와 폴더, FolderAI의 설정과 데이터 폴더는 보여 주지 않습니다. 앱이 꺼져 있으면 알림 영역에서 시작합니다.",
-  mcpAllowChanges: "파일 변경 허용", mcpAllowChangesHelp: "옮기기, 이름 바꾸기, 새 폴더, 태그 붙이기와 떼기, 휴지통으로 이동을 허용합니다. 아무것도 덮어쓰거나 영구 삭제하지 않고, 실행 취소 기록에 남아 Ctrl+Z로 되돌릴 수 있습니다.",
+  mcpAllowChanges: "파일 변경 허용", mcpAllowChangesHelp: "옮기기, 이름 바꾸기, 새 폴더, 태그 붙이기와 떼기, 휴지통으로 이동을 허용합니다. 아무것도 덮어쓰거나 영구 삭제하지 않고, 실행 취소 기록에 남아 Ctrl+Z로 되돌릴 수 있습니다. 파일을 프로그램처럼 실행되게 하는 이름 바꾸기와 로그인할 때 실행되는 폴더로 옮기기는 거절합니다.",
   mcpSendContents: "파일 내용 읽기 허용", mcpSendContentsHelp: "텍스트 파일의 앞부분(최대 20,000자)과 의미 검색에서 맞는 부분을 에이전트에 보냅니다. 끄면 이름, 크기, 날짜만 보냅니다.",
   mcpCopyClaudeCode: "Claude Code 명령 복사", mcpCopyClaudeDesktop: "Claude Desktop 설정 복사", mcpCopied: "복사했습니다.",
   mcpCopyHelp: "Claude Code는 터미널에 명령을 붙여 넣고, Claude Desktop은 설정 > 개발자 > 설정 편집에서 claude_desktop_config.json에 붙여 넣으세요.",

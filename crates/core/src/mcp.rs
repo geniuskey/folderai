@@ -34,7 +34,8 @@ const INSTRUCTIONS: &str = "Finds, measures and describes files on this Windows 
 from its live index of the fixed local drives. Paths are full Windows paths such as C:\\Users\\me\\Documents. Drives and \
 folders that the user left out of FolderAI's index are refused. File contents are only shared if the user allows it in \
 FolderAI's settings. Lists are short: pass nextCursor back as cursor for more. Changes, when the user allows them, never \
-replace anything, show in the app and can be undone there with Ctrl+Z.";
+replace anything, show in the app and can be undone there with Ctrl+Z. They never make a file a program, script or \
+shortcut, put anything where it runs at sign-in, or move folders that hold FolderAI's own data.";
 
 /// What the stdio end asks the app over the pipe, one JSON line each.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -195,7 +196,7 @@ pub const TOOLS: &[Tool] = &[
         name: "move",
         title: "Move items",
         about: "Moves files and folders into a folder. Nothing is replaced: an item whose name is taken there stays where it \
-                is. Recorded in FolderAI's undo history.",
+                is. Folders whose items run at sign-in, such as Startup, are refused. Recorded in FolderAI's undo history.",
         changes: true,
         args: &[
             arg("paths", Type::Paths, true, "Full paths of the items to move."),
@@ -205,8 +206,9 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "rename",
         title: "Rename an item",
-        about: "Gives a file or folder a new name in the same folder. Fails if the name is taken. Recorded in FolderAI's \
-                undo history.",
+        about: "Gives a file or folder a new name in the same folder. Fails if the name is taken. A name that would make it \
+                run a program or reach out when opened, such as .exe, .cmd, .js, .lnk, .url or desktop.ini, is refused unless \
+                it had that extension already. Recorded in FolderAI's undo history.",
         changes: true,
         args: &[
             arg("path", Type::Text(MAX_PATH), true, "Full path of the item."),
@@ -569,16 +571,19 @@ pub fn time(ms: i64) -> String {
 
 /// Where agents may look: the fixed local drives, without the drives and
 /// folders that the index leaves out, and never the app's own data, which
-/// holds the user's settings.
+/// holds the user's settings. Changes never put anything where it runs when
+/// someone signs in.
 pub struct Reach {
     drives: Vec<PathBuf>,
     exclude: Exclude,
     own: Vec<PathBuf>,
+    autostart: Vec<PathBuf>,
 }
 
 impl Reach {
     pub fn new(drives: Vec<PathBuf>, exclude: Exclude, own: Vec<PathBuf>) -> Self {
-        Self { drives, exclude, own }
+        let autostart = crate::platform::autostart_folders().into_iter().flat_map(|f| resolved(&f).into_iter().chain([f])).collect();
+        Self { drives, exclude, own, autostart }
     }
 
     pub fn drives(&self) -> Vec<PathBuf> {
@@ -611,15 +616,64 @@ impl Reach {
                  that the user left out of FolderAI's index, or holds FolderAI's own data."
             )
         };
-        if !self.allows(&path) {
+        if !self.allows(&path) || resolved(&path).is_some_and(|real| !self.allows(&real)) {
             return Err(refused());
         }
-        if let Ok(real) = std::fs::canonicalize(paths::io(&path)) {
-            if !self.allows(&without_verbatim(real)) {
-                return Err(refused());
-            }
+        Ok(path)
+    }
+
+    /// The full path of an item that a change moves, renames or recycles.
+    /// It must not hold FolderAI's own data, which the app would lose and
+    /// which would no longer be hidden where it went.
+    pub fn item(&self, text: &str) -> std::result::Result<PathBuf, String> {
+        let path = self.path(text)?;
+        let holds = |p: &Path| self.own.iter().any(|o| paths::is_within(o, p));
+        if holds(&path) || resolved(&path).is_some_and(|real| holds(&real)) {
+            return Err(format!("FolderAI does not let agents change {}: it holds FolderAI's own data.", text.trim()));
         }
         Ok(path)
+    }
+
+    /// Refuses putting an item at `target` if it, or what it holds, would
+    /// run when someone signs in.
+    pub fn place(&self, target: &Path) -> std::result::Result<(), String> {
+        let starts = |t: &Path| self.autostart.iter().any(|a| paths::is_within(t, a) || paths::is_within(a, t));
+        let real = target.parent().and_then(resolved).zip(target.file_name()).map(|(dir, name)| dir.join(name));
+        if starts(target) || real.is_some_and(|real| starts(&real)) {
+            return Err(format!("FolderAI does not let agents put items where they run when someone signs in: {}", target.display()));
+        }
+        Ok(())
+    }
+
+    /// The items to move and the folder to move them into.
+    pub fn moving(&self, items: &[String], destination: &str) -> std::result::Result<(Vec<PathBuf>, PathBuf), String> {
+        let dest = self.path(destination)?;
+        let items = items.iter().map(|i| self.item(i)).collect::<std::result::Result<Vec<_>, _>>()?;
+        for item in &items {
+            self.place(&dest.join(item.file_name().unwrap_or_default()))?;
+        }
+        Ok((items, dest))
+    }
+
+    /// The item to give `name`. A name that would make it run code or reach
+    /// out is refused, unless its old name did so already.
+    pub fn renaming(&self, path: &str, name: &str) -> std::result::Result<PathBuf, String> {
+        let path = self.item(path)?;
+        paths::validate_name(name).map_err(|e| e.to_string())?;
+        let folder = std::fs::symlink_metadata(paths::io(&path)).is_ok_and(|m| m.is_dir());
+        let old = path.file_name().unwrap_or_default().to_string_lossy();
+        paths::check_risky_name(&old, name, folder).map_err(|e| e.to_string())?;
+        self.place(&path.with_file_name(name))?;
+        Ok(path)
+    }
+
+    /// The folder to make a new folder `name` in.
+    pub fn creating(&self, parent: &str, name: &str) -> std::result::Result<PathBuf, String> {
+        let parent = self.path(parent)?;
+        paths::validate_name(name).map_err(|e| e.to_string())?;
+        paths::check_risky_name("", name, true).map_err(|e| e.to_string())?;
+        self.place(&parent.join(name))?;
+        Ok(parent)
     }
 }
 
@@ -631,6 +685,11 @@ fn without_verbatim(path: PathBuf) -> PathBuf {
         Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
         _ => path,
     }
+}
+
+/// The path with links followed and short names made long, if it exists.
+fn resolved(path: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(paths::io(path)).ok().map(without_verbatim)
 }
 
 #[cfg(test)]
@@ -899,6 +958,88 @@ mod tests {
         assert!(skipped.path(&drive.join("Docs").display().to_string()).is_err());
         assert!(skipped.drives().is_empty());
         assert_eq!(reach.drives(), [drive]);
+    }
+
+    #[test]
+    fn changes_leave_folders_that_hold_the_apps_data_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let drive = real(dir.path());
+        let roaming = drive.join("AppData").join("Roaming");
+        let own = roaming.join("FolderAI");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::create_dir_all(roaming.join("Other")).unwrap();
+        std::fs::create_dir_all(drive.join("Docs")).unwrap();
+        let reach = Reach::new(vec![drive.clone()], Exclude::default(), vec![own.clone()]);
+        let text = |p: &Path| p.display().to_string();
+        for holder in [roaming.clone(), drive.join("AppData"), drive.clone()] {
+            assert_eq!(reach.path(&text(&holder)), Ok(holder.clone()), "reading stays");
+            assert!(reach.item(&text(&holder)).is_err(), "{}", holder.display());
+            assert!(reach.moving(&[text(&holder)], &text(&drive.join("Docs"))).is_err());
+            assert!(reach.renaming(&text(&holder), "x").is_err());
+        }
+        assert!(reach.item(&text(&own)).is_err());
+        assert_eq!(reach.item(&text(&roaming.join("Other"))), Ok(roaming.join("Other")));
+        assert!(reach.moving(&[text(&roaming.join("Other"))], &text(&drive.join("Docs"))).is_ok());
+    }
+
+    #[test]
+    fn renames_never_make_a_file_run_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let drive = real(dir.path());
+        for file in ["notes.txt", "README", "setup.exe"] {
+            std::fs::write(drive.join(file), "x").unwrap();
+        }
+        std::fs::create_dir(drive.join("Docs")).unwrap();
+        let reach = Reach::new(vec![drive.clone()], Exclude::default(), vec![]);
+        let rename = |name: &str, to: &str| reach.renaming(&drive.join(name).display().to_string(), to);
+        for (name, to) in [("notes.txt", "notes.cmd"), ("notes.txt", "notes.txt.LNK"), ("README", "README.js"), ("notes.txt", "desktop.ini"), ("Docs", "Docs.{20D04FE0-3AEA-1069-A2D8-08002B30309D}")] {
+            let refused = rename(name, to).unwrap_err();
+            assert!(refused.contains("run a program"), "{to}: {refused}");
+        }
+        assert_eq!(rename("setup.exe", "setup-old.exe"), Ok(drive.join("setup.exe")));
+        assert_eq!(rename("notes.txt", "notes.cmd.txt"), Ok(drive.join("notes.txt")));
+        assert_eq!(rename("Docs", "Node.js"), Ok(drive.join("Docs")));
+        assert!(rename("notes.txt", "../x").is_err());
+        assert!(reach.creating(&drive.display().to_string(), "x.{645FF040-5081-101B-9F08-00AA002F954E}").is_err());
+        assert_eq!(reach.creating(&drive.display().to_string(), "New"), Ok(drive.clone()));
+    }
+
+    #[test]
+    fn nothing_is_put_where_it_runs_at_sign_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = real(dir.path());
+        let programs = root.join("Programs");
+        std::fs::create_dir_all(root.join("Downloads").join("Startup")).unwrap();
+        std::fs::create_dir_all(programs.join("Games")).unwrap();
+        std::fs::write(root.join("Downloads").join("notes.txt"), "x").unwrap();
+        let mut reach = Reach::new(vec![root.clone()], Exclude::default(), vec![]);
+        let startup = programs.join("Startup");
+        reach.autostart = vec![startup.clone()];
+        let text = |p: &Path| p.display().to_string();
+        let notes = text(&root.join("Downloads").join("notes.txt"));
+        assert!(reach.moving(std::slice::from_ref(&notes), &text(&programs)).is_ok());
+        assert!(reach.moving(std::slice::from_ref(&notes), &text(&startup)).is_err());
+        // Moving a folder named Startup there would make the folder itself.
+        assert!(reach.moving(&[text(&root.join("Downloads").join("Startup"))], &text(&programs)).is_err());
+        assert!(reach.renaming(&text(&programs.join("Games")), "Startup").is_err());
+        assert!(reach.creating(&text(&programs), "Startup").is_err());
+        if cfg!(windows) {
+            assert!(reach.moving(std::slice::from_ref(&notes), &text(&programs.join("STARTUP"))).is_err());
+        }
+
+        // The real folders, without putting anything in them.
+        let folders = crate::platform::autostart_folders();
+        assert!(!folders.is_empty());
+        for folder in folders {
+            let drive = folder.ancestors().last().unwrap().to_path_buf();
+            let reach = Reach::new(vec![drive], Exclude::default(), vec![]);
+            assert!(reach.place(&folder.join("notes.cmd")).is_err(), "{}", folder.display());
+            assert!(reach.place(&folder).is_err());
+            assert!(reach.place(&folder.parent().unwrap().join("Other")).is_ok());
+            if folder.is_dir() {
+                assert!(reach.creating(&text(&folder), "New").is_err());
+            }
+        }
     }
 
     #[cfg(windows)]

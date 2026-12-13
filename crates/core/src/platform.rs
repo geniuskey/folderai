@@ -1848,6 +1848,11 @@ mod imp {
         .collect()
     }
 
+    /// The user's and everyone's Startup folders, whose items run at sign-in.
+    pub fn autostart_folders() -> Vec<PathBuf> {
+        [FOLDERID_Startup, FOLDERID_CommonStartup].iter().filter_map(|id| known(id, KF_FLAG_DONT_VERIFY)).collect()
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -2243,5 +2248,19 @@ mod imp {
         ]
         .map(|(name, dir)| (name, home.join(dir)));
         std::iter::once(("profile", home)).chain(subs).collect()
+    }
+
+    /// Folders whose items start when someone signs in.
+    pub fn autostart_folders() -> Vec<PathBuf> {
+        let home = home().filter(|h| h.is_absolute());
+        if cfg!(target_os = "macos") {
+            let mut folders: Vec<PathBuf> = home.map(|h| h.join("Library/LaunchAgents")).into_iter().collect();
+            folders.extend(["/Library/LaunchAgents", "/Library/LaunchDaemons"].map(PathBuf::from));
+            return folders;
+        }
+        let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|c| c.is_absolute());
+        let mut folders: Vec<PathBuf> = config.into_iter().chain(home.map(|h| h.join(".config"))).map(|c| c.join("autostart")).collect();
+        folders.push(PathBuf::from("/etc/xdg/autostart"));
+        folders
     }
 }

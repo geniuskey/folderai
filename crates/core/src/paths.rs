@@ -251,6 +251,59 @@ pub fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Extensions of files that run code, or reach out to other computers, when
+/// they are opened or merely shown in a folder: programs, scripts, libraries,
+/// installers, shortcuts and shell files.
+const RISKY_EXTENSIONS: &[&str] = &[
+    // Windows
+    "exe", "com", "scr", "pif", "cpl", "dll", "ocx", "msc", "bat", "cmd", "ps1", "psm1", "psd1", "ps1xml", "psc1",
+    "vb", "vbs", "vbe", "js", "jse", "ws", "wsf", "wsc", "wsh", "sct", "hta", "chm", "jar", "jnlp", "py", "pyw",
+    "pyz", "pyzw", "msi", "msp", "mst", "msu", "msix", "msixbundle", "appx", "appxbundle", "appinstaller",
+    "application", "appref-ms", "gadget", "diagcab", "inf", "reg", "xll", "wsb", "lnk", "url", "website", "scf",
+    "searchconnector-ms", "library-ms", "settingcontent-ms", "theme", "themepack", "deskthemepack", "rdp", "iqy",
+    // macOS
+    "app", "command", "tool", "terminal", "workflow", "pkg", "mpkg", "webloc", "inetloc", "fileloc",
+    // Linux, and Git Bash on Windows
+    "desktop", "sh",
+];
+
+/// Names that the shell acts on wherever they are, or that a shell runs
+/// when it starts.
+const RISKY_NAMES: &[&str] = &[
+    "desktop.ini", "autorun.inf", ".directory", ".autorun", "autorun", ".profile", ".bash_profile", ".bash_login",
+    ".bashrc", ".zshenv", ".zprofile", ".zshrc", ".zlogin", ".xprofile", ".xsessionrc",
+];
+
+/// What makes an item of this name risky, if anything: the name itself or
+/// its last extension, which is what Windows goes by once it has dropped
+/// dots and spaces at the end. An extension in braces names a shell class.
+/// A folder only counts by that, or as an app bundle.
+fn risk(name: &str, folder: bool) -> Option<String> {
+    let name = name.trim_end_matches(['.', ' ']).to_lowercase();
+    let ext = name.rsplit_once('.').map(|(_, ext)| ext).filter(|ext| !ext.is_empty());
+    let class = ext.is_some_and(|ext| ext.starts_with('{') && ext.ends_with('}'));
+    if folder {
+        return (class || ext == Some("app")).then(|| format!(".{}", ext.unwrap_or_default()));
+    }
+    if RISKY_NAMES.contains(&name.as_str()) {
+        return Some(name);
+    }
+    ext.filter(|ext| class || RISKY_EXTENSIONS.contains(ext)).map(|ext| format!(".{ext}"))
+}
+
+/// Refuses a new name that could make an item run code, or reach out to
+/// other computers, when it is opened or shown, unless the old name did so
+/// in the same way: `setup.exe` may become `setup-old.exe`.
+pub fn check_risky_name(old: &str, new: &str, folder: bool) -> Result<()> {
+    match risk(new, folder) {
+        Some(why) if risk(old, folder).as_ref() != Some(&why) => Err(Error::new(
+            Code::InvalidName,
+            format!("{}: opening or even showing an item named like this could run a program or reach out to other computers.", display_text(new)),
+        )),
+        _ => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,6 +360,33 @@ mod tests {
         }
         assert!(validate_name("새 폴더 🎉").is_ok());
         assert!(validate_name(&"가".repeat(256)).is_err());
+    }
+
+    #[test]
+    fn names_that_run_code_or_reach_out_are_risky() {
+        for name in [
+            "a.exe", "a.CMD", "a.Ps1", "a.lnk", "a.url", "a.searchConnector-ms", "a.library-ms", "a.desktop", "a.app",
+            "a.webloc", "a.txt.cmd", "a.cmd.", "a.cmd . ", ".cmd", "DESKTOP.INI", "Desktop.ini.", "autorun.inf", ".bashrc",
+            "a.{3050f4d8-98b5-11cf-bb82-00aa00bdce0b}",
+        ] {
+            assert!(risk(name, false).is_some(), "{name}");
+        }
+        for name in ["a.txt", "a.cmd.txt", "README", "a.md", "a.", "cmd", "desktop.ini.bak", "a.exe1", "bashrc", "a.{x"] {
+            assert_eq!(risk(name, false), None, "{name}");
+        }
+        assert_eq!(risk("Node.js", true), None);
+        assert!(risk("Tools.app", true).is_some() && risk("x.{21EC2020-3AEA-1069-A2DD-08002B30309D}", true).is_some());
+
+        assert!(check_risky_name("notes.txt", "notes.cmd", false).is_err());
+        assert!(check_risky_name("README", "README.cmd", false).is_err());
+        assert!(check_risky_name("a.ini", "desktop.ini", false).is_err());
+        assert_eq!(check_risky_name("notes.txt", "notes.cmd", false).unwrap_err().code, Code::InvalidName);
+        assert!(check_risky_name("setup.exe", "setup-old.EXE", false).is_ok());
+        assert!(check_risky_name("Desktop.ini", "desktop.ini", false).is_ok());
+        assert!(check_risky_name("a.lnk", "a.exe", false).is_err());
+        assert!(check_risky_name("a.cmd", "a.txt", false).is_ok());
+        assert!(check_risky_name("Docs", "Node.js", true).is_ok());
+        assert!(check_risky_name("", "x.{645FF040-5081-101B-9F08-00AA002F954E}", true).is_err());
     }
 
     #[test]

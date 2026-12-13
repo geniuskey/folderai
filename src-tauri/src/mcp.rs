@@ -297,19 +297,19 @@ fn run(app: &App, settings: &Settings, reach: &Reach, call: Call) -> Answer {
         }
         Call::Diagnose { drive, wait } => diagnose_drive(app, reach, &drive, wait),
         Call::Move { paths, destination } => {
-            let sources = keys(&paths, reach)?;
-            let dest = reach.path(&destination)?;
+            let (sources, dest) = reach.moving(&paths, &destination)?;
+            let sources: Vec<PathKey> = sources.into_iter().map(PathKey).collect();
             let plan = ops::plan_paste(&sources, &dest, Mode::Move).map_err(said)?;
             let report = app.job(app.id(), |progress| ops::run_paste(plan, OnConflict::Skip, progress));
             changed(app, "move", history::Kind::Move, report)
         }
         Call::Rename { path, name } => {
-            let path = reach.path(&path)?;
+            let path = reach.renaming(&path, &name)?;
             let report = ops::rename(&path, &name).map_err(said)?;
             changed(app, "rename", history::Kind::Rename, report)
         }
         Call::CreateFolder { parent, name } => {
-            let parent = reach.path(&parent)?;
+            let parent = reach.creating(&parent, &name)?;
             let report = ops::create_folder(&parent, &name).map_err(said)?;
             changed(app, "create_folder", history::Kind::Create, report)
         }
@@ -320,7 +320,8 @@ fn run(app: &App, settings: &Settings, reach: &Reach, call: Call) -> Answer {
             Ok(json!({ "done": items.len(), "note": "Tags are kept by FolderAI, not in the files, and are not in the undo history." }))
         }
         Call::Recycle { paths } => {
-            let plan = ops::plan_trash(&keys(&paths, reach)?);
+            let items = paths.iter().map(|p| reach.item(p).map(PathKey)).collect::<std::result::Result<Vec<_>, _>>()?;
+            let plan = ops::plan_trash(&items);
             let report = app.job(app.id(), |progress| ops::run_trash(plan, progress));
             changed(app, "recycle", history::Kind::Trash, report)
         }
