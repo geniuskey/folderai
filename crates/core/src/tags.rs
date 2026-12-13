@@ -744,6 +744,11 @@ mod tests {
         if file_id(&elsewhere).is_some() {
             let mut tags = store(dir.path());
             tags.list(now_ms());
+            if cfg!(target_os = "linux") {
+                // Under another name it could be a new file that got the inode.
+                assert_eq!(tags.of(std::slice::from_ref(&elsewhere)), [Vec::<String>::new()]);
+                return;
+            }
             assert_eq!(tags.of(std::slice::from_ref(&elsewhere)), [vec!["t".to_owned()]]);
             assert_eq!(store(dir.path()).tagged("t", now_ms()), [elsewhere]);
         }
