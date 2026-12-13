@@ -1276,7 +1276,7 @@ function RuleEditor({ rule, done }: { rule: FolderRule; done: (saved: boolean) =
     <div class="rule-editor">
       {field("rule-name", "ruleName", "name", ruleName({ ...draft, name: "" }))}
       {field("rule-folder", "ruleFolder", "folder")}
-      {field("rule-query", "ruleQuery", "query", "ext:pdf 영수증")}
+      {field("rule-query", "ruleQuery", "query", t("ruleQueryExample"))}
       <small class="muted">{t("ruleQueryHelp")}</small>
       <label for="rule-act">{t("ruleAct")}</label>
       <select id="rule-act" value={draft.act} onChange={(e) => change({ act: e.currentTarget.value as FolderRule["act"] })}>
