@@ -25,6 +25,7 @@ ureq = { version = "3", default-features = false, features = ["json", "rustls"] 
 unrar_sys = "0.5"
 url = "2"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+rusqlite = { version = "0.44", features = ["bundled", "hooks", "limits"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.62" # used by the `implement` macro

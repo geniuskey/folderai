@@ -5,14 +5,20 @@ import type { ImageInfo, PathKey, PreviewKind, PreviewSettings } from "./api";
 export const TEXT_LIMIT = 512 * 1024;
 
 /** In the order the settings offer them. */
-export const KINDS: readonly PreviewKind[] = ["text", "html", "image", "pdf", "video", "audio", "thumbnail", "none"];
+export const KINDS: readonly PreviewKind[] = ["text", "markdown", "json", "sqlite", "font", "hex", "email", "html", "image", "pdf", "video", "audio", "thumbnail", "none"];
 
 const BUILT_IN: Record<Exclude<PreviewKind, "none">, string> = {
   text:
-    "txt text md markdown rst log ini cfg conf config properties env json jsonc json5 xml yaml yml toml csv tsv " +
+    "txt text rst log ini cfg conf config properties env jsonc json5 xml yaml yml toml csv tsv " +
     "css scss sass less js mjs cjs ts mts cts jsx tsx vue svelte py pyw rb php pl lua r go rs java kt " +
     "kts scala swift c h cc cpp cxx hpp hh cs fs vb vbs sql sh bash zsh fish ps1 psm1 psd1 bat cmd reg inf gitignore " +
     "gitattributes editorconfig mk cmake gradle srt vtt sub nfo diff patch tex bib",
+  markdown: "md markdown mdown mkd",
+  json: "json",
+  sqlite: "sqlite sqlite3 db db3",
+  font: "ttf otf woff woff2",
+  hex: "bin dat hex",
+  email: "eml",
   html: "html htm xhtml",
   image: "png jpg jpeg jfif pjpeg pjp gif webp bmp dib ico svg avif",
   pdf: "pdf",

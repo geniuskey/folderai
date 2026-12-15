@@ -1,0 +1,59 @@
+/* Shared by the preview pane and Quick Look. */
+.preview-as { max-width: 100%; }
+.preview-as span { overflow-wrap: anywhere; }
+.preview-as select { min-width: 0; max-width: 65%; }
+.view-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; }
+.view-actions :is(input, select), .view-actions > * { max-width: 100%; min-width: 0; }
+.view-query { flex: none; gap: 2px; padding-inline: 4px; }
+.view-query input { min-width: 0; flex: 1; }
+.view-query .icon { flex: none; width: 25px; padding: 0; }
+::highlight(pane-hit), ::highlight(quick-hit) { background-color: #ffe280; color: #212121; }
+::highlight(pane-hit-current), ::highlight(quick-hit-current) { background-color: #e96d12; color: white; }
+.view-ai-panel { order: 9; width: 100%; padding: 8px; background: var(--raised); max-height: 28vh; overflow: auto; border-radius: 5px; }
+.view-ai-panel .view-actions { margin-block: 5px; }
+.view-doc { overflow: auto; flex: 1; min-height: 0; padding: 8px 14px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.view-doc, .view-answer, .view-hex, .view-diff, .structured-scroll table { user-select: text; cursor: text; }
+.view-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
+.view-doc hr { border: none; border-top: 1px solid var(--line); }
+.view-doc :is(h1,h2,h3,h4,p) { margin: .65em 0; }
+.view-markdown :is(h1,h2) { border-bottom: 1px solid var(--line); padding-bottom: .2em; line-height: 1.3; }
+.view-markdown img { max-width: 100%; }
+.view-markdown :is(ul,ol) { padding-left: 1.6em; }
+.view-markdown blockquote { margin: .8em 0; padding-left: 1em; border-left: 3px solid var(--edge); color: var(--muted); }
+.view-markdown table { border-collapse: collapse; }
+.view-markdown :is(td,th) { border: 1px solid var(--edge); padding: 4px 8px; }
+.view-markdown th, .view-markdown tr:nth-child(even) { background: var(--hover); }
+.view-markdown :not(pre) > code { border-radius: 3px; background: var(--hover); padding: 1px 4px; }
+.preview-text .view-markdown pre { margin: .6em 0; padding: 10px; color: inherit; background: var(--raised); border-radius: 5px; }
+.view-link, .view-node b, .view-match b { color: var(--accent); }
+.view-tree { padding: 6px; font: 13px/1.6 Consolas, monospace; }
+.view-node .view-node { margin-left: 12px; padding-left: 6px; border-left: 1px solid var(--edge); }
+.view-node .link { white-space: normal; text-align: start; overflow-wrap: anywhere; padding: 2px; }
+.view-tree .icon { width: 22px; height: 22px; padding: 2px; vertical-align: middle; color: var(--muted); }
+.view-tree .glyph { font-size: 12px; }
+.view-match { padding: 4px; }
+.view-match[aria-current=true] { background: var(--select); }
+.view-hex, .view-diff { font: 12px/1.55 Consolas, monospace; }
+.view-diff { white-space: pre-wrap; overflow-wrap: anywhere; }
+.view-diff span { display: block; }
+.view-added, .view-removed { color: var(--good); background: color-mix(in srgb,currentColor 10%,transparent); }
+.view-removed { color: var(--danger); }
+.view-groups { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.view-groups span { background: var(--raised); border-radius: 5px; padding: 3px 7px; }
+.view-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(100px,1fr)); gap: 5px; }
+.view-grid button { display: grid; min-width: 0; padding: 4px; gap: 4px; }
+.view-grid img { width: 100%; height: 90px; object-fit: contain; }
+.view-list button, .view-pair-names { display: flex; justify-content: space-between; gap: 6px; width: 100%; }
+.view-list small { flex: none; }
+.view-pair-names span { flex: 1; }
+.view-twins { display: flex; flex: 1; min-height: 0; gap: 3px; }
+.view-twins > div { flex: 1; overflow: auto; background: var(--raised); }
+.view-twins img { display: block; object-fit: contain; }
+.view-pair { flex: 1; overflow: auto; min-height: 0; background: var(--raised); }
+.view-pair > div { position: relative; }
+.view-pair > div > div { position: absolute; inset-block: 0; }
+.view-pair img { width: 100%; height: 100%; object-fit: contain; }
+.view-pair i { position: absolute; inset-block: 0; border-left: 2px solid var(--accent); }
+.pdf-sheet { position: relative; }
+.pdf-hit { position: absolute; background: #ffc40066; pointer-events: none; }
+.pdf-hit.current { background: #ff7a0066; outline: 1px solid #b55000; }

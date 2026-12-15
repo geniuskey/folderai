@@ -25,7 +25,12 @@ import { ArchiveList, FolderList } from "./PreviewList";
 import { Splitter } from "./Splitter";
 import { DataPreview, LogPreview } from "./DataPreview";
 import { endTextEdit, startTextEdit, TextEditor, textEdit } from "./TextEditor";
+import { AiTools, useDocumentFind } from "./PreviewTools";
 import "../previewSyntax.css";
+import "../previewExtra.css";
+
+const FormatPreview = lazy(() => import("./FormatPreview"));
+const SelectionPreview = lazy(() => import("./SelectionPreview"));
 
 const PdfPreview = lazy(() => import("./PdfPreview"));
 
@@ -68,6 +73,8 @@ export function PreviewPane({ tab }: { tab: Tab }) {
       </header>
       {shown ? (
         <Body key={edit?.key ?? (viewKind(shown) === "log" ? shown.path : bodyKey(shown))} row={shown} tab={tab.id} />
+      ) : tab.selected.size > 1 && !onDrives(tab) ? (
+        <Suspense fallback={<p role="status">{t("loading")}</p>}><SelectionPreview tab={tab} /></Suspense>
       ) : (
         <p class="preview-empty muted">
           {tab.selected.size > 1 ? t("selectedCount", number(tab.selected.size)) : t("previewSelect")}
@@ -155,11 +162,20 @@ export function Viewer({ row, tab, quick = false, onDimensions, onDuration }: {
         return <ArchiveList file={row} tab={tab} />;
       case "none":
         return <Big row={row} note={t("previewOff")} />;
+      case "sqlite":
+      case "font":
+      case "email":
+      case "hex":
+        return <Suspense fallback={<p role="status">{t("loading")}</p>}>
+          <FormatPreview kind={kind} tab={tab} row={row} />
+        </Suspense>;
+      case "markdown":
+      case "json":
       case "text":
       case "auto":
         return quick
-          ? <TextReader row={row} tab={tab} force={kind === "text"} quick />
-          : <TextView row={row} tab={tab} force={kind === "text"} />;
+          ? <TextReader row={row} tab={tab} force={kind !== "auto"} quick />
+          : <TextView row={row} tab={tab} force={kind !== "auto"} />;
       case "html":
         return <Page row={row} tab={tab} version={version} quick={quick} />;
       case "image": {
@@ -184,7 +200,7 @@ export function Viewer({ row, tab, quick = false, onDimensions, onDuration }: {
             menu={(e, { zoom }) => (quick ? openAt(e.clientX, e.clientY, zoom) : openMenu(e, tab, row, zoom))} />
         );
       case "pdf":
-        return <Suspense fallback={<p role="status">{t("loading")}</p>}><PdfPreview row={row} version={version} /></Suspense>;
+        return <Suspense fallback={<p role="status">{t("loading")}</p>}><PdfPreview row={row} version={version} tab={tab} /></Suspense>;
       case "video":
         return (
           <Playable row={row}>
@@ -217,7 +233,8 @@ export function Viewer({ row, tab, quick = false, onDimensions, onDuration }: {
         );
     }
   };
-  return <div class={`preview-view ${kind}`}>{content()}</div>;
+  const structured = ["sqlite", "font", "email", "hex"].includes(kind);
+  return <div class={`preview-view ${kind}${structured ? " structured-preview" : ""}`}>{content()}</div>;
 }
 
 /** Pages show their source instead, until this is turned off again. */
@@ -687,7 +704,27 @@ function TextReader({ row, tab, force, quick = false }: { row: Row; tab: number;
   const [text, setText] = useState<TextPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { wrap } = layout.value;
-  const code = useCode(text && !text.binary ? text.text : null, row.name, row.ext, quick ? "quick" : "pane");
+  const kind = viewKind(row);
+  const [source, setSource] = useState(false);
+  const [hex, setHex] = useState(false);
+  const rich = kind === "markdown" || kind === "json";
+  const json = useMemo(() => {
+    if (!text || kind !== "json" || text.truncated) return undefined;
+    try {
+      return JSON.parse(text.text, (_key, value, context?: { source?: string }) => {
+        // Preserve integer IDs that JavaScript numbers would round.
+        if (typeof value === "number" && !Number.isSafeInteger(value) && context?.source && /^-?\d+$/.test(context.source)) {
+          return BigInt(context.source);
+        }
+        return value;
+      });
+    } catch { return undefined; }
+  }, [text, kind]);
+  const invalid = kind === "json" && json === undefined;
+  const rendered = rich && !source && !invalid;
+  const code = useCode(text && !text.binary && !rendered ? text.text : null, row.name, row.ext, quick ? "quick" : "pane");
+  const root = useRef<HTMLPreElement>(null);
+  const find = useDocumentFind(root, code, tab);
   useEffect(() => {
     let dropped = false;
     api.previewText(row.path, force).then(
@@ -701,33 +738,51 @@ function TextReader({ row, tab, force, quick = false }: { row: Row; tab: number;
 
   if (error) return <Big row={row} note={error} />;
   if (!text) return <p class="preview-empty muted">{t("loading")}</p>;
-  // It does not look like text, so it may be something Windows can draw.
-  if (text.binary || !code) return <Picture row={row} src={thumbnailSource(row, String(row.modified ?? 0), quick)} />;
+  // Offer a one-off hex view even for binary files without an extension.
+  if (text.binary) return <>
+    <div class="preview-bar"><button class="link" onClick={() => setHex(!hex)}>{t(hex ? "kind_thumbnail" : "kind_hex")}</button></div>
+    {hex ? <Suspense fallback={<p role="status">{t("loading")}</p>}>
+      <FormatPreview kind="hex" tab={tab} row={row} />
+    </Suspense> : <Picture row={row} src={thumbnailSource(row, String(row.modified ?? 0), quick)} />}
+  </>;
+  const actions = <>
+    {rich && !invalid && <button class="link view-source" onClick={() => setSource(!source)}>
+      {rendered ? t("htmlSource") : t(`kind_${kind}`)}
+    </button>}
+    {!rich && code?.language && <span id={quick ? undefined : "preview-language"} class="preview-language muted">{code.language}</span>}
+    {text.truncated && <span class="note">{t("previewTruncated", bytes(TEXT_LIMIT))}</span>}
+    <span class="grow" />
+    {!quick && (
+      <button
+        id="preview-edit-text" class="text-edit-button" title={t("textEditorTitle")}
+        onClick={() => startTextEdit(tab, row, bodyKey(row))}
+      >
+        <Glyph name="edit" /> {t("edit")}
+      </button>
+    )}
+  </>;
   return (
     <div class="preview-text">
-      <div class="preview-bar">
-        {code.language && <span id={quick ? undefined : "preview-language"} class="preview-language muted">{code.language}</span>}
-        {text.truncated && <span class="note">{t("previewTruncated", bytes(TEXT_LIMIT))}</span>}
-        <span class="grow" />
-        {!quick && (
+      {rendered ? <Suspense fallback={<p role="status">{t("loading")}</p>}>
+        <FormatPreview row={row} tab={tab} kind={kind} text={text.text} json={json} actions={actions} />
+      </Suspense> : code && <>
+        <div class="preview-bar view-actions">
+          {actions}
+          {find.button}<AiTools text={text.text} />
           <button
-            id="preview-edit-text" class="text-edit-button" title={t("textEditorTitle")}
-            onClick={() => startTextEdit(tab, row, bodyKey(row))}
+            id={quick ? undefined : "preview-wrap"} class="icon" aria-pressed={wrap} aria-label={t("wrapLines")} title={t("wrapLines")}
+            onClick={() => setLayout({ wrap: !wrap })}
           >
-            <Glyph name="edit" /> {t("edit")}
+            <Glyph name="wrap" />
           </button>
-        )}
-        <button
-          id={quick ? undefined : "preview-wrap"} class="icon" aria-pressed={wrap} aria-label={t("wrapLines")} title={t("wrapLines")}
-          onClick={() => setLayout({ wrap: !wrap })}
-        >
-          <Glyph name="wrap" />
-        </button>
-      </div>
-      <pre class={wrap ? "wrap" : ""} tabIndex={0} style={`--digits: ${String(code.lines).length}; --cols: ${code.cols}`}
-        data-code-language={previewLanguage(code, row.name, row.ext)}>
-        <code class="hl" dangerouslySetInnerHTML={{ __html: code.html }} />
-      </pre>
+        </div>
+        {invalid && <small class="muted">{t("viewInvalidJson")}</small>}
+        {find.bar}
+        <pre ref={root} class={wrap ? "wrap" : ""} tabIndex={0} style={`--digits: ${String(code.lines).length}; --cols: ${code.cols}`}
+          data-code-language={previewLanguage(code, row.name, row.ext)}>
+          <code class="hl" dangerouslySetInnerHTML={{ __html: code.html }} />
+        </pre>
+      </>}
     </div>
   );
 }

@@ -529,7 +529,25 @@ async fn preview_text(app: State<'_, Shared>, path: PathKey, force: bool) -> Res
 }
 
 #[tauri::command]
-async fn pdf_length(app: State<'_, Shared>, path: PathKey) -> Result<u64> {
+async fn preview_window(app: State<'_, Shared>, path: PathKey, offset: u64, length: u64) -> Result<tauri::ipc::Response> {
+    pool(app, move |_| Ok(tauri::ipc::Response::new(file_preview::window(&path.0, offset, length)?))).await
+}
+
+#[tauri::command]
+async fn sqlite_sample(app: State<'_, Shared>, path: PathKey, table: Option<String>, offset: u32) -> Result<folderai_core::sqlite_preview::Sample> {
+    pool(app, move |_| folderai_core::sqlite_preview::sample(&path.0, table.as_deref(), offset)).await
+}
+
+#[tauri::command]
+async fn preview_ai(app: State<'_, Shared>, excerpt: String, translate: bool, korean: bool) -> Result<String> {
+    pool(app, move |app| {
+        let settings = lock(&app.settings).ai.clone();
+        ai::preview(&settings, &excerpt, translate, korean)
+    }).await
+}
+
+#[tauri::command]
+async fn preview_length(app: State<'_, Shared>, path: PathKey) -> Result<u64> {
     pool(app, move |_| file_preview::file_len(&path.0)).await
 }
 
@@ -2295,7 +2313,10 @@ fn main() {
             recent_remove,
             recent_clear,
             preview_text,
-            pdf_length,
+            preview_window,
+            sqlite_sample,
+            preview_ai,
+            preview_length,
             pdf_range,
             data_sample,
             data_count,

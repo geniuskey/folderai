@@ -5,6 +5,7 @@ import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url&no-inline";
 import { api } from "../api";
 import type { Row } from "../api";
 import { t } from "../i18n";
+import { useFind, AiTools } from "./PreviewTools";
 import { previewSource } from "../preview";
 
 GlobalWorkerOptions.workerSrc = worker;
@@ -56,7 +57,38 @@ function restoreCenter(scroll: HTMLElement, anchor: Anchor) {
   scroll.scrollTop += rect.top + anchor.y * rect.height - center.y;
 }
 
-export default function PdfPreview({ row, version }: { row: Row; version: string }) {
+type Hit = { page: number; left: number; top: number; width: number; height: number };
+
+async function pageText(file: PDFDocumentProxy, index: number) {
+  const page = await file.getPage(index);
+  const viewport = page.getViewport({ scale: 1 });
+  const { items } = await page.getTextContent();
+  let text = "";
+  const runs: (Hit & { start: number; length: number })[] = [];
+  for (const item of items) {
+    if (!("str" in item)) continue;
+    const [, , , , x, y] = item.transform;
+    const [x1, y1] = viewport.convertToViewportPoint(x, y);
+    const [x2, y2] = viewport.convertToViewportPoint(x + item.width, y + item.height);
+    if (item.str) runs.push({
+      start: text.length, length: item.str.length, page: index,
+      left: Math.min(x1, x2) / viewport.width, top: Math.min(y1, y2) / viewport.height,
+      width: Math.abs(x2 - x1) / viewport.width, height: Math.abs(y2 - y1) / viewport.height,
+    });
+    text += item.str + (item.hasEOL ? "\n" : "");
+  }
+  return { text, runs };
+}
+
+async function pdfExcerpt(file: PDFDocumentProxy) {
+  let text = "";
+  for (let i = 1; i <= file.numPages && text.length < 16000; i++) {
+    text += (await pageText(file, i)).text + "\n";
+  }
+  return text;
+}
+
+export default function PdfPreview({ row, version, tab }: { row: Row; version: string; tab: number }) {
   const [pdf, setPdf] = useState<{ file: PDFDocumentProxy; first: PageSize } | null>(null);
   const [broken, setBroken] = useState(false);
   const [native, setNative] = useState(false);
@@ -68,13 +100,54 @@ export default function PdfPreview({ row, version }: { row: Row; version: string
   const anchor = useRef<Anchor | null>(null);
   const unlock = useRef<((password: string) => void) | null>(null);
   const pendingScale = useRef(0);
+  const find = useFind(tab);
+  const [hits, setHits] = useState<Hit[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [incomplete, warn] = useState(false);
+  const hit = hits[find.at];
+  useEffect(() => {
+    let live = true;
+    setHits([]);
+    warn(false);
+    setSearching(false);
+    if (!pdf || !find.query || native) return;
+    const pattern = new RegExp(find.query.replace(/[.*+?^$()|[\]\\]/g, "\\$&"), "gi");
+    setSearching(true);
+    const timer = setTimeout(async () => {
+      const found: Hit[] = [];
+      for (let i = 1; live && i <= pdf.file.numPages && found.length < 2000; i++) {
+        try {
+          const { text, runs } = await pageText(pdf.file, i);
+          if (!live) return;
+          let r = 0;
+          for (const m of text.matchAll(pattern)) {
+            while (r < runs.length && runs[r].start + runs[r].length <= m.index) r++;
+            const run = runs[r];
+            if (!run) break;
+            const offset = Math.max(0, m.index - run.start);
+            found.push({ ...run, left: run.left + run.width * offset / run.length,
+              width: run.width * Math.min(m[0].length, run.length - offset) / run.length });
+            if (found.length === 2000) break;
+          }
+          if (found.length && (found[0].page === i || i % 20 === 0)) setHits(found.slice());
+        } catch { if (live) warn(true); }
+      }
+      if (live) { setHits(found); setSearching(false); }
+    }, 200);
+    return () => { live = false; clearTimeout(timer); };
+  }, [pdf, find.query, native]);
+  useLayoutEffect(() => {
+    if (!hit) return;
+    setPage(String(hit.page));
+    scroll.current?.querySelector(".pdf-hit")?.scrollIntoView({ block: "center", inline: "nearest" });
+  }, [hit]);
 
   useEffect(() => {
     if (native) return;
     let live = true;
     let destroy: (() => Promise<void>) | undefined;
     const failed = () => { if (live) setBroken(true); };
-    void api.pdfLength(row.path).then(async (length) => {
+    void api.previewLength(row.path).then(async (length) => {
       if (!live) return;
       class Ranges extends PDFDataRangeTransport {
         override requestDataRange(begin: number, end: number) {
@@ -158,8 +231,11 @@ export default function PdfPreview({ row, version }: { row: Row; version: string
         scroll.current?.querySelector(`[data-page="${index}"]`)?.scrollIntoView({ block: "start", inline: "nearest" });
       }}><input type="number" min={1} max={pdf.file.numPages} value={page} aria-label={t("pdfPage")}
         onInput={(e) => setPage(e.currentTarget.value)} /> / {pdf.file.numPages}</form>}
+      {pdf && <>{find.button}<AiTools text={() => pdfExcerpt(pdf.file)} /></>}
       <button class="link" onClick={() => setNative(true)}>{t("pdfNative")}</button>
     </div>
+    {find.bar(hits.length, searching)}
+    {incomplete && <small>{t("viewPdfMissing")}</small>}
     {asking && !broken && <form class="preview-bar" onSubmit={(e) => {
       e.preventDefault();
       setAsking(false);
@@ -176,14 +252,14 @@ export default function PdfPreview({ row, version }: { row: Row; version: string
       }}>
         <div class="pdf-pages">
           {Array.from({ length: pdf.file.numPages }, (_, i) =>
-            <PdfPage key={i} file={pdf.file} first={pdf.first} index={i + 1} scale={scale || 1} />)}
+            <PdfPage key={i} hit={hit?.page === i + 1 ? hit : undefined} file={pdf.file} first={pdf.first} index={i + 1} scale={scale || 1} />)}
         </div>
       </div>
     )}
   </div>;
 }
 
-function PdfPage({ file, first, index, scale }: { file: PDFDocumentProxy; first: PageSize; index: number; scale: number }) {
+function PdfPage({ file, first, index, scale, hit }: { hit?: Hit; file: PDFDocumentProxy; first: PageSize; index: number; scale: number }) {
   const sheet = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [visible, setVisible] = useState(false);
@@ -231,6 +307,8 @@ function PdfPage({ file, first, index, scale }: { file: PDFDocumentProxy; first:
     };
   }, [page, scale, visible]);
   return <div ref={sheet} class="pdf-sheet" data-page={index} style={{ width: size.width, height: size.height }}>
+    {hit && <span class="pdf-hit current" style={{ top: hit.top * 100 + "%", left: hit.left * 100 + "%",
+      width: hit.width * 100 + "%", height: hit.height * 100 + "%" }} />}
     {broken ? <p>{t("previewUnavailable")}</p> : visible && <canvas ref={canvas} aria-label={`${t("pdfPage")} ${index}`} />}
   </div>;
 }

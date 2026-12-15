@@ -18,6 +18,12 @@ use std::path::Path;
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Text,
+    Markdown,
+    Json,
+    Sqlite,
+    Font,
+    Hex,
+    Email,
     /// A web page, drawn without its scripts.
     Html,
     Image,
@@ -87,6 +93,21 @@ fn open(path: &Path) -> Result<(File, u64)> {
         return Err(Error::new(Code::NotADirectory, path.display().to_string()));
     }
     Ok((file, meta.len()))
+}
+
+/// A bounded window for the hex viewer, fonts and messages.
+pub fn window(path: &Path, offset: u64, length: u64) -> Result<Vec<u8>> {
+    if length > 32 << 20 {
+        return Err(Code::TooLarge.into());
+    }
+    let (mut file, total) = open(path)?;
+    if offset > total {
+        return Err(Code::Changed.into());
+    }
+    file.seek(SeekFrom::Start(offset))?;
+    let mut bytes = Vec::new();
+    file.take(length).read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 pub fn file_len(path: &Path) -> Result<u64> {
@@ -349,6 +370,17 @@ mod tests {
         assert_eq!((forced.text.as_str(), forced.binary), ("MZ\u{fffd}\u{2400}\u{3}\u{2400}\u{2400}\u{2400}", false));
         assert_eq!(file("empty.txt", b"").text, "");
         assert!(text(dir.path(), false).is_err());
+    }
+
+    #[test]
+    fn preview_window_limits_reads_and_stops_at_eof() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.bin");
+        std::fs::write(&path, b"0123456789").unwrap();
+        assert_eq!(window(&path, 4, 2).unwrap(), b"45");
+        assert_eq!(window(&path, 8, 4096).unwrap(), b"89");
+        assert!(window(&path, 0, (32 << 20) + 1).is_err());
+        assert!(window(&path, 11, 1).is_err());
     }
 
     #[test]

@@ -34,6 +34,7 @@ pub mod ops;
 pub mod paths;
 pub mod platform;
 pub mod preview;
+pub mod sqlite_preview;
 pub mod progress;
 pub mod project_usage;
 pub mod query;

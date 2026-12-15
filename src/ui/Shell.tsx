@@ -779,7 +779,12 @@ function shortcuts(e: KeyboardEvent) {
     "C-S-e": revealInTree,
     "C-S-n": () => createFolder(id),
     ...Object.fromEntries(VIEWS.map((view, i) => [`C-S-${i + 1}`, () => setView(view)])),
-    "C-f": focusSearch,
+    "C-f": () => {
+      const scope = document.querySelector(".quick-look") ?? (e.target as HTMLElement).closest?.(".preview-pane");
+      const find = scope?.querySelector<HTMLButtonElement>(".view-find");
+      if (find) find.click();
+      else focusSearch();
+    },
     "C-S-f": () => searchAllDrives(id, tab.path === THIS_PC ? undefined : tab.query).catch(fail),
     "C-e": focusSearch,
     F3: focusSearch,

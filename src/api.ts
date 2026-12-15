@@ -98,7 +98,7 @@ export type AiSettings = {
 export type McpSettings = { enabled: boolean; allowChanges: boolean; sendContents: boolean };
 /** One call of an agent, newest first. rgs is shortened. */
 export type McpActivity = { at: number; tool: string; args: string; ok: boolean; error: string | null };
-export type PreviewKind = "text" | "html" | "image" | "pdf" | "video" | "audio" | "thumbnail" | "none";
+export type PreviewKind = "markdown" | "json" | "sqlite" | "font" | "hex" | "email" | "text" | "html" | "image" | "pdf" | "video" | "audio" | "thumbnail" | "none";
 export type PreviewSettings = {
   /** Extensions, lowercase and without the dot, shown differently than by default. */
   types: Record<string, PreviewKind>;
@@ -618,7 +618,12 @@ export const api = {
   launchInstalledApp: (id: string) => invoke<void>("launch_installed_app", { id }),
   /** With `force`, shows even a file that does not look like text. */
   previewText: (path: PathKey, force: boolean) => invoke<TextPreview>("preview_text", { path, force }),
-  pdfLength: (path: PathKey) => invoke<number>("pdf_length", { path }),
+  previewWindow: (path: PathKey, offset: number, length: number) => invoke<ArrayBuffer>("preview_window", { path, offset, length }),
+  sqliteSample: (path: PathKey, table: string | null, offset: number) => invoke<{
+    tables: string[]; columns: [string, string][]; rows: string[][]; more: boolean;
+  }>("sqlite_sample", { path, table, offset }),
+  previewAi: (excerpt: string, translate: boolean, korean: boolean) => invoke<string>("preview_ai", { excerpt, translate, korean }),
+  previewLength: (path: PathKey) => invoke<number>("preview_length", { path }),
   pdfRange: (path: PathKey, begin: number, end: number) => invoke<ArrayBuffer>("pdf_range", { path, begin, end }),
   dataSample: (job: number, path: PathKey) => invoke<{
     columns: string[]; types: string[]; rows: string[][]; totalRows: number | null; limited: boolean;

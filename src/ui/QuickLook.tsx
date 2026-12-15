@@ -94,7 +94,7 @@ function ListLook() {
       const typing = target instanceof HTMLInputElement || target instanceof HTMLButtonElement || target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement || target.isContentEditable;
       // The picture's menu handles its own keys.
-      if (target.closest(".menu")) return;
+      if (target.closest(".menu, .view-query")) return;
       if (typing && e.key !== "Escape" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       if (e.key === " " || e.key === "Escape") {
         halt(e);
@@ -172,6 +172,7 @@ function TabLook() {
       const typing = target instanceof HTMLInputElement || target instanceof HTMLButtonElement || target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement || target.isContentEditable;
       const ours = target === document.body || target.closest(".list, .quick-look") !== null;
+      if (target.closest(".view-query")) return;
       if (!tab || typing && e.key !== "Escape" || !ours || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       if (e.key === " " || e.key === "Escape") {
         halt(e);
