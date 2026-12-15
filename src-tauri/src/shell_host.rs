@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub const FLAG: &str = "--shell-host";
+/// The same helper, kept apart for icon overlays, which are asked all the time.
+pub const OVERLAY_FLAG: &str = "--overlay-host";
 
 #[derive(Serialize, Deserialize)]
 pub struct At {
@@ -130,9 +132,9 @@ struct Helper {
 }
 
 impl Helper {
-    fn start() -> Result<Self> {
+    fn start(flag: &str) -> Result<Self> {
         let mut process = Command::new(std::env::current_exe()?)
-            .arg(FLAG)
+            .arg(flag)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -169,6 +171,7 @@ impl Helper {
 }
 
 pub struct ShellHost {
+    flag: &'static str,
     helper: Mutex<Option<Helper>>,
     /// How many more times a helper may be started.
     starts: Mutex<usize>,
@@ -176,7 +179,7 @@ pub struct ShellHost {
 
 impl Default for ShellHost {
     fn default() -> Self {
-        Self::new(usize::MAX)
+        Self::new(FLAG, usize::MAX)
     }
 }
 
@@ -189,8 +192,8 @@ const OVERLAY_LIMIT: Duration = Duration::from_secs(5);
 impl ShellHost {
     /// One that gives up once it has started this many helpers, so that an
     /// extension that crashes on every folder is not loaded over and over.
-    pub const fn new(starts: usize) -> Self {
-        Self { helper: Mutex::new(None), starts: Mutex::new(starts) }
+    pub const fn new(flag: &'static str, starts: usize) -> Self {
+        Self { flag, helper: Mutex::new(None), starts: Mutex::new(starts) }
     }
 
     /// Waits until the menu or the "Open with" window closes, the Properties
@@ -215,7 +218,7 @@ impl ShellHost {
                 }
                 *starts -= 1;
                 drop(starts);
-                let sent = helper.insert(Helper::start()?).send(&request, sender);
+                let sent = helper.insert(Helper::start(self.flag)?).send(&request, sender);
                 if sent { Ok(answer) } else { Err(Code::ExtensionStopped.into()) }
             };
             send().map_err(json)?

@@ -2010,7 +2010,7 @@ fn handle(window: &WebviewWindow) -> isize {
 /// keeps crashing, files go without overlays until the app restarts.
 #[cfg(windows)]
 fn overlay(path: &PathKey, size: u32) -> Option<Vec<u8>> {
-    static HOST: ShellHost = ShellHost::new(3);
+    static HOST: ShellHost = ShellHost::new(shell_host::OVERLAY_FLAG, 3);
     let target = folderai_core::shell_menu::Target::Items(vec![path.clone()]);
     let answer = HOST.ask(0, 0, target, Action::Overlay).ok()?;
     let found: folderai_core::platform::OverlayIcon = serde_json::from_value::<Option<_>>(answer).ok()??;
@@ -2168,7 +2168,7 @@ fn page_response(path: &str) -> Response<Vec<u8>> {
 }
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some(shell_host::FLAG) {
+    if matches!(std::env::args().nth(1).as_deref(), Some(shell_host::FLAG | shell_host::OVERLAY_FLAG)) {
         return shell_host::serve();
     }
     if std::env::args().nth(1).as_deref() == Some(mcp::FLAG) {
