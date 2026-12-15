@@ -18,7 +18,7 @@ import { forgetAllViews, forgetView, ownView, rememberView, viewFor } from "./fo
 import type { FolderView } from "./folderViews";
 import { iconSizeIn, layout, setLayout } from "./layout";
 import { mcpChangeText } from "./mcp";
-import { sameNetworkPath, typedServer } from "./network";
+import { sameNetworkPath, smbLocation, typedServer, type ServerShare } from "./network";
 import type { McpChange } from "./mcp";
 import type { Layout, View } from "./layout";
 import { saveItem, savedItems, updateItem } from "./savedItems";
@@ -42,6 +42,8 @@ export type Tab = Stop & {
   /** Runs while there is a query, and holds its results. */
   search: SearchSummary | null;
   listing: number | null;
+  /** A server lists share addresses, which are not file-operation targets. */
+  shares?: ServerShare[];
   total: number;
   error: AppError | null;
   loading: boolean;
@@ -818,10 +820,30 @@ async function load(
   const group = own ? (own.group ?? null) : tab.group;
   patch(id, {
     path, query, sort, desc, group, ...(own ? shownAs(own) : {}), loading: true,
-    ...(moved ? { listing: null, total: 0, groups: [], error: null, selected: new Set<number>(), cursor: 0, anchor: 0, contains: null, focus: null, locating: true, place: null, search: null, scanStarting: null, git: null } : {}),
+    ...(moved ? { listing: null, shares: undefined, total: 0, groups: [], error: null, selected: new Set<number>(), cursor: 0, anchor: 0, contains: null, focus: null, locating: true, place: null, search: null, scanStarting: null, git: null } : {}),
     ...(moved && !keepNode ? { node: null } : {}),
   });
-  if (onAppFavorites({ path, query }) || serverOf({ path, query }) !== null) return patch(id, { place: thisPc, loading: false, locating: false });
+  if (onAppFavorites({ path, query })) return patch(id, { place: thisPc, loading: false, locating: false });
+  const server = serverOf({ path, query });
+  if (server !== null) {
+    patch(id, { place: thisPc, locating: false, sort: "name", desc: moved ? false : desc, group: null, error: null });
+    try {
+      const found = await listShares(server);
+      if (!current()) return;
+      if ("opened" in found) return void navigate(id, found.opened);
+      const ordered = getTab(id)?.desc ? found.list.toReversed() : found.list;
+      const selected = new Set<number>();
+      ordered.forEach((s, i) => {
+        if (select.some((p) => sameNetworkPath(p, s.address))) selected.add(i);
+      });
+      const cursor = selected.values().next().value ?? 0;
+      patch(id, { shares: found.list, total: found.list.length, loading: false, still: false,
+        cursor, anchor: cursor, selected });
+    } catch (e) {
+      if (current()) patch(id, { error: asError(e), shares: [], total: 0, selected: new Set(), loading: false });
+    }
+    return;
+  }
   if (path === THIS_PC) {
     patch(id, { place: thisPc });
     drives.value = await api.drives().catch(() => drives.peek());
@@ -930,7 +952,7 @@ export async function search(id: number, text: string) {
   const query = text.trim();
   if (!tab || query === tab.query) return;
   const { path } = tab;
-  if (!tab.query) return go(id, { path, query });
+  if (!tab.query || serverOf(tab) !== null) return go(id, { path, query });
   // Back leaves a search in one step, however often its text was changed.
   const last = tab.back.at(-1);
   if (!query && last?.path === path && !last.query) patch(id, { back: tab.back.slice(0, -1) });
@@ -973,6 +995,8 @@ export async function goUp(id: number) {
   const tab = getTab(id);
   if (!tab?.place || onDrives(tab)) return;
   if (tab.query) return navigate(id, tab.path);
+  const smb = smbLocation(tab.path);
+  if (smb?.names.length === 1) return go(id, { path: THIS_PC, query: SERVER + smb.host }, [tab.path]);
   await navigate(id, tab.place.parent ?? THIS_PC, { select: [tab.path] });
 }
 
@@ -983,7 +1007,7 @@ export async function goUp(id: number) {
 export async function reload(id: number, select?: PathKey[], again = false) {
   const tab = getTab(id);
   if (!tab) return;
-  const keep = select ?? (await selectedPaths(id).catch(() => []));
+  const keep = select ?? (tab.shares ? selectedShares(tab) : await selectedPaths(id).catch(() => []));
   const now = getTab(id);
   if (now) await load(id, now, now.path === tab.path && now.query === tab.query ? keep : [], false, null, again);
 }
@@ -1096,6 +1120,11 @@ export async function setSort(id: number, sort: SortBy) {
 /** As the user chose, so the folder keeps it. */
 export async function sortBy(id: number, sort: SortBy, desc: boolean) {
   const tab = getTab(id);
+  if (tab && serverOf(tab) !== null) {
+    if (sort !== "name" || tab.desc === desc) return;
+    const flip = (i: number) => Math.max(0, tab.total - 1 - i);
+    return patch(id, { desc, cursor: flip(tab.cursor), anchor: flip(tab.anchor), selected: new Set([...tab.selected].map(flip)) });
+  }
   if (tab && remembersView(tab)) rememberView(tab.path, { ...viewOf(tab), sort, desc });
   await reorder(id, sort, desc);
 }
@@ -1170,6 +1199,7 @@ export async function resetFolderView(id: number) {
 
 /** Alt shows the item in the preview pane. Ctrl opens a folder in a new window, as in Explorer. */
 export async function openRow(id: number, row: Row, keys?: { altKey: boolean; ctrlKey: boolean }) {
+  if (getTab(id)?.shares) return openNetwork(id, row.path, keys?.ctrlKey ? "window" : "here");
   if (keys?.altKey) openPreview();
   else if (keys?.ctrlKey && row.folder) await newWindow(row.path);
   else if (row.folder) await navigate(id, row.path);
@@ -1217,6 +1247,12 @@ export async function subfolders(path: PathKey): Promise<Row[]> {
 }
 
 // ---- Selection
+
+/** Share addresses can be copied as text, but cannot be passed to file operations. */
+function selectedShares(tab: Tab) {
+  const shares = tab.shares ?? [];
+  return [...tab.selected].sort((a, b) => a - b).map((i) => shares[tab.desc ? shares.length - 1 - i : i].address);
+}
 
 export async function selectedPaths(id: number): Promise<PathKey[]> {
   const tab = getTab(id);
@@ -1942,6 +1978,13 @@ export async function copyPath({ display }: Pick<Place, "display">) {
 export async function copyPaths(id: number) {
   try {
     const tab = getTab(id);
+    const server = tab && serverOf(tab);
+    if (tab && server) {
+      const paths = tab.selected.size ? selectedShares(tab) : [serverAddress(server)];
+      await navigator.clipboard.writeText(paths.map((p) => '"' + p + '"').join("\r\n"));
+      await readClipboard();
+      return;
+    }
     const paths = await selectedPaths(id);
     const places = paths.length ? await Promise.all(paths.map(placeAt)) : tab?.place ? [tab.place] : [];
     if (!places.length) return;
@@ -2091,6 +2134,14 @@ export const askNetworkLocation = () => void (dialog.value = { type: "networkLoc
  * Failures are for the dialog to show.
  */
 export async function addNetworkLocation(input: string, letter: string | null) {
+  const host = typedServer(input);
+  if (!MAC && host && !letter) {
+    const address = serverAddress(host);
+    await addToNetwork(address);
+    dialog.value = null;
+    await openNetwork(activeId.peek(), address);
+    return;
+  }
   const { address, path } = await api.addNetworkLocation(input, letter);
   dialog.value = null;
   if (letter === null) {
@@ -2105,24 +2156,46 @@ export async function addNetworkLocation(input: string, letter: string | null) {
 export const networkPaths = signal<Record<string, PathKey>>({});
 
 export async function refreshNetwork() {
-  const list = settings.peek()?.network ?? [];
+  const saved = (settings.peek()?.network ?? []).filter((address) => !typedServer(address));
+  const list = WINDOWS ? saved : [...new Set([...saved, ...Object.keys(networkPaths.peek())])];
   const found = list.length ? await api.networkMounts(list).catch(() => list.map(() => null)) : [];
   const next: Record<string, PathKey> = {};
   list.forEach((address, i) => found[i] && (next[address] = found[i]));
   if (JSON.stringify(next) !== JSON.stringify(networkPaths.peek())) networkPaths.value = next;
 }
 
-/**
- * Opens a location under Network. Outside Windows it is mounted first if it
- * is not, and the system may ask for a name and password.
- */
+// The sidebar and the file list can ask for the same server at once.
+const pendingShares = new Map<string, ReturnType<typeof api.serverShares>>();
+export function listShares(host: string) {
+  const key = host.toLowerCase();
+  const pending = pendingShares.get(key);
+  if (pending) return pending;
+  const request = api.serverShares(host).finally(() => pendingShares.delete(key));
+  pendingShares.set(key, request);
+  return request;
+}
+
+/** Connecting may prompt for a password. Expand only the requested share. */
+export async function connectShare(address: string) {
+  const path = await api.openNetworkLocation(address);
+  if (networkPaths.peek()[address] !== path) {
+    networkPaths.value = { ...networkPaths.peek(), [address]: path };
+    if (!WINDOWS) await refreshDrives();
+  }
+  return path;
+}
+
 export async function openNetwork(id: number, address: string, where: "here" | "tab" | "window" = "here") {
   try {
-    const path = await api.openNetworkLocation(address);
-    if (networkPaths.peek()[address] !== path) {
-      networkPaths.value = { ...networkPaths.peek(), [address]: path };
-      await refreshDrives();
+    const host = typedServer(address);
+    if (host && !MAC) {
+      const stop = { path: THIS_PC, query: SERVER + host };
+      if (where === "tab") await addTab(stop);
+      else if (where === "window") await api.windowOpen(stop, null, null);
+      else await go(id, stop);
+      return;
     }
+    const path = await connectShare(address);
     await (where === "tab" ? newTab(path) : where === "window" ? newWindow(path) : navigate(id, path));
   } catch (e) {
     unlessCancelled(e);
@@ -2160,8 +2233,9 @@ export const pinCloud = (id: number, keep: boolean) =>
 
 /** Opens the navigation pane down to the current folder, as Ctrl+Shift+E does in Explorer. */
 export function revealInTree() {
-  const { sidebar, showThisPc } = layout.peek();
-  if (!sidebar || !showThisPc) setLayout({ sidebar: true, showThisPc: true });
+  const tab = active();
+  if (tab && (serverOf(tab) || smbLocation(tab.path))) setLayout({ sidebar: true, showNetwork: true });
+  else setLayout({ sidebar: true, showThisPc: true });
   reveal.value++;
 }
 

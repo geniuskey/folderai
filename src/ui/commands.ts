@@ -6,7 +6,7 @@ import { GROUPS, layout, setLayout, stepFrom, VIEWS } from "../layout";
 import type { View } from "../layout";
 import {
   active, analyzing, appliesBelow, hasAboutTerm, hasOwnOrder, applyViewToAll, clearSelection, createFolder, createNew, fail, openSettings, favorites, getTab, history,
-  inFolder, invertSelection, mapDrive, newTypeName, newTypes, onAppFavorites, onDrives, placeAt, placeProperties, resetFolderView, saveSettings, selectAll, setGroup, setTabView, settings,
+  inFolder, invertSelection, mapDrive, newTypeName, newTypes, onAppFavorites, onDrives, placeAt, placeProperties, resetFolderView, saveSettings, selectAll, serverOf, setGroup, setTabView, settings,
   showProperties, sortBy, THIS_PC, toggleFavorite, toggleViewBelow, undo,
 } from "../store";
 import type { JSX } from "preact";
@@ -69,7 +69,8 @@ export function sortItems(id: number): Item[] {
     run: () => sortBy(id, key, desc),
   });
   return [
-    ...(hasOwnOrder(tab.query) ? [by("recent")] : []), by("name"), ...(tab.query ? [by("location")] : []), by("modified"), by("type"), by("size"), by("created"),
+    ...(hasOwnOrder(tab.query) ? [by("recent")] : []), by("name"),
+    ...(serverOf(tab) !== null ? [] : [...(tab.query ? [by("location")] : []), by("modified"), by("type"), by("size"), by("created")]),
     { label: t("ascending"), text: "ascending", checked: !desc, run: () => sortBy(id, sort, false), line: true },
     { label: t("descending"), text: "descending", checked: desc, run: () => sortBy(id, sort, true) },
   ];
@@ -83,7 +84,7 @@ const GROUP_LABELS: Record<GroupBy, Key> = {
 export function groupItems(id: number): Item[] {
   const tab = getTab(id);
   if (!tab) return [];
-  const fixed = onDrives(tab) || analyzing(tab);
+  const fixed = onDrives(tab) || analyzing(tab) || serverOf(tab) !== null;
   const by = (group: GroupBy | null): Item => ({
     label: t(group ? GROUP_LABELS[group] : "groupNone"), text: group ? GROUP_LABELS[group] : "groupNone",
     checked: tab.group === group, disabled: fixed, run: () => setGroup(id, group),

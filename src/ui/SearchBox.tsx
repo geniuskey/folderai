@@ -3,7 +3,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { t } from "../i18n";
-import { activeId, fail, getTab, notify, placeName, search, showSearch, tabs, THIS_PC } from "../store";
+import { activeId, fail, getTab, notify, placeName, search, serverOf, showSearch, tabs, THIS_PC } from "../store";
 import type { Tab } from "../store";
 import { DrivesArt, Glyph } from "./Icon";
 import { hasFilters, localToday, termLabel, terms, withoutTerm } from "./terms";
@@ -99,8 +99,9 @@ export async function smartSearch(id: number, text: string, force = false): Prom
 
 /** Must be keyed by tab. */
 export function SearchBox({ tab }: { tab: Tab }) {
-  const [text, setText] = useState(tab.query);
-  const sent = useRef(tab.query);
+  const query = serverOf(tab) === null ? tab.query : "";
+  const [text, setText] = useState(query);
+  const sent = useRef(query);
   const timer = useRef(0);
   const everywhere = tab.path === THIS_PC;
   const label = everywhere ? t("allDrivesSearch") : t("searchIn", tab.place ? placeName(tab.place) : "");
@@ -108,17 +109,17 @@ export function SearchBox({ tab }: { tab: Tab }) {
   const smart = text.trim() !== "" && !special(text);
 
   useLayoutEffect(() => {
-    sent.current = tab.query;
-    setText(tab.query);
+    sent.current = query;
+    setText(query);
     return () => clearTimeout(timer.current);
   }, [tab.path]);
 
   // Follows changes that were not made here, such as going back.
   useLayoutEffect(() => {
-    if (tab.query === sent.current) return;
+    if (query === sent.current) return;
     clearTimeout(timer.current);
-    sent.current = tab.query;
-    setText(tab.query);
+    sent.current = query;
+    setText(query);
   }, [tab.path, tab.query]);
 
   const send = (value: string) => {

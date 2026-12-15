@@ -7,8 +7,9 @@ import {
   askBatchRename, askClearRecent, askNetworkLocation, pinCloud, askTrash, clipboard, clipHistory, forgetRecent, hasRecentTerm, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
   inFolder, isFixed, mapDrive, navigate, newTab, newWindow, openInFileManager, openLocation, selectedPaths, showInFileManager, openPreview, openRow, openTargetLocation, openTerminal, openWith, paste, pasteClip,
   actionsFor, pasteShortcut, placeAt, saveSettings, settings, placeProperties, placeShellMenu, reload, runAction, runAsAdmin, setWallpaper, shareItems, shellMenu, shortcutsHere, showProperties,
-  startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo, newFavoriteGroup, placeFavorites, openRules, removeNetworkLocation, openNetwork,
+  startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo, newFavoriteGroup, placeFavorites, openRules, removeNetworkLocation, openNetwork, addToNetwork, serverAddress, serverOf,
 } from "../store";
+import { sameNetworkPath } from "../network";
 import { groupOf, isGroup } from "../favorites";
 import type { Section } from "../store";
 import { groupItems, newItems, openDiagnosis, sortItems, viewItems } from "./commands";
@@ -160,13 +161,15 @@ export function openNetworkMenu(e: MouseEvent, id: number, address: string, bran
   e.preventDefault();
   e.stopPropagation();
   const target = e.currentTarget as HTMLElement;
+  const saved = settings.peek()?.network?.find((p) => sameNetworkPath(p, address));
   openAt(e.clientX, e.clientY, [
     ...(branch ? [{ label: t(branch.open ? "collapse" : "expand"), icon: branch.open ? "up" as const : "down" as const, run: branch.toggle }] : []),
     { label: t("open"), icon: "open", run: () => openNetwork(id, address), main: true },
     { label: t("openNewTab"), icon: "newTab", run: () => openNetwork(id, address, "tab") },
     { label: t("openNewWindow"), icon: "newWindow", run: () => openNetwork(id, address, "window") },
     { label: t("copyPath"), icon: "path", run: () => copyPath({ display: address }), line: true },
-    { label: t("removeNetworkLocation"), icon: "unpin", run: () => removeNetworkLocation(address) },
+    saved ? { label: t("removeNetworkLocation"), icon: "unpin", run: () => removeNetworkLocation(saved) }
+      : { label: t("addToNetwork"), icon: "pin", run: () => addToNetwork(address) },
     { label: t("addNetworkLocation"), icon: "add", run: askNetworkLocation, line: true },
   ], undefined, target.querySelector<HTMLElement>(".place") ?? target);
 }
@@ -284,6 +287,8 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null, first: Item
   e.preventDefault();
   const at = { x: e.clientX, y: e.clientY };
   const tab = getTab(id);
+  const server = tab && serverOf(tab);
+  if (server && row) return openNetworkMenu(e, id, row.path);
   const one = tab?.selected.size === 1;
   const file = one && row && !row.folder;
   const preview = settings.peek()?.preview;
@@ -292,7 +297,7 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null, first: Item
   const canPreview = file && !layout.peek().previewPane && (picture || kind === "text" || kind === "html" || isArchive(row.ext, preview));
   const conversion = row && imageConversionMenu(id, row, fail);
   // As in Explorer, Shift goes straight to the full menu.
-  if (e.shiftKey && WINDOWS) return void shellMenu(id, at.x, at.y, true, canPreview ? t("preview") : undefined);
+  if (!server && e.shiftKey && WINDOWS) return void shellMenu(id, at.x, at.y, true, canPreview ? t("preview") : undefined);
   const last: Item[] = [
     { label: t("properties"), icon: "wrench", keys: "Alt+Enter", run: () => showProperties(id), line: true },
     ...(WINDOWS ? [{ label: t("moreOptions"), icon: "more" as const, keys: "Shift+F10", run: () => shellMenu(id, at.x, at.y), line: true }] : []),
@@ -305,8 +310,9 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null, first: Item
       items: [
         { label: t("view"), icon: "details", sub: viewItems },
         { label: t("sortBy"), icon: "sort", sub: () => sortItems(id) },
-        { label: t("groupBy"), icon: "group", sub: () => groupItems(id) },
+        ...(server ? [] : [{ label: t("groupBy"), icon: "group" as const, sub: () => groupItems(id) }]),
         { label: t("refresh"), icon: "refresh", keys: "F5", run: () => reload(id, undefined, true), line: true },
+        ...(server ? [{ label: t("addToNetwork"), icon: "pin" as const, run: () => addToNetwork(serverAddress(server)) }] : []),
         ...(folder
           ? [
             { label: t("paste"), icon: "paste" as const, keys: "Ctrl+V", run: () => paste(id), disabled: !clip, line: true },

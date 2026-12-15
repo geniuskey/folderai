@@ -1,7 +1,33 @@
 import { describe, expect, it } from "vitest";
-import { networkName, sameNetworkPath, typedServer } from "./network";
+import { mergeShares, networkName, networkTree, sameNetworkPath, shareRows, smbLocation, typedServer } from "./network";
 
 describe("network locations", () => {
+  it("groups saved shares and an open server without changing the saved paths", () => {
+    const host = String.raw`\\NAS`;
+    const photos = host + "\\Photos";
+    const privateFolder = "\\\\nas\\private$\\reports";
+    const dav = "\\\\nas@SSL\\DavWWWRoot\\home";
+    expect(networkTree([photos, dav, privateFolder, host], "nas")).toEqual([
+      { host: "NAS", saved: host, folders: [{ name: "Photos", address: photos }, { name: "private$\\reports", address: privateFolder }] },
+      dav,
+    ]);
+    expect(networkTree([], "storage")).toEqual([{ host: "storage", folders: [] }]);
+    expect(smbLocation("smb://storage/My%20Photos/")?.names).toEqual(["My Photos"]);
+    for (const path of ["\\\\?\\C:\\", "\\\\.\\pipe", "\\\\dav\\DavWWWRoot", "C:\\", "https://nas"]) {
+      expect(smbLocation(path)).toBeNull();
+    }
+  });
+
+  it("keeps hidden shares, avoids duplicate saved shares, and displays ordinary folders", () => {
+    const saved = [{ name: "Private$", address: "\\\\nas\\Private$" }, { name: "Music", address: "\\\\nas\\Music" }];
+    const photos = { name: "Photos", address: "\\\\nas\\Photos" };
+    const found = [{ name: "music", address: "\\\\NAS\\music\\" }, photos];
+    expect(mergeShares(saved, [])).toEqual([saved[1], saved[0]]);
+    expect(mergeShares(saved, found)).toEqual([saved[1], photos, saved[0]]);
+    expect(shareRows(found, true)[0]).toMatchObject({ index: 0, path: photos.address, name: "Photos", folder: true, kind: "dir" });
+    expect(shareRows(found, false)[0].name).toBe("music");
+  });
+
   it("are named after the folder and the server", () => {
     expect(networkName(String.raw`\\192.168.0.10\share`)).toBe("share (192.168.0.10)");
     expect(networkName(String.raw`\\nas\photos\2024\trip`)).toBe("trip (nas)");

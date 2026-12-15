@@ -4,12 +4,12 @@ import { dragFiles, favoriteSpot, follow, showFavoriteDrop } from "../drag";
 import { isGroup } from "../favorites";
 import type { Spot } from "../favorites";
 import { bytes } from "../format";
-import { api } from "../api";
+import { MAC, WINDOWS } from "../os";
 import { errorText, t } from "../i18n";
 import { layout } from "../layout";
-import { networkName } from "../network";
+import { mergeShares, networkName, networkTree, sameNetworkPath, smbLocation, type NetworkServer, type ServerShare } from "../network";
 import {
-  activeId, addToNetwork, askClearRecent, askNetworkLocation, asError, copyPath, drives, networkPaths, openNetwork, refreshNetwork, serverAddress, askTrash, driveName, endRenameGroup, endRenamePlace, favorites, foldersChanged, goBack, moveFavoriteGroup, navigate, newFavoriteGroup,
+  activeId, askClearRecent, askNetworkLocation, asError, connectShare, listShares, serverOf, drives, networkPaths, openNetwork, refreshNetwork, serverAddress, askTrash, driveName, endRenameGroup, endRenamePlace, favorites, foldersChanged, goBack, moveFavoriteGroup, navigate, newFavoriteGroup,
   newTab, placeFavorites, placeName, renamingGroup, renamingPlace, ungroupFavorites, fail, isFixed, isRecent, onAppFavorites, showAppFavorites, showRecent, newWindow, notify, placeAt, placeProperties, reveal, settings, shownDrives, subfolders, THIS_PC, toggleFavorite,
 } from "../store";
 import type { Section, Tab } from "../store";
@@ -288,9 +288,15 @@ function GroupBranch({ tab, group, at }: { tab: Tab; group: FavoriteGroup; at: n
 function NetworkSection({ tab }: { tab: Tab }) {
   const [open, setOpen] = useState(true);
   const places = settings.value?.network ?? [];
+  const mounted = !WINDOWS && !MAC && Object.entries(networkPaths.value)
+    .find(([, path]) => tab.path === path || tab.place?.crumbs.some((c) => c.path === path));
+  const host = serverOf(tab) ?? smbLocation(mounted ? mounted[0] : tab.path)?.host ?? null;
+  const items = MAC ? places : networkTree(places, host);
+  const asked = reveal.value;
+  useEffect(() => { if (host) setOpen(true); }, [host, asked]);
   // A share can be mounted or let go of elsewhere, as in Finder.
   useEffect(() => void refreshNetwork(), [places.join("\n"), drives.value]);
-  const expandable = places.length > 0;
+  const expandable = items.length > 0;
   const shown = open && expandable;
   const fold = useFold<HTMLUListElement>(shown);
   const branch = expandable ? { open: shown, toggle: () => setOpen(!shown) } : undefined;
@@ -330,7 +336,9 @@ function NetworkSection({ tab }: { tab: Tab }) {
           </div>
           {fold.shown && (
             <ul ref={fold.ref} inert={fold.closing}>
-              {places.map((address) => <NetworkPlace key={address} tab={tab} address={address} />)}
+              {items.map((item) => typeof item === "string"
+                ? <NetworkPlace key={item} tab={tab} address={item} />
+                : <ServerBranch key={item.host.toLowerCase()} tab={tab} server={item} active={host?.toLowerCase() === item.host.toLowerCase()} />)}
             </ul>
           )}
         </li>
@@ -339,22 +347,103 @@ function NetworkSection({ tab }: { tab: Tab }) {
   );
 }
 
+/** Listing the server never opens all the shares. Each share is a regular folder branch. */
+function ServerBranch({ tab, server, active }: { tab: Tab; server: NetworkServer; active: boolean }) {
+  const { host, saved, folders } = server;
+  const address = saved ?? serverAddress(host);
+  const here = serverOf(tab)?.toLowerCase() === host.toLowerCase();
+  const asked = reveal.value;
+  const followFolder = active && settings.value?.expandToFolder;
+  const [open, setOpen] = useState(here || !!followFolder);
+  const [listed, setListed] = useState<ServerShare[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const fold = useFold<HTMLUListElement>(open);
+  const toggle = () => {
+    if (open) {
+      setListed(null);
+      setError(null);
+    }
+    setOpen(!open);
+  };
+  useEffect(() => {
+    if (here || followFolder) setOpen(true);
+  }, [here, followFolder, tab.path]);
+  useEffect(() => {
+    if (active && asked) setOpen(true);
+  }, [asked]);
+  // Keep the same children when entering a share from the server listing.
+  useEffect(() => {
+    if (!open) return;
+    if (here) {
+      setListed(tab.shares ?? null);
+      setError(tab.error ? errorText(tab.error.code) : null);
+      return;
+    }
+    if (listed || error) return;
+    let live = true;
+    listShares(host).then(
+      (found) => { if (live && "list" in found) setListed(found.list); },
+      (e) => { if (live) setError(errorText(asError(e).code)); },
+    );
+    return () => { live = false; };
+  }, [open, here, host, listed, error, tab.shares, tab.error]);
+  const shares = mergeShares(folders, listed ?? []);
+  const status = error ?? (listed === null ? t("loading") : !shares.length ? t("noShares") : null);
+  return (
+    <li>
+      <div class={here ? "entry on" : "entry"} style={{ paddingLeft: "14px" }}
+        onContextMenu={(e) => openNetworkMenu(e, tab.id, address, { open, toggle })}>
+        <button class={open ? "expand open" : "expand"} tabIndex={-1} aria-label={t(open ? "collapse" : "expand") + ": " + host}
+          onClick={toggle}><Glyph name="right" /></button>
+        <button class="place" title={address} aria-expanded={open} aria-current={here ? "page" : undefined}
+          onClick={() => { setOpen(true); void openNetwork(tab.id, address); }}
+          onAuxClick={(e) => e.button === 1 && void openNetwork(tab.id, address, "tab")}
+          onKeyDown={(e) => {
+            if (e.altKey || e.ctrlKey) return;
+            const item = e.currentTarget.closest("li")!;
+            if (e.key === "ArrowRight") {
+              if (!open) toggle();
+              else item.querySelector<HTMLElement>(":scope > ul > li > .entry button.place")?.focus();
+            } else if (e.key === "ArrowLeft") {
+              if (open) toggle();
+              else item.parentElement?.closest("li")?.querySelector<HTMLElement>(":scope > .entry button.place")?.focus();
+            } else return;
+            e.preventDefault();
+            e.stopPropagation();
+          }}>
+          <span class="glyph-icon"><Glyph name="network" /></span>
+          <span class="text">{host}</span>
+        </button>
+      </div>
+      {fold.shown && (
+        <ul ref={fold.ref} inert={fold.closing}>
+          {shares.map((s) => <NetworkPlace key={s.address} tab={tab} address={s.address} share={s.name} />)}
+          {status && <li class="muted network-status" role="status">{status}</li>}
+        </ul>
+      )}
+    </li>
+  );
+}
+
 /** A location under Network: its folders once it is mounted, and only its name before. */
-function NetworkPlace({ tab, address }: { tab: Tab; address: string }) {
-  const path = networkPaths.value[address];
-  const name = networkName(address);
+function NetworkPlace({ tab, address, share }: { tab: Tab; address: string; share?: string }) {
+  const [expand, setExpand] = useState(false);
+  const path = networkPaths.value[address] ?? (WINDOWS ? address : null);
+  const name = share ?? networkName(address);
+  const level = share ? 2 : 1;
   if (path) {
-    return <Branch tab={tab} path={path} name={name} icon={{ kind: "folder" }} level={1} section="network" title={address} network={address} />;
+    return <Branch tab={tab} path={path} name={name} icon={{ kind: "folder" }} level={level} section="network" title={address} network={address} initiallyOpen={expand} />;
   }
   const mount = () => void openNetwork(tab.id, address);
   return (
     <li>
-      <div class="entry" style={{ paddingLeft: "14px" }} onContextMenu={(e) => openNetworkMenu(e, tab.id, address)}>
-        <button class="expand" tabIndex={-1} aria-label={`${t("expand")}: ${name}`} onClick={mount}>
+      <div class="entry" style={{ paddingLeft: level * 14 }} onContextMenu={(e) => openNetworkMenu(e, tab.id, address)}>
+        <button class="expand" tabIndex={-1} aria-label={`${t("expand")}: ${name}`}
+          onClick={() => { setExpand(true); void connectShare(address).catch(fail); }}>
           <Glyph name="right" />
         </button>
         <button class="place" title={address} onClick={mount} onAuxClick={(e) => e.button === 1 && void openNetwork(tab.id, address, "tab")}>
-          <span class="glyph-icon"><Glyph name="network" /></span>
+          {share ? <FileIcon icon={{ kind: "folder" }} /> : <span class="glyph-icon"><Glyph name="network" /></span>}
           <span class="text">{name}</span>
         </button>
       </div>
@@ -377,25 +466,26 @@ type BranchProps = {
   favorite?: Spot;
   /** The address of a location under Network, when it is one rather than a folder inside one. */
   network?: string;
+  initiallyOpen?: boolean;
 };
 
-function Branch({ tab, path, name, icon, level, drive, section = "tree", favorite, network, title = name }: BranchProps) {
+function Branch({ tab, path, name, icon, level, drive, section = "tree", favorite, network, title = name, initiallyOpen }: BranchProps) {
   const used = drive?.total && drive.free !== null ? 1 - drive.free / drive.total : null;
   const pc = path === THIS_PC;
-  const [open, setOpen] = useState(pc);
+  const [open, setOpen] = useState(initiallyOpen ?? pc);
   const [folders, setFolders] = useState<Row[] | null>(null);
   const changed = foldersChanged.value;
-  const here = path === tab.path;
+  const here = pc ? tab.path === THIS_PC && !tab.query : section === "network" ? sameNetworkPath(path, tab.path) : path === tab.path;
   const expandable = pc || folders === null || folders.length > 0;
   const entry = useRef<HTMLDivElement>(null);
   const skipClick = useRef(false);
   const fold = useFold<HTMLUListElement>(open);
-  // Only the tree under This PC follows the folder that is open.
-  const tree = section === "tree";
+  const tree = section === "tree" || section === "network";
   const follows = tree && (settings.value?.expandToFolder ?? false);
   // Drives stay put, and so do favorites and network locations.
   const movable = favorite === undefined && network === undefined && level >= (tree ? 2 : 1);
-  const above = !here && (pc || (tab.place?.crumbs.some((c) => c.path === path) ?? false));
+  const above = !here && (pc ? !!tab.path && !smbLocation(tab.path)
+    : tab.place?.crumbs.some((c) => section === "network" ? sameNetworkPath(c.path, path) : c.path === path));
   const asked = reveal.value;
 
   useEffect(() => {
@@ -422,14 +512,21 @@ function Branch({ tab, path, name, icon, level, drive, section = "tree", favorit
   useEffect(() => {
     if (!open || pc) return;
     let dropped = false;
-    subfolders(path).then(
+    const read = network && WINDOWS ? connectShare(network).then(subfolders) : subfolders(path);
+    read.then(
       (found) => !dropped && setFolders(found),
-      () => !dropped && setFolders([]),
+      (e) => {
+        if (dropped) return;
+        if (section !== "network") return setFolders([]);
+        setOpen(false);
+        setFolders(null);
+        if (asError(e).code !== "cancelled") fail(e);
+      },
     );
     return () => {
       dropped = true;
     };
-  }, [open, path, changed]);
+  }, [open, path, changed, network, section]);
 
   return (
     <li>
@@ -503,7 +600,7 @@ ${t("freeOf", bytes(drive!.free!), bytes(drive!.total!))}`}
               }
             }}
           >
-            {network !== undefined ? <span class="glyph-icon"><Glyph name="network" /></span> : <FileIcon icon={icon} />}
+            {network !== undefined && level === 1 ? <span class="glyph-icon"><Glyph name="network" /></span> : <FileIcon icon={icon} />}
             <span class="text">{name}</span>
             {used !== null && (
               <span class={used > 0.9 ? "usage side full" : "usage side"} aria-hidden="true">
@@ -536,84 +633,6 @@ ${t("freeOf", bytes(drive!.free!), bytes(drive!.total!))}`}
         </ul>
       )}
     </li>
-  );
-}
-
-type ServerShare = { name: string; address: string };
-
-/** What `\\server` shows, as in Explorer: the folders it shares. */
-export function Shares({ tab, host }: { tab: Tab; host: string }) {
-  const [shares, setShares] = useState<ServerShare[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [tries, setTries] = useState(0);
-  useEffect(() => {
-    let live = true;
-    setShares(null);
-    setError(null);
-    api.serverShares(host).then(
-      (found) => {
-        if (!live) return;
-        if ("list" in found) setShares(found.list);
-        else void navigate(tab.id, found.opened);
-      },
-      (e) => live && setError(asError(e).code === "cancelled" ? "" : errorText(asError(e).code)),
-    );
-    return () => void (live = false);
-  }, [host, tries]);
-  const menu = (e: MouseEvent, share: ServerShare) => {
-    e.preventDefault();
-    openAt(e.clientX, e.clientY, [
-      { label: t("open"), icon: "open", run: () => openNetwork(tab.id, share.address), main: true },
-      { label: t("openNewTab"), icon: "newTab", run: () => openNetwork(tab.id, share.address, "tab") },
-      { label: t("openNewWindow"), icon: "newWindow", run: () => openNetwork(tab.id, share.address, "window") },
-      { label: t("addToNetwork"), icon: "pin", run: () => addToNetwork(share.address), line: true },
-      { label: t("copyPath"), icon: "path", run: () => copyPath({ display: share.address }) },
-    ], undefined, e.currentTarget as HTMLElement);
-  };
-  return (
-    <section
-      id={activeId.value === tab.id ? "list" : undefined}
-      class="this-pc shares"
-      tabIndex={-1}
-      aria-label={serverAddress(host)}
-      aria-busy={shares === null && error === null}
-      onKeyDown={(e) => {
-        if (e.altKey || e.ctrlKey) return;
-        if (e.key === "ArrowRight" || e.key === "ArrowDown") focusNext(e, ".drive", 1);
-        else if (e.key === "ArrowLeft" || e.key === "ArrowUp") focusNext(e, ".drive", -1);
-        else if (e.key === "Backspace") void goBack(tab.id);
-        else if (e.key === "F5") setTries(tries + 1);
-      }}
-    >
-      <h2>{t("sharesOn", serverAddress(host))} {shares && <span class="muted">({shares.length})</span>}</h2>
-      {shares === null && error === null && <p class="muted">{t("loading")}</p>}
-      {error !== null && (
-        <p class="warning" role="alert">
-          {error || t("err_cancelled")} <button class="standard" onClick={() => setTries(tries + 1)}>{t("tryAgain")}</button>
-        </p>
-      )}
-      {shares?.length === 0 && <p class="muted">{t("noShares")}</p>}
-      <div class="drive-grid">
-        {shares?.map((share) => {
-          const open = (e?: MouseEvent) => void openNetwork(tab.id, share.address, e?.ctrlKey ? "window" : "here");
-          return (
-            <button
-              key={share.address} class="drive" title={share.address}
-              onDblClick={open}
-              onClick={(e) => e.detail === 0 && open()}
-              onAuxClick={(e) => e.button === 1 && void openNetwork(tab.id, share.address, "tab")}
-              onContextMenu={(e) => menu(e, share)}
-            >
-              <span class="share-icon" aria-hidden="true"><Glyph name="network" /></span>
-              <span class="drive-info">
-                <span class="text">{share.name}</span>
-                <small>{share.address}</small>
-              </span>
-            </button>
-          );
-        })}
-      </div>
-    </section>
   );
 }
 

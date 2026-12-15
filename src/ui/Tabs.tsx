@@ -7,7 +7,7 @@ import { OS, shortcut } from "../os";
 import { t } from "../i18n";
 import {
   activeId, panes, canReopenTab, closeOtherTabs, closeTab, copyPath, dropTab, duplicateTab, fail, favorites, inFolder, moveTab,
-  newTab, newWindow, onAppFavorites, onDrives, openAssistant, physical, placeName, placeProperties, receiveTab, reload, reopenTab, tabs,
+  newTab, newWindow, onAppFavorites, onDrives, openAssistant, physical, placeName, placeProperties, receiveTab, reload, reopenTab, serverOf, tabs,
   tabTitle, tabToNewWindow, THIS_PC, toggleFavorite,
 } from "../store";
 import type { Tab } from "../store";
@@ -249,6 +249,7 @@ export function TabBar() {
   return (
     <div class="tabs" onContextMenu={openStripMenu}>
       <WorkspaceSwitcher />
+      <span class="workspace-divider" aria-hidden="true" />
       {overflows && scroll("left", t("scrollTabsLeft"), -1)}
       <div
         ref={list}
@@ -300,6 +301,8 @@ export function TabBar() {
                   <span class="spinner" role="img" aria-label={t(x.search?.running ? "searching" : "scanning")} />
                 ) : onAppFavorites(x) ? (
                   <Glyph name="tiles" />
+                ) : serverOf(x) !== null ? (
+                  <Glyph name="network" />
                 ) : x.query ? (
                   <Glyph name="search" />
                 ) : (

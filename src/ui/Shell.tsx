@@ -11,8 +11,8 @@ import { DEFAULTS, layout, setLayout, TOOL_GROUP_NAMES, TOOL_GROUPS, VIEWS } fro
 import type { Tool, View } from "../layout";
 import {
   active, activeId, address, fail, openInCode, openTerminal, panes, showChanged, analyzing, askTrash, asError, busy, clipboard, closeTab, copyPaths, createFolder, cycleTab, dialog,
-  driveName, editAddress, favorites, getTab, goBack, goForward, goToText, goUp, inFolder, job, navigate, newTab, newWindow, onAppFavorites, onDrives, paste, serverOf,
-  placeName, reload, reopenTab, revealInTree, selectAll, settings, shellMenu, shownDrives, showProperties, startRename, subfolders, tabs,
+  driveName, editAddress, favorites, getTab, goBack, goForward, goToText, goUp, inFolder, job, navigate, newTab, newWindow, onAppFavorites, onDrives, paste, serverAddress, serverOf,
+  listShares, openNetwork, placeName, reload, reopenTab, revealInTree, selectAll, settings, shellMenu, shownDrives, showProperties, startRename, subfolders, tabs,
   tabTitle, THIS_PC, toast, toClipboard, toggleAnalysis, toggleAssistant, toggleFullscreen, travel, undo, openHelp,
   settingsPane, toggleSettings,
 } from "../store";
@@ -29,7 +29,7 @@ import { Analysis, AppFavorites, Assistant, Diagnosis, Dialogs, Palette, Preview
 import { QuickLook } from "./QuickLook";
 import { FileWorkflows } from "./FileWorkflows";
 import { ImageConversion } from "./ImageConversion";
-import { Drives, Shares, Sidebar } from "./Places";
+import { Drives, Sidebar } from "./Places";
 import { focusSearch, interpreting, searchAllDrives, SearchBox, SearchChips } from "./SearchBox";
 import { SplitView } from "./SplitView";
 import { MemoPrompt, TagPrompt } from "./Tags";
@@ -39,6 +39,7 @@ import { followCompare, toggleCompare } from "../folderCompare";
 import { SpaceNotice, StartNotice } from "./StartNotice";
 import { UpdateNotice } from "./Update";
 import { shortcut } from "../os";
+import { sameNetworkPath, smbLocation, typedServer } from "../network";
 import { flyToPane } from "../motion";
 
 export function Shell() {
@@ -82,7 +83,6 @@ export function Shell() {
   if (!tab) return null;
   const pc = onDrives(tab);
   const launcher = onAppFavorites(tab);
-  const server = serverOf(tab);
   const analysis = analyzing(tab);
   const {
     side, files, aside, assistant, previewPane, detailsPane, sidebar, compact,
@@ -102,7 +102,7 @@ export function Shell() {
         <SplitView ids={panes.value} />
       ) : (
         <main class={analysis ? "main split" : "main"}>
-          {launcher ? <AppFavorites key={`apps-${tab.id}`} /> : pc ? <Drives tab={tab} /> : server !== null ? <Shares tab={tab} host={server} />
+          {launcher ? <AppFavorites key={`apps-${tab.id}`} /> : pc ? <Drives tab={tab} />
             : <FileList key={`list-${tab.id}`} tab={tab} />}
           {analysis && <Analysis key={`analysis-${tab.id}`} tab={tab} />}
         </main>
@@ -224,7 +224,7 @@ function Toolbar({ tab }: { tab: Tab }) {
   const pc = onDrives(tab);
   const launcher = onAppFavorites(tab);
   const folder = inFolder(tab);
-  const none = tab.selected.size === 0;
+  const none = tab.selected.size === 0 || serverOf(tab) !== null;
   const hidden = new Set<Tool>(layout.value.hiddenToolGroups.flatMap((group) => TOOL_GROUPS[group]));
   const two = layout.value.twoLineToolbar;
   // With a line of their own, the commands that open menus or panes are named, as in Explorer.
@@ -262,7 +262,7 @@ function Toolbar({ tab }: { tab: Tab }) {
       ["cut", icon("cut", "cut", t("cut"), "Ctrl+X", () => toClipboard(tab.id, "move"), none)],
       ["copy", icon("copy", "copy", t("copy"), "Ctrl+C", () => toClipboard(tab.id, "copy"), none)],
       ["paste", icon("paste", "paste", t("paste"), "Ctrl+V", () => paste(tab.id), !folder || !clipboard.value || busy.value)],
-      ["rename", icon("rename", "rename", t("rename"), "F2", () => startRename(tab.id), tab.selected.size === 0)],
+      ["rename", icon("rename", "rename", t("rename"), "F2", () => startRename(tab.id), none)],
       ["trash", icon("trash", "trash", t("trash"), "Delete", () => askTrash(tab.id), none || busy.value)],
     ],
     [
@@ -345,7 +345,7 @@ function Toolbar({ tab }: { tab: Tab }) {
         <SearchBox key={`search-${tab.id}`} tab={tab} />
       </div>
       {two && commands && <div class="line">{commands}</div>}
-      {tab.query && <SearchChips tab={tab} />}
+      {tab.query && serverOf(tab) === null && <SearchChips tab={tab} />}
     </header>
   );
 }
@@ -599,9 +599,16 @@ function Crumbs({ tab }: { tab: Tab }) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [fit, setFit] = useState({ key: "", hidden: 0 });
-  const root: Crumb = { name: "", path: THIS_PC, known: null };
-  const crumbs = tab.place ? [root, ...tab.place.crumbs] : [];
-  const last = tab.query ? tabTitle(tab) : null;
+  const server = serverOf(tab);
+  const smb = smbLocation(tab.path);
+  const host = server ?? smb?.host;
+  const address = host ? serverAddress(host) : null;
+  const root: Crumb = { name: address ?? "", path: address ?? THIS_PC, known: null };
+  // Windows treats the whole UNC share as the root. Give its server a button of its own.
+  const crumbs = tab.place ? [root, ...tab.place.crumbs.map((c, i) =>
+    i === 0 && smb?.names[0] ? { ...c, name: smb.names[0] } : c)] : [];
+  const visit = (c: Crumb) => c.path === address ? openNetwork(tab.id, c.path) : navigate(tab.id, c.path);
+  const last = tab.query && !server ? tabTitle(tab) : null;
   const key = `${tab.path}|${tab.query}|${width}|${crumbs.map(placeName).join("|")}`;
   const hidden = fit.key === key ? fit.hidden : 0;
 
@@ -622,10 +629,10 @@ function Crumbs({ tab }: { tab: Tab }) {
       id="address"
       class="address"
       aria-label={t("address")}
-      title={tab.place?.display ?? ""}
+      title={server ? serverAddress(server) : tab.place?.display ?? ""}
       onClick={(e) => (e.target === e.currentTarget || e.target === box.current) && editAddress(tab.id)}
     >
-      <span class="where" aria-hidden="true"><PcArt /></span>
+      <span class="where" aria-hidden="true">{host ? <Glyph name="network" /> : <PcArt />}</span>
       <div ref={box} class={hidden > 0 && hidden === crumbs.length - 1 ? "crumbs single" : "crumbs"}>
         {hidden > 0 && (
           <span class="crumb">
@@ -636,7 +643,7 @@ function Crumbs({ tab }: { tab: Tab }) {
                 dropDown(
                   e.currentTarget,
                   crumbs.slice(0, hidden).reverse().map((c) => ({
-                    label: placeName(c), run: () => navigate(tab.id, c.path),
+                    label: placeName(c), run: () => visit(c),
                   })),
                 )
               }
@@ -648,7 +655,7 @@ function Crumbs({ tab }: { tab: Tab }) {
         {crumbs.slice(hidden).map((c, i) => (
           <span key={c.path} class="crumb">
             <Chevron id={tab.id} parent={crumbs[hidden + i - 1] ?? null} current={c.path} />
-            <button {...dropOn(c.path, placeName(c))} onClick={() => void navigate(tab.id, c.path)}>{placeName(c)}</button>
+            <button {...(c.path === address ? {} : dropOn(c.path, placeName(c)))} onClick={() => void visit(c)}>{placeName(c)}</button>
           </span>
         ))}
         {last && <span class="crumb results"><Glyph name="right" /><span class="text">{last}</span></span>}
@@ -691,6 +698,16 @@ async function branches(id: number, parent: Crumb | null, current: PathKey | nul
       label: driveName(d), file: placeIcon({ path: d.path, known: null, parent: null }), ...at(d.path),
     }));
   }
+  const host = typedServer(parent.path);
+  if (host) {
+    const tab = getTab(id);
+    const found = tab && serverOf(tab) === host && tab.shares ? { list: tab.shares } : await listShares(host);
+    if (!("list" in found) || !found.list.length) return [{ label: t("noShares"), disabled: true }];
+    return found.list.slice(0, MAX_BRANCHES).map(({ name, address }): Item => ({
+      label: name, file: { kind: "folder" }, main: !!current && sameNetworkPath(current, address),
+      run: () => openNetwork(id, address),
+    }));
+  }
   const folders = await subfolders(parent.path);
   if (!folders.length) return [{ label: t("noFolders"), disabled: true, run: () => {} }];
   return folders.slice(0, MAX_BRANCHES).map((f): Item => ({ label: f.name, file: rowIcon(f), ...at(f.path) }));
@@ -714,9 +731,10 @@ async function showHistory(e: MouseEvent, tab: Tab) {
   openAt(x, y, stops.map(({ path, query }, i): Item => {
     const place = places.get(path);
     const name = path === THIS_PC ? t("thisPc") : place ? placeName(place) : path;
+    const server = serverOf({ path, query });
     const step = ahead.length - i;
     return {
-      label: query ? t("resultsIn", query, name) : name, checked: step === 0,
+      label: server !== null ? serverAddress(server) : query ? t("resultsIn", query, name) : name, checked: step === 0,
       file: path === THIS_PC ? { kind: "pc", folder: true } : place ? placeIcon(place) : { kind: "folder" },
       run: () => travel(tab.id, step),
     };

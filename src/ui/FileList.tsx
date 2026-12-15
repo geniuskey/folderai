@@ -10,9 +10,10 @@ import { COLUMNS, layout, moveColumn, moveLine, setLayout, setWidths, SMALL_ICON
 import type { AnalysisColumn, Column, ColumnWidths, View } from "../layout";
 import {
   activeId, analyzing, chart, chartMatches, clearSelection, clipboard, endRename, fail, getTab, goBack, held, inFolder, isRecent, newTab,
-  openRow, placeName, renameNext, renaming, select, selectAll, selectedPaths, selectWithin, setSort, settings, startRename, tabTitle,
+  openNetwork, openRow, placeName, reload, serverOf, renameNext, renaming, select, selectAll, selectedPaths, selectWithin, setSort, settings, startRename, tabTitle,
   panes, tick, topRow, compareViews, lastChange,
 } from "../store";
+import { shareRows } from "../network";
 import { markOf } from "../folderCompare";
 import { CompareBadge } from "./FolderCompare";
 import type { Tab } from "../store";
@@ -122,6 +123,8 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
   const headerDragged = useRef(false);
   const [moving, setMoving] = useState<{ column: string; by: number; mark: number } | null>(null);
   const { listing, total } = tab;
+  const server = serverOf(tab) !== null;
+  const shares = useMemo(() => tab.shares && shareRows(tab.shares, tab.desc), [tab.shares, tab.desc]);
   const analysis = analyzing(tab);
   const { singleClick, typeToSearch, tooltips, colorSpecial, spaceQuickLook } = settings.value!;
   const scan = inFolder(tab) ? (tab.scan?.scan ?? null) : null;
@@ -132,14 +135,14 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
   // A split view shows another tab beside the active one, under other names.
   const own = activeId.value === tab.id;
   const rowId = (i: number) => (own ? `row-${i}` : `row-${tab.id}-${i}`);
-  const thumbnails = !analysis && showsThumbnails(view, settings.value?.iconsOnly ?? false);
+  const thumbnails = !server && !analysis && showsThumbnails(view, settings.value?.iconsOnly ?? false);
   const down = shape.down ?? false;
   const grid = shape.width !== undefined;
   const table = shape.look === "table";
   const { hiddenColumns } = layout.value;
   // Only the details have room for every column.
   const shownColumns = (table ? layout.value.columns.filter((c) => !hiddenColumns.includes(c)) : COLUMNS)
-    .filter((c) => (analysis ? c === "name" || c === "size" : c !== "location" || tab.query))
+    .filter((c) => (analysis ? c === "name" || c === "size" : c !== "location" || (tab.query && !server)))
     .filter((c) => c !== "tags" || (table && layout.value.tagColumn))
     .filter((c) => (c !== "created" && c !== "status") || table)
     .filter((c) => c !== "git" || (table && tab.git));
@@ -301,7 +304,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
   }, [shown]);
   const whole = analysis && tab.focus?.scan === scan ? tab.focus.size : null;
 
-  const rowAt = (i: number) => pages.get(Math.floor(i / PAGE))?.[i % PAGE];
+  const rowAt = (i: number) => server ? shares?.[i] : pages.get(Math.floor(i / PAGE))?.[i % PAGE];
 
   /** Where an item's line starts and ends along the list, and `head` where its group's heading starts if it is the first line. */
   function reach(i: number) {
@@ -383,7 +386,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
       select(tab.id, i, "range");
     } else if (left && was) {
       onRelease = () => select(tab.id, i, toggle ? "toggle" : "one");
-      const again = before.size === 1 && !toggle && !singleClick && document.activeElement === el
+      const again = !server && before.size === 1 && !toggle && !singleClick && document.activeElement === el
         && target.matches(".name .text");
       if (again) {
         onRelease = () => {
@@ -412,7 +415,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
     follow(e, {
       drag() {
         if (grabbed) {
-          void dragFiles(selectedPaths(tab.id));
+          if (!server) void dragFiles(selectedPaths(tab.id));
           return false;
         }
         if (!left || held.peek()) return false;
@@ -430,7 +433,12 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
   function onKeyDown(e: KeyboardEvent) {
     clearTimeout(renameTimer.current);
     clearTimeout(hoverTimer.current);
-    if (e.altKey || total === 0 || e.target instanceof HTMLInputElement) return;
+    if (e.altKey || e.target instanceof HTMLInputElement) return;
+    if (e.key === "Backspace") {
+      e.preventDefault();
+      return void goBack(tab.id);
+    }
+    if (total === 0) return;
     const page = Math.max(1, Math.floor(extent / line) - 1);
     const { cursor } = tab;
     // Lines run across groups, which may leave the last one short.
@@ -455,19 +463,16 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
       select(tab.id, fresh ? tab.cursor : steps[e.key], e.shiftKey ? "range" : e.ctrlKey ? "move" : "one");
     } else if (e.key === " " && (e.ctrlKey || !typed.current.text)) {
       e.preventDefault();
-      if (spaceQuickLook && !e.ctrlKey && !e.shiftKey) openQuickLook(tab.id, e.currentTarget as HTMLElement);
+      if (!server && spaceQuickLook && !e.ctrlKey && !e.shiftKey) openQuickLook(tab.id, e.currentTarget as HTMLElement);
       else select(tab.id, tab.cursor, e.ctrlKey ? "toggle" : "one");
     } else if (e.key === "Enter") {
       e.preventDefault();
       const row = rowAt(tab.cursor);
       if (row && tab.selected.has(tab.cursor)) void openRow(tab.id, row);
-    } else if (e.key === "Backspace") {
-      e.preventDefault();
-      void goBack(tab.id);
     } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && typeToSearch) {
       // The key itself then arrives there.
       document.getElementById("search")?.focus();
-    } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && listing !== null) {
+    } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && (listing !== null || shares)) {
       e.preventDefault();
       const now = performance.now();
       const text = now - typed.current.at < 900 ? typed.current.text + e.key : e.key;
@@ -477,7 +482,12 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
       }, 950);
       // Repeating one letter moves on to the next match.
       const from = text.length === 1 ? tab.cursor + 1 : tab.cursor;
-      void api.typeAhead(listing, text, from % total).then((hit) => {
+      if (shares) {
+        for (let i = 0; i < total; i++) {
+          const at = (from + i) % total;
+          if (shares[at].name.toLowerCase().startsWith(text.toLowerCase())) return select(tab.id, at, "one");
+        }
+      } else if (listing !== null) void api.typeAhead(listing, text, from % total).then((hit) => {
         if (hit !== null) select(tab.id, hit, "one");
       }, () => {});
     }
@@ -580,7 +590,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
         run: () => setLayout({ hiddenColumns: shown ? [...hidden, c] : hidden.filter((x) => x !== c) }),
       };
     };
-    const choices = COLUMNS.filter((c) => (c !== "location" || tab.query) && (c !== "git" || tab.git)).map(toggle);
+    const choices = COLUMNS.filter((c) => (c !== "location" || (tab.query && !server)) && (c !== "git" || tab.git)).map(toggle);
     openAt(e.clientX, e.clientY, [
       ...(column ? [{ label: t("fitColumn"), icon: "fit" as const, run: () => fit([column]) }] : []),
       { label: t("fitColumns"), icon: "fit", run: () => fit(shownColumns) },
@@ -703,7 +713,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
     };
     const git = row && tab.git ? gitMark(tab.git, row.name, row.folder) : null;
     const versus = row ? markOf(compared, row.name) : null;
-    const tip = row && [
+    const tip = server ? row?.path : row && [
       row.name, `${t("type")}: ${typeName(row)}`, `${t("modified")}: ${dateTime(row.modified)}`,
       ...(quiet ? [] : [`${t("size")}: ${size}`]), ...(row.cloud ? [`${t("status")}: ${t(`cloud_${row.cloud}`)}`] : []),
       ...(git ? [`${t("git")}: ${gitLabel(git)}`] : []), ...(versus ? [`${t("compareFolders")}: ${t(`compare_${versus}`)}`] : []),
@@ -781,7 +791,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
           i === tab.contains ? " contains" : ""
         }${versus ? ` compare-${versus}` : ""}${row && cut.includes(row.path) ? " cut" : ""}${git?.state === "ignored" ? " ignored" : ""}${colorSpecial && row?.mark ? ` ${row.mark}` : ""}`}
         style={place}
-        {...(row?.folder ? dropOn(row.path, row.name) : {})}
+        {...(!server && row?.folder ? dropOn(row.path, row.name) : {})}
         onDblClick={(e) => {
           const target = e.target as HTMLElement;
           if (singleClick && target.closest(HANDLE)) return;
@@ -802,7 +812,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
         onAuxClick={(e) => {
           if (e.button !== 1) return;
           e.preventDefault();
-          if (row?.folder) void newTab(row.path);
+          if (row?.folder) void (server ? openNetwork(tab.id, row.path, "tab") : newTab(row.path));
         }}
       >
         {checkboxes && <span class="checkbox" aria-hidden="true">{selected && <Glyph name="check" />}</span>}
@@ -915,6 +925,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
           <p class="empty" role="alert">
             {errorText(tab.error.code)}
             <small>{tab.error.detail}</small>
+            {server && <button class="standard" onClick={() => void reload(tab.id)}>{t("tryAgain")}</button>}
           </p>
         ) : total === 0 && isRecent(tab.query) && !tab.search?.running && !tab.loading ? (
           <div class="empty" role="status">
@@ -928,7 +939,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
           </div>
         ) : total === 0 ? (
           <p class={tab.loading && !tab.search?.running ? "empty wait" : "empty"}>
-            {t(tab.search?.running ? "searching" : tab.loading ? "loading" : tab.query ? "noResults" : "emptyFolder")}
+            {t(tab.search?.running ? "searching" : tab.loading ? "loading" : server ? "noShares" : tab.query ? "noResults" : "emptyFolder")}
           </p>
         ) : (
           <div class="space" style={down ? { width: px(lines.extent) } : { height: px(lines.extent) }}>

@@ -26,6 +26,7 @@ import {
 } from "../store";
 import type { Dialog, SettingsPage } from "../store";
 import { MAC, WINDOWS } from "../os";
+import { typedServer } from "../network";
 
 type Of<T extends Dialog["type"]> = Extract<Dialog, { type: T }>;
 const close = () => (dialog.value = null);
@@ -313,11 +314,12 @@ function NetworkLocationDialog() {
   const [error, setError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   const letters = useMemo(freeLetters, []);
+  const server = typedServer(input) !== null;
   const connect = async () => {
     setConnecting(true);
     setError(null);
     try {
-      await addNetworkLocation(input, letter || null);
+      await addNetworkLocation(input, server ? null : letter || null);
     } catch (e) {
       const { code, detail } = asError(e);
       if (code !== "cancelled") setError(code === "webClient" ? errorText(code) : `${errorText(code)} ${detail}`);
@@ -342,7 +344,7 @@ function NetworkLocationDialog() {
         </label>
         {WINDOWS && (
           <label><span>{t("driveLetter")}</span>
-            <select value={letter} onChange={(e) => setLetter(e.currentTarget.value)}>
+            <select disabled={server} value={server ? "" : letter} onChange={(e) => setLetter(e.currentTarget.value)}>
               <option value="">{t("noDriveLetter")}</option>
               {letters.map((l) => <option key={l} value={l}>{`${l}:`}</option>)}
             </select>
