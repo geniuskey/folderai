@@ -7,9 +7,8 @@ import {
   askBatchRename, askClearRecent, askNetworkLocation, pinCloud, askTrash, clipboard, clipHistory, forgetRecent, hasRecentTerm, compress, copyPath, copyPaths, createFolderIn, drives, ejectDrive, extract, fail, favorites, getTab, history,
   inFolder, isFixed, mapDrive, navigate, newTab, newWindow, openInFileManager, openLocation, selectedPaths, showInFileManager, openPreview, openRow, openTargetLocation, openTerminal, openWith, paste, pasteClip,
   actionsFor, pasteShortcut, placeAt, saveSettings, settings, placeProperties, placeShellMenu, reload, runAction, runAsAdmin, setWallpaper, shareItems, shellMenu, shortcutsHere, showProperties,
-  startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo, newFavoriteGroup, placeFavorites, openRules, removeNetworkLocation, openNetwork, addToNetwork, serverAddress, serverOf,
+  startRename, startRenamePlace, THIS_PC, toClipboard, toggleFavorite, undo, newFavoriteGroup, placeFavorites, openRules, removeNetworkLocation, savedNetwork, openNetwork, addToNetwork, serverAddress, serverOf,
 } from "../store";
-import { sameNetworkPath } from "../network";
 import { groupOf, isGroup } from "../favorites";
 import type { Section } from "../store";
 import { groupItems, newItems, openDiagnosis, sortItems, viewItems } from "./commands";
@@ -161,17 +160,22 @@ export function openNetworkMenu(e: MouseEvent, id: number, address: string, bran
   e.preventDefault();
   e.stopPropagation();
   const target = e.currentTarget as HTMLElement;
-  const saved = settings.peek()?.network?.find((p) => sameNetworkPath(p, address));
   openAt(e.clientX, e.clientY, [
     ...(branch ? [{ label: t(branch.open ? "collapse" : "expand"), icon: branch.open ? "up" as const : "down" as const, run: branch.toggle }] : []),
     { label: t("open"), icon: "open", run: () => openNetwork(id, address), main: true },
     { label: t("openNewTab"), icon: "newTab", run: () => openNetwork(id, address, "tab") },
     { label: t("openNewWindow"), icon: "newWindow", run: () => openNetwork(id, address, "window") },
     { label: t("copyPath"), icon: "path", run: () => copyPath({ display: address }), line: true },
-    saved ? { label: t("removeNetworkLocation"), icon: "unpin", run: () => removeNetworkLocation(saved) }
-      : { label: t("addToNetwork"), icon: "pin", run: () => addToNetwork(address) },
+    networkPin(address),
     { label: t("addNetworkLocation"), icon: "add", run: askNetworkLocation, line: true },
   ], undefined, target.querySelector<HTMLElement>(".place") ?? target);
+}
+
+/** Puts a location under Network, or takes it off when it is there. */
+function networkPin(address: string): Item {
+  return savedNetwork(address).length
+    ? { label: t("removeNetworkLocation"), icon: "unpin", run: () => removeNetworkLocation(address) }
+    : { label: t("addToNetwork"), icon: "pin", run: () => addToNetwork(address) };
 }
 
 /** For Network itself, at the bottom of the navigation pane. */
@@ -312,7 +316,7 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null, first: Item
         { label: t("sortBy"), icon: "sort", sub: () => sortItems(id) },
         ...(server ? [] : [{ label: t("groupBy"), icon: "group" as const, sub: () => groupItems(id) }]),
         { label: t("refresh"), icon: "refresh", keys: "F5", run: () => reload(id, undefined, true), line: true },
-        ...(server ? [{ label: t("addToNetwork"), icon: "pin" as const, run: () => addToNetwork(serverAddress(server)) }] : []),
+        ...(server ? [networkPin(serverAddress(server))] : []),
         ...(folder
           ? [
             { label: t("paste"), icon: "paste" as const, keys: "Ctrl+V", run: () => paste(id), disabled: !clip, line: true },

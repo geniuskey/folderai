@@ -2208,8 +2208,21 @@ export async function addToNetwork(address: string) {
   if (!layout.peek().showNetwork) setLayout({ showNetwork: true });
 }
 
+/**
+ * What under Network an address stands for: a server takes its saved shares
+ * with it, or it would stay in the tree after being removed.
+ */
+export function savedNetwork(address: string, list = settings.peek()?.network ?? []) {
+  const host = typedServer(address)?.toLowerCase();
+  return list.filter((p) => host ? smbLocation(p)?.host.toLowerCase() === host : sameNetworkPath(p, address));
+}
+
 /** Takes a location off Network. The system keeps any password it was given. */
-export const removeNetworkLocation = (address: string) => changeNetwork((list) => list.filter((p) => p !== address));
+export const removeNetworkLocation = (address: string) =>
+  changeNetwork((list) => {
+    const gone = savedNetwork(address, list);
+    return list.filter((p) => !gone.includes(p));
+  });
 
 async function changeNetwork(change: (list: string[]) => string[]) {
   const s = settings.peek();
