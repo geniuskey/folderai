@@ -280,7 +280,12 @@ export function TabBar() {
                 aria-selected={x.id === activeId.value}
                 data-tab={x.id}
                 title={x.query ? name : x.place?.display || name}
-                onClick={() => (activeId.value = x.id)}
+                onClick={(e) => {
+                  activeId.value = x.id;
+                  // As in Explorer, a click leaves the keys to the files shown,
+                  // so Ctrl+V pastes there. The keyboard stays on the tabs.
+                  if (e.detail > 0) requestAnimationFrame(() => document.getElementById("list")?.focus());
+                }}
                 onKeyDown={(e) => {
                   if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey)) return;
                   e.preventDefault();

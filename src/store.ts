@@ -1979,7 +1979,7 @@ export function transfer(id: number, sources: PathKey[], dest: PathKey, mode: Mo
 }
 
 export function createShortcuts(id: number, targets: PathKey[], dest: PathKey) {
-  return working(async () => finish(id, await api.createShortcuts(targets, dest, t("shortcutName")), dest));
+  return working(async () => finish(id, await api.createShortcuts(targets, dest, t("shortcutName", "{0}")), dest));
 }
 
 /** Explorer's "Paste shortcut": shortcuts to what is on the clipboard. */
