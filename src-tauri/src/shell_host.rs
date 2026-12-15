@@ -4,6 +4,8 @@
 //! It reads a request per line, and ends when the app does.
 
 use folderai_core::shell_menu::{self, Target};
+#[cfg(windows)]
+use folderai_core::platform;
 use folderai_core::{lock, Code, Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -38,6 +40,8 @@ pub enum Action {
     Verb(String),
     /// Reads Windows' details of the item.
     Details,
+    /// Asks the icon overlay handlers which mark the file gets.
+    Overlay,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -63,8 +67,22 @@ fn json(value: impl Serialize) -> Value {
 
 /// The helper's side.
 pub fn serve() {
+    let mut overlays = None;
     for line in std::io::stdin().lines() {
         let Some(request) = line.ok().and_then(|l| serde_json::from_str::<Request>(&l).ok()) else { return };
+        if let Action::Overlay = request.action {
+            let asks = overlays.get_or_insert_with(overlay_thread);
+            let id = request.id;
+            let path = match request.target {
+                Target::Items(items) if items.len() == 1 => items[0].0.clone(),
+                _ => {
+                    reply(id, Err(Code::InvalidPath.into()));
+                    continue;
+                }
+            };
+            let _ = asks.send((path, Box::new(move |icon| reply(id, Ok(json(icon))))));
+            continue;
+        }
         // A new request closes the menu of an earlier one, so none may wait.
         std::thread::spawn(move || {
             let Request { id, window, target, action } = request;
@@ -74,12 +92,32 @@ pub fn serve() {
                 Action::OpenWith => shell_menu::open_with(window, &target).map(json),
                 Action::Verb(verb) => shell_menu::invoke_verb(window, target, &verb).map(json),
                 Action::Details => shell_menu::details(&target).map(json),
+                Action::Overlay => unreachable!("answered by the overlay thread"),
             };
-            // Extensions may print something too, so this starts a new line.
-            let reply = json(Reply { id, answer: answer.map_err(json) });
-            let _ = writeln!(std::io::stdout().lock(), "\n{reply}");
+            reply(id, answer);
         });
     }
+}
+
+fn reply(id: u64, answer: Result<Value>) {
+    // Extensions may print something too, so this starts a new line.
+    let reply = json(Reply { id, answer: answer.map_err(json) });
+    let _ = writeln!(std::io::stdout().lock(), "\n{reply}");
+}
+
+#[cfg(windows)]
+use platform::OverlayAsk;
+#[cfg(not(windows))]
+type OverlayAsk = (std::path::PathBuf, Box<dyn FnOnce(Option<()>) + Send>);
+
+/// Overlay handlers are asked one at a time, on a thread that keeps them.
+fn overlay_thread() -> Sender<OverlayAsk> {
+    let (asks, asked) = channel::<OverlayAsk>();
+    #[cfg(windows)]
+    std::thread::spawn(move || platform::Overlays::serve(asked));
+    #[cfg(not(windows))]
+    std::thread::spawn(move || asked.into_iter().for_each(|(_, answer)| answer(None)));
+    asks
 }
 
 /// Requests that wait for an answer. `None` once the helper has ended.
@@ -130,26 +168,53 @@ impl Helper {
     }
 }
 
-#[derive(Default)]
-pub struct ShellHost(Mutex<Option<Helper>>);
+pub struct ShellHost {
+    helper: Mutex<Option<Helper>>,
+    /// How many more times a helper may be started.
+    starts: Mutex<usize>,
+}
+
+impl Default for ShellHost {
+    fn default() -> Self {
+        Self::new(usize::MAX)
+    }
+}
 
 /// Details come from other programs' handlers, which must not keep the app
 /// waiting for ever.
 const DETAILS_LIMIT: Duration = Duration::from_secs(10);
+/// A file's overlay is asked for as its icon is drawn.
+const OVERLAY_LIMIT: Duration = Duration::from_secs(5);
 
 impl ShellHost {
+    /// One that gives up once it has started this many helpers, so that an
+    /// extension that crashes on every folder is not loaded over and over.
+    pub const fn new(starts: usize) -> Self {
+        Self { helper: Mutex::new(None), starts: Mutex::new(starts) }
+    }
+
     /// Waits until the menu or the "Open with" window closes, the Properties
     /// window is on its way, or the details have been read.
     pub fn ask(&self, id: u64, window: isize, target: Target, action: Action) -> Answer {
-        let limit = matches!(action, Action::Details).then_some(DETAILS_LIMIT);
+        let limit = match action {
+            Action::Details => Some(DETAILS_LIMIT),
+            Action::Overlay => Some(OVERLAY_LIMIT),
+            _ => None,
+        };
         let request = Request { id, window, target, action };
         let answer = {
-            let mut helper = lock(&self.0);
+            let mut helper = lock(&self.helper);
             let mut send = || -> Result<_> {
                 let (sender, answer) = channel();
                 if helper.as_mut().is_some_and(|h| h.send(&request, sender.clone())) {
                     return Ok(answer);
                 }
+                let mut starts = lock(&self.starts);
+                if *starts == 0 {
+                    return Err(Code::ExtensionStopped.into());
+                }
+                *starts -= 1;
+                drop(starts);
                 let sent = helper.insert(Helper::start()?).send(&request, sender);
                 if sent { Ok(answer) } else { Err(Code::ExtensionStopped.into()) }
             };
@@ -182,6 +247,7 @@ mod tests {
                 Action::OpenWith,
                 Action::Verb("eject".into()),
                 Action::Details,
+                Action::Overlay,
             ]
         };
         for sent in [json!({ "items": [path] }), json!({ "background": path }), json!("computer")] {

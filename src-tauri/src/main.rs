@@ -2005,10 +2005,30 @@ fn handle(window: &WebviewWindow) -> isize {
     window.gtk_window().map_or(0, |w| w.as_ptr() as isize)
 }
 
+/// Asks other programs' icon overlay handlers in a helper of their own, so
+/// that one which crashes, as Fasoo DRM's did, takes only that down. If it
+/// keeps crashing, files go without overlays until the app restarts.
+#[cfg(windows)]
+fn overlay(path: &PathKey, size: u32) -> Option<Vec<u8>> {
+    static HOST: ShellHost = ShellHost::new(3);
+    let target = folderai_core::shell_menu::Target::Items(vec![path.clone()]);
+    let answer = HOST.ask(0, 0, target, Action::Overlay).ok()?;
+    let found: folderai_core::platform::OverlayIcon = serde_json::from_value::<Option<_>>(answer).ok()??;
+    Some(folderai_core::platform::overlay_icon(&found, size)?.into_bmp())
+}
+
+#[cfg(not(windows))]
+fn overlay(_: &PathKey, _: u32) -> Option<Vec<u8>> {
+    None
+}
+
 fn icon_response(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let image = request.uri().query().and_then(Icon::from_query).and_then(|(icon, size)| {
         let cache = if icon.is_lasting() { "max-age=86400" } else { "max-age=60" };
-        Some((icon::load(&icon, size)?, cache))
+        if let Icon::Overlay(path) = &icon {
+            return Some((overlay(path, size)?, cache));
+        }
+        Some((icon::load(&icon, size)?.to_vec(), cache))
     });
     let mut response = Response::new(Vec::new());
     match image {
@@ -2016,7 +2036,7 @@ fn icon_response(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
             let headers = response.headers_mut();
             headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/bmp"));
             headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
-            *response.body_mut() = bmp.to_vec();
+            *response.body_mut() = bmp;
         }
         None => {
             // Most files have no overlay: not asked again on every redraw.

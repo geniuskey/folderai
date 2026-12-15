@@ -493,7 +493,16 @@ fn plain_files_and_folders_have_no_overlay() {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("plain.txt");
     fs::write(&file, "x").unwrap();
-    assert!(icon::load(&Icon::Overlay(key(&file)), 16).is_none());
+    let (asks, asked) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || platform::Overlays::serve(asked));
+    for path in [file, tmp.path().to_path_buf()] {
+        let (tell, told) = std::sync::mpsc::channel();
+        asks.send((path.clone(), Box::new(move |icon| tell.send(icon).unwrap()) as Box<dyn FnOnce(_) + Send>)).unwrap();
+        assert_eq!(told.recv().unwrap(), None, "{path:?}");
+    }
+    drop(asks);
+    server.join().unwrap();
+    // Only a helper process asks the handlers.
     assert!(icon::load(&Icon::Overlay(key(tmp.path())), 16).is_none());
 }
 
