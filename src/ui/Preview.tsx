@@ -20,7 +20,7 @@ import type { Item } from "./commands";
 import { useRow } from "./Details";
 import { FileIcon, Glyph, rowIcon } from "./Icon";
 import { context, convertibleImage, copyRegion, imageDimensions, ImageEditor, sized, withImage } from "./ImageEditor";
-import { openMenu } from "./Menu";
+import { openAt, openMenu } from "./Menu";
 import { ArchiveList, FolderList } from "./PreviewList";
 import { Splitter } from "./Splitter";
 import { DataPreview, LogPreview } from "./DataPreview";
@@ -171,7 +171,8 @@ export function Viewer({ row, tab, quick = false, onDimensions, onDuration }: {
             source={quick ? undefined : () => api.imageBytes(row.path).then((b) => new Blob([b]))} menu={menu}
           />
         );
-        return quick ? picture() : (
+        // Quick Look keeps to looking: its menu only zooms.
+        return quick ? picture((e, { zoom }) => openAt(e.clientX, e.clientY, zoom)) : (
           <ImageEditor tab={tab} row={row}>
             {(edit) => picture((e, { selection, zoom }) => openMenu(e, tab, row, joined(selection, edit, zoom)))}
           </ImageEditor>
@@ -180,7 +181,7 @@ export function Viewer({ row, tab, quick = false, onDimensions, onDuration }: {
       case "thumbnail":
         return (
           <Picture row={row} src={thumbnailSource(row, version, quick)}
-            menu={quick ? undefined : (e, { zoom }) => openMenu(e, tab, row, zoom)} />
+            menu={(e, { zoom }) => (quick ? openAt(e.clientX, e.clientY, zoom) : openMenu(e, tab, row, zoom))} />
         );
       case "pdf":
         return <Suspense fallback={<p role="status">{t("loading")}</p>}><PdfPreview row={row} version={version} /></Suspense>;
@@ -270,6 +271,8 @@ function Big({ row, note }: { row: Row; note?: string }) {
 type View = { zoom: number; x: number; y: number };
 type Size = [number, number];
 const FIT: View = { zoom: 1, x: 0.5, y: 0.5 };
+/** How much one Zoom in or Zoom out on the menu changes it. */
+const STEP = 1.5;
 const PAD = 12;
 const MINIMAP: Size = [120, 90];
 
@@ -313,10 +316,9 @@ export const joined = (...groups: Item[][]) =>
   groups.filter((g) => g.length).flatMap((g, i) => g.map((item, j) => (i && !j ? { ...item, line: true } : item)));
 
 /**
- * Wheel zooms around the pointer, double-click fits it again. Where the
- * image can be read (`source`), dragging selects a part of it, which can be
- * moved, resized and copied; dragging with the middle button or Space held
- * pans. Elsewhere dragging pans.
+ * Wheel zooms around the pointer, double-click fits it again. Zoomed in,
+ * dragging pans. Fitted, where the image can be read (`source`), dragging
+ * selects a part of it, which can be moved, resized and copied.
  */
 function Picture({ row, src, onSize, source, menu, eyedropper = false }: {
   row: Row; src: string; onSize?: (w: number, h: number) => void; source?: () => Promise<Blob>; menu?: PictureMenu; eyedropper?: boolean;
@@ -327,7 +329,6 @@ function Picture({ row, src, onSize, source, menu, eyedropper = false }: {
   const [view, setView] = useState<View>(FIT);
   const [dragging, setDragging] = useState(false);
   const [sel, setSel] = useState<Rect | null>(null);
-  const [space, setSpace] = useState(false);
   const [picking, setPicking] = useState(false);
   const [sampling, setSampling] = useState(false);
   const [color, setColor] = useState<string>();
@@ -347,7 +348,8 @@ function Picture({ row, src, onSize, source, menu, eyedropper = false }: {
   if (broken) return <Big row={row} note={t("previewUnavailable")} />;
   const g = natural && geometry(box, natural, view);
   const zoomed = view.zoom > 1;
-  const selectable = !!source && !!natural;
+  // A part is picked from the whole image; zoomed in, it is looked around in.
+  const selectable = !!source && !!natural && !zoomed;
 
   /** Where the pointer is in the frame. */
   const inFrame = (e: MouseEvent): Point => {
@@ -408,11 +410,13 @@ function Picture({ row, src, onSize, source, menu, eyedropper = false }: {
       return;
     }
     const el = e.currentTarget as HTMLElement;
-    const pan = e.button === 1 || (e.button === 0 && (space || !selectable));
+    const pan = e.button === 1 || (e.button === 0 && !selectable);
     if (pan) {
       // The middle button would otherwise start scrolling by itself on Windows.
       if (e.button === 1) e.preventDefault();
       if (!zoomed) return;
+      // So that Esc and Ctrl+C still reach a part selected before zooming in.
+      if (source) el.focus({ preventScroll: true });
       el.setPointerCapture(e.pointerId);
       gesture.current = { type: "pan", x: e.clientX, y: e.clientY, view };
       setDragging(true);
@@ -475,14 +479,19 @@ function Picture({ row, src, onSize, source, menu, eyedropper = false }: {
     e.stopPropagation();
     const [mx, my] = inFrame(e);
     const { fit } = geometry(box, natural, FIT);
+    const most = clampView(box, natural, { ...view, zoom: Infinity }).zoom;
     menu(e, {
       selection: sel && source
         ? [
           { label: t("copySelection"), icon: "copy", keys: "Ctrl+C", run: copySelection },
           { label: t("clearSelection"), icon: "selectNone", keys: "Esc", run: () => setSel(null) },
         ]
-        : [],
+        : selectable
+          ? [{ label: t("selectAll"), icon: "check", run: () => setSel({ l: 0, t: 0, r: natural[0], b: natural[1] }) }]
+          : [],
       zoom: [
+        { label: t("imageZoomIn"), icon: "add", run: () => zoomAround(mx, my, (old) => old.zoom * STEP), disabled: view.zoom >= most },
+        { label: t("imageZoomOut"), icon: "minimize", run: () => zoomAround(mx, my, (old) => old.zoom / STEP), disabled: !zoomed },
         { label: t("imageFit"), icon: "fit", run: () => setView(FIT), disabled: !zoomed },
         {
           label: t("imageActualSize"), icon: "search", run: () => zoomAround(mx, my, () => 1 / fit),
@@ -498,13 +507,8 @@ function Picture({ row, src, onSize, source, menu, eyedropper = false }: {
       setPicking(false);
       return;
     }
-    if (!selectable) return;
-    if (e.key === " ") {
-      // Not Quick Look: Space held pans, as in image editors.
-      e.preventDefault();
-      e.stopPropagation();
-      setSpace(true);
-    } else if (e.key === "Escape" && sel) {
+    if (!source) return;
+    if (e.key === "Escape" && sel) {
       e.stopPropagation();
       setSel(null);
     } else if (sel && e.code === "KeyC" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
@@ -518,13 +522,12 @@ function Picture({ row, src, onSize, source, menu, eyedropper = false }: {
     left: g.left + sel.l * g.scale, top: g.top + sel.t * g.scale,
     width: (sel.r - sel.l) * g.scale, height: (sel.b - sel.t) * g.scale,
   };
-  const classes = ["preview-zoom", zoomed && "zoomed", dragging && "dragging", selectable && !space && "selectable",
-    space && "panning", picking && "picking-color"];
+  const classes = ["preview-zoom", zoomed && "zoomed", dragging && "dragging", selectable && "selectable", picking && "picking-color"];
   return (
     <div
-      ref={frame} class={classes.filter(Boolean).join(" ")} tabIndex={selectable ? -1 : undefined}
+      ref={frame} class={classes.filter(Boolean).join(" ")} tabIndex={source ? -1 : undefined}
       onWheel={onWheel} onDblClick={() => setView(FIT)} onContextMenu={onContextMenu}
-      onKeyDown={onKeyDown} onKeyUp={(e) => e.key === " " && setSpace(false)} onBlur={() => setSpace(false)}
+      onKeyDown={onKeyDown}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={endDrag} onPointerCancel={endDrag}
     >
       <img

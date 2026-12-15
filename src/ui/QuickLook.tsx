@@ -93,6 +93,8 @@ function ListLook() {
       const target = e.target as HTMLElement;
       const typing = target instanceof HTMLInputElement || target instanceof HTMLButtonElement || target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement || target.isContentEditable;
+      // The picture's menu handles its own keys.
+      if (target.closest(".menu")) return;
       if (typing && e.key !== "Escape" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       if (e.key === " " || e.key === "Escape") {
         halt(e);

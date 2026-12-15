@@ -869,13 +869,13 @@ textarea.secret:not(:focus) { -webkit-text-security: disc; }
 .preview-zoom.dragging { cursor: grabbing; }
 .preview-zoom:focus { outline: none; }
 .preview-zoom.selectable { cursor: crosshair; }
-.preview-zoom.panning { cursor: grab; }
-.preview-zoom.panning.dragging { cursor: grabbing; }
 .preview-selection {
   position: absolute; box-sizing: border-box; border: 1px dashed #fff; outline: 1px dashed #000; outline-offset: -1px;
   box-shadow: 0 0 0 9999px #0006; cursor: move;
 }
-.preview-zoom.panning .preview-selection, .preview-zoom.panning .preview-selection .handle { cursor: inherit; }
+/* Zoomed in, dragging pans: the selection only shows what is picked. */
+.preview-zoom.zoomed .preview-selection { cursor: inherit; }
+.preview-zoom.zoomed .preview-selection .handle { display: none; }
 .preview-selection .handle {
   position: absolute; width: 9px; height: 9px; margin: -5px 0 0 -5px; border: 1px solid #000; background: #fff; box-sizing: border-box;
 }
