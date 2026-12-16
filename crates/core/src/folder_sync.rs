@@ -28,9 +28,9 @@ const HOUR_MS: i64 = 3_600_000;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum By {
-    #[default]
     Time,
     /// Files of the same size are also read and hashed.
+    #[default]
     Content,
 }
 
@@ -297,7 +297,7 @@ fn measure(dir: &Path, shown: Shown, progress: &Progress) -> Result<(u64, bool)>
     Ok((size, online))
 }
 
-pub fn compare(left: &Path, right: &Path, options: Options, shown: Shown, progress: &Progress) -> Result<Comparison> {
+pub fn validate_roots(left: &Path, right: &Path) -> Result<()> {
     let mut real = Vec::new();
     for root in [left, right] {
         if !fs::metadata(paths::io(root))?.is_dir() {
@@ -309,6 +309,11 @@ pub fn compare(left: &Path, right: &Path, options: Options, shown: Shown, progre
     if paths::is_within(&real[0], &real[1]) || paths::is_within(&real[1], &real[0]) {
         return Err(Error::new(Code::IntoItself, right.display().to_string()));
     }
+    Ok(())
+}
+
+pub fn compare(left: &Path, right: &Path, options: Options, shown: Shown, progress: &Progress) -> Result<Comparison> {
+    validate_roots(left, right)?;
     let roots = [left.to_path_buf(), right.to_path_buf()];
     let root = Folder { paths: roots.clone(), rel: PathBuf::new(), pairs: vec![], parent: None };
     let mut c = Comparison {
@@ -810,7 +815,7 @@ mod tests {
         write(&r.join("sub/deep.txt"), "1", T0 + 60);
         write(&l.join("calm/a.txt"), "1", T0);
         write(&r.join("calm/a.txt"), "1", T0);
-        let c = compared(&l, &r, Options::default());
+        let c = compared(&l, &r, Options { by: By::Time, ignore_hour: false });
         use Mark::*;
         let left = [("calm", Same), ("clash.txt", Differs), ("new.txt", Newer), ("only", Here), ("same.txt", Same), ("sub", Inside)];
         assert_eq!(marks(&c, &l), left.map(|(n, m)| (n.to_owned(), m)));
@@ -828,7 +833,7 @@ mod tests {
     }
 
     #[test]
-    fn content_mode_reads_files_of_the_same_size() {
+    fn default_comparison_reads_files_of_the_same_size() {
         let (_tmp, l, r) = two();
         write(&l.join("empty"), "", T0 + 500);
         write(&r.join("empty"), "", T0);
@@ -838,10 +843,10 @@ mod tests {
         write(&r.join("edited.txt"), "abce", T0);
         write(&l.join("grew.txt"), "abcd", T0 + 500);
         write(&r.join("grew.txt"), "abc", T0);
-        let c = compared(&l, &r, Options { by: By::Content, ignore_hour: false });
+        let c = compared(&l, &r, Options::default());
         let found = marks(&c, &l);
         assert_eq!(found, [("edited.txt", Mark::Differs), ("empty", Mark::Same), ("grew.txt", Mark::Newer), ("touched.txt", Mark::Same)].map(|(n, m)| (n.to_owned(), m)));
-        let by_time = compared(&l, &r, Options::default());
+        let by_time = compared(&l, &r, Options { by: By::Time, ignore_hour: false });
         assert_eq!(by_time.view(&l).unwrap().items["touched.txt"], Mark::Newer);
         assert_eq!(by_time.view(&l).unwrap().items["edited.txt"], Mark::Same);
     }

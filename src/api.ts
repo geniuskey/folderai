@@ -804,6 +804,7 @@ export const api = {
   runPlan: (token: number, onConflict: OnConflict) => invoke<Report>("run_plan", { token, onConflict }),
   discardPlan: (token: number) => invoke<void>("discard_plan", { token }),
   /** `job` comes from `agentStart`, and can be followed and cancelled like any other. */
+  compareRoots: (left: string, right: string) => invoke<[PathKey, PathKey]>("compare_roots", { left, right }),
   compareFolders: (job: number, left: PathKey, right: PathKey, options: CompareOptions) =>
     invoke<{ id: number; summary: CompareSummary }>("compare_folders", { job, left, right, options }),
   /** Null for a folder that is not on both sides of the comparison. */

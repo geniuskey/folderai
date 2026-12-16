@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import type { Row, CompareView, SyncPlan, SyncStep } from "./api";
 import { activeId, closeTab, comparisonId, comparisons, comparing, confirmWindowClose, cycleTab, dialog, guardWindow, openComparison, panes, patch, patchComparison, selectTab, tabs, type Tab } from "./store";
-import { comparePair, compareSelection, refreshResults, firstChoices, markOf, picksOf, syncTotals } from "./folderCompare";
+import { chooseFolders, compareContents, comparePair, comparePaths, compareSelection, refreshResults, toggleCompare, firstChoices, markOf, picksOf, syncTotals } from "./folderCompare";
 
 const step = (path: string, action: SyncStep["action"], to: SyncStep["to"], sizes: SyncStep["sizes"], conflict = false): SyncStep =>
   ({ path, folder: false, action, to, sizes, conflict });
@@ -73,7 +73,7 @@ describe("comparing the selected pair", () => {
     const one = tab(1, 1, 0);
     tabs.value = [one];
     vi.spyOn(api, "listPage").mockResolvedValue([file("a"), file("b")]);
-    await compareSelection(one);
+    await compareContents(one);
     expect(dialog.peek()).toBeNull();
     expect(comparisons.peek()[0].files).toEqual([file("b"), file("a")]);
     expect(comparisonId.peek()).toBe(comparisons.peek()[0].id);
@@ -153,6 +153,49 @@ describe("comparing the selected pair", () => {
     await opening;
     expect(comparisons.peek()).toHaveLength(0);
     expect(dialog.peek()).toBeNull();
+  });
+
+  it("asks for a second folder without duplicating the active folder", async () => {
+    const one = { ...tab(1), path: "/a", query: "" };
+    tabs.value = [one];
+    await compareContents(one);
+    expect(dialog.peek()).toEqual({ type: "compareFolders", left: "/a", right: "" });
+    expect(panes.peek()).toBeNull();
+  });
+
+  it("prefills the folder chooser in selection order", async () => {
+    const one = { ...tab(1, 1, 0), path: "/a", query: "" };
+    tabs.value = [one];
+    vi.spyOn(api, "listPage").mockResolvedValue(["/a/one", "/a/two"].map(path => ({ path, kind: "dir", folder: true }) as Row));
+    await chooseFolders(one);
+    expect(dialog.peek()).toEqual({ type: "compareFolders", left: "/a/two", right: "/a/one" });
+  });
+
+  it("checks contents even after a quick comparison and with legacy time settings", async () => {
+    vi.stubGlobal("window", { setInterval });
+    vi.stubGlobal("localStorage", { getItem: () => JSON.stringify({ by: "time", ignoreHour: true }) });
+    const { layout } = await import("./layout");
+    const previous = layout.peek();
+    layout.value = { ...previous, explorerPane: true };
+    try {
+      tabs.value = [1, 2].map(id => ({ ...tab(id), path: "/" + id, query: "" }));
+      panes.value = [1, 2];
+      vi.spyOn(api, "compareRelease").mockResolvedValue(undefined);
+      vi.spyOn(api, "agentStart").mockResolvedValue(1);
+      const compare = vi.spyOn(api, "compareFolders").mockResolvedValue({
+        id: 2, summary: { leftOnly: 0, rightOnly: 0, leftNewer: 0, rightNewer: 0, same: 1, differs: 0, skipped: 0 },
+      });
+      await toggleCompare();
+      expect(compare).toHaveBeenLastCalledWith(1, "/1", "/2", { by: "content", ignoreHour: true });
+      await comparePaths("/1", "/2", "time");
+      expect(compare).toHaveBeenLastCalledWith(1, "/1", "/2", { by: "time", ignoreHour: true });
+      dialog.value = null;
+      await compareContents(tabs.peek()[1]);
+      expect(compare).toHaveBeenLastCalledWith(1, "/1", "/2", { by: "content", ignoreHour: true });
+      expect(dialog.peek()).toEqual({ type: "compareResults", id: 2, roots: ["/1", "/2"] });
+    } finally {
+      layout.value = previous;
+    }
   });
 
   it("opens both selected folders and compares their contents before showing the results", async () => {

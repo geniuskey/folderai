@@ -5,7 +5,7 @@ import { t } from "./i18n";
 import { selectedRows } from "./selectedRows";
 import { showSplit } from "./split";
 import {
-  activeId, asError, compareViews, comparing, dialog, fail, finish, getTab, inFolder, navigate, notify, openComparison, panes, reload, tabs, track, working,
+  activeId, asError, busy, compareViews, comparing, dialog, fail, finish, getTab, inFolder, navigate, notify, openComparison, panes, reload, tabs, track, working,
 } from "./store";
 import type { Comparing, Tab } from "./store";
 
@@ -13,7 +13,8 @@ const OPTIONS = "compareOptions";
 
 function savedOptions(by: CompareOptions["by"]): CompareOptions {
   try {
-    return { by, ignoreHour: false, ...JSON.parse(localStorage.getItem(OPTIONS) ?? "{}") };
+    // A previously saved quick comparison must never override a content scan.
+    return { by, ignoreHour: JSON.parse(localStorage.getItem(OPTIONS) ?? "{}")?.ignoreHour === true };
   } catch {
     return { by, ignoreHour: false };
   }
@@ -104,13 +105,10 @@ export async function refreshResults(by?: CompareOptions["by"]) {
   if (reopen) showResults();
 }
 
-export async function startCompare(by: CompareOptions["by"] = "time") {
-  if (!(await showSplit())) return;
-  if (!comparing.peek()) {
-    comparing.value = {
-      id: null, roots: null, summary: null, options: savedOptions(by), differencesOnly: false, mirror: false, job: null, error: null,
-    };
-  }
+async function startCompare(by: CompareOptions["by"] = "content") {
+  comparing.value = {
+    id: null, roots: null, summary: null, options: savedOptions(by), differencesOnly: false, mirror: false, job: null, error: null,
+  };
   await compareNow();
 }
 
@@ -126,12 +124,22 @@ export function stopCompare() {
   if (now.differencesOnly) relist(shown);
 }
 
-export const toggleCompare = () => (comparing.peek() ? stopCompare() : startCompare());
+function splitFolders() {
+  const [left, right] = panes.peek()?.map(getTab) ?? [];
+  return left && right && inFolder(left) && inFolder(right) && left.path !== right.path
+    ? [left.path, right.path] as const : null;
+}
+
+export function toggleCompare() {
+  if (comparing.peek()) return stopCompare();
+  if (busy.peek() || dialog.peek()) return;
+  return splitFolders() ? startCompare() : chooseFolders(getTab(activeId.peek()));
+}
 
 function saveOptions(options: CompareOptions) {
   update({ options });
   try {
-    localStorage.setItem(OPTIONS, JSON.stringify(options));
+    localStorage.setItem(OPTIONS, JSON.stringify({ ignoreHour: options.ignoreHour }));
   } catch {
     // The current comparison can still use these options.
   }
@@ -151,11 +159,13 @@ export const setMirror = (mirror: boolean) => update({ mirror });
 
 /** Opens the split view with `path` in the other pane, and compares it with this one. */
 export async function compareWith(path: PathKey) {
+  if (busy.peek() || dialog.peek()) return;
+  stopCompare();
   const ids = await showSplit();
   if (!ids) return;
   const other = ids.find((id) => id !== activeId.peek()) ?? ids[1];
   await navigate(other, path);
-  await startCompare();
+  if (panes.peek() === ids && getTab(other)?.path === path) await startCompare();
 }
 
 /** Keep one item while navigating to the other, including in another tab. */
@@ -169,12 +179,21 @@ export async function comparePair(left: Row, right: Row) {
     openComparison([left, right]);
     return;
   }
+  await comparePaths(left.path, right.path);
+}
+
+export async function comparePaths(left: PathKey, right: PathKey, by: CompareOptions["by"] = "content") {
+  if (busy.peek() || dialog.peek()) return;
   stopCompare();
   const ids = await showSplit();
   if (!ids) return;
-  await Promise.all([navigate(ids[0], left.path), navigate(ids[1], right.path)]);
-  if (panes.peek() !== ids || getTab(ids[0])?.path !== left.path || getTab(ids[1])?.path !== right.path) return;
-  await startCompare("content");
+  await Promise.all([left, right].map((path, i) => {
+    const tab = getTab(ids[i]);
+    if (tab && (tab.path !== path || tab.query)) return navigate(tab.id, path);
+  }));
+  const roots = splitFolders();
+  if (panes.peek() !== ids || roots?.[0] !== left || roots[1] !== right) return;
+  await startCompare(by);
   showResults();
 }
 
@@ -187,12 +206,45 @@ function selection(tab: Tab) {
 
 export const canCompareSelection = (tab: Tab) => selection(tab).length > 0;
 
-export async function compareSelection(tab: Tab) {
+async function selectedPair(tab: Tab) {
   const picked = selection(tab);
+  const rows = (await Promise.all(picked.map(({ listing, selected }) => listing === null ? [] :
+    selectedRows([...selected], (at, n) => api.listPage(listing, at, n, null))))).flat();
+  if (picked.some(x => getTab(x.id)?.listing !== x.listing || getTab(x.id)?.selected !== x.selected)) return;
+  return rows;
+}
+
+export async function chooseFolders(tab?: Tab) {
+  if (dialog.peek() || busy.peek()) return;
+  const path = (x?: Tab) => x && inFolder(x) && !x.path.startsWith("\0") ? x.path : "";
+  const ids = panes.peek();
+  let left = path(ids ? getTab(ids[0]) : tab);
+  let right = ids ? path(getTab(ids[1])) : path(tabs.peek().find(x => path(x) && x.path !== left));
+  if (tab && canCompareSelection(tab)) {
+    try {
+      const rows = await selectedPair(tab);
+      if (!rows || dialog.peek()) return;
+      if (rows.length === 2 && rows.every(x => x.kind === "dir" && !x.path.startsWith("\0"))) {
+        [left, right] = rows.map(x => x.path);
+      }
+    } catch (e) {
+      return fail(e);
+    }
+  }
+  dialog.value = { type: "compareFolders", left, right: left === right ? "" : right };
+}
+
+export async function compareContents(tab: Tab) {
+  if (canCompareSelection(tab)) return compareSelection(tab);
+  const roots = splitFolders();
+  if (roots) return comparePaths(...roots);
+  return chooseFolders(tab);
+}
+
+export async function compareSelection(tab: Tab) {
   try {
-    const rows = (await Promise.all(picked.map(({ listing, selected }) => listing === null ? [] :
-      selectedRows([...selected], (at, n) => api.listPage(listing, at, n, null))))).flat();
-    if (picked.some(x => getTab(x.id)?.listing !== x.listing || getTab(x.id)?.selected !== x.selected)) return;
+    const rows = await selectedPair(tab);
+    if (!rows) return;
     if (rows.length !== 2) return notify(t("comparePickPair"));
     await comparePair(rows[0], rows[1]);
   } catch (e) {

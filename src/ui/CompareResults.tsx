@@ -72,8 +72,8 @@ export function FolderResults({ id, roots, close }: Props) {
       </select>
       <select aria-label={t("compareBy")} value={comparing.value?.options.by}
         onChange={e => void refreshResults(e.currentTarget.value === "content" ? "content" : "time")}>
-        <option value="time">{t("compareByTime")}</option>
         <option value="content">{t("compareByContent")}</option>
+        <option value="time">{t("compareByTime")}</option>
       </select>
     </div>
     <div class="comparison-names">{roots.map(root => <strong class="path" title={root} key={root}>{root.startsWith("\0") ? "…" : root}</strong>)}</div>

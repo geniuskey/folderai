@@ -143,6 +143,7 @@ export type Dialog =
   | { type: "clearRecent" }
   | { type: "networkLocation" }
   | { type: "batchRename"; tab: number; items: Source[] }
+  | { type: "compareFolders"; left: string; right: string }
   | { type: "compareResults"; id: number; roots: readonly [PathKey, PathKey] }
   | { type: "sync"; token: number; plan: SyncPlan };
 

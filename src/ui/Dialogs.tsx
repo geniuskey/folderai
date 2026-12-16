@@ -8,6 +8,7 @@ import type {
   Failure, IndexStatus, Issue, McpActivity, PathKey, PlanItem, PreviewKind, Rule as FolderRule, RulePlan, RuleRun, SemanticStatus, Settings, Side, SyncPlan,
 } from "../api";
 import { Modal } from "./Modal";
+import { FolderPicker } from "./FolderPicker";
 import { FolderResults } from "./CompareResults";
 import { confirmSync, firstChoices, picksOf, syncTotals } from "../folderCompare";
 import { bytes, dateTime, number } from "../format";
@@ -53,6 +54,8 @@ export function Dialogs() {
       return <NetworkLocationDialog />;
     case "batchRename":
       return <BatchRenameDialog d={d} />;
+    case "compareFolders":
+      return <FolderPicker initial={d} close={close} />;
     case "compareResults":
       return <FolderResults key={d.id} id={d.id} roots={d.roots} close={close} />;
     case "sync":

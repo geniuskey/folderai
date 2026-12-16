@@ -758,6 +758,9 @@ fieldset.dependent:disabled .check:has(:disabled) { opacity: 1; }
 dialog .scope p { margin: 4px 0 0; }
 
 /* What the list's own menu and keys also do goes first when the window is narrow. */
+@media (max-width: 1200px) {
+  .toolbar.two .segmented .icon .label { display: none; }
+}
 @media (max-width: 1000px) {
   .toolbar:not(.two) .commands :is(#cut, #copy, #paste, #rename, #trash, #palette) { display: none; }
   .toolbar.two .icon .label { display: none; }

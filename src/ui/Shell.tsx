@@ -35,7 +35,7 @@ import { SplitView } from "./SplitView";
 import { MemoPrompt, TagPrompt } from "./Tags";
 import { TabBar } from "./Tabs";
 import { followSplit, switchPane, toggleSplit } from "../split";
-import { compareSelection, followCompare, toggleCompare } from "../folderCompare";
+import { chooseFolders, compareContents, followCompare, toggleCompare } from "../folderCompare";
 import { SpaceNotice, StartNotice } from "./StartNotice";
 import { UpdateNotice } from "./Update";
 import { shortcut } from "../os";
@@ -246,12 +246,13 @@ function Toolbar({ tab }: { tab: Tab }) {
   const two = layout.value.twoLineToolbar;
   // With a line of their own, the commands that open menus or panes are named, as in Explorer.
   const named = (text: string) => two && <span class="label">{text}</span>;
-  const icon = (id: Tool, glyph: GlyphName, label: string, keys: string, run: () => unknown, disabled = false) => (
+  const icon = (id: Tool, glyph: GlyphName, label: string, keys: string, run: () => unknown, disabled = false, showName = false) => (
     <button
       key={id} id={id} class="icon" aria-label={label} title={keys ? `${label} (${shortcut(keys)})` : label} disabled={disabled}
       onClick={() => void run()}
     >
       <Glyph name={glyph} />
+      {showName && named(label)}
     </button>
   );
   const toggle = (id: Tool, glyph: GlyphName, label: string, keys: string, on: boolean, run: () => unknown, disabled = false) => (
@@ -283,6 +284,10 @@ function Toolbar({ tab }: { tab: Tab }) {
       ["trash", icon("trash", "trash", t("trash"), "Delete", () => askTrash(tab.id), none || busy.value)],
     ],
     [
+      ["compare-folders", icon("compare-folders", "folder", t("compareFolders"), "", () => chooseFolders(tab), busy.value, true)],
+      ["compare-contents", icon("compare-contents", "compare", t("compareContents"), "Ctrl+Shift+D", () => compareContents(tab), busy.value, true)],
+    ],
+    [
       ["sort", picker("sort", "sort", t("sort"), (anchor) => openSort(anchor, tab.id), pc)],
       ["view", picker("view", "details", t("view"), openView)],
       [
@@ -308,7 +313,7 @@ function Toolbar({ tab }: { tab: Tab }) {
     [["palette", icon("palette", "palette", t("palette"), "Ctrl+Shift+P", togglePalette)]],
   ];
   // The panes and the app's own commands go to the right end of their own line.
-  const RIGHT = 3;
+  const RIGHT = 4;
   const shown = groups
     .map((g, i) => ({ right: i >= RIGHT, panes: i === RIGHT, tools: g.filter(([tool]) => !hidden.has(tool)).map(([, el]) => el) }))
     .filter((g) => g.tools.length);
@@ -835,7 +840,7 @@ function shortcuts(e: KeyboardEvent) {
   };
   const onFiles: Record<string, () => unknown> = {
     F2: () => startRename(id),
-    "C-S-d": () => compareSelection(tab),
+    "C-S-d": () => compareContents(tab),
     Delete: () => askTrash(id),
     "C-d": () => askTrash(id),
     "C-S-c": () => copyPaths(id),

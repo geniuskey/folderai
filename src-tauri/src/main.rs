@@ -1584,6 +1584,21 @@ struct Compared {
     summary: folder_sync::Summary,
 }
 
+/// Check both typed paths before changing either pane.
+#[tauri::command]
+async fn compare_roots(app: State<'_, Shared>, left: String, right: String) -> Result<[PathKey; 2]> {
+    pool(app, move |_| {
+        let left = paths::parse_user_path(&left)?;
+        let right = paths::parse_user_path(&right)?;
+        if !left.is_absolute() || !right.is_absolute() {
+            return Err(Code::InvalidPath.into());
+        }
+        folder_sync::validate_roots(&left, &right)?;
+        Ok([PathKey(left), PathKey(right)])
+    })
+    .await
+}
+
 /// Compares two folders as job `job`, which can be followed and cancelled.
 #[tauri::command]
 async fn compare_folders(
@@ -2453,6 +2468,7 @@ fn main() {
             rebase,
             create_shortcuts,
             plan_paste,
+            compare_roots,
             compare_folders,
             compare_view,
             compare_results,

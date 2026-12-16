@@ -73,8 +73,8 @@ export function CompareBar() {
         aria-label={t("compareBy")} value={now.options.by} disabled={!idle}
         onChange={(e) => setCompareOptions({ ...now.options, by: e.currentTarget.value as "time" | "content" })}
       >
-        <option value="time">{t("compareByTime")}</option>
         <option value="content">{t("compareByContent")}</option>
+        <option value="time">{t("compareByTime")}</option>
       </select>
       <label class="check" title={t("compareIgnoreHourHelp")}>
         <input

@@ -37,6 +37,7 @@ export const GROUPS: readonly GroupBy[] = ["name", "modified", "created", "type"
 export const TOOL_GROUPS = {
   toolbarNavigation: ["back", "forward", "up", "refresh"],
   toolbarEditing: ["cut", "copy", "paste", "rename", "trash"],
+  toolbarComparison: ["compare-folders", "compare-contents"],
   toolbarView: ["sort", "view"],
   toolbarPanes: ["analyze", "toggle-preview", "toggle-explorer", "toggle-assistant"],
 } as const;

@@ -19,7 +19,7 @@ import { imageConversionMenu } from "./ImageConversion";
 import { ARCHIVES, imageLabel, isArchive, previewKind, previewSource } from "../preview";
 import { layout, setLayout } from "../layout";
 import { promptMemo, tagItems } from "../tags";
-import { canCompareSelection, compareFirst, comparePair, compareSelection, compareWith } from "../folderCompare";
+import { canCompareSelection, chooseFolders, compareFirst, comparePair, compareSelection, compareWith } from "../folderCompare";
 import { shortcut } from "../os";
 import { fileManager, MAC, WINDOWS } from "../os";
 
@@ -327,6 +327,7 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null, first: Item
             { label: t("newMenu"), icon: "add" as const, sub: () => newItems(id), line: true },
             { label: t("openTerminal"), icon: "terminal" as const, run: () => openTerminal(id), line: true },
             ...(WINDOWS ? [] : [{ label: t(fileManager(false)), icon: "open" as const, run: () => openInFileManager(id) }]),
+            { label: t("compareFolders"), icon: "compare" as const, run: () => chooseFolders(tab) },
             { label: t("ruleForFolder"), icon: "list" as const, run: () => openRules({ folder: tab.path }) },
             ...last,
           ]
@@ -344,7 +345,7 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null, first: Item
     label: t("quickLook"), icon: "preview", keys: settings.peek()?.spaceQuickLook ? "Space" : undefined, run: () => openQuickLook(id),
   });
   if (tab && canCompareSelection(tab)) {
-    open.push({ label: t("compareSelected"), icon: "compare", keys: "Ctrl+Shift+D", run: () => compareSelection(tab) });
+    open.push({ label: t(row.folder ? "compareFolders" : "compareContents"), icon: "compare", keys: "Ctrl+Shift+D", run: () => compareSelection(tab) });
   }
   if (one && row.kind !== "link") {
     const other = compareFirst.peek();
