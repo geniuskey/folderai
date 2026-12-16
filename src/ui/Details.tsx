@@ -18,13 +18,13 @@ const SETTLE = 60;
 
 /** The row at a position in a listing, once the position has settled. */
 export function useRow(listing: number | null, index: number | null): Row | null {
-  const [row, setRow] = useState<Row | null>(null);
+  const [loaded, setLoaded] = useState<{ listing: number; row: Row } | null>(null);
   useEffect(() => {
-    if (listing === null || index === null) return setRow(null);
+    if (listing === null || index === null) return setLoaded(null);
     let dropped = false;
     const timer = setTimeout(() => {
       api.listPage(listing, index, 1, null).then(
-        ([found]) => !dropped && setRow(found ?? null),
+        ([row]) => !dropped && setLoaded(row ? { listing, row } : null),
         () => {
           // The listing was replaced, and the new one comes with its own row.
         },
@@ -35,7 +35,9 @@ export function useRow(listing: number | null, index: number | null): Row | null
       clearTimeout(timer);
     };
   }, [listing, index]);
-  return row;
+  // The previous preview's controls must not act on the old file while
+  // the new selection is waiting for its row.
+  return loaded?.listing === listing && loaded.row.index === index ? loaded.row : null;
 }
 
 /** At most this many selected rows are read to add up their sizes. */
