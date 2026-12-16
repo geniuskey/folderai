@@ -524,8 +524,8 @@ async fn image_info(app: State<'_, Shared>, path: PathKey) -> Result<Option<Imag
 }
 
 #[tauri::command]
-async fn preview_text(app: State<'_, Shared>, path: PathKey, force: bool) -> Result<file_preview::Text> {
-    pool(app, move |_| file_preview::text(&path.0, force)).await
+async fn preview_text(app: State<'_, Shared>, path: PathKey, force: bool, encoding: Option<String>) -> Result<file_preview::Text> {
+    pool(app, move |_| file_preview::text_in(&path.0, force, encoding.as_deref())).await
 }
 
 #[tauri::command]

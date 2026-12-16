@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  columnValues, compactJson, CONVERSIONS, invertCase, lineEnding, removeDuplicates, sameFormat, sentenceCase, SORTS, tabsToSpaces, whereFrom, withEnding,
+  columnValues, compactJson, CONVERSIONS, endingOf, invertCase, lineEnding, removeDuplicates, sameFormat, sentenceCase, SORTS, tabsToSpaces, whereFrom, withEnding,
 } from "./textEditing";
 
 describe("line endings", () => {
@@ -109,5 +109,15 @@ describe("conversions", () => {
     expect(compactJson('{\n  "a b": [1, 2],\n  "c": "x \\" y"\n}\n')).toBe('{"a b":[1,2],"c":"x \\" y"}');
     expect(compactJson('{ "url": "http://x" }')).toBe('{"url":"http://x"}');
     expect(compactJson('{ // note\n "a": 1 }')).toBeNull();
+  });
+});
+
+describe("endingOf", () => {
+  it("names the line ending a preview uses", () => {
+    expect(endingOf("a\r\nb\r\n")).toBe("CRLF");
+    expect(endingOf("a\nb")).toBe("LF");
+    expect(endingOf("a\rb")).toBe("CR");
+    expect(endingOf("a\r\nb\n")).toBe("mixed");
+    expect(endingOf("one line")).toBeNull();
   });
 });

@@ -14,6 +14,42 @@ export const ENCODINGS: Record<TextEncoding, string> = {
   cp949: "CP949", windows1252: "Windows-1252",
 };
 
+/**
+ * What a preview can be read as, by WHATWG name, grouped by script. `system`
+ * is the code page Windows uses for programs that are not Unicode.
+ */
+export const PREVIEW_ENCODINGS = [
+  ["unicode", ["UTF-8", "UTF-16LE", "UTF-16BE"]],
+  ["korean", ["EUC-KR"]],
+  ["japanese", ["Shift_JIS", "EUC-JP", "ISO-2022-JP"]],
+  ["chineseSimplified", ["GBK", "gb18030"]],
+  ["chineseTraditional", ["Big5"]],
+  ["western", ["windows-1252", "macintosh"]],
+  ["centralEuropean", ["windows-1250", "ISO-8859-2"]],
+  ["cyrillic", ["windows-1251", "KOI8-R", "KOI8-U", "IBM866"]],
+  ["greek", ["windows-1253"]],
+  ["turkish", ["windows-1254"]],
+  ["hebrew", ["windows-1255"]],
+  ["arabic", ["windows-1256"]],
+  ["baltic", ["windows-1257"]],
+  ["vietnamese", ["windows-1258"]],
+  ["thai", ["windows-874"]],
+] as const;
+
+export type EncodingGroup = (typeof PREVIEW_ENCODINGS)[number][0];
+
+/** How an encoding is called: Windows names CP949 for what the web calls EUC-KR. */
+export const encodingName = (name: string) =>
+  ({ "EUC-KR": "CP949 (EUC-KR)", "UTF-16LE": "UTF-16 LE", "UTF-16BE": "UTF-16 BE", gb18030: "GB18030", macintosh: "Mac Roman" })[name] ?? name;
+
+/** Which line ending a text uses, or `mixed`; nothing when it has a single line. */
+export function endingOf(text: string): "CRLF" | "LF" | "CR" | "mixed" | null {
+  const found = new Set(text.match(/\r\n|[\r\n]/g));
+  if (found.size > 1) return "mixed";
+  const [only] = found;
+  return only === undefined ? null : only === "\r\n" ? "CRLF" : only === "\n" ? "LF" : "CR";
+}
+
 /** The most frequent one, as a file can mix them. A file of one line takes the system's. */
 export function lineEnding(text: string, fallback: Ending = "\r\n"): Ending {
   const counts = new Map<Ending, number>();

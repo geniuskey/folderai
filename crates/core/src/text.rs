@@ -1,9 +1,16 @@
 //! Reading the bytes of a file as text, for search, preview and the assistant.
 
 use crate::platform;
-use encoding_rs::EUC_KR;
+use encoding_rs::{Encoding, EUC_KR, UTF_16BE, UTF_16LE, UTF_8};
 
 type Decoder = fn(&[u8]) -> Option<String>;
+
+/// The encoding a text was read in: an encoding's WHATWG name, such as
+/// `EUC-KR` for CP949, or [`SYSTEM`] for the system's code page.
+pub(crate) type Label = &'static str;
+
+/// The system's code page, as Windows reads it.
+pub(crate) const SYSTEM: Label = "system";
 
 /// Text never has NUL, and has few other control characters.
 pub(crate) fn looks_binary(bytes: &[u8]) -> bool {
@@ -22,12 +29,53 @@ pub(crate) fn is_utf16(bytes: &[u8]) -> bool {
 /// `None` if it does not look like text. When the bytes are `cut` from a
 /// longer file, a character they end in the middle of is left out.
 pub(crate) fn decode(bytes: &[u8], cut: bool) -> Option<String> {
+    detect(bytes, cut).map(|(text, _)| text)
+}
+
+/// Like [`decode`], and also which encoding it took the bytes to be in.
+pub(crate) fn detect(bytes: &[u8], cut: bool) -> Option<(String, Label)> {
     decode_with(bytes, cut, platform::is_korean_system() != Some(false))
+}
+
+/// The bytes in an encoding the user chose, by any of its WHATWG labels,
+/// even if they don't look like text. A byte order mark for it is left out,
+/// and so is a character the bytes end in the middle of if they are `cut`.
+/// `None` if no encoding goes by that label.
+pub(crate) fn decode_as(bytes: &[u8], cut: bool, label: &str) -> Option<(String, Label)> {
+    if label == SYSTEM {
+        let text = platform::ansi_text(bytes).or_else(|| cut.then(|| platform::ansi_text(&bytes[..bytes.len() - 1])).flatten());
+        return Some((text.unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned()), SYSTEM));
+    }
+    let encoding = Encoding::for_label(label.as_bytes())?;
+    // Text in UTF-16 without a byte order mark is read as it was asked for.
+    let mut decoder = encoding.new_decoder_with_bom_removal();
+    let mut text = String::with_capacity(decoder.max_utf8_buffer_length(bytes.len())?);
+    let _ = decoder.decode_to_string(bytes, &mut text, !cut);
+    Some((text, encoding.name()))
+}
+
+/// UTF-16 without a byte order mark, as some Windows tools write it: most
+/// characters are ASCII, so every other byte is NUL, and no other byte is.
+fn bomless_utf16(bytes: &[u8]) -> Option<&'static Encoding> {
+    let head = &bytes[..bytes.len().min(8192) & !1];
+    if head.len() < 4 {
+        return None;
+    }
+    let zeros = |odd: usize| head.iter().skip(odd).step_by(2).filter(|&&b| b == 0).count();
+    let (even, odd) = (zeros(0), zeros(1));
+    let pairs = head.len() / 2;
+    let encoding = match (even, odd) {
+        (0, n) if n * 2 >= pairs => UTF_16LE,
+        (n, 0) if n * 2 >= pairs => UTF_16BE,
+        _ => return None,
+    };
+    let (text, errors) = encoding.decode_without_bom_handling(&bytes[..bytes.len() & !1]);
+    (!errors && !looks_binary(text.as_bytes())).then_some(encoding)
 }
 
 /// Korean text in CP949 is tried before the system's code page on a Korean
 /// system, where they are the same, or where the code page is unknown.
-fn decode_with(bytes: &[u8], cut: bool, korean_first: bool) -> Option<String> {
+fn decode_with(bytes: &[u8], cut: bool, korean_first: bool) -> Option<(String, Label)> {
     let utf16 = |bytes: &[u8], unit: fn([u8; 2]) -> u16| {
         let units: Vec<u16> = bytes.as_chunks().0.iter().map(|b| unit(*b)).collect();
         let units = match units.last() {
@@ -37,25 +85,29 @@ fn decode_with(bytes: &[u8], cut: bool, korean_first: bool) -> Option<String> {
         String::from_utf16_lossy(units)
     };
     match bytes {
-        [0xff, 0xfe, rest @ ..] => return Some(utf16(rest, u16::from_le_bytes)),
-        [0xfe, 0xff, rest @ ..] => return Some(utf16(rest, u16::from_be_bytes)),
+        [0xff, 0xfe, rest @ ..] => return Some((utf16(rest, u16::from_le_bytes), UTF_16LE.name())),
+        [0xfe, 0xff, rest @ ..] => return Some((utf16(rest, u16::from_be_bytes), UTF_16BE.name())),
         _ => {}
     }
     let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
     if looks_binary(bytes) {
-        return None;
+        return bomless_utf16(bytes).and_then(|encoding| decode_as(bytes, cut, encoding.name()));
     }
     match std::str::from_utf8(bytes) {
-        Ok(text) => return Some(text.to_owned()),
-        Err(e) if cut && e.error_len().is_none() => return Some(String::from_utf8_lossy(&bytes[..e.valid_up_to()]).into_owned()),
+        Ok(text) => return Some((text.to_owned(), UTF_8.name())),
+        Err(e) if cut && e.error_len().is_none() => {
+            return Some((String::from_utf8_lossy(&bytes[..e.valid_up_to()]).into_owned(), UTF_8.name()));
+        }
         Err(_) => {}
     }
     let korean = |b: &[u8]| EUC_KR.decode_without_bom_handling_and_without_replacement(b).map(|t| t.into_owned());
-    let tries: [Decoder; 2] = [korean, platform::ansi_text];
+    let tries: [(Decoder, Label); 2] = [(korean, EUC_KR.name()), (platform::ansi_text, SYSTEM)];
     let tries = if korean_first { tries } else { [tries[1], tries[0]] };
     // CP949 characters are at most two bytes long.
-    let text = tries.iter().find_map(|f| f(bytes).or_else(|| cut.then(|| f(&bytes[..bytes.len() - 1])).flatten()));
-    Some(text.unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned()))
+    let text = tries.iter().find_map(|(f, label)| {
+        f(bytes).or_else(|| cut.then(|| f(&bytes[..bytes.len() - 1])).flatten()).map(|text| (text, *label))
+    });
+    Some(text.unwrap_or_else(|| (String::from_utf8_lossy(bytes).into_owned(), UTF_8.name())))
 }
 
 /// The start of a text, cut to a number of characters.
@@ -72,7 +124,7 @@ mod tests {
 
     #[test]
     fn encodings_are_told_apart() {
-        let decode = |b: &[u8]| decode_with(b, false, true);
+        let decode = |b: &[u8]| decode_with(b, false, true).map(|(text, _)| text);
         assert_eq!(decode(b"\xef\xbb\xbfa\xed\x95\x9c").as_deref(), Some("a한"));
         assert_eq!(decode(b"\xff\xfe\x5c\xd5").as_deref(), Some("한"));
         assert_eq!(decode(b"\xfe\xff\xd5\x5c\x00").as_deref(), Some("한"));
@@ -87,10 +139,40 @@ mod tests {
 
     #[test]
     fn a_cut_character_is_left_out() {
-        let cut = |b: &[u8]| decode_with(b, true, true);
+        let cut = |b: &[u8]| decode_with(b, true, true).map(|(text, _)| text);
         assert_eq!(cut(&CP949[..3]).as_deref(), Some("한"));
         assert_eq!(cut(&"가나".as_bytes()[..4]).as_deref(), Some("가"));
         assert_eq!(cut(&"\u{feff}a😀".encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>()[..6]).as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn the_encoding_read_is_named() {
+        let label = |b: &[u8]| decode_with(b, false, true).map(|(_, label)| label);
+        assert_eq!(label(b"a\r\nb"), Some("UTF-8"));
+        assert_eq!(label(CP949), Some("EUC-KR"));
+        assert_eq!(label(b"\xff\xfea\0"), Some("UTF-16LE"));
+    }
+
+    #[test]
+    fn utf16_without_a_byte_order_mark_is_found() {
+        let le: Vec<u8> = "key=값\r\n".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let be: Vec<u8> = "key=값\r\n".encode_utf16().flat_map(u16::to_be_bytes).collect();
+        assert_eq!(decode_with(&le, false, true), Some(("key=값\r\n".into(), "UTF-16LE")));
+        assert_eq!(decode_with(&be, false, true), Some(("key=값\r\n".into(), "UTF-16BE")));
+        assert_eq!(decode_with(&le[..7], true, true), Some(("key".into(), "UTF-16LE")));
+        assert_eq!(decode_with(b"MZ\x90\0\x03\0\0\0", false, true), None);
+    }
+
+    #[test]
+    fn text_is_read_in_a_chosen_encoding() {
+        assert_eq!(decode_as(CP949, false, "windows-949"), Some(("한글 문서".into(), "EUC-KR")));
+        // "日本" in Shift_JIS, then cut in the middle of a character.
+        assert_eq!(decode_as(b"\x93\xfa\x96\x7b", false, "shift_jis"), Some(("日本".into(), "Shift_JIS")));
+        assert_eq!(decode_as(b"\x93\xfa\x96", true, "shift_jis"), Some(("日".into(), "Shift_JIS")));
+        assert_eq!(decode_as(b"caf\xe9", false, "latin1"), Some(("café".into(), "windows-1252")));
+        assert_eq!(decode_as(b"\xef\xbb\xbfhi", false, "utf-8"), Some(("hi".into(), "UTF-8")));
+        assert_eq!(decode_as(b"h\0i\0", false, "utf-16le"), Some(("hi".into(), "UTF-16LE")));
+        assert_eq!(decode_as(b"hi", false, "nonsense"), None);
     }
 
     #[test]

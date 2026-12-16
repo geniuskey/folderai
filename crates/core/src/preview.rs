@@ -82,6 +82,9 @@ pub struct Text {
     pub truncated: bool,
     /// It does not look like text, so `text` is empty.
     pub binary: bool,
+    /// What it was read as: an encoding's WHATWG name, such as `EUC-KR` for
+    /// CP949, or `system` for the system's code page. Empty if binary.
+    pub encoding: String,
 }
 
 /// Opens a file to read, but never a folder, and never brings back contents
@@ -117,24 +120,38 @@ pub fn file_len(path: &Path) -> Result<u64> {
 /// The start of a file, as text. Unless `force`d, a file that does not look
 /// like text is left as it is.
 pub fn text(path: &Path, force: bool) -> Result<Text> {
+    text_in(path, force, None)
+}
+
+/// Like [`text`], in an `encoding` the user chose by one of its WHATWG
+/// labels, such as `shift_jis`, or `system` for the system's code page, and
+/// shown even if it does not look like text.
+pub fn text_in(path: &Path, force: bool, encoding: Option<&str>) -> Result<Text> {
     let (file, len) = open(path)?;
     let mut bytes = Vec::with_capacity(len.min(TEXT_LIMIT as u64 + 1) as usize);
     file.take(TEXT_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
     let truncated = bytes.len() > TEXT_LIMIT;
     bytes.truncate(TEXT_LIMIT);
-    Ok(match decode(&bytes, truncated, force) {
-        Some(text) => Text { text, truncated, binary: false },
-        None => Text { text: String::new(), truncated: false, binary: true },
+    let decoded = match encoding {
+        Some(label) => {
+            let (text, label) = crate::text::decode_as(&bytes, truncated, label).ok_or(Code::Unsupported)?;
+            Some((text.replace('\0', "\u{2400}"), label))
+        }
+        None => decode(&bytes, truncated, force),
+    };
+    Ok(match decoded {
+        Some((text, label)) => Text { text, truncated, binary: false, encoding: label.to_owned() },
+        None => Text { text: String::new(), truncated: false, binary: true, encoding: String::new() },
     })
 }
 
 /// Text in any encoding that `text::decode` knows. `None` if it does not
 /// look like text, unless `force`d.
-fn decode(bytes: &[u8], cut: bool, force: bool) -> Option<String> {
-    crate::text::decode(bytes, cut).or_else(|| {
+fn decode(bytes: &[u8], cut: bool, force: bool) -> Option<(String, crate::text::Label)> {
+    crate::text::detect(bytes, cut).or_else(|| {
         let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
         // NUL would end the text in some places, so it shows as a symbol.
-        force.then(|| String::from_utf8_lossy(bytes).replace('\0', "\u{2400}"))
+        force.then(|| (String::from_utf8_lossy(bytes).replace('\0', "\u{2400}"), "UTF-8"))
     })
 }
 
@@ -370,6 +387,11 @@ mod tests {
         assert_eq!((forced.text.as_str(), forced.binary), ("MZ\u{fffd}\u{2400}\u{3}\u{2400}\u{2400}\u{2400}", false));
         assert_eq!(file("empty.txt", b"").text, "");
         assert!(text(dir.path(), false).is_err());
+        let sjis = dir.path().join("sjis.txt");
+        fs::write(&sjis, b"\x93\xfa\x96\x7b\r\n").unwrap();
+        let chosen = text_in(&sjis, false, Some("shift_jis")).unwrap();
+        assert_eq!((chosen.text.as_str(), chosen.encoding.as_str()), ("日本\r\n", "Shift_JIS"));
+        assert!(text_in(&sjis, false, Some("nonsense")).is_err());
     }
 
     #[test]

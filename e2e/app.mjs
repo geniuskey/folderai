@@ -47,6 +47,9 @@ fs.writeFileSync(path.join(web, "사이트", "style.css"), "h1 { color: rgb(255,
 fs.writeFileSync(path.join(web, "사이트", "그림", "점.png"), Buffer.from(RED_DOT, "base64"));
 fs.writeFileSync(path.join(web, "밖.png"), Buffer.from(RED_DOT, "base64"));
 fs.writeFileSync(path.join(web, "메모 편집.txt"), "b\r\na\r\n");
+// "한글 문서" in CP949 with Windows line ends, and "日本語" in Shift_JIS.
+fs.writeFileSync(path.join(web, "한글 cp949.txt"), Buffer.from("c7d1b1db20b9aebcad0d0a0d0a", "hex"));
+fs.writeFileSync(path.join(web, "japanese.txt"), Buffer.from("93fa967b8cea0d0a", "hex"));
 
 // A stub that speaks the OpenAI protocol, for the AI settings to list its model.
 const stub = http.createServer((req, res) => {
@@ -712,6 +715,24 @@ try {
     await page.locator(".preview-pane pre code", { hasText: "안녕 페이지" }).waitFor();
     await page.click("#preview-html-source");
     await frame.locator("h1").waitFor();
+    await page.click("#close-preview");
+    await page.locator(".preview-pane").waitFor({ state: "detached" });
+    await go(root);
+  });
+
+  await step("text previews name their encoding and line ends, and read again in another encoding", async () => {
+    await go(web);
+    await choose("한글 cp949.txt");
+    await page.click("#toggle-preview");
+    await page.locator(".preview-pane pre code", { hasText: "한글 문서" }).waitFor();
+    await page.locator(".preview-pane .preview-bar", { hasText: "CRLF" }).waitFor();
+    assert.match(await page.locator("#preview-encoding option:checked").textContent(), /CP949/);
+    await choose("japanese.txt");
+    await page.selectOption("#preview-encoding", "Shift_JIS");
+    await page.locator(".preview-pane pre code", { hasText: "日本語" }).waitFor();
+    await shot("preview-encoding-ko");
+    await page.selectOption("#preview-encoding", "");
+    await page.locator(".preview-pane pre code", { hasText: "日本語" }).waitFor({ state: "detached" });
     await page.click("#close-preview");
     await page.locator(".preview-pane").waitFor({ state: "detached" });
     await go(root);

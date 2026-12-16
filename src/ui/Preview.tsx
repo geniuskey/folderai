@@ -24,6 +24,8 @@ import { openAt, openMenu } from "./Menu";
 import { ArchiveList, FolderList } from "./PreviewList";
 import { Splitter } from "./Splitter";
 import { DataPreview, LogPreview } from "./DataPreview";
+import { encodingName, endingOf, PREVIEW_ENCODINGS } from "../textEditing";
+import { WINDOWS } from "../os";
 import { endTextEdit, startTextEdit, TextEditor, textEdit } from "./TextEditor";
 import { TableEditor } from "./TableEditor";
 import { AiTools, useDocumentFind } from "./PreviewTools";
@@ -711,6 +713,9 @@ function TextReader({ row, tab, force, quick = false }: { row: Row; tab: number;
   const kind = viewKind(row);
   const [source, setSource] = useState(false);
   const [hex, setHex] = useState(false);
+  /** Chosen by the user for this file; otherwise the one it looks to be in. */
+  const [encoding, setEncoding] = useState<{ path: string; name: string } | null>(null);
+  const chosen = encoding?.path === row.path ? encoding.name : undefined;
   const rich = kind === "markdown" || kind === "json";
   const json = useMemo(() => {
     if (!text || kind !== "json" || text.truncated) return undefined;
@@ -731,14 +736,15 @@ function TextReader({ row, tab, force, quick = false }: { row: Row; tab: number;
   const find = useDocumentFind(root, code, tab);
   useEffect(() => {
     let dropped = false;
-    api.previewText(row.path, force).then(
+    api.previewText(row.path, force, chosen).then(
       (found) => !dropped && setText(found),
       (e) => !dropped && setError(errorText(asError(e).code)),
     );
     return () => {
       dropped = true;
     };
-  }, [row.path, force]);
+  }, [row.path, force, chosen]);
+  const ending = useMemo(() => (text && !text.binary ? endingOf(text.text) : null), [text]);
 
   if (error) return <Big row={row} note={error} />;
   if (!text) return <p class="preview-empty muted">{t("loading")}</p>;
@@ -756,6 +762,15 @@ function TextReader({ row, tab, force, quick = false }: { row: Row; tab: number;
     {!rich && code?.language && <span id={quick ? undefined : "preview-language"} class="preview-language muted">{code.language}</span>}
     {text.truncated && <span class="note">{t("previewTruncated", bytes(TEXT_LIMIT))}</span>}
     <span class="grow" />
+    {ending && (
+      <span class="preview-language muted" title={t("previewEnding", ending === "mixed" ? t("previewEndingMixed") : ending)}>
+        {ending === "mixed" ? t("previewEndingMixed") : ending}
+      </span>
+    )}
+    <EncodingPicker
+      id={quick ? undefined : "preview-encoding"} detected={text.encoding} chosen={chosen}
+      onPick={(name) => setEncoding(name ? { path: row.path, name } : null)}
+    />
     {!quick && (
       <button
         id="preview-edit-text" class="text-edit-button" title={t("textEditorTitle")}
@@ -788,6 +803,29 @@ function TextReader({ row, tab, force, quick = false }: { row: Row; tab: number;
         </pre>
       </>}
     </div>
+  );
+}
+
+/** Shows what a text was read as, and reads it again in another encoding. */
+function EncodingPicker({ id, detected, chosen, onPick }: {
+  id?: string; detected: string; chosen?: string; onPick: (name: string | null) => void;
+}) {
+  const name = (encoding: string) => (encoding === "system" ? t("previewEncodingSystem") : encodingName(encoding));
+  const known = detected === "system" || PREVIEW_ENCODINGS.some(([, names]) => (names as readonly string[]).includes(detected));
+  return (
+    <select
+      id={id} class="preview-encoding" aria-label={t("previewEncoding")} title={t("previewEncodingPick")}
+      value={chosen ? detected : ""} onChange={(e) => onPick(e.currentTarget.value || null)}
+    >
+      <option value="">{chosen ? t("previewEncodingAuto") : `${name(detected)} · ${t("previewEncodingAuto")}`}</option>
+      {WINDOWS && <option value="system">{t("previewEncodingSystem")}</option>}
+      {!known && chosen && <option value={detected}>{detected}</option>}
+      {PREVIEW_ENCODINGS.map(([group, names]) => (
+        <optgroup key={group} label={t(`enc_${group}`)}>
+          {names.map((n) => <option key={n} value={n}>{name(n)}</option>)}
+        </optgroup>
+      ))}
+    </select>
   );
 }
 

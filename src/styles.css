@@ -969,6 +969,7 @@ textarea.secret:not(:focus) { -webkit-text-security: disc; }
 .find-text mark { background: rgb(240 170 0 / 0.45); color: inherit; border-radius: 2px; }
 .preview-bar .icon[aria-pressed="true"] { background: var(--press); }
 .preview-language { font-size: 11px; white-space: nowrap; }
+.preview-bar .preview-encoding { flex: none; max-width: 18em; min-height: 0; padding: 1px 6px; font-size: 11px; }
 .quick-look-backdrop { position: fixed; z-index: 18; inset: 0; display: grid; place-items: center; padding: 32px; background: rgb(0 0 0 / 0.35); }
 .quick-look {
   display: flex; flex-direction: column; width: min(1100px, 100%); height: min(820px, 100%); overflow: hidden;

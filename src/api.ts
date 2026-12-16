@@ -105,7 +105,8 @@ export type PreviewSettings = {
   /** Files of unknown types are shown as text if they look like text. */
   sniffText: boolean;
 };
-export type TextPreview = { text: string; truncated: boolean; binary: boolean };
+/** `encoding` is a WHATWG name, or `system` for the Windows code page; empty if binary. */
+export type TextPreview = { text: string; truncated: boolean; binary: boolean; encoding: string };
 export type TextEncoding = "utf8" | "utf8Bom" | "utf16Le" | "utf16Be" | "cp949" | "windows1252";
 export type EditableText = { text: string; encoding: TextEncoding; revision: string };
 /** Read from the file's header. `bits` is per pixel, over all channels. */
@@ -617,7 +618,8 @@ export const api = {
   installedApps: (refresh = false) => invoke<InstalledApp[]>("installed_apps", { refresh }),
   launchInstalledApp: (id: string) => invoke<void>("launch_installed_app", { id }),
   /** With `force`, shows even a file that does not look like text. */
-  previewText: (path: PathKey, force: boolean) => invoke<TextPreview>("preview_text", { path, force }),
+  /** In `encoding`, a WHATWG label, rather than the one it looks to be in. */
+  previewText: (path: PathKey, force: boolean, encoding?: string) => invoke<TextPreview>("preview_text", { path, force, encoding }),
   previewWindow: (path: PathKey, offset: number, length: number) => invoke<ArrayBuffer>("preview_window", { path, offset, length }),
   sqliteSample: (path: PathKey, table: string | null, offset: number) => invoke<{
     tables: string[]; columns: [string, string][]; rows: string[][]; more: boolean;
