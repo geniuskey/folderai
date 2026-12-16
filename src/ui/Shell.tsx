@@ -12,7 +12,7 @@ import type { Tool, View } from "../layout";
 import {
   active, activeId, address, fail, openInCode, openTerminal, panes, showChanged, analyzing, askTrash, asError, busy, clipboard, closeTab, copyPaths, createFolder, cycleTab, dialog,
   driveName, editAddress, favorites, getTab, goBack, goForward, goToText, goUp, inFolder, job, navigate, newTab, newWindow, onAppFavorites, onDrives, paste, serverAddress, serverOf,
-  listShares, openNetwork, placeName, reload, reopenTab, revealInTree, selectAll, settings, shellMenu, shownDrives, showProperties, startRename, subfolders, tabs,
+  listShares, openNetwork, placeName, reload, reopenTab, revealInTree, selectAll, settings, shellMenu, shownDrives, showProperties, startRename, subfolders, comparisons, comparisonId, selectTab, tabIds, guardWindow,
   tabTitle, THIS_PC, toast, toClipboard, toggleAnalysis, toggleAssistant, toggleFullscreen, travel, undo, openHelp,
   settingsPane, toggleSettings,
 } from "../store";
@@ -25,7 +25,7 @@ import type { GlyphName } from "./Icon";
 import { JobPanel } from "./JobPanel";
 import { dropDown, dropDownLater, Menu, openAt, openClipHistory, openSort, openView } from "./Menu";
 import type { Item } from "./commands";
-import { Analysis, AppFavorites, Assistant, Diagnosis, Dialogs, Palette, PreviewPane, SettingsPane } from "./lazy";
+import { Analysis, AppFavorites, Assistant, Diagnosis, Dialogs, FileCompare, Palette, PreviewPane, SettingsPane } from "./lazy";
 import { QuickLook } from "./QuickLook";
 import { FileWorkflows } from "./FileWorkflows";
 import { ImageConversion } from "./ImageConversion";
@@ -45,10 +45,20 @@ import { flyToPane } from "../motion";
 export function Shell() {
   const tab = active();
 
+  const comparison = comparisons.value.find(x => x.id === comparisonId.value);
+  useEffect(guardWindow, []);
   useEffect(followSplit, []);
   useEffect(followCompare, []);
 
   useEffect(() => {
+    // Monaco consumes tab shortcuts before they reach the window.
+    const beforeEditor = (e: KeyboardEvent) => {
+      if (!comparisonId.peek() || dialog.peek() || !(e.ctrlKey || e.metaKey) || e.altKey ||
+          !/^(Tab|[tTnNwW1-9])$/.test(e.key)) return;
+      shortcuts(e);
+      if (e.defaultPrevented) e.stopPropagation();
+    };
+    window.addEventListener("keydown", beforeEditor, true);
     window.addEventListener("keydown", shortcuts);
     const menu = (e: Event) => {
       if (!(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) e.preventDefault();
@@ -56,6 +66,7 @@ export function Shell() {
     window.addEventListener("contextmenu", menu);
     window.addEventListener("mouseup", sideButtons);
     return () => {
+      window.removeEventListener("keydown", beforeEditor, true);
       window.removeEventListener("keydown", shortcuts);
       window.removeEventListener("contextmenu", menu);
       window.removeEventListener("mouseup", sideButtons);
@@ -63,7 +74,7 @@ export function Shell() {
   }, []);
 
   const appTitle = import.meta.env.DEV ? "FolderAI Dev" : "FolderAI";
-  const title = tab?.place ? `${tabTitle(tab)} - ${appTitle}` : appTitle;
+  const title = comparison ? `${comparison.files.map(f => f.name).join(" ↔ ")} - ${appTitle}` : tab?.place ? `${tabTitle(tab)} - ${appTitle}` : appTitle;
   useEffect(() => {
     document.title = title;
     getCurrentWindow().setTitle(title).catch(() => {});
@@ -96,22 +107,28 @@ export function Shell() {
       }}
     >
       <TabBar />
-      <Toolbar tab={tab} />
-      {sidebar && <Sidebar tab={tab} />}
-      {panes.value ? (
-        <SplitView ids={panes.value} />
-      ) : (
-        <main class={analysis ? "main split" : "main"}>
-          {launcher ? <AppFavorites key={`apps-${tab.id}`} /> : pc ? <Drives tab={tab} />
-            : <FileList key={`list-${tab.id}`} tab={tab} />}
-          {analysis && <Analysis key={`analysis-${tab.id}`} tab={tab} />}
-        </main>
-      )}
-      {!launcher && previewPane && <PreviewPane key={`preview-${tab.id}`} tab={tab} />}
-      {!launcher && !previewPane && detailsPane && <DetailsPane key={`details-${tab.id}`} tab={tab} />}
-      {!launcher && assistant && <Assistant key={`assistant-${tab.id}`} tab={tab} />}
-      {settingsPane.value && <SettingsPane key={settingsPane.value.n} page={settingsPane.value.page} />}
-      {status && <StatusBar tab={tab} />}
+      {comparisons.value.map(x => <section class="comparison file-comparison" key={x.id}
+        role="tabpanel" aria-label={t("compareFiles")} hidden={x !== comparison}>
+        <FileCompare tab={x} />
+      </section>)}
+      {!comparison && <>
+        <Toolbar tab={tab} />
+        {sidebar && <Sidebar tab={tab} />}
+        {panes.value ? (
+          <SplitView ids={panes.value} />
+        ) : (
+          <main class={analysis ? "main split" : "main"}>
+            {launcher ? <AppFavorites key={`apps-${tab.id}`} /> : pc ? <Drives tab={tab} />
+              : <FileList key={`list-${tab.id}`} tab={tab} />}
+            {analysis && <Analysis key={`analysis-${tab.id}`} tab={tab} />}
+          </main>
+        )}
+        {!launcher && previewPane && <PreviewPane key={`preview-${tab.id}`} tab={tab} />}
+        {!launcher && !previewPane && detailsPane && <DetailsPane key={`details-${tab.id}`} tab={tab} />}
+        {!launcher && assistant && <Assistant key={`assistant-${tab.id}`} tab={tab} />}
+        {settingsPane.value && <SettingsPane key={settingsPane.value.n} page={settingsPane.value.page} />}
+        {status && <StatusBar tab={tab} />}
+      </>}
       {toast.value && <div class="toast" role="alert">{toast.value}</div>}
       <JobPanel />
       {!job.value && <UpdateNotice />}
@@ -746,7 +763,7 @@ function sideButtons(e: MouseEvent) {
   const tab = active();
   if (!tab || (e.button !== 3 && e.button !== 4)) return;
   e.preventDefault();
-  if (!dialog.peek()) void (e.button === 3 ? goBack(tab.id) : goForward(tab.id));
+  if (!dialog.peek() && !comparisonId.peek()) void (e.button === 3 ? goBack(tab.id) : goForward(tab.id));
 }
 
 /** Windows Explorer's shortcuts. Text fields and dialogs keep their own. */
@@ -761,26 +778,29 @@ function shortcuts(e: KeyboardEvent) {
   const key = digit ?? (e.key.length === 1 ? e.key.toLowerCase() : e.key);
   const combo = `${ctrl ? "C-" : ""}${e.altKey ? "A-" : ""}${e.shiftKey ? "S-" : ""}${key}`;
   const id = tab.id;
-  const anywhere: Record<string, () => unknown> = {
+  const tabKeys: Record<string, () => unknown> = {
     "C-t": () => newTab(),
     "C-S-t": () => reopenTab(),
     "C-n": () => newWindow(),
-    "C-w": () => closeTab(id),
+    "C-w": () => closeTab(comparisonId.peek() ?? id),
     ...Object.fromEntries(
       Array.from({ length: 9 }, (_, i) => [`C-${i + 1}`, () => {
         // As in browsers, 9 is always the last one.
-        const tab = i === 8 ? tabs.peek().at(-1) : tabs.peek()[i];
-        if (tab) activeId.value = tab.id;
+        const target = tabIds().at(i === 8 ? -1 : i);
+        if (target !== undefined) selectTab(target);
       }]),
     ),
     "C-Tab": () => cycleTab(1),
     "C-S-Tab": () => cycleTab(-1),
+    F11: toggleFullscreen,
+  };
+  const anywhere: Record<string, () => unknown> = {
+    ...tabKeys,
     "C-l": () => editAddress(id),
     "A-d": () => editAddress(id),
     F4: () => editAddress(id),
     F5: () => reload(id, undefined, true),
     F1: openHelp,
-    F11: toggleFullscreen,
     "C-r": () => reload(id, undefined, true),
     "A-ArrowLeft": () => goBack(id),
     "A-ArrowRight": () => goForward(id),
@@ -839,7 +859,7 @@ function shortcuts(e: KeyboardEvent) {
   // (or no specific control) may start an operation on files.
   const target = e.target as HTMLElement;
   const filesFocused = !onAppFavorites(tab) && !typing && (target === document.body || target.closest?.(".list") !== null);
-  const run = anywhere[combo] ?? (filesFocused ? onFiles[combo] : undefined);
+  const run = comparisonId.peek() ? tabKeys[combo] : anywhere[combo] ?? (filesFocused ? onFiles[combo] : undefined);
   if (!run || (dialog.peek() && combo !== "F1" && combo !== "F5" && combo !== "C-r")) return;
   e.preventDefault();
   if (!dialog.peek() || combo === "F1") void run();

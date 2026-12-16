@@ -4,14 +4,17 @@ import CssWorker from "monaco-editor/esm/vs/language/css/css.worker?worker";
 import HtmlWorker from "monaco-editor/esm/vs/language/html/html.worker?worker";
 import JsonWorker from "monaco-editor/esm/vs/language/json/json.worker?worker";
 import TypeScriptWorker from "monaco-editor/esm/vs/language/typescript/ts.worker?worker";
-import type { Row } from "../api";
+import type { ComparedFile, Row } from "../api";
 import { guessLanguage, normalize } from "../highlight";
 import { locale, t } from "../i18n";
 import type { Key } from "../i18n";
 import { MAC, WINDOWS } from "../os";
 import {
-  columnValues, compactJson, CONVERSIONS, invertCase, removeDuplicates, sentenceCase, SORTS, tabsToSpaces, whereFrom,
+  columnValues, compactJson, CONVERSIONS, endingOf, invertCase, lineEnding, removeDuplicates, sentenceCase, SORTS, tabsToSpaces, whereFrom, withEnding,
 } from "../textEditing";
+import CompareWorker from "../compare.worker?worker";
+import type { Rules } from "../compareRules";
+import { blockEdits, editEndings, lineRange, type Change, type Column as Side } from "../lineCompare";
 import type { Column, Conversion } from "../textEditing";
 
 self.MonacoEnvironment = {
@@ -497,13 +500,17 @@ const FOUND: monaco.editor.IModelDecorationOptions = {
   stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
 };
 
-export function createEditor(host: HTMLElement, row: Row, contents: string, options: Options, label: string, ui: Ui) {
+function languageOf(row: ComparedFile, contents: string) {
   const guessed = guessLanguage(row.name, row.ext, contents).lang;
   const modes = monaco.languages.getLanguages();
   const filename = row.name.toLowerCase();
-  const language = modes.find((mode) => mode.filenames?.some((name) => name.toLowerCase() === filename))
+  return modes.find((mode) => mode.filenames?.some((name) => name.toLowerCase() === filename))
     ?? modes.find((mode) => mode.extensions?.includes(`.${row.ext}`))
     ?? modes.find((mode) => mode.id === guessed || mode.aliases?.some((name) => name.toLowerCase() === guessed));
+}
+
+export function createEditor(host: HTMLElement, row: Row, contents: string, options: Options, label: string, ui: Ui) {
+  const language = languageOf(row, contents);
   const model = monaco.editor.createModel(normalize(contents), language?.id ?? "plaintext");
   model.setEOL(monaco.editor.EndOfLineSequence.LF);
   const dark = matchMedia("(prefers-color-scheme: dark)");
@@ -637,56 +644,206 @@ export function createEditor(host: HTMLElement, row: Row, contents: string, opti
   };
 }
 
-/** Two read-only views. Changes are applied explicitly by the comparison
- * toolbar, so a click or a keystroke in either view cannot edit a file. */
-export function createComparison(host: HTMLElement, fontSize: number, update: (changes: monaco.editor.ILineChange[]) => void,
-  pick: (side: 0 | 1, line: number) => void) {
+/** Keep mixed line endings outside Monaco's LF-only buffer, including across undo. */
+function compareDocument(file: ComparedFile, contents: string, other: string) {
+  const model = monaco.editor.createModel(normalize(contents), languageOf(file, contents)?.id ?? "plaintext");
+  model.setEOL(monaco.editor.EndOfLineSequence.LF);
+  const ending = lineEnding(contents, lineEnding(other, "\n"));
+  const token = (value: string) => value === "\r\n" ? "W" : value;
+  let separators = endingOf(contents) === "mixed" ? contents.match(/\r\n?|\n/g)!.map(token).join("") : undefined;
+  let baseline = separators;
+  let saved = model.getAlternativeVersionId();
+  const history = new Map<number, string>();
+  if (separators !== undefined) history.set(saved, separators);
+  model.onDidChangeContent(e => {
+    if (separators === undefined) return;
+    const version = model.getAlternativeVersionId();
+    separators = history.get(version) ?? editEndings(separators, e.changes, token(ending));
+    history.set(version, separators);
+  });
+  return {
+    model,
+    dirty: () => saved !== model.getAlternativeVersionId(),
+    remember() {
+      saved = model.getAlternativeVersionId();
+      baseline = separators;
+    },
+    reset() {
+      separators = baseline;
+      if (baseline !== undefined) history.set(model.getAlternativeVersionId(), baseline);
+      saved = model.getAlternativeVersionId();
+    },
+    text() {
+      const text = model.getValue();
+      if (separators === undefined) return withEnding(text, ending);
+      let i = 0;
+      return text.replace(/\n/g, () => {
+        const code = separators![i++];
+        return code === "W" ? "\r\n" : code ?? ending;
+      });
+    },
+  };
+}
+
+type CompareEvents = {
+  update: (changes: Change[] | undefined, limited?: boolean) => void;
+  edit: (dirty: boolean[]) => void;
+  pick: (side: Side, line: number) => void;
+  focus: (side: Side) => void;
+};
+const sides = [0, 1] as const;
+
+export function createComparison(host: HTMLElement, fontSize: number, files: ComparedFile[], texts: string[], events: CompareEvents) {
   const dark = matchMedia("(prefers-color-scheme: dark)");
   const theme = () => monaco.editor.setTheme(dark.matches ? "vs-dark" : "vs");
   theme();
   dark.addEventListener("change", theme);
   const diff = monaco.editor.createDiffEditor(host, {
-    automaticLayout: true, readOnly: true, renderSideBySide: true, useInlineViewWhenSpaceIsLimited: false,
-    renderMarginRevertIcon: false, renderGutterMenu: false, ignoreTrimWhitespace: false,
+    automaticLayout: true, originalEditable: true, renderSideBySide: true, useInlineViewWhenSpaceIsLimited: false,
+    renderMarginRevertIcon: false, renderGutterMenu: false, ignoreTrimWhitespace: false, enableSplitViewResizing: false,
     fontSize, fontFamily: "Cascadia Mono, Consolas, Menlo, monospace", lineNumbersMinChars: 3,
     scrollBeyondLastLine: false, minimap: { enabled: false }, folding: false, renderControlCharacters: true,
+    maxFileSize: 32, maxComputationTime: 10000, renderOverviewRuler: true, renderValidationDecorations: "off",
   });
-  const models = [monaco.editor.createModel("", "plaintext"), monaco.editor.createModel("", "plaintext")];
+  const docs = sides.map(i => compareDocument(files[i], texts[i], texts[1 - i]));
   const views = [diff.getOriginalEditor(), diff.getModifiedEditor()];
-  const marks = views.map((view, i) => {
-    view.onMouseDown(e => {
-      if (e.target.position) pick(i === 0 ? 0 : 1, e.target.position.lineNumber);
+  const marks = views.map(view => view.createDecorationsCollection());
+  const important = views.map(view => view.createDecorationsCollection());
+  let rules: Rules | undefined;
+  let worker: Worker | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let available: Change[] | undefined;
+  const update = (list?: Change[], limited = false) => {
+    available = list;
+    events.update(list, limited);
+    sides.forEach(i => {
+      marks[i].clear();
+      important[i].set(rules && list ? list.flatMap(c => {
+        const [a, b] = lineRange(c, i);
+        return a === b ? [] : [{
+          range: new monaco.Range(a + 1, 1, b, 1),
+          options: { isWholeLine: true, className: i ? "compare-insert" : "compare-remove" },
+        }];
+      }) : []);
     });
-    return view.createDecorationsCollection();
+  };
+  const stop = () => {
+    clearTimeout(timer);
+    worker?.terminate();
+    worker = undefined;
+  };
+  const recompute = () => {
+    stop();
+    update();
+    if (!rules) return;
+    timer = setTimeout(() => {
+      const task = worker = new CompareWorker();
+      task.onmessage = e => {
+        if (worker !== task) return;
+        stop();
+        update(e.data, !e.data);
+      };
+      task.onerror = () => {
+        if (worker !== task) return;
+        stop();
+        update(undefined, true);
+      };
+      task.postMessage({ texts: docs.map(d => d.model.getValue()), rules });
+    }, 160);
+  };
+  const dirty = () => events.edit(docs.map(d => d.dirty()));
+  sides.forEach(i => {
+    const view = views[i];
+    view.onDidFocusEditorText(() => events.focus(i));
+    view.onMouseDown(e => {
+      if (e.target.position) events.pick(i, e.target.position.lineNumber);
+    });
+    docs[i].model.onDidChangeContent(() => { dirty(); recompute(); });
   });
   diff.onDidUpdateDiff(() => {
+    if (rules) return;
     const changes = diff.getLineChanges();
-    if (changes) update(changes);
+    if (!changes) return;
+    // A background result for the version before a multiline edit can
+    // arrive while the next diff is being calculated.
+    const last = changes.at(-1);
+    const remaining = sides.map(i => docs[i].model.getLineCount() - (last ? lineRange(last, i)[1] : 0));
+    if (remaining[0] >= 0 && remaining[0] === remaining[1]) update(changes);
   });
+  const attach = () => diff.setModel({ original: docs[0].model, modified: docs[1].model });
+  attach();
+  const apply = (i: Side, edits: monaco.editor.IIdentifiedSingleEditOperation[]) => {
+    const view = views[i];
+    view.pushUndoStop();
+    view.executeEdits("folderai", edits);
+    view.pushUndoStop();
+    view.focus();
+  };
   return {
-    show(texts: [string, string], trim: boolean, fold: boolean) {
-      // Detaching first discards outstanding computations for the old pair.
+    configure(next: Rules) {
+      rules = next.ignoreCase || next.blanks || next.spaces === "all" ? next : undefined;
       diff.setModel(null);
-      diff.updateOptions({ ignoreTrimWhitespace: trim, hideUnchangedRegions: { enabled: fold } });
-      texts.forEach((text, i) => models[i].setValue(normalize(text)));
-      diff.setModel({ original: models[0], modified: models[1] });
+      recompute();
+      diff.updateOptions({
+        ignoreTrimWhitespace: next.spaces !== "exact", renderIndicators: !rules, renderOverviewRuler: !rules,
+      });
+      attach();
+      host.classList.toggle("compare-filtered", !!rules);
     },
-    highlight(ranges: [number, number][]) {
-      ranges.forEach(([start, end], i) => {
-        const first = Math.min(start + 1, models[i].getLineCount());
-        const last = Math.max(first, end);
+    display(fold: boolean, symbols: boolean, wrap: boolean, moves: boolean, locked: boolean) {
+      diff.updateOptions({
+        hideUnchangedRegions: { enabled: fold }, renderWhitespace: symbols ? "all" : "selection",
+        diffWordWrap: wrap ? "on" : "off", experimental: { showMoves: moves },
+        readOnly: locked, originalEditable: !locked,
+      });
+    },
+    swap() {
+      diff.setModel(null);
+      docs.reverse();
+      recompute();
+      attach();
+      dirty();
+    },
+    text: (i: Side) => docs[i].text(),
+    lines: (i: Side) => docs[i].model.getLineCount(),
+    line: (i: Side, n: number) => docs[i].model.getLineContent(n),
+    remember(i: Side) {
+      views[i].pushUndoStop();
+      docs[i].remember();
+      dirty();
+    },
+    reset(i: Side, text: string) {
+      apply(i, [{ range: docs[i].model.getFullModelRange(), text: normalize(text) }]);
+      docs[i].reset();
+      dirty();
+    },
+    run(i: Side, id: string) {
+      views[i].focus();
+      views[i].trigger("folderai", id, null);
+    },
+    merge(i: Side, changes: Change[], selected: Change[]) {
+      if (changes !== available || !changes.length) return;
+      const lines = docs.map(doc => doc.model.getLinesContent()) as [string[], string[]];
+      apply(i, blockEdits(lines, selected, i));
+    },
+    highlight(change: Change | undefined, reveal: boolean) {
+      if (!change) return marks.forEach(mark => mark.clear());
+      sides.forEach(i => {
+        const [start, end] = lineRange(change, i);
+        const first = Math.min(start + 1, docs[i].model.getLineCount());
         marks[i].set([{
-          range: new monaco.Range(first, 1, last, 1),
-          options: { isWholeLine: true, linesDecorationsClassName: "compare-current" },
+          range: new monaco.Range(first, 1, Math.max(first, end), 1),
+          options: { isWholeLine: true, linesDecorationsClassName: "compare-current", className: "compare-active-line" },
         }]);
-        views[i].revealLineInCenterIfOutsideViewport(first);
+        if (reveal) views[i].revealLineInCenterIfOutsideViewport(first);
       });
     },
     dispose() {
+      stop();
       dark.removeEventListener("change", theme);
       diff.setModel(null);
       diff.dispose();
-      models.forEach(model => model.dispose());
+      docs.forEach(doc => doc.model.dispose());
     },
   };
 }

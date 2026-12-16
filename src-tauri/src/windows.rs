@@ -165,6 +165,8 @@ pub struct Windows {
     started: HashSet<String>,
     watched: HashMap<String, Vec<PathBuf>>,
     last_focused: String,
+    /// The page must resolve unsaved edits before closing or reloading for the tray.
+    editing: HashSet<String>,
     /// Minimized, so their pages were asked to use less memory.
     trimmed: HashSet<String>,
     /// When each was minimized, which a later restore makes stale.
@@ -184,6 +186,7 @@ struct Resting {
 
 impl Windows {
     fn start(&mut self, label: &str) -> Option<Value> {
+        self.editing.remove(label);
         self.started.insert(label.into());
         self.handoffs.remove(label)
     }
@@ -351,11 +354,25 @@ pub fn dropped(app: &AppHandle, label: &str, event: &tauri::DragDropEvent) {
     let _ = app.emit_to(to(label), "drag", event);
 }
 
+#[tauri::command]
+pub fn window_editing(window: WebviewWindow, editing: bool) {
+    let shared = window.state::<Shared>();
+    let mut windows = lock(&shared.windows);
+    if editing {
+        windows.editing.insert(window.label().into());
+    } else {
+        windows.editing.remove(window.label());
+    }
+}
+
 pub fn on_event(app: &AppHandle, label: &str, event: &WindowEvent) {
     let shared = Arc::clone(&app.state::<Shared>());
     match event {
         WindowEvent::CloseRequested { api, .. } => {
-            if rest(app, &shared, label) {
+            if lock(&shared.windows).editing.contains(label) {
+                api.prevent_close();
+                let _ = app.emit_to(to(label), "confirm-close", ());
+            } else if rest(app, &shared, label) {
                 api.prevent_close();
             }
         }
@@ -391,6 +408,7 @@ pub fn on_event(app: &AppHandle, label: &str, event: &WindowEvent) {
         WindowEvent::DragDrop(event) => dropped(app, label, event),
         WindowEvent::Destroyed => {
             let mut windows = lock(&shared.windows);
+            windows.editing.remove(label);
             if windows.resting.as_ref().is_some_and(|r| r.label == label) {
                 windows.resting = None;
             }
@@ -533,7 +551,7 @@ pub async fn window_park(window: WebviewWindow, tabs: Value) -> Result<bool> {
     on_main(&window, move |window, app| {
         let label = window.label();
         // Restored meanwhile.
-        if !window.is_minimized().map_err(failed)? {
+        if lock(&app.windows).editing.contains(label) || !window.is_minimized().map_err(failed)? {
             return Ok(false);
         }
         // Their analyses go with the tabs; lists and searches are made again.

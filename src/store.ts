@@ -143,12 +143,66 @@ export type Dialog =
   | { type: "clearRecent" }
   | { type: "networkLocation" }
   | { type: "batchRename"; tab: number; items: Source[] }
-  | { type: "compareFiles"; files: [ComparedFile, ComparedFile] }
   | { type: "compareResults"; id: number; roots: readonly [PathKey, PathKey] }
   | { type: "sync"; token: number; plan: SyncPlan };
 
 export const tabs = signal<Tab[]>([]);
 export const activeId = signal(0);
+
+/** File comparisons are window-local. They never replace a split pane or enter
+ * the folder history, workspace or cross-window folder handoff. */
+export type ComparisonTab = {
+  id: number;
+  files: [ComparedFile, ComparedFile];
+  dirty: boolean;
+  saving: boolean;
+  discard: false | "tab" | "window";
+};
+export const comparisons = signal<ComparisonTab[]>([]);
+export const comparisonId = signal<number | null>(null);
+export const selectedTabId = computed(() => comparisonId.value ?? activeId.value);
+export const tabIds = () => [...tabs.peek(), ...comparisons.peek()].map(x => x.id);
+let nextComparison = -1;
+
+export function selectTab(id: number) {
+  batch(() => {
+    comparisonId.value = id < 0 ? id : null;
+    if (id >= 0) activeId.value = id;
+  });
+}
+
+export function openComparison(files: ComparisonTab["files"]) {
+  const id = nextComparison--;
+  batch(() => {
+    comparisons.value = [...comparisons.peek(), { id, files, dirty: false, saving: false, discard: false }];
+    selectTab(id);
+  });
+}
+
+export function patchComparison(id: number, patch: Partial<Omit<ComparisonTab, "id">>) {
+  const list = comparisons.peek();
+  const tab = list.find(x => x.id === id);
+  if (!tab || Object.entries(patch).every(([k, v]) => tab[k as keyof ComparisonTab] === v)) return;
+  comparisons.value = list.map(x => x === tab ? { ...x, ...patch } : x);
+}
+
+export function closeComparison(id: number, discard = false) {
+  const list = comparisons.peek();
+  const index = list.findIndex(x => x.id === id);
+  const tab = list[index];
+  if (!tab || tab.saving) return;
+  batch(() => {
+    if (tab.dirty && !discard) {
+      selectTab(id);
+      patchComparison(id, { discard: "tab" });
+      return;
+    }
+    comparisons.value = list.filter(x => x.id !== id);
+    if (comparisonId.peek() === id) comparisonId.value = list[index + 1]?.id ?? list[index - 1]?.id ?? null;
+  });
+  if (discard && tab.discard === "window") void getCurrentWindow().close().catch(fail);
+}
+
 /** The tabs side by side in a split view, left first. One of them is active. See `split.ts`. */
 export const panes = signal<readonly [number, number] | null>(null);
 /** The folders of the split view compared item by item. See `folderCompare.ts`. */
@@ -389,6 +443,7 @@ async function followOtherWindows() {
     }),
     // The folders follow by themselves, but what can be undone does not.
     listen("rules-done", () => void afterOperation()),
+    listen("confirm-close", confirmWindowClose),
     listen("park", () => void park().catch(() => {})),
     listen<McpChange>("mcp-changed", ({ payload }) => {
       notify(mcpChangeText(payload));
@@ -473,7 +528,7 @@ async function addTab({ selected, ...kept }: Handoff, index = tabs.peek().length
   };
   batch(() => {
     tabs.value = tabs.peek().toSpliced(index, 0, tab);
-    activeId.value = id;
+    selectTab(id);
   });
   await load(id, tab, selected);
   return id;
@@ -528,6 +583,36 @@ const MAX_CLOSED = 25;
 let holding: (id: number, then?: () => void) => boolean = () => false;
 export const holdTabs = (hold: typeof holding) => void (holding = hold);
 
+/** A tray close reloads the page in Rust. Guard it in the same place as a
+ * regular close, with one decision for all editors, including hidden ones. */
+export const previewDirty = signal(false);
+const unsaved = computed(() => previewDirty.value || comparisons.value.some(x => x.dirty || x.saving));
+
+export function guardWindow() {
+  const unload = (event: BeforeUnloadEvent) => {
+    if (!unsaved.peek()) return;
+    event.preventDefault();
+    event.returnValue = "";
+  };
+  window.addEventListener("beforeunload", unload);
+  const stop = effect(() => { void api.windowEditing(unsaved.value).catch(fail); });
+  return () => {
+    window.removeEventListener("beforeunload", unload);
+    stop();
+  };
+}
+
+export function confirmWindowClose() {
+  const tab = comparisons.peek().find(x => x.dirty || x.saving);
+  if (tab) {
+    selectTab(tab.id);
+    if (!tab.saving) patchComparison(tab.id, { discard: "window" });
+    return;
+  }
+  const close = () => void getCurrentWindow().close().catch(fail);
+  if (!tabs.peek().some(x => holding(x.id, close))) close();
+}
+
 /** Takes a tab out of this window, which closes along with the last one. */
 function removeTab(id: number) {
   const list = tabs.peek();
@@ -550,7 +635,16 @@ function removeTab(id: number) {
 }
 
 export function closeTab(id: number) {
+  if (id < 0) return closeComparison(id);
   if (holding(id, () => closeTab(id))) return;
+  if (tabs.peek().length === 1 && comparisons.peek().length && getTab(id)) {
+    // Keep a folder available behind the comparisons.
+    const selected = comparisonId.peek() ?? comparisons.peek()[0].id;
+    batch(() => {
+      void newTab(home);
+      selectTab(selected);
+    });
+  }
   const index = tabs.peek().findIndex((x) => x.id === id);
   const tab = tabs.peek()[index];
   if (!tab) return;
@@ -567,8 +661,9 @@ export function closeOtherTabs(id: number, side?: "left" | "right") {
   if (at < 0) return;
   const others = list.filter((_, i) => (side === "left" ? i < at : side === "right" ? i > at : i !== at));
   if (others.some((other) => holding(other.id, () => closeOtherTabs(id, side)))) return;
-  activeId.value = id;
+  selectTab(id);
   for (const other of others) closeTab(other.id);
+  if (side !== "left") for (const other of comparisons.peek()) closeComparison(other.id);
 }
 
 export const canReopenTab = () => closed.length > 0;
@@ -646,7 +741,7 @@ export function keepPageWhile(busy: () => boolean) {
 async function park() {
   const list = tabs.peek();
   const working = busy.peek() || job.peek() || dialog.peek() || renaming.peek() || renamingPlace.peek() || held.peek()
-    || panes.peek() || comparing.peek() || [...keepers].some((busy) => busy())
+    || comparisons.peek().length || panes.peek() || comparing.peek() || [...keepers].some((busy) => busy())
     || list.some((x) => x.agent || x.compacting || x.queued.length);
   if (working) return;
   const packed = await Promise.all(list.map((x) => pack(x.id)));
@@ -785,9 +880,9 @@ function keepWorkspace(resumed: string | null, first: boolean) {
 }
 
 export function cycleTab(step: number) {
-  const list = tabs.peek();
-  const index = list.findIndex((x) => x.id === activeId.peek());
-  activeId.value = list[(index + step + list.length) % list.length].id;
+  const list = tabIds();
+  const index = list.indexOf(selectedTabId.peek());
+  selectTab(list[(index + step + list.length) % list.length]);
 }
 
 /**

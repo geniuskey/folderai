@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import type { Row, CompareView, SyncPlan, SyncStep } from "./api";
-import { comparing, dialog, panes, patch, tabs, type Tab } from "./store";
+import { activeId, closeTab, comparisonId, comparisons, comparing, confirmWindowClose, cycleTab, dialog, guardWindow, openComparison, panes, patch, patchComparison, selectTab, tabs, type Tab } from "./store";
 import { comparePair, compareSelection, refreshResults, firstChoices, markOf, picksOf, syncTotals } from "./folderCompare";
 
 const step = (path: string, action: SyncStep["action"], to: SyncStep["to"], sizes: SyncStep["sizes"], conflict = false): SyncStep =>
@@ -62,6 +62,8 @@ describe("comparing the selected pair", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     dialog.value = null;
+    comparisons.value = [];
+    comparisonId.value = null;
     panes.value = null;
     tabs.value = [];
     comparing.value = null;
@@ -72,7 +74,9 @@ describe("comparing the selected pair", () => {
     tabs.value = [one];
     vi.spyOn(api, "listPage").mockResolvedValue([file("a"), file("b")]);
     await compareSelection(one);
-    expect(dialog.peek()).toEqual({ type: "compareFiles", files: [file("b"), file("a")] });
+    expect(dialog.peek()).toBeNull();
+    expect(comparisons.peek()[0].files).toEqual([file("b"), file("a")]);
+    expect(comparisonId.peek()).toBe(comparisons.peek()[0].id);
   });
 
   it("uses pane order even when invoked on the right", async () => {
@@ -81,7 +85,63 @@ describe("comparing the selected pair", () => {
     panes.value = [1, 2];
     vi.spyOn(api, "listPage").mockImplementation(async id => [file(String(id))]);
     await compareSelection(right);
-    expect(dialog.peek()).toEqual({ type: "compareFiles", files: [file("1"), file("2")] });
+    expect(comparisons.peek()[0].files).toEqual([file("1"), file("2")]);
+    expect(panes.peek()).toEqual([1, 2]);
+  });
+
+  it("cycles through multiple comparisons and guards even a hidden dirty tab", () => {
+    tabs.value = [tab(1), tab(2)];
+    selectTab(2);
+    openComparison([file("a"), file("b")]);
+    const first = comparisonId.peek()!;
+    patchComparison(first, { dirty: true });
+    openComparison([file("c"), file("d")]);
+    const second = comparisonId.peek()!;
+    expect(activeId.peek()).toBe(2);
+    cycleTab(1);
+    expect(comparisonId.peek()).toBeNull();
+    expect(activeId.peek()).toBe(1);
+    cycleTab(-1);
+    expect(comparisonId.peek()).toBe(second);
+    closeTab(first);
+    expect(comparisonId.peek()).toBe(first);
+    expect(comparisons.peek()[0].discard).toBe("tab");
+    selectTab(second);
+    confirmWindowClose();
+    expect(comparisonId.peek()).toBe(first);
+    expect(comparisons.peek()[0].discard).toBe("window");
+    patchComparison(first, { dirty: false, saving: true });
+    closeTab(first);
+    expect(comparisons.peek()).toHaveLength(2);
+    patchComparison(first, { saving: false });
+    closeTab(first);
+    expect(comparisonId.peek()).toBe(second);
+    closeTab(second);
+    expect(comparisons.peek()).toHaveLength(0);
+    expect(activeId.peek()).toBe(1);
+  });
+
+  it("keeps native window protection until the last edited comparison is safe", () => {
+    vi.stubGlobal("window", { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    const editing = vi.spyOn(api, "windowEditing").mockResolvedValue(undefined);
+    const stop = guardWindow();
+    try {
+      openComparison([file("a"), file("b")]);
+      const first = comparisonId.peek()!;
+      patchComparison(first, { dirty: true });
+      openComparison([file("a"), file("c")]);
+      const second = comparisonId.peek()!;
+      patchComparison(second, { dirty: true });
+      patchComparison(first, { dirty: false });
+      closeTab(first);
+      expect(editing).toHaveBeenLastCalledWith(true);
+      patchComparison(second, { saving: true, dirty: false });
+      expect(editing).toHaveBeenLastCalledWith(true);
+      patchComparison(second, { saving: false });
+      expect(editing).toHaveBeenLastCalledWith(false);
+    } finally {
+      stop();
+    }
   });
 
   it("does not open a stale selection", async () => {
@@ -91,6 +151,7 @@ describe("comparing the selected pair", () => {
     const opening = compareSelection(one);
     patch(1, { selected: new Set([2]) });
     await opening;
+    expect(comparisons.peek()).toHaveLength(0);
     expect(dialog.peek()).toBeNull();
   });
 

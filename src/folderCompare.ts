@@ -5,7 +5,7 @@ import { t } from "./i18n";
 import { selectedRows } from "./selectedRows";
 import { showSplit } from "./split";
 import {
-  activeId, asError, compareViews, comparing, dialog, fail, finish, getTab, inFolder, navigate, notify, panes, reload, tabs, track, working,
+  activeId, asError, compareViews, comparing, dialog, fail, finish, getTab, inFolder, navigate, notify, openComparison, panes, reload, tabs, track, working,
 } from "./store";
 import type { Comparing, Tab } from "./store";
 
@@ -97,7 +97,7 @@ export function showResults() {
 export async function refreshResults(by?: CompareOptions["by"]) {
   const now = comparing.peek();
   const reopen = dialog.peek()?.type === "compareResults";
-  if (reopen || dialog.peek()?.type === "compareFiles") dialog.value = null;
+  if (reopen) dialog.value = null;
   if (!now?.roots) return;
   if (by) saveOptions({ ...now.options, by });
   await working(() => compare(now.roots));
@@ -166,7 +166,7 @@ export async function comparePair(left: Row, right: Row) {
   if (left.cloud === "online" || right.cloud === "online") return notify(t("compareLocal"));
   if (dialog.peek()) return;
   if (!left.folder) {
-    dialog.value = { type: "compareFiles", files: [left, right] };
+    openComparison([left, right]);
     return;
   }
   stopCompare();

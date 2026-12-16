@@ -3,7 +3,7 @@ import { api } from "./api";
 import type { Action, PathKey } from "./api";
 import type { Spot } from "./favorites";
 import { t } from "./i18n";
-import { activeId, attach, busy, createShortcuts, dialog, fail, held, placeFavorites, transfer } from "./store";
+import { activeId, attach, busy, createShortcuts, dialog, fail, held, placeFavorites, selectTab, transfer } from "./store";
 import { openAt } from "./ui/Menu";
 import { gulp } from "./motion";
 
@@ -195,7 +195,7 @@ function update() {
   else if (resting?.on !== on) resting = { on, since: performance.now() };
   else if (performance.now() - resting.since > 800) {
     resting = null;
-    if (on instanceof HTMLElement && on.dataset.tab) activeId.value = Number(on.dataset.tab);
+    if (on instanceof HTMLElement && on.dataset.tab) selectTab(Number(on.dataset.tab));
     else on.querySelector<HTMLElement>(".expand")?.click();
   }
 }

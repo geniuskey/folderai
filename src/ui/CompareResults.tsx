@@ -4,9 +4,8 @@ import { refreshResults } from "../folderCompare";
 import { bytes, dateTime, number } from "../format";
 import { errorText, t, type Key } from "../i18n";
 import { WINDOWS } from "../os";
-import { asError, comparing } from "../store";
+import { asError, comparing, openComparison } from "../store";
 import { Modal } from "./Modal";
-import { FileCompare } from "./FileCompare";
 
 type Filter = keyof CompareSummary | "all" | "differences";
 const labels: Record<Filter, Key> = {
@@ -29,14 +28,17 @@ function Cell({ item }: { item: ResultItem | null }) {
   </span>;
 }
 
-type Props = { id: number; roots: readonly [string, string]; close: (saved: boolean) => void };
+// Opening several files from the same result set should keep the search and page.
+let resume: { roots: readonly [string, string]; filter: Filter; query: string; offset: number } | undefined;
+
+type Props = { id: number; roots: readonly [string, string]; close: () => void };
 export function FolderResults({ id, roots, close }: Props) {
-  const [filter, setFilter] = useState<Filter>(() => comparing.peek()?.differencesOnly ? "differences" : "all");
-  const [query, setQuery] = useState("");
-  const [offset, setOffset] = useState(0);
+  const kept = resume?.roots === roots ? resume : undefined;
+  const [filter, setFilter] = useState<Filter>(() => kept?.filter ?? (comparing.peek()?.differencesOnly ? "differences" : "all"));
+  const [query, setQuery] = useState(kept?.query ?? "");
+  const [offset, setOffset] = useState(kept?.offset ?? 0);
   const [page, setPage] = useState<CompareResults>();
   const [error, setError] = useState("");
-  const [pair, setPair] = useState<[ComparedFile, ComparedFile]>();
   useEffect(() => {
     let live = true;
     setPage(undefined);
@@ -44,13 +46,16 @@ export function FolderResults({ id, roots, close }: Props) {
     const timer = setTimeout(() => {
       void api.compareResults(id, {
         state: filter === "all" || filter === "differences" ? null : filter, differences: filter === "differences", query, offset,
-      }).then(data => { if (live) setPage(data); }, e => { if (live) setError(errorText(asError(e).code)); });
+      }).then(data => {
+        if (!live) return;
+        if (offset && offset >= data.total) setOffset(Math.max(0, Math.floor((data.total - 1) / 200) * 200));
+        else setPage(data);
+      }, e => { if (live) setError(errorText(asError(e).code)); });
     }, query ? 140 : 0);
     return () => { live = false; clearTimeout(timer); };
   }, [id, filter, query, offset]);
 
-  if (pair) return <FileCompare files={pair} close={saved => saved ? close(true) : setPair(undefined)} />;
-  const cancel = () => close(false);
+  const cancel = () => { resume = undefined; close(); };
   const end = offset + (page?.rows.length ?? 0);
   return <Modal title={t("compareResults")} class="comparison" onCancel={cancel} actions={<>
     {page && page.total > 0 && <span class="grow">{number(offset + 1)}–{number(end)} / {number(page.total)}</span>}
@@ -76,7 +81,7 @@ export function FolderResults({ id, roots, close }: Props) {
       {error ? <p role="alert">{error}</p> : !page ? <p role="status">{t("loading")}</p> :
         !page.total ? <p role="status">{t("noResults")}</p> : page.rows.map(({ state, sides: [a, b] }) => {
           const open = a?.kind === "file" && b?.kind === "file" && !a.online && !b.online
-            ? () => setPair([file(a), file(b)]) : undefined;
+            ? () => { resume = { roots, filter, query, offset }; close(); openComparison([file(a), file(b)]); } : undefined;
           const content = <><Cell item={a} /><b class={state}>{t(labels[state])}</b><Cell item={b} /></>;
           const key = a?.path ?? b?.path;
           return open ? <button class="comparison-row" key={key} onClick={open} title={t("compareFiles")}>{content}</button> :

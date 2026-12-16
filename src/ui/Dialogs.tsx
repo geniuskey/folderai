@@ -8,9 +8,8 @@ import type {
   Failure, IndexStatus, Issue, McpActivity, PathKey, PlanItem, PreviewKind, Rule as FolderRule, RulePlan, RuleRun, SemanticStatus, Settings, Side, SyncPlan,
 } from "../api";
 import { Modal } from "./Modal";
-import { FileCompare } from "./FileCompare";
 import { FolderResults } from "./CompareResults";
-import { confirmSync, refreshResults, firstChoices, picksOf, syncTotals } from "../folderCompare";
+import { confirmSync, firstChoices, picksOf, syncTotals } from "../folderCompare";
 import { bytes, dateTime, number } from "../format";
 import { errorText, t } from "../i18n";
 import type { Key } from "../i18n";
@@ -34,11 +33,6 @@ import { typedServer } from "../network";
 type Of<T extends Dialog["type"]> = Extract<Dialog, { type: T }>;
 const close = () => (dialog.value = null);
 
-function closeComparison(saved: boolean) {
-  if (saved) void refreshResults();
-  else close();
-}
-
 export function Dialogs() {
   const d = dialog.value;
   if (!d) return null;
@@ -59,10 +53,8 @@ export function Dialogs() {
       return <NetworkLocationDialog />;
     case "batchRename":
       return <BatchRenameDialog d={d} />;
-    case "compareFiles":
-      return <FileCompare files={d.files} close={closeComparison} />;
     case "compareResults":
-      return <FolderResults key={d.id} id={d.id} roots={d.roots} close={closeComparison} />;
+      return <FolderResults key={d.id} id={d.id} roots={d.roots} close={close} />;
     case "sync":
       return <SyncDialog token={d.token} plan={d.plan} />;
   }

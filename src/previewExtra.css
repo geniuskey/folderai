@@ -58,3 +58,7 @@
 .pdf-sheet { position: relative; }
 .pdf-hit { position: absolute; background: #ffc40066; pointer-events: none; }
 .pdf-hit.current { background: #ff7a0066; outline: 1px solid #b55000; }
+.view-pair.blend > div { isolation: isolate; background: black; }
+.view-pair.blend > div > div { background: white; }
+.view-pair.blend > div > div:nth-child(2) { mix-blend-mode: difference; }
+.view-actions button[aria-pressed=true] { color: var(--accent); background: var(--select); }

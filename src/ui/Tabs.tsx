@@ -6,7 +6,7 @@ import { api } from "../api";
 import { OS, shortcut } from "../os";
 import { t } from "../i18n";
 import {
-  activeId, panes, canReopenTab, closeOtherTabs, closeTab, copyPath, dropTab, duplicateTab, fail, favorites, inFolder, moveTab,
+  comparisons, selectedTabId, selectTab, panes, canReopenTab, closeOtherTabs, closeTab, copyPath, dropTab, duplicateTab, fail, favorites, inFolder, moveTab,
   newTab, newWindow, onAppFavorites, onDrives, openAssistant, physical, placeName, placeProperties, receiveTab, reload, reopenTab, serverOf, tabs,
   tabTitle, tabToNewWindow, THIS_PC, toggleFavorite,
 } from "../store";
@@ -36,7 +36,7 @@ let lastDrag = Date.now();
 
 const strip = () => document.querySelector<HTMLElement>(".tablist")!;
 const boxes = (except?: number) =>
-  [...document.querySelectorAll<HTMLElement>(".tablist .tab")].filter((el) => Number(el.dataset.id) !== except);
+  [...document.querySelectorAll<HTMLElement>(".tablist .tab:not(.comparison-tab)")].filter((el) => Number(el.dataset.id) !== except);
 
 /** The place for a tab dropped at `x`, among the tabs other than `except`. */
 function placeFor(x: number, except?: number): number {
@@ -82,7 +82,7 @@ function startDrag(e: PointerEvent, tab: Tab) {
   const { id } = tab;
   let moved = false;
   let hover: ReturnType<typeof hovering> | null = null;
-  activeId.value = id;
+  selectTab(id);
 
   const stop = () => {
     window.removeEventListener("pointermove", move, true);
@@ -161,14 +161,14 @@ const reopenItem = (): Item => ({
 function openTabMenu(x: number, y: number, tab: Tab, on?: HTMLElement) {
   const { id, path, place } = tab;
   const list = tabs.peek();
-  const alone = list.length === 1;
+  const alone = list.length === 1 && !comparisons.peek().length;
   const pc = path === THIS_PC;
   const starred = favorites.peek().some((f) => f.path === path);
   openAt(x, y, [
     { label: t("newTab"), icon: "add", keys: "Ctrl+T", run: () => newTab() },
     { label: t("duplicateTab"), icon: "copy", run: () => duplicateTab(id) },
     { label: t("refresh"), icon: "refresh", run: () => reload(id, undefined, true) },
-    { label: t("tabToNewWindow"), icon: "newWindow", run: () => tabToNewWindow(id), disabled: alone, line: true },
+    { label: t("tabToNewWindow"), icon: "newWindow", run: () => tabToNewWindow(id), disabled: list.length === 1, line: true },
     { label: t("openNewWindow"), icon: "open", run: () => newWindow(path) },
     {
       label: t(starred ? "removeFavorite" : "addFavorite"), icon: starred ? "unpin" : "pin",
@@ -178,7 +178,7 @@ function openTabMenu(x: number, y: number, tab: Tab, on?: HTMLElement) {
     {
       label: t("tidyFolder"), icon: "chat", disabled: !inFolder(tab),
       run: () => {
-        activeId.value = id;
+        selectTab(id);
         openAssistant();
       },
     },
@@ -186,7 +186,7 @@ function openTabMenu(x: number, y: number, tab: Tab, on?: HTMLElement) {
     { label: t("closeTab"), icon: "close", keys: "Ctrl+W", run: () => closeTab(id), line: true },
     { label: t("closeOtherTabs"), run: () => closeOtherTabs(id), disabled: alone },
     { label: t("closeLeftTabs"), run: () => closeOtherTabs(id, "left"), disabled: list[0].id === id },
-    { label: t("closeRightTabs"), run: () => closeOtherTabs(id, "right"), disabled: list.at(-1)?.id === id },
+    { label: t("closeRightTabs"), run: () => closeOtherTabs(id, "right"), disabled: !comparisons.peek().length && list.at(-1)?.id === id },
     reopenItem(),
   ], undefined, on);
 }
@@ -215,11 +215,11 @@ export function TabBar() {
     observer.observe(el);
     check();
     return () => observer.disconnect();
-  }, [tabs.value.length]);
+  }, [tabs.value.length, comparisons.value.length]);
 
   useLayoutEffect(() => {
     list.current!.querySelector(".tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [activeId.value, tabs.value.length, overflows]);
+  }, [selectedTabId.value, tabs.value.length, comparisons.value.length, overflows]);
 
   // The order may just have changed, so this starts from the tab's new place.
   useLayoutEffect(() => {
@@ -234,7 +234,7 @@ export function TabBar() {
   });
 
   // The others make way for a tab dragged among them, and close up after one that is closed.
-  useFlip(list, tabs.value.map((x) => x.id).join(","), ".tab", (el) => el.dataset.id!, drag && !drag.out ? String(drag.id) : null);
+  useFlip(list, [...tabs.value, ...comparisons.value].map((x) => x.id).join(","), ".tab", (el) => el.dataset.id!, drag && !drag.out ? String(drag.id) : null);
 
   const others = tabs.value.filter((x) => !drag || x.id !== drag.id);
   const before = at === null ? undefined : others[at]?.id;
@@ -261,7 +261,7 @@ export function TabBar() {
       >
         {tabs.value.map((x) => {
           const name = tabTitle(x);
-          const state = `${x.id === activeId.value ? " on" : ""}${panes.value?.includes(x.id) ? " paired" : ""}${
+          const state = `${x.id === selectedTabId.value ? " on" : ""}${panes.value?.includes(x.id) ? " paired" : ""}${
             drag?.id === x.id ? (drag.out ? " out" : " moving") : ""
           }${at !== null && x.id === before ? " before" : ""}${
             at !== null && before === undefined && x === others.at(-1) ? " after" : ""
@@ -278,11 +278,11 @@ export function TabBar() {
             >
               <button
                 role="tab"
-                aria-selected={x.id === activeId.value}
+                aria-selected={x.id === selectedTabId.value}
                 data-tab={x.id}
                 title={x.query ? name : x.place?.display || name}
                 onClick={(e) => {
-                  activeId.value = x.id;
+                  selectTab(x.id);
                   // As in Explorer, a click leaves the keys to the files shown,
                   // so Ctrl+V pastes there. The keyboard stays on the tabs.
                   if (e.detail > 0) requestAnimationFrame(() => document.getElementById("list")?.focus());
@@ -315,6 +315,20 @@ export function TabBar() {
               </button>
             </div>
           );
+        })}
+        {comparisons.value.map(({ id, files, dirty }) => {
+          const title = files.map(f => f.path.startsWith("\0") ? f.name : f.path).join(" ↔ ");
+          const on = selectedTabId.value === id;
+          return <div key={id} data-id={id} class={`tab comparison-tab${on ? " on" : ""}`}>
+            <button role="tab" aria-selected={on} title={title} onClick={() => selectTab(id)}
+              onMouseDown={e => e.button === 1 && e.preventDefault()} onAuxClick={e => e.button === 1 && closeTab(id)}>
+              <Glyph name="compare" />
+              <span class="text">{dirty && "● "}{files[0].name} ↔ {files[1].name}</span>
+            </button>
+            <button class="close" aria-label={t("closeTab")} title={`${t("closeTab")} (${shortcut("Ctrl+W")})`} onClick={() => closeTab(id)}>
+              <Glyph name="close" />
+            </button>
+          </div>;
         })}
       </div>
       {overflows && scroll("right", t("scrollTabsRight"), 1)}

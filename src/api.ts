@@ -810,7 +810,8 @@ export const api = {
   compareView: (id: number, path: PathKey) => invoke<CompareView | null>("compare_view", { id, path }),
   compareResults: (id: number, filter: { state: keyof CompareSummary | null; differences: boolean; query: string; offset: number }) =>
     invoke<CompareResults>("compare_results", { id, filter }),
-  compareBytes: (job: number, left: PathKey, right: PathKey) => invoke<number | null>("compare_bytes", { job, left, right }),
+  compareBytes: (job: number, left: PathKey, right: PathKey, start = 0, reverse = false) =>
+    invoke<number | null>("compare_bytes", { job, left, right, start, reverse }),
   compareRelease: (id: number) => invoke<void>("compare_release", { id }),
   planSync: (id: number, direction: SyncDirection, mirror: boolean) =>
     invoke<{ token: number; plan: SyncPlan }>("plan_sync", { id, direction, mirror }),
@@ -838,6 +839,7 @@ export const api = {
   watch: (folders: PathKey[]) => invoke<void>("watch", { folders }),
   windowOpen: (handoff: unknown, scan: number | null, at: Point | null) =>
     invoke<void>("window_open", { handoff, scan, at }),
+  windowEditing: (editing: boolean) => invoke<void>("window_editing", { editing }),
   windowPark: (tabs: unknown) => invoke<boolean>("window_park", { tabs }),
   tabHover: (drag: number, step: number, at: Point, title: string) =>
     invoke<void>("tab_hover", { drag, step, at, title }),

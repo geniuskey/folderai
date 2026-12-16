@@ -1,12 +1,11 @@
-import { signal } from "@preact/signals";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { effect, signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import type { Row, TextEncoding } from "../api";
 import { errorText, t } from "../i18n";
 import { DEFAULTS, EDITOR_FONT, layout, setLayout } from "../layout";
 import { MAC, shortcut, WINDOWS } from "../os";
-import { activeId, asError, getTab, holdTabs, keepPageWhile, notify, openPreview, reload } from "../store";
+import { previewDirty, selectTab, asError, getTab, holdTabs, keepPageWhile, notify, openPreview, reload } from "../store";
 import { editorEncodingName, ENDINGS, lineEnding, sameFormat, UNICODE_ENCODINGS, withEnding } from "../textEditing";
 import { EncodingOptions, previewEncoding } from "./EncodingPicker";
 import type { Column, Ending, Format } from "../textEditing";
@@ -45,12 +44,10 @@ export const patchEdit = (change: Partial<TextEdit>) => {
   if (edit) textEdit.value = { ...edit, ...change };
 };
 
-let unguard: (() => void) | null = null;
+effect(() => { previewDirty.value = !!textEdit.value?.dirty; });
 
 export function endTextEdit() {
   textEdit.value = null;
-  unguard?.();
-  unguard = null;
 }
 
 /** The edit, unless its tab has closed. */
@@ -62,7 +59,7 @@ function live() {
 
 /** Shows the edit's tab with the question. */
 function ask(tab: number, then: NonNullable<TextEdit["confirm"]>) {
-  activeId.value = tab;
+  selectTab(tab);
   if (!layout.peek().previewPane) openPreview();
   patchEdit({ confirm: then });
 }
@@ -76,34 +73,12 @@ holdTabs((id, then) => {
   return true;
 });
 
-/** Closing the window asks first while there are unsaved changes. */
-function guardWindow() {
-  if (unguard) return;
-  const unload = (event: BeforeUnloadEvent) => {
-    if (!live()?.dirty) return;
-    event.preventDefault();
-    event.returnValue = "";
-  };
-  window.addEventListener("beforeunload", unload);
-  const closing = getCurrentWindow().onCloseRequested((event) => {
-    const edit = live();
-    if (!edit?.dirty) return;
-    event.preventDefault();
-    ask(edit.tab, () => void getCurrentWindow().destroy());
-  }).catch(() => undefined);
-  unguard = () => {
-    window.removeEventListener("beforeunload", unload);
-    void closing.then((unlisten) => unlisten?.());
-  };
-}
-
 export function startTextEdit(tab: number, row: Row, key: string, table = false, encoding?: TextEncoding) {
   const edit = live();
   if (edit?.dirty) {
-    activeId.value = edit.tab;
+    selectTab(edit.tab);
     return notify(t("textEditorUnsaved"));
   }
-  guardWindow();
   textEdit.value = { tab, row, key, table, encoding, dirty: false };
 }
 

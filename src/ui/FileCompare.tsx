@@ -1,51 +1,70 @@
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, type ComparedFile, type EditableText } from "../api";
+import { exact, type Rules } from "../compareRules";
+import { refreshResults, showResults } from "../folderCompare";
 import { number } from "../format";
 import { errorText, t } from "../i18n";
 import { layout } from "../layout";
-import { copyBlock, lineRange, type Change, type Column } from "../lineCompare";
+import { differenceReport, lineRange, type Change, type Column } from "../lineCompare";
+import { shortcut } from "../os";
 import { previewKind } from "../preview";
-import { asError, settings } from "../store";
+import {
+  asError, closeComparison, comparing, comparisonId, dialog, fail, notify, patchComparison, settings, type ComparisonTab,
+} from "../store";
 import { editorEncodingName, endingOf } from "../textEditing";
-import { Modal } from "./Modal";
+import { Glyph } from "./Icon";
+import { findByte, HexCompare } from "./HexCompare";
+import { TableCompare } from "./TableCompare";
 import { Pictures } from "./Pictures";
 import "../previewExtra.css";
 
 type Files = [ComparedFile, ComparedFile];
 type Session = ReturnType<typeof import("./TextEditorEngine").createComparison>;
-type Props = { files: Files; close: (saved: boolean) => void };
+type Props = { tab: ComparisonTab };
 const columns = [0, 1] as const;
+const pathOf = (file: ComparedFile) => file.path.startsWith("\0") ? file.name : file.path;
 
 function Names({ files }: { files: Files }) {
   return <div class="comparison-names">{files.map(file =>
-    <strong class="path" key={file.path} title={file.path}>{file.path.startsWith("\0") ? file.name : file.path}</strong>)}</div>;
+    <strong class="path" key={file.path} title={pathOf(file)}>{pathOf(file)}</strong>)}</div>;
 }
 
 /** Images also get an exact file comparison, independent of the zoom level. */
 function ByteCompare({ files, images }: { files: Files; images: boolean }) {
-  const [result, setResult] = useState<string>();
-  useEffect(() => {
-    let alive = true;
-    let job: number | undefined;
-    void api.agentStart().then(async id => {
-      if (!alive) return;
-      job = id;
-      const at = await api.compareBytes(id, files[0].path, files[1].path);
-      if (alive) setResult(at === null ? t("compareIdentical") : t("compareOffset", number(at), at.toString(16).toUpperCase()));
-    }).catch(e => { if (alive) setResult(errorText(asError(e).code)); }).finally(() => { job = undefined; });
-    return () => {
-      alive = false;
-      if (job !== undefined) void api.jobCancel(job).catch(() => {});
-    };
-  }, [files]);
+  const [first, setFirst] = useState<number | null>();
+  const [error, setError] = useState("");
+  const [hex, setHex] = useState(!images);
+  useEffect(() => findByte(files, 0, false, setFirst, setError), [files]);
   return <>
-    <p role="status">{result ?? t("compareCheckingBytes")}</p>
-    {images && <Pictures rows={files} />}
+    <div class="comparison-tools">
+      <span role="status" class="grow">{error || (first === undefined ? t("compareCheckingBytes") :
+        first === null ? t("compareIdentical") : t("compareOffset", number(first), first.toString(16).toUpperCase()))}</span>
+      {images && <button class="standard" onClick={() => setHex(!hex)}>{hex ? t("kind_image") : "HEX"}</button>}
+    </div>
+    {!hex ? <Pictures rows={files} /> : first !== undefined && <HexCompare files={files} first={first} />}
   </>;
 }
 
-export function FileCompare({ files, close }: Props) {
+export function FileCompare({ tab }: Props) {
+  const [generation, setGeneration] = useState(0);
+  const reload = () => { if (!tab.dirty && !tab.saving) setGeneration(n => n + 1); };
+  useLayoutEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (comparisonId.peek() !== tab.id || dialog.peek()) return;
+      if (e.key !== "F5" && !((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (tab.dirty) notify(t("textEditorUnsaved"));
+      else reload();
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [tab.id, tab.dirty, tab.saving]);
+  return <CompareContent key={generation} tab={tab} reload={reload} />;
+}
+
+function CompareContent({ tab, reload }: Props & { reload: () => void }) {
+  const { files } = tab;
   const [documents, setDocuments] = useState<[EditableText, EditableText]>();
   const [error, setError] = useState("");
   const kinds = files.map(f => previewKind(f.ext, settings.value?.preview));
@@ -64,72 +83,115 @@ export function FileCompare({ files, close }: Props) {
       else setError(errorText(code));
     });
     return () => { alive = false; };
-  }, [files, binary]);
+  }, [binary]);
 
-  if (documents) return <TextCompare files={files} initial={documents} close={close} />;
-  const cancel = () => close(false);
-  return <Modal title={t("compareFiles")} class={images ? "comparison" : "comparison compact-comparison"} onCancel={cancel}
-    actions={<button class="standard" onClick={cancel}>{t("close")}</button>}>
+  const actions = <>
+    <button title={`${t("compareAgain")} (F5)`} aria-label={t("compareAgain")} class="icon" disabled={tab.dirty || tab.saving} onClick={reload}>
+      <Glyph name="refresh" />
+    </button>
+    {comparing.value?.id != null && <button onClick={showResults}>{t("compareResults")}</button>}
+  </>;
+  if (documents) return <TextCompare tab={tab} initial={documents} actions={actions} />;
+  return <>
+    <div class="comparison-tools"><strong>{t("compareFiles")}</strong>{actions}</div>
     <Names files={files} />
     {error ? <p role="alert">{error}</p> : binary ? <ByteCompare files={files} images={images} /> : <p>{t("loading")}</p>}
-  </Modal>;
+  </>;
 }
 
-function TextCompare({ files, initial, close }: Props & { initial: [EditableText, EditableText] }) {
+const category = (c: Change) => !c.originalEndLineNumber ? "compareRightOnly" : !c.modifiedEndLineNumber ? "compareLeftOnly" : "compare_differs";
+const filters = ["compareAll", "compareLeftOnly", "compare_differs", "compareRightOnly"] as const;
+type Filter = typeof filters[number];
+
+/** The drawer renders only the rows in view, even for thousands of edits. */
+function ChangeList({ session, changes, at, jump }: {
+  session: Session; changes: Change[]; at: number; jump: (index: number) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const height = 44;
+  const [top, setTop] = useState(0);
+  useLayoutEffect(() => {
+    const box = ref.current!;
+    const y = at * height;
+    if (y < box.scrollTop || y + height > box.scrollTop + box.clientHeight) {
+      box.scrollTop = Math.max(0, y - box.clientHeight / 2);
+    }
+    setTop(box.scrollTop);
+  }, [changes, at]);
+  const start = Math.max(0, Math.floor(top / height) - 3);
+  return <div class="compare-list" ref={ref} onScroll={e => setTop(e.currentTarget.scrollTop)}>
+    <div style={{ height: changes.length * height }}>
+      {changes.slice(start, start + Math.ceil(innerHeight / height) + 6).map((c, n) => {
+        const i = start + n;
+        return <button key={i} style={{ top: i * height, height }} aria-current={at === i} onClick={() => jump(i)}>
+          {columns.map(side => {
+            const [a, b] = lineRange(c, side);
+            return <span key={side} class="text">{a === b ? "—" : <><b>{side ? "+" : "−"} {a + 1}{b > a + 1 && "–" + b}</b>
+              {session.line(side, a + 1).trim().slice(0, 100)}</>}</span>;
+          })}
+        </button>;
+      })}
+    </div>
+  </div>;
+}
+
+function TextCompare({ tab, initial, actions }: Props & { initial: [EditableText, EditableText]; actions: preact.ComponentChildren }) {
+  const { id, files, saving, discard } = tab;
   const host = useRef<HTMLDivElement>(null);
   const [session, setSession] = useState<Session>();
   const [saved, setSaved] = useState(initial);
-  const [texts, setTexts] = useState<[string, string]>([initial[0].text, initial[1].text]);
-  const [trim, setTrim] = useState(false);
+  const [dirty, setDirty] = useState([false, false]);
+  const [rules, setRules] = useState<Rules>(exact);
   const [fold, setFold] = useState(false);
+  const [symbols, setSymbols] = useState(false);
+  const [wrap, setWrap] = useState(false);
+  const [alternate, setAlternate] = useState<"hex" | string[]>();
+  const [list, setList] = useState(false);
+  const [moves, setMoves] = useState(false);
   const [changes, setChanges] = useState<Change[]>();
+  const [limited, setLimited] = useState(false);
+  const [filter, setFilter] = useState<Filter>("compareAll");
   const [index, setIndex] = useState(0);
-  const [saving, setSaving] = useState(false);
-  const [discard, setDiscard] = useState(false);
   const [error, setError] = useState("");
+  const [focus, setFocus] = useState<Column>(1);
   const current = useRef<Change[]>([]);
-  const dirty = columns.map(i => texts[i] !== saved[i].text);
-  const pending = dirty.some(Boolean);
-  const endings = useMemo(() => texts.map(endingOf), [texts]);
-  const count = changes?.length ?? 0;
+  const reveal = useRef(true);
+  const locked = saving || !!discard;
+  const endings = useMemo(() => saved.map(d => endingOf(d.text)), [saved]);
+  const visible = useMemo(() => changes?.filter(c => filter === "compareAll" || category(c) === filter) ?? [], [changes, filter]);
+  const counts = useMemo(() => filters.map(f => f === "compareAll" ? changes?.length : changes?.filter(c => category(c) === f).length), [changes]);
+  const count = visible.length;
   const at = Math.min(index, Math.max(0, count - 1));
-  const change = changes?.[at];
-  const exit = () => close(saved !== initial);
-  const cancel = () => {
-    if (saving) return;
-    if (pending) setDiscard(!discard);
-    else exit();
+  const change = visible[at];
+  const go = (step: number) => {
+    if (!count) return;
+    const next = (at + step + count) % count;
+    setIndex(next);
+    session?.highlight(visible[next], true);
   };
-
-  useEffect(() => {
-    if (!pending) return;
-    const unload = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", unload);
-    const unlisten = getCurrentWindow().onCloseRequested(event => {
-      event.preventDefault();
-      setDiscard(true);
-    }).catch(() => undefined);
-    return () => {
-      window.removeEventListener("beforeunload", unload);
-      void unlisten.then(stop => stop?.());
-    };
-  }, [pending]);
 
   useEffect(() => {
     let alive = true;
     let view: Session | undefined;
     void import("./TextEditorEngine").then(engine => {
       if (!alive) return;
-      view = engine.createComparison(host.current!, layout.peek().editorFont, list => {
-        current.current = list;
-        setChanges(list);
-        setIndex(i => Math.min(i, Math.max(0, list.length - 1)));
-      }, (side, line) => {
-        const found = current.current.findIndex(c => {
-          const [first, end] = lineRange(c, side);
-          return first < line && line <= end;
-        });
-        if (found >= 0) setIndex(found);
+      view = engine.createComparison(host.current!, layout.peek().editorFont, files, initial.map(d => d.text), {
+        update(list, limit) {
+          setChanges(list);
+          setLimited(!!limit);
+        },
+        focus: setFocus,
+        edit(flags) {
+          setDirty(flags);
+          patchComparison(id, { dirty: flags.some(Boolean) });
+        },
+        pick(side, line) {
+          const found = current.current.findIndex(c => {
+            const [first, end] = lineRange(c, side);
+            return first < line && line <= end;
+          });
+          if (found >= 0) setIndex(found);
+        },
       });
       setSession(view);
     }).catch(e => { if (alive) setError(errorText(asError(e).code)); });
@@ -137,68 +199,147 @@ function TextCompare({ files, initial, close }: Props & { initial: [EditableText
   }, []);
 
   useLayoutEffect(() => {
-    current.current = [];
-    setChanges(undefined);
-    session?.show(texts, trim, fold);
-  }, [session, texts, trim, fold]);
+    reveal.current = true;
+    session?.configure(rules);
+  }, [session, rules]);
   useLayoutEffect(() => {
-    if (change) session?.highlight(columns.map(i => lineRange(change, i)));
-  }, [session, change]);
+    session?.display(fold, symbols, wrap, moves, locked);
+  }, [session, fold, symbols, wrap, moves, locked]);
+  useLayoutEffect(() => {
+    current.current = visible;
+    if (!changes) return;
+    setIndex(at);
+    session?.highlight(change, reveal.current);
+    reveal.current = false;
+  }, [session, changes, visible, change, at]);
 
-  const replace = (i: Column, text: string) => {
-    setError("");
-    setTexts(i ? [texts[0], text] : [text, texts[1]]);
-  };
   const save = async (i: Column) => {
-    setSaving(true);
+    if (!session || !dirty[i] || locked) return;
+    patchComparison(id, { saving: true });
     setError("");
     const { encoding, revision } = saved[i];
     try {
-      const next = await api.saveTextEditor(files[i].path, revision, texts[i], encoding);
-      const updated: EditableText = { encoding, revision: next, text: texts[i] };
+      const text = session.text(i);
+      const next = await api.saveTextEditor(files[i].path, revision, text, encoding);
+      const updated = { encoding, revision: next, text };
       setSaved(i ? [saved[0], updated] : [updated, saved[1]]);
-      setDiscard(false);
+      session.remember(i);
+      if (comparing.peek()?.roots) void refreshResults();
     } catch (e) {
       const code = asError(e).code;
       setError(code === "unsupported" ? t("textEditorCannotEncode", editorEncodingName(encoding)) : errorText(code));
     } finally {
-      setSaving(false);
+      patchComparison(id, { saving: false });
     }
   };
-  const status = !changes ? t("loading") : count ? t("comparePosition", number(at + 1), number(count))
-    : pending ? t("viewSame") : saved[0].revision === saved[1].revision ? t("compareIdentical") : t("compareSameText");
+  const merge = (i: Column, all = false) => {
+    if (!change || !changes || locked) return;
+    reveal.current = true;
+    session?.merge(i, changes, all ? visible : [change]);
+  };
+  useLayoutEffect(() => {
+    const keys = (e: KeyboardEvent) => {
+      if (comparisonId.peek() !== id || dialog.peek() || alternate) return;
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (discard && e.key === "Escape") patchComparison(id, { discard: false });
+      else if (ctrl && !e.altKey && e.key.toLowerCase() === "s") void save(focus);
+      else if (!ctrl && !e.altKey && e.key === "F7") go(e.shiftKey ? -1 : 1);
+      else if (ctrl && e.altKey && e.key === "ArrowLeft") merge(0);
+      else if (ctrl && e.altKey && e.key === "ArrowRight") merge(1);
+      else if (ctrl && !e.altKey && e.key.toLowerCase() === "f" && !locked) session?.run(focus, "actions.find");
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener("keydown", keys, true);
+    return () => window.removeEventListener("keydown", keys, true);
+  });
 
-  return <Modal title={t("compareFiles")} class="comparison" onCancel={cancel} actions={<>
-    {error && <span class="warning grow" role="alert">{error}</span>}
-    {discard && pending ? <>
-      <span>{t("textEditorUnsaved")}</span>
-      <button class="danger" disabled={saving} onClick={exit}>{t("textEditorDiscard")}</button>
-      <button class="standard" onClick={() => setDiscard(false)}>{t("cancel")}</button>
-    </> : <button class="standard" onClick={cancel} disabled={saving}>{t("close")}</button>}
-  </>}>
-    <div class="comparison-tools">
-      <button class="standard" disabled={!count} onClick={() => setIndex((at + count - 1) % count)}>↑ {t("viewPrev")}</button>
-      <span role="status">{status}</span>
-      <button class="standard" disabled={!count} onClick={() => setIndex((at + 1) % count)}>{t("viewNext")} ↓</button>
-      <div class="grow" />
-      <label><input type="checkbox" checked={trim} onChange={e => setTrim(e.currentTarget.checked)} />{t("compareTrim")}</label>
-      <label><input type="checkbox" checked={fold} onChange={e => setFold(e.currentTarget.checked)} />{t("compareFold")}</label>
+  const status = limited ? t("compareLimit") : !changes ? t("loading") : count ? t("comparePosition", number(at + 1), number(count))
+    : changes.length ? t("noResults") : tab.dirty ? t("compareEquivalent") : saved[0].revision === saved[1].revision ? t("compareIdentical")
+    : rules.ignoreCase || rules.blanks || rules.spaces !== "exact" ? t("compareEquivalent") : t("compareSameText");
+  return <>
+    {alternate && <>
+      <div class="comparison-tools">
+        <button class="standard" onClick={() => setAlternate(undefined)}>{t("kind_text")}</button>
+        <strong class="text">{files[0].name} (−) / {files[1].name} (+)</strong>
+        <span class="grow" />{actions}
+      </div>
+      <Names files={files} />
+      {alternate === "hex" ? <ByteCompare files={files} images={false} /> : <TableCompare texts={alternate} files={files} />}
+    </>}
+    <div class={list ? "compare-text with-list" : "compare-text"} hidden={!!alternate}>
+      <div class="comparison-tools compare-navigation">
+        <button title="Shift+F7" class="standard" disabled={!count} onClick={() => go(-1)}>↑ {t("viewPrev")}</button>
+        <strong role="status">{status}</strong>
+        <button title="F7" class="standard" disabled={!count} onClick={() => go(1)}>{t("viewNext")} ↓</button>
+        <select aria-label={t("compareFilter")} value={filter} onChange={e => {
+          reveal.current = true;
+          setIndex(0);
+          setFilter(e.currentTarget.value as Filter);
+        }}>{filters.map((f, i) => <option value={f} key={f}>{t(f)} · {counts[i] ?? "…"}</option>)}</select>
+        <button disabled={tab.dirty || locked} onClick={() => setAlternate("hex")}>HEX</button>
+        {files.every(f => f.ext === "csv" || f.ext === "tsv") &&
+          <button class="standard" disabled={!session || locked} onClick={() => session && setAlternate(columns.map(session.text))}>{t("compareTable")}</button>}
+        <button aria-pressed={list} onClick={() => setList(!list)}>{t("compareList")}</button>
+        <span class="grow" />
+        <button disabled={!session || !count} onClick={() => {
+          if (session) void navigator.clipboard.writeText(differenceReport(files.map(pathOf), visible, session.line))
+            .then(() => notify(t("viewCopied")), fail);
+        }}>{t("compareReport")}</button>
+        <button disabled={locked || !session} onClick={() => {
+          session?.swap();
+          setSaved([saved[1], saved[0]]);
+          setFocus(focus ? 0 : 1);
+          patchComparison(id, { files: [files[1], files[0]] });
+        }}>⇄ {t("compareSwap")}</button>
+        {actions}
+      </div>
+      <div class="comparison-tools compare-options">
+        <select aria-label={t("compareSpaces")} value={rules.spaces} onChange={e => setRules({ ...rules, spaces: e.currentTarget.value as Rules["spaces"] })}>
+          <option value="exact">{t("compareSpaces")}</option>
+          <option value="trim">{t("compareTrim")}</option>
+          <option value="all">{t("compareNoSpaces")}</option>
+        </select>
+        <label><input type="checkbox" checked={rules.ignoreCase} onChange={() => setRules({ ...rules, ignoreCase: !rules.ignoreCase })} />{t("compareCase")}</label>
+        <label><input type="checkbox" checked={rules.blanks} onChange={() => setRules({ ...rules, blanks: !rules.blanks })} />{t("compareBlank")}</label>
+        <label><input type="checkbox" checked={fold} onChange={() => setFold(!fold)} />{t("compareFold")}</label>
+        <label><input type="checkbox" checked={moves} onChange={() => setMoves(!moves)} />{t("compareMoves")}</label>
+        <label><input type="checkbox" checked={symbols} onChange={() => setSymbols(!symbols)} />{t("textShowSymbols")}</label>
+        <label><input type="checkbox" checked={wrap} onChange={() => setWrap(!wrap)} />{t("wrapLines")}</label>
+      </div>
+      <div class="comparison-names compare-heads">
+        {columns.map(i => <div key={i} class={focus === i ? "focused" : ""}>
+          <strong class="path" title={pathOf(files[i])}>{dirty[i] && "● "}{pathOf(files[i])}</strong>
+          <div class="comparison-tools">
+            <button class="standard" disabled={!change || locked} title={shortcut(i ? "Ctrl+Alt+→" : "Ctrl+Alt+←")}
+              onClick={() => merge(i)}>{t(i ? "compareCopyRight" : "compareCopyLeft")}</button>
+            <button disabled={!change || locked} onClick={() => merge(i, true)}>{t(i ? "compareAllRight" : "compareAllLeft", number(count))}</button>
+            <span class="grow" />
+            <button class="icon" title={t("textFind")} aria-label={t("textFind")} onClick={() => session?.run(i, "actions.find")}><Glyph name="search" /></button>
+            <button class="icon" disabled={locked} title={t("undo")} aria-label={t("undo")} onClick={() => session?.run(i, "undo")}><Glyph name="undo" /></button>
+            <button class="icon" disabled={locked} title={t("redo")} aria-label={t("redo")} onClick={() => session?.run(i, "redo")}><Glyph name="redo" /></button>
+            {dirty[i] && <button class="icon" disabled={locked} title={t("compareReset")} aria-label={t("compareReset")}
+              onClick={() => session?.reset(i, saved[i].text)}><Glyph name="refresh" /></button>}
+            <button class={dirty[i] ? "primary" : "standard"} disabled={!dirty[i] || locked} title={shortcut("Ctrl+S")}
+              onClick={() => void save(i)}>{t(i ? "compareSaveRight" : "compareSaveLeft")}</button>
+          </div>
+        </div>)}
+      </div>
+      <div class="compare-work">
+        <div class="text-editor-host" ref={host} />
+        {list && session && <ChangeList session={session} changes={visible} at={at} jump={n => go(n - at)} />}
+      </div>
+      <div class="comparison-names compare-footer">
+        {columns.map(i => <small key={i}>{editorEncodingName(saved[i].encoding)} · {number(session?.lines(i) ?? 0)} {t("textLines")}
+          {endings[i] && " · "}{endings[i] === "mixed" ? t("previewEndingMixed") : endings[i]}</small>)}
+      </div>
     </div>
-    <Names files={files} />
-    <div class="comparison-names">
-      {columns.map(i => {
-        const ending = endings[i];
-        return <div key={i} class="comparison-tools">
-          <small class="grow">{editorEncodingName(saved[i].encoding)} {ending === "mixed" ? t("previewEndingMixed") : ending}</small>
-          <button class="standard" disabled={!change || saving || discard}
-            onClick={() => change && replace(i, copyBlock(texts, change, i))}>{t(i ? "compareCopyRight" : "compareCopyLeft")}</button>
-          {dirty[i] && <>
-            <button class="standard" disabled={saving || discard} onClick={() => replace(i, saved[i].text)}>{t("compareReset")}</button>
-            <button class="primary" disabled={saving || discard} onClick={() => void save(i)}>{t(i ? "compareSaveRight" : "compareSaveLeft")}</button>
-          </>}
-        </div>;
-      })}
-    </div>
-    <div class="text-editor-host" ref={host} />
-  </Modal>;
+    {error && <span class="warning" role="alert">{error}</span>}
+    {discard && <div class="comparison-tools warning" role="alert">
+      <strong class="grow">{t("textEditorUnsaved")}</strong>
+      <button class="danger" disabled={saving} onClick={() => closeComparison(id, true)}>{t("textEditorDiscard")}</button>
+      <button class="standard" onClick={() => patchComparison(id, { discard: false })}>{t("cancel")}</button>
+    </div>}
+  </>;
 }

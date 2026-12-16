@@ -186,10 +186,10 @@ pub struct Filter {
     offset: usize,
 }
 
-/// First differing byte, or the end of the shorter file if it is a prefix.
+/// Nearest differing byte at or beyond start in the chosen direction.
 /// Only read local regular files and keep memory bounded regardless of size.
-pub fn first_difference(left: &Path, right: &Path, progress: &Progress) -> Result<Option<u64>> {
-    use std::io::Read;
+pub fn byte_difference(left: &Path, right: &Path, start: u64, reverse: bool, progress: &Progress) -> Result<Option<u64>> {
+    use std::io::{Read, Seek, SeekFrom};
     let open = |path: &Path| -> Result<_> {
         if !fs::symlink_metadata(paths::io(path))?.is_file() {
             return Err(Code::LinkUnsupported.into());
@@ -198,19 +198,41 @@ pub fn first_difference(left: &Path, right: &Path, progress: &Progress) -> Resul
     };
     let (mut a, mut b) = (open(left)?, open(right)?);
     let (la, lb) = (a.metadata()?.len(), b.metadata()?.len());
-    let (mut x, mut y) = (vec![0; 128 * 1024], vec![0; 128 * 1024]);
-    let mut offset = 0;
-    while offset < la.min(lb) {
-        progress.check()?;
-        let n = (la.min(lb) - offset).min(x.len() as u64) as usize;
-        a.read_exact(&mut x[..n])?;
-        b.read_exact(&mut y[..n])?;
-        if x[..n] != y[..n] {
-            return Ok(x[..n].iter().zip(&y).position(|(l, r)| l != r).map(|i| offset + i as u64));
-        }
-        offset += n as u64;
+    progress.check()?;
+    let common = la.min(lb);
+    let total = la.max(lb);
+    if total == 0 || (!reverse && start >= total) {
+        return Ok(None);
     }
-    Ok((la != lb).then_some(offset))
+    let start = start.min(total - 1);
+    if start >= common {
+        return Ok(Some(start));
+    }
+    let (mut x, mut y) = (vec![0; 128 * 1024], vec![0; 128 * 1024]);
+    let (mut low, mut high) = if reverse { (0, start + 1) } else { (start, common) };
+    while low < high {
+        progress.check()?;
+        let n = (high - low).min(x.len() as u64);
+        let offset = if reverse { high - n } else { low };
+        if reverse || offset == start {
+            a.seek(SeekFrom::Start(offset))?;
+            b.seek(SeekFrom::Start(offset))?;
+        }
+        let len = n as usize;
+        a.read_exact(&mut x[..len])?;
+        b.read_exact(&mut y[..len])?;
+        if x[..len] != y[..len] {
+            let mut pairs = x[..len].iter().zip(&y[..len]);
+            let at = if reverse { pairs.rposition(|(l, r)| l != r) } else { pairs.position(|(l, r)| l != r) };
+            return Ok(at.map(|i| offset + i as u64));
+        }
+        if reverse {
+            high -= n;
+        } else {
+            low += n;
+        }
+    }
+    Ok((!reverse && la != lb).then_some(common))
 }
 
 /// By size and time alone. Times within the tolerance, or a whole hour apart
@@ -741,15 +763,23 @@ mod tests {
         let mut data = vec![0; 140_000];
         fs::write(&a, &data).unwrap();
         fs::write(&b, &data).unwrap();
-        assert_eq!(first_difference(&a, &b, &progress).unwrap(), None);
+        assert_eq!(byte_difference(&a, &b, 0, false, &progress).unwrap(), None);
         data.push(1);
         fs::write(&b, &data).unwrap();
-        assert_eq!(first_difference(&a, &b, &progress).unwrap(), Some(140_000));
+        assert_eq!(byte_difference(&a, &b, 0, false, &progress).unwrap(), Some(140_000));
         data[135_123] = 9;
         fs::write(&b, &data).unwrap();
-        assert_eq!(first_difference(&a, &b, &progress).unwrap(), Some(135_123));
+        assert_eq!(byte_difference(&a, &b, 0, false, &progress).unwrap(), Some(135_123));
+        assert_eq!(byte_difference(&a, &b, 135_124, false, &progress).unwrap(), Some(140_000));
+        assert_eq!(byte_difference(&a, &b, 140_001, false, &progress).unwrap(), None);
+        assert_eq!(byte_difference(&a, &b, 139_999, true, &progress).unwrap(), Some(135_123));
+        assert_eq!(byte_difference(&a, &b, 135_122, true, &progress).unwrap(), None);
+        data[0] = 2;
+        fs::write(&b, &data).unwrap();
+        assert_eq!(byte_difference(&a, &b, 135_122, true, &progress).unwrap(), Some(0));
+        assert_eq!(byte_difference(&a, &b, 0, true, &progress).unwrap(), Some(0));
         progress.cancel();
-        assert_eq!(first_difference(&a, &b, &progress).unwrap_err().code, Code::Cancelled);
+        assert_eq!(byte_difference(&a, &b, 0, false, &progress).unwrap_err().code, Code::Cancelled);
     }
 
     #[test]

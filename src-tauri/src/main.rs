@@ -1617,8 +1617,8 @@ async fn compare_results(app: State<'_, Shared>, id: u64, filter: folder_sync::F
 }
 
 #[tauri::command]
-async fn compare_bytes(app: State<'_, Shared>, job: u64, left: PathKey, right: PathKey) -> Result<Option<u64>> {
-    pool(app, move |app| app.job(job, |progress| folder_sync::first_difference(&left.0, &right.0, progress))).await
+async fn compare_bytes(app: State<'_, Shared>, job: u64, left: PathKey, right: PathKey, start: u64, reverse: bool) -> Result<Option<u64>> {
+    pool(app, move |app| app.job(job, |progress| folder_sync::byte_difference(&left.0, &right.0, start, reverse, progress))).await
 }
 
 #[tauri::command]
@@ -2475,6 +2475,7 @@ fn main() {
             drag_release,
             watch,
             windows::window_open,
+            windows::window_editing,
             windows::window_park,
             splash::window_ready,
             windows::tab_hover,

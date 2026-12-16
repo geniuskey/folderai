@@ -39,3 +39,4 @@ export const Diagnosis = lazy(() => import("./Diagnosis").then((m) => m.Diagnosi
 export const Palette = lazy(() => Promise.all([import("./Palette"), loadLanguages()]).then(([m]) => m.Palette));
 export const PreviewPane = lazy(() => import("./Preview").then((m) => m.PreviewPane));
 export const Viewer = lazy(() => import("./Preview").then((m) => m.Viewer));
+export const FileCompare = lazy(() => import("./FileCompare").then(m => m.FileCompare));
