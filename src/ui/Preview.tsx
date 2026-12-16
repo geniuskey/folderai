@@ -25,6 +25,7 @@ import { ArchiveList, FolderList } from "./PreviewList";
 import { Splitter } from "./Splitter";
 import { DataPreview, LogPreview } from "./DataPreview";
 import { endTextEdit, startTextEdit, TextEditor, textEdit } from "./TextEditor";
+import { TableEditor } from "./TableEditor";
 import { AiTools, useDocumentFind } from "./PreviewTools";
 import "../previewSyntax.css";
 import "../previewExtra.css";
@@ -148,9 +149,12 @@ export function Viewer({ row, tab, quick = false, onDimensions, onDuration }: {
             {t(plain || editing ? (kind === "data" ? "dataSample" : "logTail") : "previewAsText")}
           </button>
         )}
-        {plain || editing ? (
+        {editing && edit.table ? <TableEditor edit={edit} ext={row.ext} /> : plain || editing ? (
           quick ? <TextReader row={row} tab={tab} force quick /> : <TextView row={row} tab={tab} force />
-        ) : kind === "data" ? <DataPreview path={row.path} ext={row.ext} /> : <LogPreview path={row.path} />}
+        ) : kind === "data" ? (
+          <DataPreview path={row.path} ext={row.ext}
+            onEdit={!quick && (row.ext === "csv" || row.ext === "tsv") ? () => startTextEdit(tab, row, bodyKey(row), true) : undefined} />
+        ) : <LogPreview path={row.path} />}
       </div>
     );
   }

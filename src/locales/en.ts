@@ -15,6 +15,7 @@ const en: Record<Key, string> = {
   dataLimited: "Preview limited to the first rows and columns", dataHeader: "First row used as headers",
   previewAsText: "View as text", logTail: "End of file", logFollow: "Follow",
   logFind: "Find in whole log (case-sensitive)", logMatchLimit: "Showing the first 200 matches",
+  tableEdit: "Edit as table", tableClear: "Clear contents", tablePasteKeys: "Press {0} to paste.", tableInsertRowsAbove: "Insert {0} row(s) above", tableInsertRowsBelow: "Insert {0} row(s) below", tableDeleteRows: "Delete {0} row(s)", tableInsertColumnsLeft: "Insert {0} column(s) left", tableInsertColumnsRight: "Insert {0} column(s) right", tableDeleteColumns: "Delete {0} column(s)", tableSelection: "{0} rows × {1} columns", tableCount: "Count: {0}", tableSum: "Sum: {0}", tableAverage: "Average: {0}", tableSize: "{0} rows · {1} columns",
   dataEmpty: "No rows to preview", logNoMatches: "No matches",
   measureStorage: "Estimate disk space", storageTotals: "{0} file size · {1} on disk",
   storageReclaim: "{0} freed on recycle · about {1} after emptying the Recycle Bin",

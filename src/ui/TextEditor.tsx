@@ -24,6 +24,8 @@ export type TextEdit = {
   row: Row;
   /** What the preview was keyed by when editing began, so that saving does not start it over. */
   key: string;
+  /** A CSV or TSV file edited as a table rather than as text. */
+  table?: boolean;
   dirty: boolean;
   /** Unsaved text, what it is to be saved as and its bookmarks, kept while the pane is hidden. */
   draft?: Saved & { text: string; format: Format; bookmarks: number[] };
@@ -33,9 +35,9 @@ export type TextEdit = {
 export const textEdit = signal<TextEdit | null>(null);
 
 /** A file of a single line is given the system's line ends. */
-const SYSTEM_ENDING: Ending = WINDOWS ? "\r\n" : "\n";
+export const SYSTEM_ENDING: Ending = WINDOWS ? "\r\n" : "\n";
 
-const patchEdit = (change: Partial<TextEdit>) => {
+export const patchEdit = (change: Partial<TextEdit>) => {
   const edit = textEdit.peek();
   if (edit) textEdit.value = { ...edit, ...change };
 };
@@ -92,14 +94,14 @@ function guardWindow() {
   };
 }
 
-export function startTextEdit(tab: number, row: Row, key: string) {
+export function startTextEdit(tab: number, row: Row, key: string, table = false) {
   const edit = live();
   if (edit?.dirty) {
     activeId.value = edit.tab;
     return notify(t("textEditorUnsaved"));
   }
   guardWindow();
-  textEdit.value = { tab, row, key, dirty: false };
+  textEdit.value = { tab, row, key, table, dirty: false };
 }
 
 type Cursor = { line: number; column: number; chars: number; lines: number; ranges: number; total: number; length: number };

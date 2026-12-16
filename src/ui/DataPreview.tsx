@@ -4,6 +4,10 @@ import type { PathKey } from "../api";
 import { bytes, number } from "../format";
 import { errorText, t } from "../i18n";
 import { asError } from "../store";
+import { at } from "../csvGrid";
+import type { Selection } from "../csvGrid";
+import { DataGrid } from "./DataGrid";
+import { Glyph } from "./Icon";
 
 type Task<T> = (id: number) => Promise<T>;
 
@@ -58,8 +62,9 @@ function usePreviewJob<T>(task: Task<T> | null, identity: string) {
   return { value, error, busy, progress, cancel: job === null ? undefined : () => void api.jobCancel(job).catch(() => {}) };
 }
 
-export function DataPreview({ path, ext }: { path: PathKey; ext: string }) {
+export function DataPreview({ path, ext, onEdit }: { path: PathKey; ext: string; onEdit?: () => void }) {
   const state = usePreviewJob((id) => api.dataSample(id, path), path);
+  const [selection, setSelection] = useState<Selection>(at(0, 0));
   const [countRequest, countAgain] = useState(0);
   const count = usePreviewJob(countRequest ? (id) => api.dataCount(id, path) : null, `${path}|${countRequest}`);
   const data = state.value;
@@ -76,24 +81,24 @@ export function DataPreview({ path, ext }: { path: PathKey; ext: string }) {
           ? <span role="status">{t("computing")}</span>
           : <button class="standard" onClick={() => countAgain(countRequest + 1)}>{t("dataCount")}</button>)}
         {count.cancel && <button class="standard" onClick={count.cancel}>{t("cancel")}</button>}
+        {onEdit && <>
+          <span class="grow" />
+          <button id="preview-edit-table" class="text-edit-button" title={t("tableEdit")} onClick={onEdit}>
+            <Glyph name="edit" /> {t("edit")}
+          </button>
+        </>}
       </div>
       {state.error && <p role="alert">{state.error}</p>}
       {count.error && <p role="alert">{count.error}</p>}
       {data && (
         <>
-          <div class="structured-scroll" tabIndex={0} aria-label={t("dataSample")}>
-            {data.columns.length > 0 && (
-              <table>
-                <thead><tr>{data.columns.map((name, i) => (
-                  <th key={i} scope="col">{name || number(i + 1)}{data.types[i] && <small>{data.types[i]}</small>}</th>
-                ))}</tr></thead>
-                <tbody>{data.rows.map((row, i) => (
-                  <tr key={i}>{data.columns.map((_, j) => <td key={j} title={row[j]}>{row[j]}</td>)}</tr>
-                ))}</tbody>
-              </table>
-            )}
-            {data.rows.length === 0 && <p>{t("dataEmpty")}</p>}
-          </div>
+          {data.columns.length > 0 && (
+            <DataGrid
+              rows={data.rows} header={data.columns} selection={selection} onSelect={setSelection} label={t("dataSample")}
+              columns={data.columns.map((name, i) => ({ name: name || number(i + 1), type: data.types[i] }))}
+            />
+          )}
+          {data.rows.length === 0 && <p>{t("dataEmpty")}</p>}
           {data.limited && <small class="muted">{t("dataLimited")}</small>}
         </>
       )}

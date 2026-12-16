@@ -13,6 +13,7 @@
 .view-ai-panel .view-actions { margin-block: 5px; }
 .view-doc { overflow: auto; flex: 1; min-height: 0; padding: 8px 14px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .view-doc, .view-answer, .view-hex, .view-diff, .structured-scroll table { user-select: text; cursor: text; }
+.structured-scroll.data-grid table { user-select: none; cursor: default; }
 .view-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
 .view-doc hr { border: none; border-top: 1px solid var(--line); }
 .view-doc :is(h1,h2,h3,h4,p) { margin: .65em 0; }

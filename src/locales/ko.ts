@@ -13,6 +13,7 @@ export default {
   dataLimited: "앞부분의 일부 행과 열을 표시합니다.", dataHeader: "첫 행을 열 이름으로 표시",
   previewAsText: "텍스트로 보기", logTail: "파일 끝", logFollow: "추가 내용 따라가기",
   logFind: "전체 로그 검색 (대소문자 구분)", logMatchLimit: "처음 200개 결과를 표시합니다.",
+  tableEdit: "표로 편집", tableClear: "내용 지우기", tablePasteKeys: "붙여넣으려면 {0}를 누르세요.", tableInsertRowsAbove: "위에 행 {0}개 삽입", tableInsertRowsBelow: "아래에 행 {0}개 삽입", tableDeleteRows: "행 {0}개 삭제", tableInsertColumnsLeft: "왼쪽에 열 {0}개 삽입", tableInsertColumnsRight: "오른쪽에 열 {0}개 삽입", tableDeleteColumns: "열 {0}개 삭제", tableSelection: "{0}행 × {1}열", tableCount: "개수: {0}", tableSum: "합계: {0}", tableAverage: "평균: {0}", tableSize: "{0}행 · {1}열",
   dataEmpty: "미리 볼 행이 없습니다.", logNoMatches: "검색 결과 없음",
   measureStorage: "디스크 점유량 계산", storageTotals: "파일 크기 {0} · 디스크 점유량 {1}",
   storageReclaim: "휴지통 이동 시 {0} · 휴지통을 비운 뒤 약 {1} 확보",
