@@ -275,6 +275,9 @@ export function TableEditor({ edit, ext }: { edit: TextEdit; ext: string }) {
           <span>{ENDINGS.find(([ending]) => ending === saved.current.ending)?.[1]}</span>
           <select id="table-editor-encoding" aria-label={t("textEncoding")} title={t("textEncoding")}
             value={encoding} disabled={pending} onChange={(e) => {
+              // Keep Ctrl+S in the editor even when changing the selection
+              // did not give the dropdown keyboard focus.
+              e.currentTarget.focus({ preventScroll: true });
               const to = e.currentTarget.value === saved.current.encoding ? null : e.currentTarget.value;
               setTarget(to);
               show(current.current, to);
