@@ -90,6 +90,17 @@ fn bomless_utf16(bytes: &[u8]) -> Option<&'static Encoding> {
     (!errors && !looks_binary(text.as_bytes())).then_some(encoding)
 }
 
+/// Windows-1252 accepts every byte, even a whole Korean document. Prefer
+/// strict CP949 when two adjacent Hangul syllables use four high bytes.
+/// Isolated western accents followed by ASCII letters are ambiguous.
+fn korean_on_western_windows(bytes: &[u8]) -> bool {
+    let mut pairs = bytes.windows(4).filter(|w| w.iter().all(|b| *b >= 0x80));
+    pairs.any(|pair| {
+        EUC_KR.decode_without_bom_handling_and_without_replacement(pair)
+            .is_some_and(|text| text.chars().all(|c| ('가'..='힣').contains(&c)))
+    })
+}
+
 /// Korean text in CP949 is tried before the system's code page on a Korean
 /// system, where they are the same, or where the code page is unknown.
 fn decode_with(bytes: &[u8], cut: bool, korean_first: bool) -> Option<(String, Label)> {
@@ -120,6 +131,7 @@ fn decode_with(bytes: &[u8], cut: bool, korean_first: bool) -> Option<(String, L
     let korean = |b: &[u8]| EUC_KR.decode_without_bom_handling_and_without_replacement(b).map(|t| t.into_owned());
     let system = platform::ansi_encoding().map_or(SYSTEM, Encoding::name);
     let tries: [(Decoder, Label); 2] = [(korean, EUC_KR.name()), (platform::ansi_text, system)];
+    let korean_first = korean_first || (system == "windows-1252" && korean_on_western_windows(bytes));
     let tries = if korean_first { tries } else { [tries[1], tries[0]] };
     // CP949 characters are at most two bytes long.
     let text = tries.iter().find_map(|(f, label)| {
@@ -139,6 +151,17 @@ mod tests {
 
     // "한글 문서" in CP949.
     const CP949: &[u8] = b"\xc7\xd1\xb1\xdb \xb9\xae\xbc\xad";
+
+    #[test]
+    fn western_code_pages_do_not_hide_korean_text() {
+        assert!(korean_on_western_windows(CP949));
+        assert!(!korean_on_western_windows(b"caf\xe9, d\xe9j\xe0 vu"));
+        assert!(!korean_on_western_windows(b"\x93\xfa\x96\x7b\x8c\xea"));
+        if platform::ansi_encoding().is_some_and(|e| e.name() == "windows-1252") {
+            assert_eq!(decode_with(CP949, false, false), Some(("한글 문서".into(), "EUC-KR")));
+            assert_eq!(decode_with(b"caf\xe9", false, false), Some(("café".into(), "windows-1252")));
+        }
+    }
 
     #[test]
     fn encodings_are_told_apart() {
