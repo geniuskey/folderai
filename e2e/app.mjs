@@ -50,6 +50,9 @@ fs.writeFileSync(path.join(web, "메모 편집.txt"), "b\r\na\r\n");
 // "한글 문서" in CP949 with Windows line ends, and "日本語" in Shift_JIS.
 fs.writeFileSync(path.join(web, "한글 cp949.txt"), Buffer.from("c7d1b1db20b9aebcad0d0a0d0a", "hex"));
 fs.writeFileSync(path.join(web, "japanese.txt"), Buffer.from("93fa967b8cea0d0a", "hex"));
+// "名前,値" in Shift_JIS under a header, and an .ini in UTF-16 without a byte order mark.
+fs.writeFileSync(path.join(web, "japanese.csv"), Buffer.from("612c620d0a96bc914f2c926c0d0a", "hex"));
+fs.writeFileSync(path.join(web, "bomless.ini"), Buffer.from("[설정]\r\nname=value\r\n", "utf16le"));
 
 // A stub that speaks the OpenAI protocol, for the AI settings to list its model.
 const stub = http.createServer((req, res) => {
@@ -745,6 +748,25 @@ try {
     await page.locator(".preview-pane pre code", { hasText: "東京" }).waitFor();
     await page.selectOption("#preview-encoding", "");
     await page.locator(".preview-pane pre code", { hasText: "日本語" }).waitFor({ state: "detached" });
+
+    await choose("bomless.ini");
+    await page.locator(".preview-pane pre code", { hasText: "name=value" }).waitFor();
+    await page.click("#preview-edit-text");
+    await page.locator("#text-editor-status").waitFor();
+    assert.equal(await page.locator("#text-editor-encoding").inputValue(), "utf16LeNoBom");
+    await page.locator(".preview-bar button", { hasText: "편집 마치기" }).click();
+    await page.locator("#text-editor-status").waitFor({ state: "detached" });
+
+    await choose("japanese.csv");
+    await page.selectOption("#data-encoding", "Shift_JIS");
+    await page.locator(".preview-pane", { hasText: "名前" }).waitFor();
+    await page.click("#preview-edit-table");
+    assert.equal(await page.locator("#table-editor-encoding").inputValue(), "Shift_JIS");
+    await page.selectOption("#table-editor-encoding", "utf8");
+    await page.keyboard.press("Control+s");
+    await page.locator(".text-editor-notice", { hasText: "저장했습니다" }).waitFor();
+    assert.equal(fs.readFileSync(path.join(web, "japanese.csv"), "utf8"), "a,b\r\n名前,値\r\n");
+    await page.locator(".preview-bar button", { hasText: "편집 마치기" }).click();
     await page.click("#close-preview");
     await page.locator(".preview-pane").waitFor({ state: "detached" });
     await go(root);

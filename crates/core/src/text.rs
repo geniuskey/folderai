@@ -71,7 +71,8 @@ pub(crate) fn code_page(page: u32) -> Option<&'static Encoding> {
 }
 
 /// UTF-16 without a byte order mark, as some Windows tools write it: most
-/// characters are ASCII, so every other byte is NUL, and no other byte is.
+/// characters are ASCII, so every other byte is NUL, and few other bytes are,
+/// such as the low byte of 글, U+AE00.
 fn bomless_utf16(bytes: &[u8]) -> Option<&'static Encoding> {
     let head = &bytes[..bytes.len().min(8192) & !1];
     if head.len() < 4 {
@@ -81,8 +82,8 @@ fn bomless_utf16(bytes: &[u8]) -> Option<&'static Encoding> {
     let (even, odd) = (zeros(0), zeros(1));
     let pairs = head.len() / 2;
     let encoding = match (even, odd) {
-        (0, n) if n * 2 >= pairs => UTF_16LE,
-        (n, 0) if n * 2 >= pairs => UTF_16BE,
+        (few, many) if many * 2 >= pairs && few * 8 <= pairs => UTF_16LE,
+        (many, few) if many * 2 >= pairs && few * 8 <= pairs => UTF_16BE,
         _ => return None,
     };
     let (text, errors) = encoding.decode_without_bom_handling(&bytes[..bytes.len() & !1]);

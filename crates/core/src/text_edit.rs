@@ -20,11 +20,15 @@ pub enum Encoding {
     Utf8Bom,
     Utf16Le,
     Utf16Be,
+    /// UTF-16 without a byte order mark, as some Windows tools write it.
+    Utf16LeNoBom,
+    Utf16BeNoBom,
     Legacy(&'static encoding_rs::Encoding),
 }
 
 impl Encoding {
-    /// `utf8`, `utf8Bom`, `utf16Le` or `utf16Be`, or any WHATWG label of
+    /// `utf8`, `utf8Bom`, `utf16Le`, `utf16Be`, `utf16LeNoBom` or
+    /// `utf16BeNoBom`, or any WHATWG label of
     /// another encoding, such as `shift_jis`, or `system` for the Windows
     /// code page. `cp949` and `windows1252` are what they were called before.
     pub fn parse(label: &str) -> Option<Self> {
@@ -33,6 +37,8 @@ impl Encoding {
             "utf8Bom" => Self::Utf8Bom,
             "utf16Le" => Self::Utf16Le,
             "utf16Be" => Self::Utf16Be,
+            "utf16LeNoBom" => Self::Utf16LeNoBom,
+            "utf16BeNoBom" => Self::Utf16BeNoBom,
             "cp949" => Self::Legacy(EUC_KR),
             "windows1252" => Self::Legacy(WINDOWS_1252),
             "system" => Self::Legacy(platform::ansi_encoding()?),
@@ -53,8 +59,24 @@ impl Encoding {
             Self::Utf8Bom => "utf8Bom",
             Self::Utf16Le => "utf16Le",
             Self::Utf16Be => "utf16Be",
+            Self::Utf16LeNoBom => "utf16LeNoBom",
+            Self::Utf16BeNoBom => "utf16BeNoBom",
             Self::Legacy(e) => e.name(),
         }
+    }
+
+    /// The same Unicode form with a byte order mark if this one has none, or
+    /// the other way round, which a file chosen to be read in may be in.
+    fn sibling(self) -> Option<Self> {
+        Some(match self {
+            Self::Utf8 => Self::Utf8Bom,
+            Self::Utf8Bom => Self::Utf8,
+            Self::Utf16Le => Self::Utf16LeNoBom,
+            Self::Utf16LeNoBom => Self::Utf16Le,
+            Self::Utf16Be => Self::Utf16BeNoBom,
+            Self::Utf16BeNoBom => Self::Utf16Be,
+            Self::Legacy(_) => return None,
+        })
     }
 }
 
@@ -111,13 +133,18 @@ fn decode(bytes: &[u8]) -> Option<(String, Encoding)> {
         [0xef, 0xbb, 0xbf, ..] => return decode_in(bytes, Utf8Bom).map(|text| (text, Utf8Bom)),
         _ => {}
     }
+    // Match the preview's interpretation before offering a lossless save.
     if text::looks_binary(bytes) {
-        return None;
+        let encoding = match text::detect(bytes, false)?.1 {
+            "UTF-16LE" => Utf16LeNoBom,
+            "UTF-16BE" => Utf16BeNoBom,
+            _ => return None,
+        };
+        return decode_in(bytes, encoding).map(|text| (text, encoding));
     }
     if let Ok(text) = std::str::from_utf8(bytes) {
         return Some((text.to_owned(), Utf8));
     }
-    // Match the preview's interpretation before offering a lossless save.
     let (_, detected) = text::detect(bytes, false)?;
     let detected = Encoding::parse(detected).filter(|e| matches!(e, Legacy(_)));
     detected
@@ -130,18 +157,21 @@ fn decode(bytes: &[u8]) -> Option<(String, Encoding)> {
 /// would write the same bytes, so that what is not edited stays as it was.
 fn decode_in(bytes: &[u8], encoding: Encoding) -> Option<String> {
     use Encoding::*;
-    let utf16 = |bytes: &[u8], bom: [u8; 2], unit: fn([u8; 2]) -> u16| {
-        let (pairs, remainder) = bytes.strip_prefix(&bom)?.as_chunks();
+    let utf16 = |bytes: &[u8], bom: &[u8], unit: fn([u8; 2]) -> u16| {
+        let (pairs, remainder) = bytes.strip_prefix(bom)?.as_chunks();
         if !remainder.is_empty() {
             return None;
         }
         String::from_utf16(&pairs.iter().map(|pair| unit(*pair)).collect::<Vec<_>>()).ok()
     };
     let text = match encoding {
+        Utf8 if bytes.starts_with(b"\xef\xbb\xbf") => return None,
         Utf8 => std::str::from_utf8(bytes).ok()?.to_owned(),
         Utf8Bom => std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf")?).ok()?.to_owned(),
-        Utf16Le => utf16(bytes, [0xff, 0xfe], u16::from_le_bytes)?,
-        Utf16Be => utf16(bytes, [0xfe, 0xff], u16::from_be_bytes)?,
+        Utf16Le => utf16(bytes, &[0xff, 0xfe], u16::from_le_bytes)?,
+        Utf16Be => utf16(bytes, &[0xfe, 0xff], u16::from_be_bytes)?,
+        Utf16LeNoBom => utf16(bytes, &[], u16::from_le_bytes)?,
+        Utf16BeNoBom => utf16(bytes, &[], u16::from_be_bytes)?,
         Legacy(codec) => codec.decode_without_bom_handling_and_without_replacement(bytes)?.into_owned(),
     };
     encode(&text, encoding).is_ok_and(|encoded| encoded == bytes).then_some(text)
@@ -163,6 +193,8 @@ fn encode(text: &str, encoding: Encoding) -> Result<Vec<u8>> {
             .into_iter()
             .chain(text.encode_utf16().flat_map(u16::to_be_bytes))
             .collect()),
+        Utf16LeNoBom => Ok(text.encode_utf16().flat_map(u16::to_le_bytes).collect()),
+        Utf16BeNoBom => Ok(text.encode_utf16().flat_map(u16::to_be_bytes).collect()),
         Legacy(codec) => {
             let (bytes, _, errors) = codec.encode(text);
             if errors
@@ -182,7 +214,10 @@ fn encode(text: &str, encoding: Encoding) -> Result<Vec<u8>> {
 pub fn open(path: &Path, encoding: Option<Encoding>) -> Result<Document> {
     let (bytes, _) = read(path)?;
     let decoded = match encoding {
-        Some(encoding) => decode_in(&bytes, encoding).map(|text| (text, encoding)),
+        Some(encoding) => [Some(encoding), encoding.sibling()]
+            .into_iter()
+            .flatten()
+            .find_map(|encoding| decode_in(&bytes, encoding).map(|text| (text, encoding))),
         None => decode(&bytes),
     };
     let (text, encoding) = decoded
@@ -238,11 +273,15 @@ mod tests {
             Encoding::Utf8Bom,
             Encoding::Utf16Le,
             Encoding::Utf16Be,
+            Encoding::Utf16LeNoBom,
+            Encoding::Utf16BeNoBom,
         ] {
-            fs::write(&path, encode("한글\r\n😀\r\n", encoding).unwrap()).unwrap();
+            // Without a byte order mark, UTF-16 is told by its many ASCII characters.
+            let text = "[한글]\r\nname=value 😀\r\n";
+            fs::write(&path, encode(text, encoding).unwrap()).unwrap();
             let document = open(&path, None).unwrap();
             assert_eq!(document.encoding, encoding);
-            assert_eq!(document.text, "한글\r\n😀\r\n");
+            assert_eq!(document.text, text);
             let updated = save(&path, &document.revision, "수정\r\n", encoding).unwrap();
             assert_eq!(
                 fs::read(&path).unwrap(),
@@ -270,6 +309,16 @@ mod tests {
         let cp949 = Encoding::Legacy(EUC_KR);
         assert_eq!(encode("한글", cp949).unwrap(), b"\xc7\xd1\xb1\xdb");
         assert_eq!(encode("한글😀", cp949).unwrap_err().code, Code::Unsupported);
+    }
+
+    #[test]
+    fn a_chosen_unicode_form_opens_with_or_without_a_byte_order_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("reg.txt");
+        fs::write(&path, encode("키=값\r\n", Encoding::Utf16LeNoBom).unwrap()).unwrap();
+        assert_eq!(open(&path, Some(Encoding::Utf16Le)).unwrap().encoding, Encoding::Utf16LeNoBom);
+        fs::write(&path, encode("키=값\r\n", Encoding::Utf8Bom).unwrap()).unwrap();
+        assert_eq!(open(&path, Some(Encoding::Utf8)).unwrap().encoding, Encoding::Utf8Bom);
     }
 
     #[test]

@@ -20,6 +20,9 @@ pub struct Sample {
     rows: Vec<Vec<String>>,
     total_rows: Option<i64>,
     limited: bool,
+    /// What the text was read as, by WHATWG name, or `system` for the
+    /// Windows code page. Empty for Parquet.
+    encoding: String,
 }
 
 fn format_error(err: impl std::fmt::Display) -> Error {
@@ -33,7 +36,9 @@ fn cell(value: &str) -> String {
     }
 }
 
-pub fn sample(path: &Path, progress: &Progress) -> Result<Sample> {
+/// The first rows, read in an `encoding` the user chose by a WHATWG label, or
+/// else in the one the text looks to be in.
+pub fn sample(path: &Path, encoding: Option<&str>, progress: &Progress) -> Result<Sample> {
     let mut file = platform::open_present(path)?;
     let extension = path
         .extension()
@@ -48,13 +53,18 @@ pub fn sample(path: &Path, progress: &Progress) -> Result<Sample> {
     progress.check()?;
     let limited = raw.len() as u64 > SAMPLE_BYTES;
     raw.truncate(SAMPLE_BYTES as usize);
-    let decoded = crate::text::decode(&raw, limited).ok_or(Code::Unsupported)?;
-    match extension.as_str() {
+    let (decoded, label) = match encoding {
+        Some(label) => crate::text::decode_as(&raw, limited, label),
+        None => crate::text::detect(&raw, limited),
+    }
+    .ok_or(Code::Unsupported)?;
+    let sample = match extension.as_str() {
         "csv" => delimited(&decoded, b',', limited, progress),
         "tsv" => delimited(&decoded, b'\t', limited, progress),
         "jsonl" | "ndjson" => json_lines(&decoded, limited, progress),
         _ => Err(Code::Unsupported.into()),
-    }
+    }?;
+    Ok(Sample { encoding: label.to_owned(), ..sample })
 }
 
 /// Count records through fixed-size buffers. A quoted CSV field may span
@@ -155,6 +165,7 @@ fn delimited(text: &str, separator: u8, limited: bool, progress: &Progress) -> R
         rows,
         total_rows: None,
         limited: limited || clipped,
+        encoding: String::new(),
     })
 }
 
@@ -211,6 +222,7 @@ fn json_lines(text: &str, limited: bool, progress: &Progress) -> Result<Sample> 
         rows,
         total_rows: None,
         limited: clipped,
+        encoding: String::new(),
     })
 }
 
@@ -278,6 +290,7 @@ fn parquet(mut file: File, progress: &Progress) -> Result<Sample> {
         total_rows: Some(metadata.num_rows()),
         limited: metadata.num_rows() > rows.len() as i64 || fields.len() > MAX_COLUMNS,
         rows,
+        encoding: String::new(),
     })
 }
 

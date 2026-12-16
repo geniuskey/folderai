@@ -107,7 +107,7 @@ export type PreviewSettings = {
 };
 /** `encoding` is a WHATWG name, or `system` for the Windows code page; empty if binary. */
 export type TextPreview = { text: string; truncated: boolean; binary: boolean; encoding: string };
-/** `utf8`, `utf8Bom`, `utf16Le` or `utf16Be`, or another encoding by its WHATWG name, such as `EUC-KR` for CP949. */
+/** `utf8`, `utf8Bom`, `utf16Le`, `utf16Be`, `utf16LeNoBom` or `utf16BeNoBom`, or another encoding by its WHATWG name, such as `EUC-KR` for CP949. */
 export type TextEncoding = string;
 export type EditableText = { text: string; encoding: TextEncoding; revision: string };
 /** Read from the file's header. `bits` is per pixel, over all channels. */
@@ -628,9 +628,10 @@ export const api = {
   previewAi: (excerpt: string, translate: boolean, korean: boolean) => invoke<string>("preview_ai", { excerpt, translate, korean }),
   previewLength: (path: PathKey) => invoke<number>("preview_length", { path }),
   pdfRange: (path: PathKey, begin: number, end: number) => invoke<ArrayBuffer>("pdf_range", { path, begin, end }),
-  dataSample: (job: number, path: PathKey) => invoke<{
-    columns: string[]; types: string[]; rows: string[][]; totalRows: number | null; limited: boolean;
-  }>("data_sample", { job, path }),
+  /** `encoding` as for `previewText`; empty for Parquet. */
+  dataSample: (job: number, path: PathKey, encoding?: string) => invoke<{
+    columns: string[]; types: string[]; rows: string[][]; totalRows: number | null; limited: boolean; encoding: string;
+  }>("data_sample", { job, path, encoding }),
   dataCount: (job: number, path: PathKey) => invoke<number>("data_count", { job, path }),
   logTail: (path: PathKey) => invoke<string>("log_tail", { path }),
   logSearch: (job: number, path: PathKey, query: string) =>

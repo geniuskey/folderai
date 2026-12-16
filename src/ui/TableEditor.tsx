@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
+import type { TextEncoding } from "../api";
 import {
   areaOf, at, clearArea, columnName, deleteColumns, deleteRows, endsWithLine, insertColumns, insertRows, parseDelimited,
   serializeDelimited, setBlock, widthOf,
@@ -9,10 +10,11 @@ import { errorText, t } from "../i18n";
 import { layout, setLayout } from "../layout";
 import { MAC, shortcut } from "../os";
 import { asError, getTab, reload } from "../store";
-import { editorEncodingName, ENDINGS, lineEnding } from "../textEditing";
+import { editorEncodingName, ENDINGS, lineEnding, UNICODE_ENCODINGS } from "../textEditing";
 import type { Ending, Format } from "../textEditing";
 import type { Item } from "./commands";
 import { DataGrid } from "./DataGrid";
+import { EncodingOptions, previewEncoding } from "./EncodingPicker";
 import type { GridEdit } from "./DataGrid";
 import { Glyph } from "./Icon";
 import { dropDown } from "./Menu";
@@ -42,6 +44,9 @@ export function TableEditor({ edit, ext }: { edit: TextEdit; ext: string }) {
   const past = useRef<Rows[]>([]);
   const future = useRef<Rows[]>([]);
   const saved = useRef<Saved>({ revision: "", encoding: "utf8", ending: "\r\n", trailing: true, rows: null });
+  /** What the next save is in, if the user chose another than the file is in. */
+  const [target, setTarget] = useState<TextEncoding | null>(null);
+  const encoding = target ?? saved.current.encoding;
   const [selection, setSelection] = useState<Selection>(at(0, 0));
   const [message, setMessage] = useState<Message | null>(null);
   const [pending, setPending] = useState(false);
@@ -50,10 +55,10 @@ export function TableEditor({ edit, ext }: { edit: TextEdit; ext: string }) {
   const keepEditing = useRef<HTMLButtonElement>(null);
   const wide = layout.value.editorWide;
 
-  const show = (next: Rows) => {
+  const show = (next: Rows, to: TextEncoding | null = target) => {
     current.current = next;
     setRows(next);
-    const changed = next !== saved.current.rows;
+    const changed = next !== saved.current.rows || (to !== null && to !== saved.current.encoding);
     if (textEdit.peek()?.dirty !== changed) patchEdit({ dirty: changed });
   };
   /** A change that can be undone. */
@@ -74,8 +79,9 @@ export function TableEditor({ edit, ext }: { edit: TextEdit; ext: string }) {
     redraw((n) => n + 1);
   };
 
-  const open = async () => {
-    const { text, revision, encoding } = await api.openTextEditor(row.path);
+  /** In `chosen`, or else in what the file looks to be in. */
+  const open = async (chosen: TextEncoding | null = edit.encoding ?? null) => {
+    const { text, revision, encoding } = await api.openTextEditor(row.path, chosen ?? undefined);
     const ending: Ending = lineEnding(text, SYSTEM_ENDING);
     const parsed = parseDelimited(text, delimiter);
     saved.current = { revision, encoding, ending, trailing: endsWithLine(text) || !text, rows: parsed };
@@ -83,7 +89,7 @@ export function TableEditor({ edit, ext }: { edit: TextEdit; ext: string }) {
   };
   const failed = (error: unknown) => {
     const code = asError(error).code;
-    setMessage({ error: true, text: code === "unsupported" ? t("textEditorUnsupported")
+    setMessage({ error: true, text: code === "unsupported" ? (edit.encoding ? t("textEditorCannotDecode", editorEncodingName(edit.encoding)) : t("textEditorUnsupported"))
       : code === "tooLarge" ? t("textEditorTooLarge") : errorText(code) });
   };
 
@@ -112,7 +118,7 @@ export function TableEditor({ edit, ext }: { edit: TextEdit; ext: string }) {
     if (confirm) keepEditing.current?.focus();
   }, [confirm]);
 
-  const save = async (encoding = saved.current.encoding) => {
+  const save = async (encoding = target ?? saved.current.encoding) => {
     if (saving.current || confirm || !rows) return;
     const now = current.current;
     if (now === saved.current.rows && encoding === saved.current.encoding) return;
@@ -123,7 +129,12 @@ export function TableEditor({ edit, ext }: { edit: TextEdit; ext: string }) {
     try {
       const next = await api.saveTextEditor(row.path, revision, serializeDelimited(now, delimiter, ending, trailing), encoding);
       saved.current = { ...saved.current, revision: next, encoding, rows: now };
-      show(current.current);
+      setTarget(null);
+      show(current.current, null);
+      // A preview read in a chosen encoding goes on in the one saved in.
+      if (previewEncoding.peek()?.path === row.path) {
+        previewEncoding.value = UNICODE_ENCODINGS.includes(encoding) ? null : { path: row.path, name: encoding };
+      }
       setMessage({ error: false, text: t("textEditorSaved") });
       if (getTab(tab)) void reload(tab);
     } catch (error) {
@@ -144,7 +155,9 @@ export function TableEditor({ edit, ext }: { edit: TextEdit; ext: string }) {
     setPending(true);
     setMessage(null);
     try {
-      const parsed = await open();
+      // In what it was last read or saved in, unless the file is no longer in it.
+      const parsed = await open(saved.current.encoding)
+        .catch((error) => asError(error).code === "unsupported" ? open(null) : Promise.reject(error));
       past.current.push(current.current);
       future.current = [];
       show(parsed);
@@ -158,7 +171,7 @@ export function TableEditor({ edit, ext }: { edit: TextEdit; ext: string }) {
 
   const done = () => {
     if (saving.current) return;
-    if (current.current !== saved.current.rows) patchEdit({ confirm: "done" });
+    if (textEdit.peek()?.dirty) patchEdit({ confirm: "done" });
     else endTextEdit();
   };
 
@@ -260,7 +273,14 @@ export function TableEditor({ edit, ext }: { edit: TextEdit; ext: string }) {
           <span>{t("tableSize", rows.length.toLocaleString(), widthOf(rows).toLocaleString())}</span>
           <span>{delimiter === "\t" ? "TSV" : "CSV"}</span>
           <span>{ENDINGS.find(([ending]) => ending === saved.current.ending)?.[1]}</span>
-          <span>{editorEncodingName(saved.current.encoding)}</span>
+          <select id="table-editor-encoding" aria-label={t("textEncoding")} title={t("textEncoding")}
+            value={encoding} disabled={pending} onChange={(e) => {
+              const to = e.currentTarget.value === saved.current.encoding ? null : e.currentTarget.value;
+              setTarget(to);
+              show(current.current, to);
+            }}>
+            <EncodingOptions current={encoding} />
+          </select>
         </DataGrid>
       )}
       {!rows && !message && <p class="text-editor-notice muted" role="status">{t("loading")}</p>}

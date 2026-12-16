@@ -18,12 +18,18 @@ fn structured_samples_keep_csv_quotes_and_expose_parquet_schema_and_count() {
     )
     .unwrap();
     let progress = Progress::default();
-    let result = to_value(data_preview::sample(&csv, &progress).unwrap()).unwrap();
+    let result = to_value(data_preview::sample(&csv, None, &progress).unwrap()).unwrap();
     assert_eq!(
         result["rows"],
         json!([["one, two", "42"], ["multi\nline", "43"]])
     );
+    assert_eq!(result["encoding"], "UTF-8");
     assert_eq!(data_preview::count_rows(&csv, &progress).unwrap(), 2);
+    // "名前,値" in Shift_JIS, read as the user chose.
+    let sjis = root.path().join("sjis.csv");
+    fs::write(&sjis, b"a,b\r\n\x96\xbc\x91\x4f,\x92\x6c\r\n").unwrap();
+    let chosen = to_value(data_preview::sample(&sjis, Some("shift_jis"), &progress).unwrap()).unwrap();
+    assert_eq!((&chosen["rows"], &chosen["encoding"]), (&json!([["名前", "値"]]), &json!("Shift_JIS")));
     let past_buffer = format!("column\n\"{}\nnext\"\nend", "x".repeat(100_000));
     fs::write(&csv, past_buffer).unwrap();
     assert_eq!(data_preview::count_rows(&csv, &progress).unwrap(), 2);
@@ -44,7 +50,7 @@ fn structured_samples_keep_csv_quotes_and_expose_parquet_schema_and_count() {
     column.close().unwrap();
     group.close().unwrap();
     writer.close().unwrap();
-    let sample = to_value(data_preview::sample(&parquet, &progress).unwrap()).unwrap();
+    let sample = to_value(data_preview::sample(&parquet, None, &progress).unwrap()).unwrap();
     assert_eq!(sample["columns"], json!(["value"]));
     assert_eq!(sample["types"], json!(["INT32"]));
     assert_eq!(sample["rows"].as_array().unwrap().len(), 50);

@@ -566,8 +566,13 @@ async fn pdf_range(app: State<'_, Shared>, path: PathKey, begin: u64, end: u64) 
 }
 
 #[tauri::command]
-async fn data_sample(app: State<'_, Shared>, job: u64, path: PathKey) -> Result<folderai_core::data_preview::Sample> {
-    pool(app, move |app| app.job(job, |progress| folderai_core::data_preview::sample(&path.0, progress))).await
+async fn data_sample(
+    app: State<'_, Shared>,
+    job: u64,
+    path: PathKey,
+    encoding: Option<String>,
+) -> Result<folderai_core::data_preview::Sample> {
+    pool(app, move |app| app.job(job, |progress| folderai_core::data_preview::sample(&path.0, encoding.as_deref(), progress))).await
 }
 
 #[tauri::command]

@@ -24,9 +24,9 @@ import { openAt, openMenu } from "./Menu";
 import { ArchiveList, FolderList } from "./PreviewList";
 import { Splitter } from "./Splitter";
 import { DataPreview, LogPreview } from "./DataPreview";
-import { editorEncoding, encodingName, endingOf, PREVIEW_ENCODINGS } from "../textEditing";
-import { WINDOWS } from "../os";
-import { endTextEdit, previewEncoding, startTextEdit, TextEditor, textEdit } from "./TextEditor";
+import { editorEncoding, endingOf } from "../textEditing";
+import { chosenEncoding, EncodingPicker } from "./EncodingPicker";
+import { endTextEdit, startTextEdit, TextEditor, textEdit } from "./TextEditor";
 import { TableEditor } from "./TableEditor";
 import { AiTools, useDocumentFind } from "./PreviewTools";
 import "../previewSyntax.css";
@@ -155,7 +155,10 @@ export function Viewer({ row, tab, quick = false, onDimensions, onDuration }: {
           quick ? <TextReader row={row} tab={tab} force quick /> : <TextView row={row} tab={tab} force />
         ) : kind === "data" ? (
           <DataPreview path={row.path} ext={row.ext}
-            onEdit={!quick && (row.ext === "csv" || row.ext === "tsv") ? () => startTextEdit(tab, row, bodyKey(row), true) : undefined} />
+            onEdit={!quick && (row.ext === "csv" || row.ext === "tsv") ? () => {
+              const chosen = chosenEncoding(row.path);
+              startTextEdit(tab, row, bodyKey(row), true, chosen && editorEncoding(chosen));
+            } : undefined} />
         ) : <LogPreview path={row.path} />}
       </div>
     );
@@ -714,8 +717,7 @@ function TextReader({ row, tab, force, quick = false }: { row: Row; tab: number;
   const [source, setSource] = useState(false);
   const [hex, setHex] = useState(false);
   /** Chosen by the user for this file; otherwise the one it looks to be in. */
-  const encoding = previewEncoding.value;
-  const chosen = encoding?.path === row.path ? encoding.name : undefined;
+  const chosen = chosenEncoding(row.path);
   const rich = kind === "markdown" || kind === "json";
   const json = useMemo(() => {
     if (!text || kind !== "json" || text.truncated) return undefined;
@@ -767,10 +769,7 @@ function TextReader({ row, tab, force, quick = false }: { row: Row; tab: number;
         {ending === "mixed" ? t("previewEndingMixed") : ending}
       </span>
     )}
-    <EncodingPicker
-      id={quick ? undefined : "preview-encoding"} detected={text.encoding} chosen={chosen}
-      onPick={(name) => (previewEncoding.value = name ? { path: row.path, name } : null)}
-    />
+    <EncodingPicker id={quick ? undefined : "preview-encoding"} path={row.path} detected={text.encoding} />
     {!quick && (
       <button
         id="preview-edit-text" class="text-edit-button" title={t("textEditorTitle")}
@@ -803,29 +802,6 @@ function TextReader({ row, tab, force, quick = false }: { row: Row; tab: number;
         </pre>
       </>}
     </div>
-  );
-}
-
-/** Shows what a text was read as, and reads it again in another encoding. */
-function EncodingPicker({ id, detected, chosen, onPick }: {
-  id?: string; detected: string; chosen?: string; onPick: (name: string | null) => void;
-}) {
-  const name = (encoding: string) => (encoding === "system" ? t("previewEncodingSystem") : encodingName(encoding));
-  const known = detected === "system" || PREVIEW_ENCODINGS.some(([, names]) => (names as readonly string[]).includes(detected));
-  return (
-    <select
-      id={id} class="preview-encoding" aria-label={t("previewEncoding")} title={t("previewEncodingPick")}
-      value={chosen ? detected : ""} onChange={(e) => onPick(e.currentTarget.value || null)}
-    >
-      <option value="">{chosen ? t("previewEncodingAuto") : `${name(detected)} · ${t("previewEncodingAuto")}`}</option>
-      {WINDOWS && <option value="system">{t("previewEncodingSystem")}</option>}
-      {!known && chosen && <option value={detected}>{detected}</option>}
-      {PREVIEW_ENCODINGS.map(([group, names]) => (
-        <optgroup key={group} label={t(`enc_${group}`)}>
-          {names.map((n) => <option key={n} value={n}>{name(n)}</option>)}
-        </optgroup>
-      ))}
-    </select>
   );
 }
 

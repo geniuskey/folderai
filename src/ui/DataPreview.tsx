@@ -7,6 +7,7 @@ import { asError } from "../store";
 import { at } from "../csvGrid";
 import type { Selection } from "../csvGrid";
 import { DataGrid } from "./DataGrid";
+import { chosenEncoding, EncodingPicker } from "./EncodingPicker";
 import { Glyph } from "./Icon";
 
 type Task<T> = (id: number) => Promise<T>;
@@ -63,7 +64,8 @@ function usePreviewJob<T>(task: Task<T> | null, identity: string) {
 }
 
 export function DataPreview({ path, ext, onEdit }: { path: PathKey; ext: string; onEdit?: () => void }) {
-  const state = usePreviewJob((id) => api.dataSample(id, path), path);
+  const chosen = chosenEncoding(path);
+  const state = usePreviewJob((id) => api.dataSample(id, path, chosen), `${path}|${chosen ?? ""}`);
   const [selection, setSelection] = useState<Selection>(at(0, 0));
   const [countRequest, countAgain] = useState(0);
   const count = usePreviewJob(countRequest ? (id) => api.dataCount(id, path) : null, `${path}|${countRequest}`);
@@ -81,8 +83,9 @@ export function DataPreview({ path, ext, onEdit }: { path: PathKey; ext: string;
           ? <span role="status">{t("computing")}</span>
           : <button class="standard" onClick={() => countAgain(countRequest + 1)}>{t("dataCount")}</button>)}
         {count.cancel && <button class="standard" onClick={count.cancel}>{t("cancel")}</button>}
+        <span class="grow" />
+        {data?.encoding && <EncodingPicker id="data-encoding" path={path} detected={data.encoding} />}
         {onEdit && <>
-          <span class="grow" />
           <button id="preview-edit-table" class="text-edit-button" title={t("tableEdit")} onClick={onEdit}>
             <Glyph name="edit" /> {t("edit")}
           </button>

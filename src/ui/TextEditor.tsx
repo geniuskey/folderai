@@ -7,7 +7,8 @@ import { errorText, t } from "../i18n";
 import { DEFAULTS, EDITOR_FONT, layout, setLayout } from "../layout";
 import { MAC, shortcut, WINDOWS } from "../os";
 import { activeId, asError, getTab, holdTabs, keepPageWhile, notify, openPreview, reload } from "../store";
-import { editorEncodingName, ENDINGS, lineEnding, PREVIEW_ENCODINGS, sameFormat, UNICODE_ENCODINGS, withEnding } from "../textEditing";
+import { editorEncodingName, ENDINGS, lineEnding, sameFormat, UNICODE_ENCODINGS, withEnding } from "../textEditing";
+import { EncodingOptions, previewEncoding } from "./EncodingPicker";
 import type { Column, Ending, Format } from "../textEditing";
 import type { Item } from "./commands";
 import { Glyph } from "./Icon";
@@ -35,9 +36,6 @@ export type TextEdit = {
   confirm?: "done" | (() => void);
 };
 export const textEdit = signal<TextEdit | null>(null);
-
-/** The encoding the user chose to preview a file in, kept while it is edited; WHATWG names, or `system`. */
-export const previewEncoding = signal<{ path: string; name: string } | null>(null);
 
 /** A file of a single line is given the system's line ends. */
 export const SYSTEM_ENDING: Ending = WINDOWS ? "\r\n" : "\n";
@@ -492,23 +490,6 @@ export function TextEditor({ edit }: { edit: TextEdit }) {
       )}
     </div>
   );
-}
-
-/** Unicode first, then the other encodings by script; one not among them is kept, so it shows. */
-function EncodingOptions({ current }: { current: TextEncoding }) {
-  const legacy = PREVIEW_ENCODINGS.filter(([group]) => group !== "unicode");
-  const listed = UNICODE_ENCODINGS.includes(current) || legacy.some(([, names]) => (names as readonly string[]).includes(current));
-  return <>
-    {!listed && <option value={current}>{editorEncodingName(current)}</option>}
-    <optgroup label={t("enc_unicode")}>
-      {UNICODE_ENCODINGS.map((id) => <option key={id} value={id}>{editorEncodingName(id)}</option>)}
-    </optgroup>
-    {legacy.map(([group, names]) => (
-      <optgroup key={group} label={t(`enc_${group}`)}>
-        {names.map((name) => <option key={name} value={name}>{editorEncodingName(name)}</option>)}
-      </optgroup>
-    ))}
-  </>;
 }
 
 const viewOf = (now: typeof layout.value) => ({

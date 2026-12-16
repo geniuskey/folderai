@@ -10,11 +10,13 @@ export const ENDINGS: readonly [Ending, string][] = [
 ];
 
 /** The forms of Unicode a document is saved in, by the editor's ids. */
-export const UNICODE_ENCODINGS: readonly TextEncoding[] = ["utf8", "utf8Bom", "utf16Le", "utf16Be"];
+export const UNICODE_ENCODINGS: readonly TextEncoding[] = ["utf8", "utf8Bom", "utf16Le", "utf16Be", "utf16LeNoBom", "utf16BeNoBom"];
 
 /** What an editor's encoding is called; other than Unicode, it goes by its WHATWG name. */
 export const editorEncodingName = (encoding: TextEncoding) =>
-  ({ utf8: "UTF-8", utf8Bom: "UTF-8 BOM", utf16Le: "UTF-16 LE", utf16Be: "UTF-16 BE" })[encoding] ?? encodingName(encoding);
+  ({
+    utf8: "UTF-8", utf8Bom: "UTF-8 BOM", utf16Le: "UTF-16 LE BOM", utf16Be: "UTF-16 BE BOM", utf16LeNoBom: "UTF-16 LE", utf16BeNoBom: "UTF-16 BE",
+  })[encoding] ?? encodingName(encoding);
 
 /** The editor's id for an encoding a preview names. */
 export const editorEncoding = (name: string): TextEncoding =>
