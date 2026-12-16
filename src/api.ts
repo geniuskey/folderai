@@ -429,6 +429,12 @@ export type CompareSummary = {
 export type Side = "left" | "right";
 /** How an item compares, from the side that shows it. `here` is not on the other side. */
 export type CompareMark = "here" | "newer" | "older" | "same" | "differs" | "inside" | "skipped";
+export type ComparedFile = Pick<Row, "path" | "name" | "ext" | "modified">;
+export type ResultItem = Pick<Row, "path" | "kind" | "modified"> & { relative: string; size: number; online: boolean };
+export type CompareResults = {
+  total: number;
+  rows: { state: keyof CompareSummary; sides: [ResultItem | null, ResultItem | null] }[];
+};
 export type CompareView = { side: Side; items: Record<string, CompareMark>; other: PathKey; missing: number };
 export type SyncDirection = "toRight" | "toLeft" | "both";
 export type SyncAction = "copy" | "replace" | "remove";
@@ -802,6 +808,9 @@ export const api = {
     invoke<{ id: number; summary: CompareSummary }>("compare_folders", { job, left, right, options }),
   /** Null for a folder that is not on both sides of the comparison. */
   compareView: (id: number, path: PathKey) => invoke<CompareView | null>("compare_view", { id, path }),
+  compareResults: (id: number, filter: { state: keyof CompareSummary | null; differences: boolean; query: string; offset: number }) =>
+    invoke<CompareResults>("compare_results", { id, filter }),
+  compareBytes: (job: number, left: PathKey, right: PathKey) => invoke<number | null>("compare_bytes", { job, left, right }),
   compareRelease: (id: number) => invoke<void>("compare_release", { id }),
   planSync: (id: number, direction: SyncDirection, mirror: boolean) =>
     invoke<{ token: number; plan: SyncPlan }>("plan_sync", { id, direction, mirror }),

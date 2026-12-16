@@ -1,5 +1,5 @@
 import type { CompareMark, SyncDirection } from "../api";
-import { askSync, compareNow, setCompareOptions, setDifferencesOnly, setMirror, stopCompare } from "../folderCompare";
+import { askSync, compareNow, setCompareOptions, setDifferencesOnly, setMirror, showResults, stopCompare } from "../folderCompare";
 import { number } from "../format";
 import { errorText, t } from "../i18n";
 import { busy, compareViews, comparing, job, panes } from "../store";
@@ -62,6 +62,10 @@ export function CompareBar() {
       ) : (
         <span class="muted grow">{t("compareOutOfStep")}</span>
       )}
+      {now.id !== null && now.roots && <button class="icon named" disabled={!idle}
+        onClick={showResults}>
+        <Glyph name="list" />{t("compareResults")}
+      </button>}
       <button class="icon" title={t("compareAgain")} aria-label={t("compareAgain")} disabled={!idle} onClick={() => void compareNow()}>
         <Glyph name="refresh" />
       </button>

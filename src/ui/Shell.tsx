@@ -35,7 +35,7 @@ import { SplitView } from "./SplitView";
 import { MemoPrompt, TagPrompt } from "./Tags";
 import { TabBar } from "./Tabs";
 import { followSplit, switchPane, toggleSplit } from "../split";
-import { followCompare, toggleCompare } from "../folderCompare";
+import { compareSelection, followCompare, toggleCompare } from "../folderCompare";
 import { SpaceNotice, StartNotice } from "./StartNotice";
 import { UpdateNotice } from "./Update";
 import { shortcut } from "../os";
@@ -815,6 +815,7 @@ function shortcuts(e: KeyboardEvent) {
   };
   const onFiles: Record<string, () => unknown> = {
     F2: () => startRename(id),
+    "C-S-d": () => compareSelection(tab),
     Delete: () => askTrash(id),
     "C-d": () => askTrash(id),
     "C-S-c": () => copyPaths(id),

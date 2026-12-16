@@ -1359,3 +1359,30 @@ dialog.sync-preview { width: min(780px, 94vw); }
 .burst > i { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: var(--accent); }
 /* A folder opens and shuts its front from the bottom. */
 .folder-art .front { transform-box: fill-box; transform-origin: 50% 100%; }
+
+dialog.comparison { width: 95vw; height: 90vh; max-height: 94vh; }
+dialog.compact-comparison { width: min(850px, 95vw); height: auto; }
+.comparison .body { display: flex; flex-direction: column; flex: 1; gap: 10px; }
+.comparison .actions { align-items: center; padding-block: 10px; }
+.comparison-tools, .comparison-tools label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.comparison-tools label { gap: 5px; }
+.comparison-tools [role=status] { font-variant-numeric: tabular-nums; }
+.comparison-names { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.comparison-names strong { background: var(--raised); padding: 7px 10px; border-radius: 4px; user-select: text; }
+.comparison-names strong.path { direction: rtl; text-align: left; unicode-bidi: plaintext; }
+.comparison .text-editor-host { border: 1px solid var(--line); min-height: 140px; }
+.comparison .compare-current { border-left: 4px solid var(--accent); }
+.comparison-rows { overflow: auto; border: 1px solid var(--line); border-radius: 5px; }
+.comparison-rows > p { padding: 12px; }
+.comparison-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 110px minmax(0, 1fr); align-items: stretch;
+  width: 100%; padding: 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; text-align: left;
+}
+button.comparison-row:hover { background: var(--row-hover); }
+.comparison-cell { display: grid; padding: 6px 10px; }
+.comparison-cell small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.comparison-empty { background: var(--raised); }
+.comparison-row b { display: grid; place-items: center; color: var(--muted); background: var(--hover); font-size: 12px; }
+.comparison-row :is(.leftOnly, .rightOnly) { color: var(--good); }
+.comparison-row :is(.leftNewer, .rightNewer) { color: var(--accent); }
+.comparison-row .differs { color: var(--danger); }

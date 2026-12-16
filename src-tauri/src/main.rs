@@ -1612,6 +1612,16 @@ async fn compare_view(app: State<'_, Shared>, id: u64, path: PathKey) -> Result<
 }
 
 #[tauri::command]
+async fn compare_results(app: State<'_, Shared>, id: u64, filter: folder_sync::Filter) -> Result<folder_sync::Results> {
+    pool(app, move |app| Ok(app.comparison(id)?.results(filter))).await
+}
+
+#[tauri::command]
+async fn compare_bytes(app: State<'_, Shared>, job: u64, left: PathKey, right: PathKey) -> Result<Option<u64>> {
+    pool(app, move |app| app.job(job, |progress| folder_sync::first_difference(&left.0, &right.0, progress))).await
+}
+
+#[tauri::command]
 async fn compare_release(app: State<'_, Shared>, id: u64) -> Result<()> {
     pool(app, move |app| {
         app.close(id);
@@ -2445,6 +2455,8 @@ fn main() {
             plan_paste,
             compare_folders,
             compare_view,
+            compare_results,
+            compare_bytes,
             compare_release,
             plan_sync,
             run_sync,

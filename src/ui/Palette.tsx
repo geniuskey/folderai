@@ -26,7 +26,7 @@ import { promptMemo, promptNewTag, showMemos, showTag, tagList, toggleTag } from
 import { openClipHistory, openWithAt } from "./Menu";
 import { switchPane } from "../split";
 import { comparing, panes } from "../store";
-import { askSync, toggleCompare } from "../folderCompare";
+import { askSync, canCompareSelection, compareSelection, toggleCompare } from "../folderCompare";
 import { shortcut } from "../os";
 import { fileManager, MAC, WINDOWS } from "../os";
 
@@ -155,6 +155,7 @@ function commands(tab: Tab): Entry[] {
     command("newChat", "add", "/clear", () => clearChat(id), { disabled: !tab.chat.length || !!tab.agent }),
     command("compactChat", "chat", "/compact", () => void compactChat(id).catch(fail), { disabled: !tab.chat.length || !!tab.agent }),
     command("switchPane", "splitView", "F6", switchPane, { disabled: !panes.peek() }),
+    command("compareSelected", "compare", "Ctrl+Shift+D", () => compareSelection(tab), { disabled: !canCompareSelection(tab) }),
     command("compareFolders", "compare", "Ctrl+Shift+\\", toggleCompare, { checked: comparing.peek() !== null }),
     command("syncToRight", "forward", "", () => askSync("toRight"), { disabled: !syncable }),
     command("syncToLeft", "back", "", () => askSync("toLeft"), { disabled: !syncable }),

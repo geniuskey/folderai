@@ -19,7 +19,7 @@ import { imageConversionMenu } from "./ImageConversion";
 import { ARCHIVES, imageLabel, isArchive, previewKind, previewSource } from "../preview";
 import { layout, setLayout } from "../layout";
 import { promptMemo, tagItems } from "../tags";
-import { compareWith } from "../folderCompare";
+import { canCompareSelection, compareFirst, comparePair, compareSelection, compareWith } from "../folderCompare";
 import { shortcut } from "../os";
 import { fileManager, MAC, WINDOWS } from "../os";
 
@@ -120,7 +120,7 @@ function favoriteGroupItems(path: PathKey): Item[] {
 /** Local fixed drives, whose space can be diagnosed. */
 const diagnosable = (path: PathKey) => drives.peek().some((d) => d.path === path && d.kind === "fixed");
 
-function folderItems(path: PathKey, id: number): Item[] {
+function folderItems(path: PathKey, id: number, child = false): Item[] {
   const starred = favorites.peek().some((f) => f.path === path);
   return [
     { label: t("openNewTab"), icon: "newTab", run: () => newTab(path) },
@@ -133,7 +133,8 @@ function folderItems(path: PathKey, id: number): Item[] {
     ...(path === THIS_PC ? [] : [
       { label: t("moveToGroup"), icon: "folder" as const, sub: () => favoriteGroupItems(path) },
       { label: t("ruleForFolder"), icon: "list" as const, run: () => openRules({ folder: path }) },
-      { label: t("compareWithFolder"), icon: "compare" as const, run: () => compareWith(path) },
+      // A child and the open folder overlap. In the list, choose two items instead.
+      ...(child ? [] : [{ label: t("compareWithFolder"), icon: "compare" as const, run: () => compareWith(path) }]),
     ]),
     ...(diagnosable(path) ? [{ label: t("diagnoseDrive"), icon: "diagnose" as const, run: () => openDiagnosis(path) }] : []),
   ];
@@ -342,6 +343,20 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null, first: Item
   open.push({
     label: t("quickLook"), icon: "preview", keys: settings.peek()?.spaceQuickLook ? "Space" : undefined, run: () => openQuickLook(id),
   });
+  if (tab && canCompareSelection(tab)) {
+    open.push({ label: t("compareSelected"), icon: "compare", keys: "Ctrl+Shift+D", run: () => compareSelection(tab) });
+  }
+  if (one && row.kind !== "link") {
+    const other = compareFirst.peek();
+    if (other && other.path !== row.path && other.kind === row.kind) {
+      open.push({ label: t("compareAgainst", other.name), icon: "compare", run: () => {
+        compareFirst.value = null;
+        return comparePair(other, row);
+      } });
+    }
+    open.push({ label: t(other?.path === row.path ? "compareUnpin" : "comparePin"), icon: "compare",
+      run: () => { compareFirst.value = other?.path === row.path ? null : row; } });
+  }
   if (!WINDOWS) open.push({ label: t(fileManager(true)), icon: "location", run: () => showInFileManager(id) });
   if (file && WINDOWS && RUNNABLE.has(row.ext)) open.push({ label: t("runAsAdmin"), icon: "shield", run: () => runAsAdmin(id, row.path) });
   if (tab && hasRecentTerm(tab.query)) {
@@ -368,7 +383,7 @@ export function openMenu(e: MouseEvent, id: number, row: Row | null, first: Item
       ...first,
       ...open,
       ...(conversion ? [conversion] : []),
-      ...(row.folder ? folderItems(row.path, id) : []),
+      ...(row.folder ? folderItems(row.path, id, folder) : []),
       ...(file && PICTURES.has(row.ext)
         ? [{ label: t("setWallpaper"), icon: "picture" as const, run: () => setWallpaper(id, row.path), line: true }]
         : []),

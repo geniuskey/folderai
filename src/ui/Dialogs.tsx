@@ -7,7 +7,10 @@ import type { Casing, Order, Rule, Token } from "../batchRename";
 import type {
   Failure, IndexStatus, Issue, McpActivity, PathKey, PlanItem, PreviewKind, Rule as FolderRule, RulePlan, RuleRun, SemanticStatus, Settings, Side, SyncPlan,
 } from "../api";
-import { confirmSync, firstChoices, picksOf, syncTotals } from "../folderCompare";
+import { Modal } from "./Modal";
+import { FileCompare } from "./FileCompare";
+import { FolderResults } from "./CompareResults";
+import { confirmSync, refreshResults, firstChoices, picksOf, syncTotals } from "../folderCompare";
 import { bytes, dateTime, number } from "../format";
 import { errorText, t } from "../i18n";
 import type { Key } from "../i18n";
@@ -31,6 +34,11 @@ import { typedServer } from "../network";
 type Of<T extends Dialog["type"]> = Extract<Dialog, { type: T }>;
 const close = () => (dialog.value = null);
 
+function closeComparison(saved: boolean) {
+  if (saved) void refreshResults();
+  else close();
+}
+
 export function Dialogs() {
   const d = dialog.value;
   if (!d) return null;
@@ -51,42 +59,13 @@ export function Dialogs() {
       return <NetworkLocationDialog />;
     case "batchRename":
       return <BatchRenameDialog d={d} />;
+    case "compareFiles":
+      return <FileCompare files={d.files} close={closeComparison} />;
+    case "compareResults":
+      return <FolderResults key={d.id} id={d.id} roots={d.roots} close={closeComparison} />;
     case "sync":
       return <SyncDialog token={d.token} plan={d.plan} />;
   }
-}
-
-/** Native modal: keeps focus inside, and Escape always means cancel. */
-export function Modal(props: {
-  title: string; class?: string; onCancel: () => void; children: ComponentChildren; actions: ComponentChildren;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  // Layout effects run with the update itself. A late focus change could take
-  // focus from whatever the user did right after closing the dialog.
-  useLayoutEffect(() => {
-    const el = ref.current!;
-    el.showModal();
-    return () => {
-      el.close();
-      document.getElementById("list")?.focus();
-    };
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      class={props.class}
-      aria-labelledby="dialog-title"
-      onKeyDown={(e) => e.stopPropagation()}
-      onCancel={(e) => {
-        e.preventDefault();
-        props.onCancel();
-      }}
-    >
-      <h2 id="dialog-title">{props.title}</h2>
-      <div class="body">{props.children}</div>
-      <div class="actions">{props.actions}</div>
-    </dialog>
-  );
 }
 
 function shown(path: string): string {

@@ -636,3 +636,57 @@ export function createEditor(host: HTMLElement, row: Row, contents: string, opti
     },
   };
 }
+
+/** Two read-only views. Changes are applied explicitly by the comparison
+ * toolbar, so a click or a keystroke in either view cannot edit a file. */
+export function createComparison(host: HTMLElement, fontSize: number, update: (changes: monaco.editor.ILineChange[]) => void,
+  pick: (side: 0 | 1, line: number) => void) {
+  const dark = matchMedia("(prefers-color-scheme: dark)");
+  const theme = () => monaco.editor.setTheme(dark.matches ? "vs-dark" : "vs");
+  theme();
+  dark.addEventListener("change", theme);
+  const diff = monaco.editor.createDiffEditor(host, {
+    automaticLayout: true, readOnly: true, renderSideBySide: true, useInlineViewWhenSpaceIsLimited: false,
+    renderMarginRevertIcon: false, renderGutterMenu: false, ignoreTrimWhitespace: false,
+    fontSize, fontFamily: "Cascadia Mono, Consolas, Menlo, monospace", lineNumbersMinChars: 3,
+    scrollBeyondLastLine: false, minimap: { enabled: false }, folding: false, renderControlCharacters: true,
+  });
+  const models = [monaco.editor.createModel("", "plaintext"), monaco.editor.createModel("", "plaintext")];
+  const views = [diff.getOriginalEditor(), diff.getModifiedEditor()];
+  const marks = views.map((view, i) => {
+    view.onMouseDown(e => {
+      if (e.target.position) pick(i === 0 ? 0 : 1, e.target.position.lineNumber);
+    });
+    return view.createDecorationsCollection();
+  });
+  diff.onDidUpdateDiff(() => {
+    const changes = diff.getLineChanges();
+    if (changes) update(changes);
+  });
+  return {
+    show(texts: [string, string], trim: boolean, fold: boolean) {
+      // Detaching first discards outstanding computations for the old pair.
+      diff.setModel(null);
+      diff.updateOptions({ ignoreTrimWhitespace: trim, hideUnchangedRegions: { enabled: fold } });
+      texts.forEach((text, i) => models[i].setValue(normalize(text)));
+      diff.setModel({ original: models[0], modified: models[1] });
+    },
+    highlight(ranges: [number, number][]) {
+      ranges.forEach(([start, end], i) => {
+        const first = Math.min(start + 1, models[i].getLineCount());
+        const last = Math.max(first, end);
+        marks[i].set([{
+          range: new monaco.Range(first, 1, last, 1),
+          options: { isWholeLine: true, linesDecorationsClassName: "compare-current" },
+        }]);
+        views[i].revealLineInCenterIfOutsideViewport(first);
+      });
+    },
+    dispose() {
+      dark.removeEventListener("change", theme);
+      diff.setModel(null);
+      diff.dispose();
+      models.forEach(model => model.dispose());
+    },
+  };
+}

@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { diffLines } from "diff";
 import { api, type Row, type TextPreview } from "../api";
+import { comparePair } from "../folderCompare";
 import { bytes, dateTime, number, sizeCell } from "../format";
 import { t } from "../i18n";
 import { isArchive, previewKind, previewSource, TEXT_LIMIT } from "../preview";
 import { selectedRows } from "../selectedRows";
 import { settings, type Tab } from "../store";
+import { Pictures } from "./Pictures";
 import { openQuickLookList } from "./QuickLook";
 import { useDocumentFind } from "./PreviewTools";
 
@@ -44,6 +46,8 @@ export default function SelectionPreview({ tab }: { tab: Tab }) {
   }
   return <div class="preview-view structured-preview">
     <div class="view-actions"><strong>{t("selectedCount", number(selected.size))}</strong>
+      {rows.length === 2 && rows[0].kind === rows[1].kind && rows[0].kind !== "link" &&
+        <button class="standard" onClick={() => void comparePair(rows[0], rows[1])}>{t("compareSelected")}</button>}
       {selected.size > LIMIT && <span>{t("viewLimitRows", number(LIMIT))}</span>}
       {known && <span>{t("viewSize")} · {bytes(total)}</span>}</div>
     {images && rows.length === 2 ? <Pictures rows={rows} /> :
@@ -63,42 +67,6 @@ export default function SelectionPreview({ tab }: { tab: Tab }) {
           </button>)}</div>
       </div>}
   </div>;
-}
-
-function Pictures({ rows }: { rows: Row[] }) {
-  const [overlap, toggle] = useState(false);
-  const [zoom, scale] = useState(100);
-  const [split, slide] = useState(50);
-  const [broken, fail] = useState(false);
-  return <>
-    <div class="view-actions">
-      <button class="standard" onClick={() => toggle(!overlap)}>{t(overlap ? "viewSide" : "viewOverlap")}</button>
-      <input class="grow" type="range" aria-label={t("viewZoom")} min="100" max="500" step="10" value={zoom}
-        onInput={e => scale(e.currentTarget.valueAsNumber)} />{zoom}%
-    </div>
-    <div class="view-pair-names">{rows.map(row => <span key={row.path} title={row.path} class="text">{row.name}</span>)}</div>
-    {broken && <p role="alert">{t("previewUnavailable")}</p>}
-    {!overlap ? <div class="view-twins">{rows.map(row =>
-      <div key={row.path} tabIndex={0} onScroll={e => {
-        const box = e.currentTarget;
-        const other = (box.nextElementSibling ?? box.previousElementSibling) as HTMLElement;
-        other.scrollTo(box.scrollLeft, box.scrollTop);
-      }}>
-        <img alt={row.name} src={previewSource("image", row.path, String(row.modified))}
-          style={{ width: zoom + "%", height: zoom + "%" }} onError={() => fail(true)} />
-      </div>)}</div> :
-    <div class="view-pair" tabIndex={0}>
-      <div style={{ width: zoom + "%", height: zoom + "%" }}>
-        {rows.map((row, i) => <div key={row.path} style={{
-          width: "100%", left: 0,
-          clipPath: i ? "inset(0 0 0 " + split + "%)" : "",
-        }}><img alt={row.name} src={previewSource("image", row.path, String(row.modified))} onError={() => fail(true)} /></div>)}
-        <i style={{ left: split + "%" }} />
-      </div>
-    </div>}
-    {overlap && <input type="range" aria-label={t("viewDivider")} value={split} min="0" max="100"
-      onInput={e => slide(e.currentTarget.valueAsNumber)} />}
-  </>;
 }
 
 function TextDiff({ rows }: { rows: Row[] }) {

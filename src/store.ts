@@ -4,7 +4,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
 import type {
-  AgentEvent, AgentReply, AppError, ArcData, ChartData, Chosen, Clip, CompareOptions, CompareSummary, CompareView, Draft, Drive, Favorite, GitView, Group, GroupBy, History, Located, MenuCommand, MenuTarget, Mode, NewType, OnConflict, PastePlan, PathKey, Place, PlanStep, Preview, Report, Row,
+  AgentEvent, AgentReply, AppError, ArcData, ChartData, Chosen, Clip, ComparedFile, CompareOptions, CompareSummary, CompareView, Draft, Drive, Favorite, GitView, Group, GroupBy, History, Located, MenuCommand, MenuTarget, Mode, NewType, OnConflict, PastePlan, PathKey, Place, PlanStep, Preview, Report, Row,
   Rule, SearchSummary, Settings, SortBy, Status, Summary, SyncPlan, TrashPlan, Turn, Update,
 } from "./api";
 import { withIds } from "./batchRename";
@@ -143,6 +143,8 @@ export type Dialog =
   | { type: "clearRecent" }
   | { type: "networkLocation" }
   | { type: "batchRename"; tab: number; items: Source[] }
+  | { type: "compareFiles"; files: [ComparedFile, ComparedFile] }
+  | { type: "compareResults"; id: number; roots: readonly [PathKey, PathKey] }
   | { type: "sync"; token: number; plan: SyncPlan };
 
 export const tabs = signal<Tab[]>([]);

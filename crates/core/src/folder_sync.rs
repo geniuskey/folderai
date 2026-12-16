@@ -61,7 +61,8 @@ impl Side {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 enum State {
     LeftOnly,
     RightOnly,
@@ -151,6 +152,65 @@ pub struct View {
     pub other: PathKey,
     /// Items only on the other side.
     pub missing: usize,
+}
+
+/// A page of the same pairs counted in the summary. Keep the exact native
+/// paths on both sides, even where their spelling differs.
+#[derive(Serialize)]
+pub struct Results {
+    total: usize,
+    rows: Vec<ResultRow>,
+}
+
+#[derive(Serialize)]
+struct ResultRow {
+    state: State,
+    sides: [Option<ResultItem>; 2],
+}
+
+#[derive(Serialize)]
+struct ResultItem {
+    path: PathKey,
+    relative: String,
+    kind: Kind,
+    size: u64,
+    modified: Option<i64>,
+    online: bool,
+}
+
+#[derive(Default, Deserialize)]
+pub struct Filter {
+    state: Option<State>,
+    differences: bool,
+    query: String,
+    offset: usize,
+}
+
+/// First differing byte, or the end of the shorter file if it is a prefix.
+/// Only read local regular files and keep memory bounded regardless of size.
+pub fn first_difference(left: &Path, right: &Path, progress: &Progress) -> Result<Option<u64>> {
+    use std::io::Read;
+    let open = |path: &Path| -> Result<_> {
+        if !fs::symlink_metadata(paths::io(path))?.is_file() {
+            return Err(Code::LinkUnsupported.into());
+        }
+        Ok(platform::open_present(path)?)
+    };
+    let (mut a, mut b) = (open(left)?, open(right)?);
+    let (la, lb) = (a.metadata()?.len(), b.metadata()?.len());
+    let (mut x, mut y) = (vec![0; 128 * 1024], vec![0; 128 * 1024]);
+    let mut offset = 0;
+    while offset < la.min(lb) {
+        progress.check()?;
+        let n = (la.min(lb) - offset).min(x.len() as u64) as usize;
+        a.read_exact(&mut x[..n])?;
+        b.read_exact(&mut y[..n])?;
+        if x[..n] != y[..n] {
+            return Ok(x[..n].iter().zip(&y).position(|(l, r)| l != r).map(|i| offset + i as u64));
+        }
+        offset += n as u64;
+    }
+    Ok((la != lb).then_some(offset))
 }
 
 /// By size and time alone. Times within the tolerance, or a whole hour apart
@@ -287,6 +347,8 @@ impl Comparison {
                         subs.push((pairs.len(), if key.is_empty() { name.clone() } else { format!("{key}\\{name}") }));
                         State::Same
                     }
+                    (Kind::File, Kind::File) if self.options.by == By::Content && a.size == b.size && a.size == 0 => State::Same,
+                    (Kind::File, Kind::File) if self.options.by == By::Content && a.size == b.size && (a.online || b.online) => State::Skipped,
                     (Kind::File, Kind::File) => by_time(&a.stamp, &b.stamp, self.options.ignore_hour),
                     _ => State::Differs,
                 },
@@ -346,8 +408,9 @@ impl Comparison {
             match same.flatten() {
                 Some(true) => pair.state = State::Same,
                 Some(false) if pair.state == State::Same => pair.state = State::Differs,
-                // Newer stays newer, and what could not be read goes by time.
-                _ => {}
+                // An unreadable file must not appear verified or be synced.
+                None => pair.state = State::Skipped,
+                Some(false) => {}
             }
         }
         Ok(())
@@ -414,6 +477,45 @@ impl Comparison {
             view.items.insert(pair.key.clone(), mark);
         }
         Some(view)
+    }
+
+    pub fn results(&self, filter: Filter) -> Results {
+        let query = filter.query.to_lowercase().replace(std::path::MAIN_SEPARATOR, "/");
+        let mut page = Results { total: 0, rows: vec![] };
+        for folder in &self.folders {
+            let prefix = if query.is_empty() || folder.rel.as_os_str().is_empty() {
+                String::new()
+            } else {
+                folder.rel.to_string_lossy().to_lowercase().replace(std::path::MAIN_SEPARATOR, "/") + "/"
+            };
+            for pair in &folder.pairs {
+                if (pair.sub.is_some() && pair.state != State::Skipped)
+                    || filter.state.is_some_and(|state| state != pair.state)
+                    || (filter.differences && pair.state == State::Same)
+                    || (!query.is_empty() && !format!("{prefix}{}", pair.key).contains(&query))
+                {
+                    continue;
+                }
+                page.total += 1;
+                if page.total <= filter.offset || page.rows.len() >= 200 {
+                    continue;
+                }
+                let sides = [0, 1].map(|i| {
+                    let item = pair.items[i].as_ref()?;
+                    let path = folder.paths[i].join(&item.name);
+                    Some(ResultItem {
+                        relative: path.strip_prefix(&self.roots[i]).ok()?.to_string_lossy().into_owned(),
+                        path: PathKey(path),
+                        kind: item.stamp.kind,
+                        size: item.size,
+                        modified: (item.stamp.modified != i64::MIN).then_some(item.stamp.modified),
+                        online: item.online,
+                    })
+                });
+                page.rows.push(ResultRow { state: pair.state, sides });
+            }
+        }
+        page
     }
 
     pub fn plan(&self, direction: Direction, mirror: bool) -> SyncPlan {
@@ -610,6 +712,47 @@ mod tests {
     }
 
     #[test]
+    fn results_align_real_paths_and_filter_across_folders() {
+        let (_tmp, l, r) = two();
+        write(&l.join("Sub/One.txt"), "1", T0);
+        write(&r.join("sub/ONE.txt"), "22", T0);
+        write(&l.join("alone"), "x", T0);
+        write(&l.join("equal"), "a", T0);
+        write(&r.join("equal"), "a", T0);
+        let c = compared(&l, &r, Options::default());
+        let all = c.results(Filter::default());
+        assert_eq!(all.total, 3);
+        assert!(all.rows[0].sides[1].is_none());
+        let page = c.results(Filter { differences: true, offset: 1, ..Filter::default() });
+        assert_eq!((page.total, page.rows.len()), (2, 1));
+        let found = c.results(Filter { query: "SUB/on".into(), state: Some(State::Differs), ..Filter::default() });
+        assert_eq!(found.total, 1);
+        let [Some(a), Some(b)] = &found.rows[0].sides else { panic!() };
+        assert_eq!(a.path.0, l.join("Sub/One.txt"));
+        assert_eq!(b.path.0, r.join("sub/ONE.txt"));
+        assert_eq!((a.size, b.size), (1, 2));
+    }
+
+    #[test]
+    fn bytes_compare_across_buffers_and_at_eof() {
+        let (_tmp, l, r) = two();
+        let (a, b) = (l.join("a"), r.join("b"));
+        let progress = Progress::default();
+        let mut data = vec![0; 140_000];
+        fs::write(&a, &data).unwrap();
+        fs::write(&b, &data).unwrap();
+        assert_eq!(first_difference(&a, &b, &progress).unwrap(), None);
+        data.push(1);
+        fs::write(&b, &data).unwrap();
+        assert_eq!(first_difference(&a, &b, &progress).unwrap(), Some(140_000));
+        data[135_123] = 9;
+        fs::write(&b, &data).unwrap();
+        assert_eq!(first_difference(&a, &b, &progress).unwrap(), Some(135_123));
+        progress.cancel();
+        assert_eq!(first_difference(&a, &b, &progress).unwrap_err().code, Code::Cancelled);
+    }
+
+    #[test]
     fn times_allow_for_fat_and_optionally_for_daylight_saving() {
         let at = 1_000_000_000;
         assert_eq!(by_time(&stamp(at, 5), &stamp(at + 2_000, 5), false), State::Same);
@@ -657,6 +800,8 @@ mod tests {
     #[test]
     fn content_mode_reads_files_of_the_same_size() {
         let (_tmp, l, r) = two();
+        write(&l.join("empty"), "", T0 + 500);
+        write(&r.join("empty"), "", T0);
         write(&l.join("touched.txt"), "same", T0 + 500);
         write(&r.join("touched.txt"), "same", T0);
         write(&l.join("edited.txt"), "abcd", T0);
@@ -665,7 +810,7 @@ mod tests {
         write(&r.join("grew.txt"), "abc", T0);
         let c = compared(&l, &r, Options { by: By::Content, ignore_hour: false });
         let found = marks(&c, &l);
-        assert_eq!(found, [("edited.txt", Mark::Differs), ("grew.txt", Mark::Newer), ("touched.txt", Mark::Same)].map(|(n, m)| (n.to_owned(), m)));
+        assert_eq!(found, [("edited.txt", Mark::Differs), ("empty", Mark::Same), ("grew.txt", Mark::Newer), ("touched.txt", Mark::Same)].map(|(n, m)| (n.to_owned(), m)));
         let by_time = compared(&l, &r, Options::default());
         assert_eq!(by_time.view(&l).unwrap().items["touched.txt"], Mark::Newer);
         assert_eq!(by_time.view(&l).unwrap().items["edited.txt"], Mark::Same);
