@@ -379,6 +379,7 @@ saveRecipe: "정리 요청 저장", savedRecipes: "저장한 정리 요청", sav
   textEditorTooLarge: "16 MiB 이하의 텍스트 파일을 편집할 수 있습니다.",
   textEditorUnsupported: "이 파일은 지원하는 텍스트 인코딩으로 읽을 수 없습니다.",
   textEditorCannotEncode: "{0}으로 저장할 수 없는 문자가 있습니다.",
+  textEditorCannotDecode: "이 파일은 {0}(으)로 읽으면 내용이 손상되어 편집할 수 없습니다. 미리보기에서 다른 인코딩을 고르세요.",
   pagePreview: "미리 보기", previewSniff: "확장명을 모르는 파일도 텍스트처럼 보이면 내용 표시",
   previewTypes: "확장명별 보기 방식",
   previewTypesHelp: "여기에서 정한 방식이 기본값보다 우선합니다. 예를 들어 ini, cfg, nfo를 텍스트로, svg를 텍스트로 볼 수 있습니다. 미리 보기에서도 바로 바꿀 수 있습니다.",

@@ -1,8 +1,8 @@
 //! Reads complete documents and publishes edits only if their original bytes still match.
 
 use crate::{Code, Result, paths, platform, text};
-use encoding_rs::{EUC_KR, WINDOWS_1252};
-use serde::{Deserialize, Serialize};
+use encoding_rs::{EUC_KR, UTF_16BE, UTF_16LE, UTF_8, WINDOWS_1252};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{Read, Write};
@@ -12,18 +12,66 @@ use std::sync::Mutex;
 pub const LIMIT: usize = 16 << 20;
 static SAVES: Mutex<()> = Mutex::new(());
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+/// What a document is read and saved in: a form of Unicode, or any other
+/// encoding the web knows, such as CP949 or Shift_JIS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoding {
     Utf8,
     Utf8Bom,
     Utf16Le,
     Utf16Be,
-    Cp949,
-    Windows1252,
+    Legacy(&'static encoding_rs::Encoding),
 }
 
-#[derive(Serialize)]
+impl Encoding {
+    /// `utf8`, `utf8Bom`, `utf16Le` or `utf16Be`, or any WHATWG label of
+    /// another encoding, such as `shift_jis`, or `system` for the Windows
+    /// code page. `cp949` and `windows1252` are what they were called before.
+    pub fn parse(label: &str) -> Option<Self> {
+        Some(match label {
+            "utf8" => Self::Utf8,
+            "utf8Bom" => Self::Utf8Bom,
+            "utf16Le" => Self::Utf16Le,
+            "utf16Be" => Self::Utf16Be,
+            "cp949" => Self::Legacy(EUC_KR),
+            "windows1252" => Self::Legacy(WINDOWS_1252),
+            "system" => Self::Legacy(platform::ansi_encoding()?),
+            _ => match encoding_rs::Encoding::for_label(label.as_bytes())? {
+                e if e == UTF_8 => Self::Utf8,
+                e if e == UTF_16LE => Self::Utf16Le,
+                e if e == UTF_16BE => Self::Utf16Be,
+                // Such as `replacement`, which writes UTF-8.
+                e if e.output_encoding() != e => return None,
+                e => Self::Legacy(e),
+            },
+        })
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Utf8 => "utf8",
+            Self::Utf8Bom => "utf8Bom",
+            Self::Utf16Le => "utf16Le",
+            Self::Utf16Be => "utf16Be",
+            Self::Legacy(e) => e.name(),
+        }
+    }
+}
+
+impl Serialize for Encoding {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.id())
+    }
+}
+
+impl<'de> Deserialize<'de> for Encoding {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let label = String::deserialize(deserializer)?;
+        Self::parse(&label).ok_or_else(|| serde::de::Error::custom(format!("unknown encoding {label}")))
+    }
+}
+
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Document {
     text: String,
@@ -57,22 +105,10 @@ fn revision(bytes: &[u8]) -> String {
 
 fn decode(bytes: &[u8]) -> Option<(String, Encoding)> {
     use Encoding::*;
-    let utf16 = |bytes: &[u8], unit: fn([u8; 2]) -> u16, encoding| {
-        let (pairs, remainder) = bytes.as_chunks();
-        if !remainder.is_empty() {
-            return None;
-        }
-        let units: Vec<_> = pairs.iter().map(|pair| unit(*pair)).collect();
-        String::from_utf16(&units).ok().map(|text| (text, encoding))
-    };
     match bytes {
-        [0xff, 0xfe, rest @ ..] => return utf16(rest, u16::from_le_bytes, Utf16Le),
-        [0xfe, 0xff, rest @ ..] => return utf16(rest, u16::from_be_bytes, Utf16Be),
-        [0xef, 0xbb, 0xbf, rest @ ..] => {
-            return std::str::from_utf8(rest)
-                .ok()
-                .map(|s| (s.to_owned(), Utf8Bom));
-        }
+        [0xff, 0xfe, ..] => return decode_in(bytes, Utf16Le).map(|text| (text, Utf16Le)),
+        [0xfe, 0xff, ..] => return decode_in(bytes, Utf16Be).map(|text| (text, Utf16Be)),
+        [0xef, 0xbb, 0xbf, ..] => return decode_in(bytes, Utf8Bom).map(|text| (text, Utf8Bom)),
         _ => {}
     }
     if text::looks_binary(bytes) {
@@ -82,11 +118,33 @@ fn decode(bytes: &[u8]) -> Option<(String, Encoding)> {
         return Some((text.to_owned(), Utf8));
     }
     // Match the preview's interpretation before offering a lossless save.
-    let preview = text::decode(bytes, false)?;
-    [Cp949, Windows1252]
+    let (_, detected) = text::detect(bytes, false)?;
+    let detected = Encoding::parse(detected).filter(|e| matches!(e, Legacy(_)));
+    detected
         .into_iter()
-        .find(|&encoding| encode(&preview, encoding).is_ok_and(|encoded| encoded == bytes))
-        .map(|encoding| (preview, encoding))
+        .chain([Legacy(EUC_KR), Legacy(WINDOWS_1252)])
+        .find_map(|encoding| decode_in(bytes, encoding).map(|text| (text, encoding)))
+}
+
+/// The bytes as text in an encoding, only if saving the text in it again
+/// would write the same bytes, so that what is not edited stays as it was.
+fn decode_in(bytes: &[u8], encoding: Encoding) -> Option<String> {
+    use Encoding::*;
+    let utf16 = |bytes: &[u8], bom: [u8; 2], unit: fn([u8; 2]) -> u16| {
+        let (pairs, remainder) = bytes.strip_prefix(&bom)?.as_chunks();
+        if !remainder.is_empty() {
+            return None;
+        }
+        String::from_utf16(&pairs.iter().map(|pair| unit(*pair)).collect::<Vec<_>>()).ok()
+    };
+    let text = match encoding {
+        Utf8 => std::str::from_utf8(bytes).ok()?.to_owned(),
+        Utf8Bom => std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf")?).ok()?.to_owned(),
+        Utf16Le => utf16(bytes, [0xff, 0xfe], u16::from_le_bytes)?,
+        Utf16Be => utf16(bytes, [0xfe, 0xff], u16::from_be_bytes)?,
+        Legacy(codec) => codec.decode_without_bom_handling_and_without_replacement(bytes)?.into_owned(),
+    };
+    encode(&text, encoding).is_ok_and(|encoded| encoded == bytes).then_some(text)
 }
 
 fn encode(text: &str, encoding: Encoding) -> Result<Vec<u8>> {
@@ -105,12 +163,7 @@ fn encode(text: &str, encoding: Encoding) -> Result<Vec<u8>> {
             .into_iter()
             .chain(text.encode_utf16().flat_map(u16::to_be_bytes))
             .collect()),
-        Cp949 | Windows1252 => {
-            let codec = if encoding == Cp949 {
-                EUC_KR
-            } else {
-                WINDOWS_1252
-            };
+        Legacy(codec) => {
             let (bytes, _, errors) = codec.encode(text);
             if errors
                 || codec
@@ -125,9 +178,14 @@ fn encode(text: &str, encoding: Encoding) -> Result<Vec<u8>> {
     }
 }
 
-pub fn open(path: &Path) -> Result<Document> {
+/// Reads a document in the encoding it looks to be in, or in the one given.
+pub fn open(path: &Path, encoding: Option<Encoding>) -> Result<Document> {
     let (bytes, _) = read(path)?;
-    let (text, encoding) = decode(&bytes)
+    let decoded = match encoding {
+        Some(encoding) => decode_in(&bytes, encoding).map(|text| (text, encoding)),
+        None => decode(&bytes),
+    };
+    let (text, encoding) = decoded
         .filter(|(text, _)| !text.contains('\0'))
         .ok_or(Code::Unsupported)?;
     Ok(Document {
@@ -182,7 +240,7 @@ mod tests {
             Encoding::Utf16Be,
         ] {
             fs::write(&path, encode("한글\r\n😀\r\n", encoding).unwrap()).unwrap();
-            let document = open(&path).unwrap();
+            let document = open(&path, None).unwrap();
             assert_eq!(document.encoding, encoding);
             assert_eq!(document.text, "한글\r\n😀\r\n");
             let updated = save(&path, &document.revision, "수정\r\n", encoding).unwrap();
@@ -209,13 +267,39 @@ mod tests {
         assert!(decode(b"MZ\0image").is_none());
         assert!(decode(b"\xff\xfe\x00").is_none());
         assert!(decode(b"\xef\xbb\xbf\xff").is_none());
-        assert_eq!(
-            encode("한글", Encoding::Cp949).unwrap(),
-            b"\xc7\xd1\xb1\xdb"
-        );
-        assert_eq!(
-            encode("한글😀", Encoding::Cp949).unwrap_err().code,
-            Code::Unsupported
-        );
+        let cp949 = Encoding::Legacy(EUC_KR);
+        assert_eq!(encode("한글", cp949).unwrap(), b"\xc7\xd1\xb1\xdb");
+        assert_eq!(encode("한글😀", cp949).unwrap_err().code, Code::Unsupported);
+    }
+
+    #[test]
+    fn encodings_go_by_their_ids_and_web_labels() {
+        use Encoding::*;
+        assert_eq!(Encoding::parse("utf8Bom"), Some(Utf8Bom));
+        assert_eq!(Encoding::parse("cp949"), Some(Legacy(EUC_KR)));
+        assert_eq!(Encoding::parse("EUC-KR"), Some(Legacy(EUC_KR)));
+        assert_eq!(Encoding::parse("Shift_JIS"), Some(Legacy(encoding_rs::SHIFT_JIS)));
+        assert_eq!(Encoding::parse("utf-16le"), Some(Utf16Le));
+        assert_eq!(Encoding::parse("replacement"), None);
+        assert_eq!(Encoding::parse("nonsense"), None);
+        assert_eq!(serde_json::to_string(&Legacy(EUC_KR)).unwrap(), "\"EUC-KR\"");
+        assert_eq!(serde_json::from_str::<Encoding>("\"utf16Be\"").unwrap(), Utf16Be);
+    }
+
+    #[test]
+    fn a_document_opens_in_a_chosen_encoding_only_without_loss() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("japanese.txt");
+        // "日本語" in Shift_JIS, with Windows line ends.
+        fs::write(&path, b"\x93\xfa\x96\x7b\x8c\xea\r\n").unwrap();
+        let sjis = Encoding::parse("shift_jis").unwrap();
+        let document = open(&path, Some(sjis)).unwrap();
+        assert_eq!((document.text.as_str(), document.encoding), ("日本語\r\n", sjis));
+        save(&path, &document.revision, "東京\r\n", sjis).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"\x93\x8c\x8b\x9e\r\n");
+        // Not UTF-8, and a lone lead byte is not Shift_JIS.
+        assert_eq!(open(&path, Some(Encoding::Utf8)).unwrap_err().code, Code::Unsupported);
+        fs::write(&path, b"a\x93").unwrap();
+        assert_eq!(open(&path, Some(sjis)).unwrap_err().code, Code::Unsupported);
     }
 }

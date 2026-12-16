@@ -731,6 +731,18 @@ try {
     await page.selectOption("#preview-encoding", "Shift_JIS");
     await page.locator(".preview-pane pre code", { hasText: "日本語" }).waitFor();
     await shot("preview-encoding-ko");
+    await page.click("#preview-edit-text");
+    await page.locator("#text-editor-status").waitFor();
+    assert.equal(await page.locator("#text-editor-encoding").inputValue(), "Shift_JIS");
+    await page.locator(".monaco-editor .view-lines").click();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.type("東京");
+    await page.keyboard.press("Control+s");
+    await page.locator(".text-editor-notice", { hasText: "저장했습니다" }).waitFor();
+    assert.equal(fs.readFileSync(path.join(web, "japanese.txt")).toString("hex"), "93fa967b8cea0d0a938c8b9e");
+    await page.locator(".preview-bar button", { hasText: "편집 마치기" }).click();
+    await page.locator("#text-editor-status").waitFor({ state: "detached" });
+    await page.locator(".preview-pane pre code", { hasText: "東京" }).waitFor();
     await page.selectOption("#preview-encoding", "");
     await page.locator(".preview-pane pre code", { hasText: "日本語" }).waitFor({ state: "detached" });
     await page.click("#close-preview");

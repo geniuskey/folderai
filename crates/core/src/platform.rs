@@ -98,7 +98,7 @@ mod imp {
         E_ABORT, HANDLE, HLOCAL, PROPERTYKEY, SIZE,
     };
     use windows::Win32::Globalization::{
-        GetUserDefaultUILanguage, MultiByteToWideChar, CP_ACP, MB_ERR_INVALID_CHARS,
+        GetACP, GetUserDefaultUILanguage, MultiByteToWideChar, CP_ACP, MB_ERR_INVALID_CHARS,
     };
     use windows::Win32::Graphics::Gdi::*;
     use windows::Win32::Security::Authorization::{GetSecurityInfo, SetSecurityInfo, SE_FILE_OBJECT};
@@ -1505,6 +1505,11 @@ mod imp {
         ansi(bytes)
     }
 
+    /// The system's code page, if it is one that text can be written in.
+    pub fn ansi_encoding() -> Option<&'static encoding_rs::Encoding> {
+        crate::text::code_page(unsafe { GetACP() })
+    }
+
     /// The thumbnail that Windows shows for a file, which its thumbnail
     /// handler makes from the contents, or for a folder with pictures in it,
     /// drawn with one of them peeking out. Only on a local disk, so that a
@@ -2062,6 +2067,10 @@ mod imp {
     }
 
     pub fn ansi_text(_bytes: &[u8]) -> Option<String> {
+        None
+    }
+
+    pub fn ansi_encoding() -> Option<&'static encoding_rs::Encoding> {
         None
     }
 

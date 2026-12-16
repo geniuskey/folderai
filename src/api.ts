@@ -107,7 +107,8 @@ export type PreviewSettings = {
 };
 /** `encoding` is a WHATWG name, or `system` for the Windows code page; empty if binary. */
 export type TextPreview = { text: string; truncated: boolean; binary: boolean; encoding: string };
-export type TextEncoding = "utf8" | "utf8Bom" | "utf16Le" | "utf16Be" | "cp949" | "windows1252";
+/** `utf8`, `utf8Bom`, `utf16Le` or `utf16Be`, or another encoding by its WHATWG name, such as `EUC-KR` for CP949. */
+export type TextEncoding = string;
 export type EditableText = { text: string; encoding: TextEncoding; revision: string };
 /** Read from the file's header. `bits` is per pixel, over all channels. */
 export type ImageInfo = { width: number; height: number; bits: number | null; format: string };
@@ -644,7 +645,8 @@ export const api = {
     copied: number; reused: number; failed: number; cancelled: boolean;
     problems: { source: PathKey; destination: PathKey; error: AppError }[];
   }>("resume_copy", { job, sources, destination, verify }),
-  openTextEditor: (path: PathKey) => invoke<EditableText>("open_text_editor", { path }),
+  /** In `encoding` if given, which fails as unsupported unless it reads the file without loss. */
+  openTextEditor: (path: PathKey, encoding?: TextEncoding) => invoke<EditableText>("open_text_editor", { path, encoding }),
   saveTextEditor: (path: PathKey, revision: string, text: string, encoding: TextEncoding) =>
     invoke<string>("save_text_editor", { path, revision, text, encoding }),
   /** Nothing if the bytes are not an image that the core can read the header of. */

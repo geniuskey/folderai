@@ -9,7 +9,7 @@ import { errorText, t } from "../i18n";
 import { layout, setLayout } from "../layout";
 import { MAC, shortcut } from "../os";
 import { asError, getTab, reload } from "../store";
-import { ENCODINGS, ENDINGS, lineEnding } from "../textEditing";
+import { editorEncodingName, ENDINGS, lineEnding } from "../textEditing";
 import type { Ending, Format } from "../textEditing";
 import type { Item } from "./commands";
 import { DataGrid } from "./DataGrid";
@@ -129,7 +129,7 @@ export function TableEditor({ edit, ext }: { edit: TextEdit; ext: string }) {
     } catch (error) {
       const code = asError(error).code;
       setMessage(code === "unsupported"
-        ? { error: true, text: t("textEditorCannotEncode", ENCODINGS[encoding]), utf8: encoding !== "utf8" }
+        ? { error: true, text: t("textEditorCannotEncode", editorEncodingName(encoding)), utf8: encoding !== "utf8" }
         : code === "changed" ? { error: true, text: t("textEditorChanged"), reload: true }
         : { error: true, text: code === "tooLarge" ? t("textEditorTooLarge") : errorText(code) });
     } finally {
@@ -260,7 +260,7 @@ export function TableEditor({ edit, ext }: { edit: TextEdit; ext: string }) {
           <span>{t("tableSize", rows.length.toLocaleString(), widthOf(rows).toLocaleString())}</span>
           <span>{delimiter === "\t" ? "TSV" : "CSV"}</span>
           <span>{ENDINGS.find(([ending]) => ending === saved.current.ending)?.[1]}</span>
-          <span>{ENCODINGS[saved.current.encoding]}</span>
+          <span>{editorEncodingName(saved.current.encoding)}</span>
         </DataGrid>
       )}
       {!rows && !message && <p class="text-editor-notice muted" role="status">{t("loading")}</p>}

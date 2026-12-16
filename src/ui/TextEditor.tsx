@@ -7,7 +7,7 @@ import { errorText, t } from "../i18n";
 import { DEFAULTS, EDITOR_FONT, layout, setLayout } from "../layout";
 import { MAC, shortcut, WINDOWS } from "../os";
 import { activeId, asError, getTab, holdTabs, keepPageWhile, notify, openPreview, reload } from "../store";
-import { ENCODINGS, ENDINGS, lineEnding, sameFormat, withEnding } from "../textEditing";
+import { editorEncodingName, ENDINGS, lineEnding, PREVIEW_ENCODINGS, sameFormat, UNICODE_ENCODINGS, withEnding } from "../textEditing";
 import type { Column, Ending, Format } from "../textEditing";
 import type { Item } from "./commands";
 import { Glyph } from "./Icon";
@@ -26,6 +26,8 @@ export type TextEdit = {
   key: string;
   /** A CSV or TSV file edited as a table rather than as text. */
   table?: boolean;
+  /** What the preview was read in when the user chose it, rather than the one the file looks to be in. */
+  encoding?: TextEncoding;
   dirty: boolean;
   /** Unsaved text, what it is to be saved as and its bookmarks, kept while the pane is hidden. */
   draft?: Saved & { text: string; format: Format; bookmarks: number[] };
@@ -33,6 +35,9 @@ export type TextEdit = {
   confirm?: "done" | (() => void);
 };
 export const textEdit = signal<TextEdit | null>(null);
+
+/** The encoding the user chose to preview a file in, kept while it is edited; WHATWG names, or `system`. */
+export const previewEncoding = signal<{ path: string; name: string } | null>(null);
 
 /** A file of a single line is given the system's line ends. */
 export const SYSTEM_ENDING: Ending = WINDOWS ? "\r\n" : "\n";
@@ -94,14 +99,14 @@ function guardWindow() {
   };
 }
 
-export function startTextEdit(tab: number, row: Row, key: string, table = false) {
+export function startTextEdit(tab: number, row: Row, key: string, table = false, encoding?: TextEncoding) {
   const edit = live();
   if (edit?.dirty) {
     activeId.value = edit.tab;
     return notify(t("textEditorUnsaved"));
   }
   guardWindow();
-  textEdit.value = { tab, row, key, table, dirty: false };
+  textEdit.value = { tab, row, key, table, encoding, dirty: false };
 }
 
 type Cursor = { line: number; column: number; chars: number; lines: number; ranges: number; total: number; length: number };
@@ -155,7 +160,8 @@ export function TextEditor({ edit }: { edit: TextEdit }) {
   useEffect(() => {
     let alive = true;
     const draft = textEdit.peek()?.draft;
-    const opening = draft ?? api.openTextEditor(row.path).then(({ text, revision, encoding }) =>
+    const chosen = textEdit.peek()?.encoding;
+    const opening = draft ?? api.openTextEditor(row.path, chosen).then(({ text, revision, encoding }) =>
       ({ text, revision, encoding, ending: lineEnding(text, SYSTEM_ENDING), format: undefined, bookmarks: [] }));
     Promise.all([opening, import("./TextEditorEngine")]).then(([{ text, format: kept, bookmarks, ...file }, loaded]) => {
       if (!alive) return;
@@ -200,7 +206,7 @@ export function TextEditor({ edit }: { edit: TextEdit }) {
     }).catch((error) => {
       if (!alive) return;
       const code = asError(error).code;
-      setMessage({ error: true, text: code === "unsupported" ? t("textEditorUnsupported")
+      setMessage({ error: true, text: code === "unsupported" ? (chosen ? t("textEditorCannotDecode", editorEncodingName(chosen)) : t("textEditorUnsupported"))
         : code === "tooLarge" ? t("textEditorTooLarge") : errorText(code) });
     });
     return () => {
@@ -251,6 +257,10 @@ export function TextEditor({ edit }: { edit: TextEdit }) {
       const revision = await api.saveTextEditor(row.path, saved.current.revision, withEnding(value, to.ending), to.encoding);
       saved.current = { revision, ...to, version };
       format.current = to;
+      // A preview read in a chosen encoding goes on in the one saved in.
+      if (previewEncoding.peek()?.path === row.path) {
+        previewEncoding.value = UNICODE_ENCODINGS.includes(to.encoding) ? null : { path: row.path, name: to.encoding };
+      }
       setShownFormat(to);
       refreshDirty();
       setMessage({ error: false, text: t("textEditorSaved") });
@@ -258,7 +268,7 @@ export function TextEditor({ edit }: { edit: TextEdit }) {
     } catch (error) {
       const code = asError(error).code;
       setMessage(code === "unsupported"
-        ? { error: true, text: t("textEditorCannotEncode", ENCODINGS[to.encoding]), utf8: to.encoding !== "utf8" }
+        ? { error: true, text: t("textEditorCannotEncode", editorEncodingName(to.encoding)), utf8: to.encoding !== "utf8" }
         : code === "changed" ? { error: true, text: t("textEditorChanged"), reload: true }
         : { error: true, text: code === "tooLarge" ? t("textEditorTooLarge") : errorText(code) });
     } finally {
@@ -278,7 +288,9 @@ export function TextEditor({ edit }: { edit: TextEdit }) {
     setPending(true);
     setMessage(null);
     try {
-      const { text, revision, encoding } = await api.openTextEditor(row.path);
+      // In what it was last read or saved in, unless the file is no longer in it.
+      const { text, revision, encoding } = await api.openTextEditor(row.path, saved.current.encoding)
+        .catch((error) => asError(error).code === "unsupported" ? api.openTextEditor(row.path) : Promise.reject(error));
       if (session.current !== current) return;
       current.replaceText(text);
       const ending = lineEnding(text, SYSTEM_ENDING);
@@ -470,8 +482,8 @@ export function TextEditor({ edit }: { edit: TextEdit }) {
             {ENDINGS.map(([ending, name]) => <option key={name} value={ending}>{name}</option>)}
           </select>
           <select id="text-editor-encoding" aria-label={t("textEncoding")} title={t("textEncoding")} value={shownFormat.encoding}
-            onChange={(e) => setFormat({ encoding: e.currentTarget.value as TextEncoding })}>
-            {Object.entries(ENCODINGS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            onChange={(e) => setFormat({ encoding: e.currentTarget.value })}>
+            <EncodingOptions current={shownFormat.encoding} />
           </select>
           <button class="plain" title={`${t("textZoomReset")} (${shortcut("Ctrl+0")})`} onClick={() => zoomTo(DEFAULTS.editorFont)}>
             {Math.round((font / DEFAULTS.editorFont) * 100)}%
@@ -480,6 +492,23 @@ export function TextEditor({ edit }: { edit: TextEdit }) {
       )}
     </div>
   );
+}
+
+/** Unicode first, then the other encodings by script; one not among them is kept, so it shows. */
+function EncodingOptions({ current }: { current: TextEncoding }) {
+  const legacy = PREVIEW_ENCODINGS.filter(([group]) => group !== "unicode");
+  const listed = UNICODE_ENCODINGS.includes(current) || legacy.some(([, names]) => (names as readonly string[]).includes(current));
+  return <>
+    {!listed && <option value={current}>{editorEncodingName(current)}</option>}
+    <optgroup label={t("enc_unicode")}>
+      {UNICODE_ENCODINGS.map((id) => <option key={id} value={id}>{editorEncodingName(id)}</option>)}
+    </optgroup>
+    {legacy.map(([group, names]) => (
+      <optgroup key={group} label={t(`enc_${group}`)}>
+        {names.map((name) => <option key={name} value={name}>{editorEncodingName(name)}</option>)}
+      </optgroup>
+    ))}
+  </>;
 }
 
 const viewOf = (now: typeof layout.value) => ({

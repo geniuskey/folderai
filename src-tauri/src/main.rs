@@ -615,9 +615,13 @@ async fn resume_copy(app: State<'_, Shared>, job: u64, sources: Vec<PathKey>, de
 }
 
 #[tauri::command]
-async fn open_text_editor(app: State<'_, Shared>, path: PathKey) -> Result<folderai_core::text_edit::Document> {
+async fn open_text_editor(
+    app: State<'_, Shared>,
+    path: PathKey,
+    encoding: Option<folderai_core::text_edit::Encoding>,
+) -> Result<folderai_core::text_edit::Document> {
     pool(app, move |app| {
-        let document = folderai_core::text_edit::open(&path.0)?;
+        let document = folderai_core::text_edit::open(&path.0, encoding)?;
         let _ = lock(&app.recent).add(&path.0, now_ms());
         Ok(document)
     })

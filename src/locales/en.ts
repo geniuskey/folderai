@@ -384,6 +384,7 @@ saveRecipe: "Save organizing request", savedRecipes: "Saved organizing requests"
   textEditorTooLarge: "The editor supports text files up to 16 MiB.",
   textEditorUnsupported: "The file couldn’t be read in a supported text encoding.",
   textEditorCannotEncode: "Some characters can’t be saved as {0}.",
+  textEditorCannotDecode: "Read as {0}, this file would be damaged, so it can’t be edited. Choose another encoding in the preview.",
   pagePreview: "Preview", previewSniff: "Show files of unknown types if they look like text",
   previewTypes: "Preview by extension",
   previewTypesHelp: "What you set here comes before the defaults. For example, you can show ini, cfg and nfo files, or even svg files, as text. You can also change it right in the preview pane.",

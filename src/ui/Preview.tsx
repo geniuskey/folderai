@@ -24,9 +24,9 @@ import { openAt, openMenu } from "./Menu";
 import { ArchiveList, FolderList } from "./PreviewList";
 import { Splitter } from "./Splitter";
 import { DataPreview, LogPreview } from "./DataPreview";
-import { encodingName, endingOf, PREVIEW_ENCODINGS } from "../textEditing";
+import { editorEncoding, encodingName, endingOf, PREVIEW_ENCODINGS } from "../textEditing";
 import { WINDOWS } from "../os";
-import { endTextEdit, startTextEdit, TextEditor, textEdit } from "./TextEditor";
+import { endTextEdit, previewEncoding, startTextEdit, TextEditor, textEdit } from "./TextEditor";
 import { TableEditor } from "./TableEditor";
 import { AiTools, useDocumentFind } from "./PreviewTools";
 import "../previewSyntax.css";
@@ -714,7 +714,7 @@ function TextReader({ row, tab, force, quick = false }: { row: Row; tab: number;
   const [source, setSource] = useState(false);
   const [hex, setHex] = useState(false);
   /** Chosen by the user for this file; otherwise the one it looks to be in. */
-  const [encoding, setEncoding] = useState<{ path: string; name: string } | null>(null);
+  const encoding = previewEncoding.value;
   const chosen = encoding?.path === row.path ? encoding.name : undefined;
   const rich = kind === "markdown" || kind === "json";
   const json = useMemo(() => {
@@ -769,12 +769,12 @@ function TextReader({ row, tab, force, quick = false }: { row: Row; tab: number;
     )}
     <EncodingPicker
       id={quick ? undefined : "preview-encoding"} detected={text.encoding} chosen={chosen}
-      onPick={(name) => setEncoding(name ? { path: row.path, name } : null)}
+      onPick={(name) => (previewEncoding.value = name ? { path: row.path, name } : null)}
     />
     {!quick && (
       <button
         id="preview-edit-text" class="text-edit-button" title={t("textEditorTitle")}
-        onClick={() => startTextEdit(tab, row, bodyKey(row))}
+        onClick={() => startTextEdit(tab, row, bodyKey(row), false, chosen ? editorEncoding(text.encoding) : undefined)}
       >
         <Glyph name="edit" /> {t("edit")}
       </button>

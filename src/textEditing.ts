@@ -9,10 +9,16 @@ export const ENDINGS: readonly [Ending, string][] = [
   ["\r", "Macintosh (CR)"],
 ];
 
-export const ENCODINGS: Record<TextEncoding, string> = {
-  utf8: "UTF-8", utf8Bom: "UTF-8 BOM", utf16Le: "UTF-16 LE", utf16Be: "UTF-16 BE",
-  cp949: "CP949", windows1252: "Windows-1252",
-};
+/** The forms of Unicode a document is saved in, by the editor's ids. */
+export const UNICODE_ENCODINGS: readonly TextEncoding[] = ["utf8", "utf8Bom", "utf16Le", "utf16Be"];
+
+/** What an editor's encoding is called; other than Unicode, it goes by its WHATWG name. */
+export const editorEncodingName = (encoding: TextEncoding) =>
+  ({ utf8: "UTF-8", utf8Bom: "UTF-8 BOM", utf16Le: "UTF-16 LE", utf16Be: "UTF-16 BE" })[encoding] ?? encodingName(encoding);
+
+/** The editor's id for an encoding a preview names. */
+export const editorEncoding = (name: string): TextEncoding =>
+  ({ "UTF-8": "utf8", "UTF-16LE": "utf16Le", "UTF-16BE": "utf16Be" })[name] ?? name;
 
 /**
  * What a preview can be read as, by WHATWG name, grouped by script. `system`

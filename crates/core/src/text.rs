@@ -54,6 +54,22 @@ pub(crate) fn decode_as(bytes: &[u8], cut: bool, label: &str) -> Option<(String,
     Some((text, encoding.name()))
 }
 
+/// The encoding a Windows code page stands for, if it is one of those that
+/// programs that are not Unicode use.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn code_page(page: u32) -> Option<&'static Encoding> {
+    let label = match page {
+        932 => "shift_jis".to_owned(),
+        936 => "gbk".to_owned(),
+        949 => "windows-949".to_owned(),
+        950 => "big5".to_owned(),
+        866 => "ibm866".to_owned(),
+        874 | 1250..=1258 => format!("windows-{page}"),
+        _ => return None,
+    };
+    Encoding::for_label(label.as_bytes())
+}
+
 /// UTF-16 without a byte order mark, as some Windows tools write it: most
 /// characters are ASCII, so every other byte is NUL, and no other byte is.
 fn bomless_utf16(bytes: &[u8]) -> Option<&'static Encoding> {
@@ -101,7 +117,8 @@ fn decode_with(bytes: &[u8], cut: bool, korean_first: bool) -> Option<(String, L
         Err(_) => {}
     }
     let korean = |b: &[u8]| EUC_KR.decode_without_bom_handling_and_without_replacement(b).map(|t| t.into_owned());
-    let tries: [(Decoder, Label); 2] = [(korean, EUC_KR.name()), (platform::ansi_text, SYSTEM)];
+    let system = platform::ansi_encoding().map_or(SYSTEM, Encoding::name);
+    let tries: [(Decoder, Label); 2] = [(korean, EUC_KR.name()), (platform::ansi_text, system)];
     let tries = if korean_first { tries } else { [tries[1], tries[0]] };
     // CP949 characters are at most two bytes long.
     let text = tries.iter().find_map(|(f, label)| {
@@ -151,6 +168,14 @@ mod tests {
         assert_eq!(label(b"a\r\nb"), Some("UTF-8"));
         assert_eq!(label(CP949), Some("EUC-KR"));
         assert_eq!(label(b"\xff\xfea\0"), Some("UTF-16LE"));
+    }
+
+    #[test]
+    fn code_pages_are_named() {
+        assert_eq!(code_page(949).map(Encoding::name), Some("EUC-KR"));
+        assert_eq!(code_page(932).map(Encoding::name), Some("Shift_JIS"));
+        assert_eq!(code_page(1252).map(Encoding::name), Some("windows-1252"));
+        assert_eq!(code_page(65001), None);
     }
 
     #[test]
