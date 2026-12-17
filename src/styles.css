@@ -105,6 +105,11 @@ small { font-size: 12px; }
 .tabs { grid-area: tabs; display: flex; align-items: end; min-width: 0; }
 /* The padding leaves room for the curves beside the first and last tab. */
 .tablist { position: relative; display: flex; min-width: 0; padding: 0 8px; overflow: auto hidden; scrollbar-width: none; }
+/* Let the tab button take clicks up to the screen edge, even above the close button. */
+.tabs.maximized .tablist { --tab-gap: 4px; padding-top: var(--tab-gap); }
+.tabs.maximized .tab > [role="tab"]::before {
+  content: ""; position: absolute; inset: auto 0 100%; height: var(--tab-gap);
+}
 .tab-scroll { height: 30px !important; width: 28px !important; }
 .tab-scroll .glyph { font-size: 10px; }
 .tab.moving { z-index: 2; pointer-events: none; }

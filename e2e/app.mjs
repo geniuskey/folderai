@@ -566,6 +566,18 @@ try {
     }
     const first = path.basename(root);
     assert.deepEqual(await names(), [first, "문서", "영상 모음"]);
+    // At the screen edge even the space above the close button selects the tab.
+    await page.click(".window-button.maximize");
+    await page.waitForSelector(".window-button.restore");
+    const close = await tab(first).locator(".close").boundingBox();
+    await page.mouse.click(close.x + close.width / 2, 0);
+    await waitAt(root);
+    const last = await tab("영상 모음").boundingBox();
+    await page.mouse.click(last.x + last.width / 2, 0);
+    await waitAt(at("영상 모음"));
+    await page.click(".window-button.restore");
+    await page.waitForSelector(".window-button.maximize");
+    await settled(page);
     const [from, to] = await Promise.all([tab("영상 모음"), tab(first)].map((x) => x.boundingBox()));
     await page.mouse.move(from.x + 60, from.y + 16);
     await page.mouse.down();

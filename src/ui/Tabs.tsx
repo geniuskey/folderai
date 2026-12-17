@@ -205,8 +205,16 @@ function openStripMenu(e: MouseEvent) {
 export function TabBar() {
   const list = useRef<HTMLDivElement>(null);
   const [overflows, setOverflows] = useState(false);
+  const [maximized, setMaximized] = useState(false);
   const drag = dragged.value;
   const at = target.value;
+
+  useEffect(() => {
+    const update = () => void getCurrentWindow().isMaximized().then(setMaximized, () => {});
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
 
   useLayoutEffect(() => {
     const el = list.current!;
@@ -247,7 +255,7 @@ export function TabBar() {
     </button>
   );
   return (
-    <div class="tabs" onContextMenu={openStripMenu}>
+    <div class={maximized ? "tabs maximized" : "tabs"} onContextMenu={openStripMenu}>
       <WorkspaceSwitcher />
       <span class="workspace-divider" aria-hidden="true" />
       {overflows && scroll("left", t("scrollTabsLeft"), -1)}
@@ -336,19 +344,12 @@ export function TabBar() {
         <Glyph name="add" />
       </button>
       <div class="drag" data-tauri-drag-region />
-      {OS === "windows" && <WindowButtons />}
+      {OS === "windows" && <WindowButtons maximized={maximized} />}
     </div>
   );
 }
 
-function WindowButtons() {
-  const [maximized, setMaximized] = useState(false);
-  useEffect(() => {
-    const update = () => void getCurrentWindow().isMaximized().then(setMaximized, () => {});
-    update();
-    window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
-  }, []);
+function WindowButtons({ maximized }: { maximized: boolean }) {
   const button = (icon: GlyphName, label: string, run: () => Promise<void>) => (
     <button class={`window-button ${icon}`} tabIndex={-1} aria-label={label} title={label} onClick={() => void run()}>
       <Glyph name={icon} />
