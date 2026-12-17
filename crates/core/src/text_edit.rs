@@ -234,7 +234,8 @@ pub fn open(path: &Path, encoding: Option<Encoding>) -> Result<Document> {
 /// Saves the text in place of the file, which goes to the Recycle Bin, as with
 /// an edited image: the report holds what undo needs to bring it back. A drive
 /// without a Recycle Bin, such as a USB stick or a share, gets the file
-/// replaced as any editor does, and nothing to undo.
+/// replaced as any editor does, and nothing to undo. Elsewhere a file the
+/// Recycle Bin does not take stays as it is.
 pub fn save(path: &Path, expected: &str, text: &str, encoding: Encoding) -> Result<(String, Report)> {
     if text.len() > LIMIT * 2 {
         return Err(Code::TooLarge.into());
@@ -254,7 +255,7 @@ pub fn save(path: &Path, expected: &str, text: &str, encoding: Encoding) -> Resu
         return Err(Code::AccessDenied.into());
     }
     let report = match edit::swap(path, &bytes, seen) {
-        Err(e) if e.code == Code::RecycleUnavailable => {
+        Err(e) if ops::lacks_bin(&e, path) => {
             overwrite(path, &bytes, &original, permissions)?;
             Report::default()
         }
@@ -397,5 +398,21 @@ mod tests {
         let (redone, _) = reverse(history.take(preview.id, true).unwrap(), &Progress::default());
         assert!(redone.failures.is_empty(), "{redone:?}");
         assert_eq!(fs::read(&path).unwrap(), b"second\r\n");
+    }
+
+    /// The admin share has no Recycle Bin, as a USB drive or another computer's share.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs the admin share \\\\localhost\\C$"]
+    fn a_drive_without_recycle_bin_gets_the_file_replaced_with_nothing_to_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().to_str().unwrap();
+        let share = std::path::PathBuf::from(format!(r"\\localhost\{}${}", &local[..1], &local[2..]));
+        let path = share.join("메모.txt");
+        fs::write(&path, "first").unwrap();
+        let document = open(&path, None).unwrap();
+        let (_, report) = save(&path, &document.revision, "second", Encoding::Utf8).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "second");
+        assert!(report.chains.is_empty());
     }
 }

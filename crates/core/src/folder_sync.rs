@@ -1280,6 +1280,28 @@ mod tests {
         assert!(r.join("old/deep/new.txt").exists() && r.join("old/deep/x.txt").exists());
     }
 
+    // Replacing recycles the target, which tests leave to Windows.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_replaces_a_file_of_its_name_both_ways_unless_it_changed_inside() {
+        let (_tmp, l, r) = two();
+        write(&l.join("x/a.txt"), "a", T0);
+        write(&r.join("x"), "file", T0);
+        let plan = compared(&l, &r, Options::default()).plan(Direction::Both, false);
+        assert_eq!(steps(&plan), [("x".into(), Action::Replace, vec![Side::Right, Side::Left], true)]);
+        let report = run(&plan, &[Pick { step: 0, to: Side::Right }], &Progress::default());
+        assert_eq!((report.done, report.failures.len()), (1, 0), "{report:?}");
+        assert_eq!(fs::read_to_string(r.join("x/a.txt")).unwrap(), "a");
+
+        fs::remove_dir_all(r.join("x")).unwrap();
+        write(&r.join("x"), "file", T0);
+        let plan = compared(&l, &r, Options::default()).plan(Direction::Both, false);
+        write(&l.join("x/new.txt"), "new", T0);
+        let report = run(&plan, &[Pick { step: 0, to: Side::Right }], &Progress::default());
+        assert_eq!(report.failures[0].error.code, Code::Changed);
+        assert_eq!(fs::read_to_string(r.join("x")).unwrap(), "file");
+    }
+
     #[cfg(windows)]
     #[test]
     fn replaced_and_mirrored_items_go_to_the_recycle_bin_and_come_back_on_undo() {

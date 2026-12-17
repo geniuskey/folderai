@@ -723,7 +723,9 @@ pub(crate) fn copy_over(
     report: &mut Report,
     progress: &Progress,
 ) -> Result<Option<PathBuf>> {
-    if !stamp(source)?.is_still(&source_seen) {
+    // A folder that could have been the target instead was seen with all it holds.
+    let now = if source_seen.below.is_some() { stamp_all(source)? } else { stamp(source)? };
+    if !now.is_still(&source_seen) {
         return Err(Error::new(Code::Changed, source.display().to_string()));
     }
     let temp = temp_name(target);
@@ -822,8 +824,8 @@ fn paste_one(
         Some(seen) => replace(&temp, &target, seen, report),
         None => Ok(platform::rename_noreplace(&paths::io(&temp), &paths::io(&target)).map(|()| None)?),
     });
-    let mut chain: Chain = match published {
-        Ok(replaced) => replaced.into_iter().chain(added(&target)).collect(),
+    let (replaced, mut chain): (bool, Chain) = match published {
+        Ok(replaced) => (replaced.is_some(), replaced.into_iter().chain(added(&target)).collect()),
         Err(error) => {
             discard_temp(&temp);
             return Err(error);
@@ -839,16 +841,10 @@ fn paste_one(
         if !complete {
             report.fail(source, Code::SourceKept.into());
         } else {
-            match let_go(source, item.stamp.kind, original) {
-                Ok(recycled) => {
-                    report.touch(source);
-                    match recycled {
-                        Some(item) => chain.push(Change::Recycled { original: source.clone(), item }),
-                        // Undo would only take away the one copy that is left.
-                        None => chain.clear(),
-                    }
-                }
-                Err(e) => report.fail(source, Error::new(Code::SourceKept, e.detail)),
+            let released = let_go(source, item.stamp.kind, original, &mut chain, replaced);
+            report.touch(source);
+            if let Err(e) = released {
+                report.fail(source, Error::new(Code::SourceKept, e.detail));
             }
         }
     }
@@ -859,15 +855,30 @@ fn paste_one(
 }
 
 /// Takes away an original once all of it was copied: to the Recycle Bin, or
-/// for good where there is none and the user agreed to that.
-fn let_go(source: &Path, kind: Kind, original: Original) -> Result<Option<platform::Recycled>> {
+/// for good where there is none and the user agreed to that. Undo would then
+/// only take away the one copy that is left, as it would once part of a folder
+/// is gone, so it is kept only to bring back a file the copy `replaced`.
+fn let_go(source: &Path, kind: Kind, original: Original, chain: &mut Chain, replaced: bool) -> Result<()> {
     match platform::recycle(source) {
-        Err(e) if e.code == Code::RecycleUnavailable && original == Original::Delete => {
-            delete(source, kind)?;
-            Ok(None)
+        Ok(item) => {
+            chain.push(Change::Recycled { original: source.to_path_buf(), item });
+            Ok(())
         }
-        recycled => recycled.map(Some),
+        Err(e) if e.code == Code::RecycleUnavailable && original == Original::Delete => {
+            let deleted = delete(source, kind);
+            if (deleted.is_ok() || kind == Kind::Dir) && !replaced {
+                chain.clear();
+            }
+            Ok(deleted?)
+        }
+        Err(e) => Err(e),
     }
+}
+
+/// Whether recycling `path` failed for want of a Recycle Bin, so that it may
+/// be overwritten instead. Outside Windows that is only found out by trying.
+pub(crate) fn lacks_bin(e: &Error, path: &Path) -> bool {
+    e.code == Code::RecycleUnavailable && (cfg!(not(windows)) || !platform::has_recycle_bin(path))
 }
 
 /// Puts `from` in the place of the file `target`, as the user saw it. That
@@ -878,7 +889,7 @@ fn replace(from: &Path, target: &Path, seen: FileState, report: &mut Report) -> 
     let created = fs::symlink_metadata(paths::io(from)).and_then(|m| m.created()).ok();
     let item = match platform::recycle(target) {
         Ok(item) => item,
-        Err(e) if e.code == Code::RecycleUnavailable => {
+        Err(e) if lacks_bin(&e, target) => {
             fs::rename(paths::io(from), paths::io(target))?;
             return Ok(None);
         }

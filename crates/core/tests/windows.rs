@@ -834,6 +834,38 @@ fn moving_off_a_drive_without_recycle_bin_deletes_only_once_confirmed() {
 }
 
 #[test]
+#[ignore = "needs the admin share \\\\localhost\\C$"]
+fn a_file_replaced_by_one_moved_off_a_drive_without_recycle_bin_comes_back_on_undo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let local = tmp.path().to_str().unwrap();
+    let share = PathBuf::from(format!(r"\\localhost\{}${}", &local[..1], &local[2..]));
+    let (src, dest) = (share.join("src").join("메모.txt"), tmp.path().join("dest"));
+    let target = dest.join("메모.txt");
+    fs::create_dir_all(src.parent().unwrap()).unwrap();
+    fs::create_dir(&dest).unwrap();
+    fs::write(&src, "moved").unwrap();
+    fs::write(&target, "replaced").unwrap();
+    let mut plan = ops::plan_paste(&[key(&src)], &dest, Mode::Move).unwrap();
+    assert!(plan.deletes_sources);
+    plan.delete_confirmed = true;
+    let mut r = ops::run_paste(plan, OnConflict::Replace, &Progress::default());
+    assert!(r.failures.is_empty() && !src.exists(), "{r:?}");
+    assert_eq!(fs::read_to_string(&target).unwrap(), "moved");
+    let mut history = History::default();
+    history.record(1, history::Kind::Move, &mut r);
+    let preview = history.preview(false).unwrap();
+    assert_eq!(preview.recycles, [key(&target)]);
+    let (undone, outcome) = history::reverse(history.take(preview.id, false).unwrap(), &Progress::default());
+    assert!(undone.failures.is_empty(), "{undone:?}");
+    assert_eq!(fs::read_to_string(&target).unwrap(), "replaced");
+    history.put(false, outcome, || 2);
+    let preview = history.preview(true).unwrap();
+    let (redone, _) = history::reverse(history.take(preview.id, true).unwrap(), &Progress::default());
+    assert!(redone.failures.is_empty(), "{redone:?}");
+    assert_eq!(fs::read_to_string(&target).unwrap(), "moved");
+}
+
+#[test]
 fn deletions_copies_and_new_folders_can_be_undone_and_redone() {
     let tmp = tempfile::tempdir().unwrap();
     let (file, dest) = (tmp.path().join("실행 취소 📄.txt"), tmp.path().join("dest"));
