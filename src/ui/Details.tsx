@@ -11,6 +11,7 @@ import { toggleDetails } from "./commands";
 import { FileIcon, Glyph, placeIcon, rowIcon } from "./Icon";
 import { Splitter } from "./Splitter";
 import { RowThumb } from "./Thumb";
+import { selectedRows } from "../selectedRows";
 import { shortcut } from "../os";
 
 /** Arrow keys move quickly through a list, so wait for them to settle. */
@@ -52,14 +53,9 @@ export function useSelectedSize(tab: Tab): number | null {
     if (listing === null || selected.size === 0 || selected.size > SIZE_LIMIT) return;
     let dropped = false;
     const timer = setTimeout(async () => {
-      const runs: [number, number][] = [];
-      for (const i of [...selected].sort((a, b) => a - b)) {
-        const last = runs.at(-1);
-        if (last && last[0] + last[1] === i) last[1]++;
-        else runs.push([i, 1]);
-      }
       try {
-        const rows = (await Promise.all(runs.map(([at, n]) => api.listPage(listing, at, n, null)))).flat();
+        const rows = await selectedRows([...selected], (at, n) => api.listPage(listing, at, n, null));
+        if (rows.length !== selected.size) return;
         let sum = 0;
         for (const row of rows) {
           if (row.folder || row.size.state !== "known") return;
