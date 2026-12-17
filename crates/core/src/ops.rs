@@ -3,8 +3,10 @@
 //! Anything that replaces or recycles user data runs in two steps. A plan
 //! lists the exact items, the user confirms that list, and the plan then runs
 //! once. Items that were not in the confirmed list are never replaced, and
-//! user data is never deleted permanently except the content of a file whose
-//! replacement the user confirmed.
+//! what is replaced goes to the Recycle Bin. User data is deleted permanently
+//! only where there is no Recycle Bin and the user confirmed it: a file they
+//! chose to replace there, or an original moved from there once all of it
+//! was copied.
 
 use crate::history::{Chain, Change};
 use crate::progress::Progress;
@@ -39,19 +41,59 @@ pub struct Stamp {
     pub(crate) kind: Kind,
     pub(crate) size: u64,
     pub(crate) modified: i64,
+    /// What a folder holds, where it is to be taken away as a whole.
+    pub(crate) below: Option<Below>,
+}
+
+/// Everything below a folder. Its own time only changes when items come or go
+/// right inside it, and it changes back to no earlier time when they go again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Below {
+    items: u64,
+    bytes: u64,
+    /// Of the files and links, added up.
+    times: i64,
 }
 
 impl Stamp {
-    /// A folder's own time changes whenever its contents do.
+    /// A folder is compared by what it holds, if that was read when the user
+    /// saw it; otherwise it is the same as long as it is a folder.
     pub(crate) fn is_still(&self, seen: &Self) -> bool {
-        if self.kind == Kind::Dir { seen.kind == Kind::Dir } else { self == seen }
+        if self.kind == Kind::Dir { seen.kind == Kind::Dir && self.below == seen.below } else { self == seen }
     }
 }
 
 pub(crate) fn stamp(path: &Path) -> Result<Stamp> {
     let m = fs::symlink_metadata(paths::io(path))?;
     let kind = kind_of(m.file_type());
-    Ok(Stamp { kind, size: if kind == Kind::File { m.len() } else { 0 }, modified: modified_ms(&m) })
+    Ok(Stamp { kind, size: if kind == Kind::File { m.len() } else { 0 }, modified: modified_ms(&m), below: None })
+}
+
+/// Like `stamp`, and a folder with all it holds, for taking it away.
+pub(crate) fn stamp_all(path: &Path) -> Result<Stamp> {
+    let mut stamp = stamp(path)?;
+    if stamp.kind == Kind::Dir {
+        let mut below = Below::default();
+        add_below(path, &mut below);
+        stamp.below = Some(below);
+    }
+    Ok(stamp)
+}
+
+/// What cannot be read counts as nothing, so that a folder with a locked
+/// subfolder can still go, and stays the same while it stays unreadable.
+fn add_below(dir: &Path, below: &mut Below) {
+    let Ok(entries) = fs::read_dir(paths::io(dir)) else { return };
+    for (entry, meta) in entries.flatten().filter_map(|e| e.metadata().ok().map(|m| (e, m))) {
+        below.items += 1;
+        match kind_of(meta.file_type()) {
+            Kind::Dir => add_below(&dir.join(entry.file_name()), below),
+            kind => {
+                below.bytes += if kind == Kind::File { meta.len() } else { 0 };
+                below.times = below.times.wrapping_add(modified_ms(&meta));
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +146,9 @@ pub struct PlanItem {
     /// Files inside the target folder that a merge replaces, as the user saw them.
     #[serde(skip)]
     inside: Vec<Inside>,
+    /// Moved from a volume without a Recycle Bin.
+    #[serde(skip)]
+    no_bin: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -121,6 +166,12 @@ pub struct PastePlan {
     pub rejected: Vec<Failure>,
     /// A move to another volume copies, then recycles the originals.
     pub recycles_sources: bool,
+    /// Some of those originals are on a volume without a Recycle Bin, where
+    /// they can only be deleted for good.
+    pub deletes_sources: bool,
+    /// The user agreed to `deletes_sources`; until then those originals stay.
+    #[serde(skip)]
+    pub delete_confirmed: bool,
     /// Files that merging folders would replace, listed by their source.
     pub replaced_inside: Vec<PlanItem>,
 }
@@ -180,7 +231,7 @@ impl Report {
 }
 
 fn added(path: &Path) -> Option<Change> {
-    Some(Change::Added { path: path.to_path_buf(), stamp: stamp(path).ok()? })
+    Some(Change::Added { path: path.to_path_buf(), stamp: stamp_all(path).ok()? })
 }
 
 pub(crate) fn failure(path: &Path, error: Error) -> Failure {
@@ -203,6 +254,7 @@ fn plan_item(path: &Path) -> Result<PlanItem> {
         stamp,
         target: None,
         inside: vec![],
+        no_bin: false,
     })
 }
 
@@ -432,12 +484,17 @@ pub fn plan_paste(sources: &[PathKey], dest: &Path, mode: Mode) -> Result<PasteP
         items: vec![],
         rejected: vec![],
         recycles_sources: false,
+        deletes_sources: false,
+        delete_confirmed: false,
         replaced_inside: vec![],
     };
     for PathKey(source) in sources {
         match plan_paste_item(source, dest, &real_dest, mode, &mut plan.replaced_inside) {
-            Ok(Some(item)) => {
-                plan.recycles_sources |= mode == Mode::Move && !platform::same_volume(source, dest);
+            Ok(Some(mut item)) => {
+                let across = mode == Mode::Move && !platform::same_volume(source, dest);
+                item.no_bin = across && !platform::has_recycle_bin(source);
+                plan.recycles_sources |= across;
+                plan.deletes_sources |= item.no_bin;
                 plan.items.push(item);
             }
             Ok(None) => {}
@@ -573,11 +630,16 @@ pub fn run_paste(plan: PastePlan, on_conflict: OnConflict, progress: &Progress) 
     for item in &plan.items {
         let before = report.failures.len();
         progress.working_on(&item.path.0);
+        let original = match () {
+            _ if !plan.recycles_sources => Original::Keep,
+            _ if item.no_bin && plan.delete_confirmed => Original::Delete,
+            _ => Original::Recycle,
+        };
         let pasted = progress.check().and_then(|()| {
             if item.merges && on_conflict == OnConflict::Replace {
-                merge_one(item, plan.mode, plan.recycles_sources, &mut report, progress)
+                merge_one(item, plan.mode, original, &mut report, progress)
             } else {
-                paste_one(item, plan.mode, plan.recycles_sources, on_conflict, &mut report, progress)
+                paste_one(item, plan.mode, original, on_conflict, &mut report, progress)
             }
         });
         match pasted {
@@ -623,12 +685,21 @@ fn size_of_tree(path: &Path, progress: &Progress) -> u64 {
     }
 }
 
+/// What becomes of an original that was copied to another volume.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Original {
+    Keep,
+    Recycle,
+    /// The user agreed to delete it for good if its volume has no Recycle Bin.
+    Delete,
+}
+
 /// Moves or renames one item to a new place, without replacing anything. From
 /// another volume, it copies the item and then recycles the original.
 pub(crate) fn move_to(source: &Path, target: PathBuf, report: &mut Report, progress: &Progress) -> Result<()> {
     let item = PlanItem { target: Some((target, None)), ..plan_item(source)? };
-    let may_recycle = item.kind != Kind::Link;
-    paste_one(&item, Mode::Move, may_recycle, OnConflict::Skip, report, progress).map(drop)
+    let original = if item.kind == Kind::Link { Original::Keep } else { Original::Recycle };
+    paste_one(&item, Mode::Move, original, OnConflict::Skip, report, progress).map(drop)
 }
 
 /// Copies an item to a name that must still be free, unless it changed since
@@ -638,7 +709,7 @@ pub(crate) fn copy_new(source: &Path, target: PathBuf, seen: Stamp, report: &mut
     if !item.stamp.is_still(&seen) {
         return Err(Error::new(Code::Changed, source.display().to_string()));
     }
-    paste_one(&item, Mode::Copy, false, OnConflict::Skip, report, progress)
+    paste_one(&item, Mode::Copy, Original::Keep, OnConflict::Skip, report, progress)
 }
 
 /// Puts a copy of `source` in the place of `target`. The target goes to the
@@ -661,7 +732,7 @@ pub(crate) fn copy_over(
         discard_temp(&temp);
         return Err(e);
     }
-    let recycled = progress.check().and_then(|()| match stamp(target)? {
+    let recycled = progress.check().and_then(|()| match stamp_all(target)? {
         now if now.is_still(&target_seen) && report.failures.len() == before => platform::recycle(target).map(Some),
         now if now.is_still(&target_seen) => Ok(None),
         _ => Err(Error::new(Code::Changed, target.display().to_string())),
@@ -695,7 +766,7 @@ pub(crate) fn copy_over(
 fn paste_one(
     item: &PlanItem,
     mode: Mode,
-    may_recycle: bool,
+    original: Original,
     on_conflict: OnConflict,
     report: &mut Report,
     progress: &Progress,
@@ -717,27 +788,24 @@ fn paste_one(
             OnConflict::Replace => replacement = Some(*seen),
         }
     }
-    let put = |from: &Path| -> std::io::Result<()> {
-        if replacement.is_some() {
-            fs::rename(paths::io(from), paths::io(&target))
-        } else {
-            platform::rename_noreplace(&paths::io(from), &paths::io(&target))
-        }
-    };
 
     if mode == Mode::Move {
         let state = FileState::read(source)?;
-        check_replacement(&target, replacement)?;
-        match put(source) {
-            Ok(()) => {
-                report.touch(source);
-                if replacement.is_none() {
-                    report.chains.push(vec![Change::Moved { from: source.clone(), to: target.clone(), state }]);
-                }
-                return Ok(Some(target));
-            }
-            Err(e) if platform::is_cross_device(&e) && may_recycle => {}
-            Err(e) => return Err(e.into()),
+        let moved = match replacement {
+            None => match platform::rename_noreplace(&paths::io(source), &paths::io(&target)) {
+                Ok(()) => Some(None),
+                Err(e) if platform::is_cross_device(&e) && original != Original::Keep => None,
+                Err(e) => return Err(e.into()),
+            },
+            // It is copied below, and what it replaces stays until then.
+            Some(_) if original != Original::Keep && !platform::same_volume(source, &target) => None,
+            Some(seen) => Some(replace(source, &target, seen, report)?),
+        };
+        if let Some(replaced) = moved {
+            report.touch(source);
+            let moved = Change::Moved { from: source.clone(), to: target.clone(), state };
+            report.chains.push(replaced.into_iter().chain([moved]).collect());
+            return Ok(Some(target));
         }
     }
 
@@ -750,15 +818,17 @@ fn paste_one(
         discard_temp(&temp);
         return Err(e);
     }
-    let publish = progress
-        .check()
-        .and_then(|()| check_replacement(&target, replacement))
-        .and_then(|()| put(&temp).map_err(Error::from));
-    if let Err(error) = publish {
-        discard_temp(&temp);
-        return Err(error);
-    }
-    let mut chain: Chain = added(&target).into_iter().collect();
+    let published = progress.check().and_then(|()| match replacement {
+        Some(seen) => replace(&temp, &target, seen, report),
+        None => Ok(platform::rename_noreplace(&paths::io(&temp), &paths::io(&target)).map(|()| None)?),
+    });
+    let mut chain: Chain = match published {
+        Ok(replaced) => replaced.into_iter().chain(added(&target)).collect(),
+        Err(error) => {
+            discard_temp(&temp);
+            return Err(error);
+        }
+    };
     if let Some(mut copied) = copied {
         // Keep the original unless every part of it arrived.
         let complete = report.failures.len() == before
@@ -769,26 +839,82 @@ fn paste_one(
         if !complete {
             report.fail(source, Code::SourceKept.into());
         } else {
-            match platform::recycle(source) {
-                Ok(item) => {
+            match let_go(source, item.stamp.kind, original) {
+                Ok(recycled) => {
                     report.touch(source);
-                    chain.push(Change::Recycled { original: source.clone(), item });
+                    match recycled {
+                        Some(item) => chain.push(Change::Recycled { original: source.clone(), item }),
+                        // Undo would only take away the one copy that is left.
+                        None => chain.clear(),
+                    }
                 }
                 Err(e) => report.fail(source, Error::new(Code::SourceKept, e.detail)),
             }
         }
     }
-    if replacement.is_none() && !chain.is_empty() {
+    if !chain.is_empty() {
         report.chains.push(chain);
     }
     Ok(Some(target))
 }
 
+/// Takes away an original once all of it was copied: to the Recycle Bin, or
+/// for good where there is none and the user agreed to that.
+fn let_go(source: &Path, kind: Kind, original: Original) -> Result<Option<platform::Recycled>> {
+    match platform::recycle(source) {
+        Err(e) if e.code == Code::RecycleUnavailable && original == Original::Delete => {
+            delete(source, kind)?;
+            Ok(None)
+        }
+        recycled => recycled.map(Some),
+    }
+}
+
+/// Puts `from` in the place of the file `target`, as the user saw it. That
+/// goes to the Recycle Bin, so that undo brings it back; only where there is
+/// none is it overwritten.
+fn replace(from: &Path, target: &Path, seen: FileState, report: &mut Report) -> Result<Option<Change>> {
+    check_replacement(target, Some(seen))?;
+    let created = fs::symlink_metadata(paths::io(from)).and_then(|m| m.created()).ok();
+    let item = match platform::recycle(target) {
+        Ok(item) => item,
+        Err(e) if e.code == Code::RecycleUnavailable => {
+            fs::rename(paths::io(from), paths::io(target))?;
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    };
+    if let Err(e) = platform::rename_noreplace(&paths::io(from), &paths::io(target)) {
+        // What undo would do anyway, right away.
+        if platform::restore(&item, target).is_err() {
+            report.chains.push(vec![Change::Recycled { original: target.to_path_buf(), item }]);
+        }
+        return Err(e.into());
+    }
+    keep_created(target, created);
+    Ok(Some(Change::Recycled { original: target.to_path_buf(), item }))
+}
+
+/// Windows gives a file that takes a name just given up the creation time of
+/// the one that had it, and undo would no longer know it.
+#[cfg(windows)]
+fn keep_created(path: &Path, created: Option<SystemTime>) {
+    use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
+    const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+    let file = fs::File::options().access_mode(FILE_WRITE_ATTRIBUTES).open(paths::io(path));
+    if let (Some(created), Ok(file)) = (created, file) {
+        let _ = file.set_times(fs::FileTimes::new().set_created(created));
+    }
+}
+
+#[cfg(not(windows))]
+fn keep_created(_: &Path, _: Option<SystemTime>) {}
+
 /// Merges a folder into the folder of the same name. Each item goes where the
 /// target has nothing yet; folders both have are merged in turn, and only the
 /// files the user confirmed are replaced. A moved folder that ends up empty is
 /// removed, so that undo puts it back first.
-fn merge_one(item: &PlanItem, mode: Mode, may_recycle: bool, report: &mut Report, progress: &Progress) -> Result<Option<PathBuf>> {
+fn merge_one(item: &PlanItem, mode: Mode, original: Original, report: &mut Report, progress: &Progress) -> Result<Option<PathBuf>> {
     let source = &item.path.0;
     let (target, _) = item.target.as_ref().ok_or(Code::Expired)?;
     if !stamp(source)?.is_still(&item.stamp) {
@@ -798,7 +924,7 @@ fn merge_one(item: &PlanItem, mode: Mode, may_recycle: bool, report: &mut Report
         return Err(Error::new(Code::Changed, target.display().to_string()));
     }
     let confirmed: HashMap<&Path, FileState> = item.inside.iter().map(|i| (i.target.as_path(), i.state)).collect();
-    merge_dir(source, target, &confirmed, (mode, may_recycle), report, progress)?;
+    merge_dir(source, target, &confirmed, (mode, original), report, progress)?;
     Ok(Some(target.clone()))
 }
 
@@ -806,7 +932,7 @@ fn merge_dir(
     source: &Path,
     target: &Path,
     confirmed: &HashMap<&Path, FileState>,
-    how: (Mode, bool),
+    how: (Mode, Original),
     report: &mut Report,
     progress: &Progress,
 ) -> Result<()> {
@@ -831,7 +957,7 @@ fn merge_child(
     from: &Path,
     to: PathBuf,
     confirmed: &HashMap<&Path, FileState>,
-    (mode, may_recycle): (Mode, bool),
+    (mode, original): (Mode, Original),
     report: &mut Report,
     progress: &Progress,
 ) -> Result<()> {
@@ -843,7 +969,7 @@ fn merge_child(
     let item = plan_item(from)?;
     let seen = match existing {
         Some(s) if s.kind == Kind::Dir && item.kind == Kind::Dir => {
-            return merge_dir(from, &to, confirmed, (mode, may_recycle), report, progress);
+            return merge_dir(from, &to, confirmed, (mode, original), report, progress);
         }
         Some(_) => match confirmed.get(to.as_path()) {
             Some(seen) if item.kind == Kind::File => Some(*seen),
@@ -853,7 +979,7 @@ fn merge_child(
     };
     let item = PlanItem { conflict: seen.is_some(), replaceable: seen.is_some(), target: Some((to, seen)), ..item };
     let how = if seen.is_some() { OnConflict::Replace } else { OnConflict::Skip };
-    if let Some(created) = paste_one(&item, mode, may_recycle, how, report, progress)? {
+    if let Some(created) = paste_one(&item, mode, original, how, report, progress)? {
         report.touch(&created);
     }
     Ok(())
@@ -964,10 +1090,14 @@ fn copy_tree(
     }
 }
 
+/// An item inside another one goes along with it, so it is left out.
 pub fn plan_trash(targets: &[PathKey]) -> TrashPlan {
     let mut plan = TrashPlan { items: vec![], rejected: vec![] };
     for PathKey(path) in targets {
-        match plan_item(path) {
+        if targets.iter().any(|other| !same_path(path, &other.0) && paths::is_within(path, &other.0)) {
+            continue;
+        }
+        match plan_item(path).and_then(|item| Ok(PlanItem { stamp: stamp_all(path)?, ..item })) {
             Ok(item) => plan.items.push(item),
             Err(e) => plan.rejected.push(failure(path, e)),
         }
@@ -985,7 +1115,7 @@ pub fn run_trash(plan: TrashPlan, progress: &Progress) -> Report {
         }
         let path = &item.path.0;
         progress.working_on(path);
-        let result = stamp(path).and_then(|now| {
+        let result = stamp_all(path).and_then(|now| {
             let same = now.is_still(&item.stamp);
             if same { platform::recycle(path) } else { Err(Error::new(Code::Changed, path.display().to_string())) }
         });
@@ -1014,7 +1144,7 @@ pub fn run_delete(plan: TrashPlan, progress: &Progress) -> Report {
         }
         let path = &item.path.0;
         progress.working_on(path);
-        let result = stamp(path).and_then(|now| {
+        let result = stamp_all(path).and_then(|now| {
             if !now.is_still(&item.stamp) {
                 return Err(Error::new(Code::Changed, path.display().to_string()));
             }
@@ -1285,6 +1415,29 @@ mod tests {
         let report = run_delete(plan, &Progress::default());
         assert_eq!((report.done, report.failures.len()), (0, 1));
         assert!(changed.exists());
+    }
+
+    #[test]
+    fn folders_that_changed_inside_are_neither_deleted_nor_recycled() {
+        for change in ["add", "edit", "remove"] {
+            let f = fixture();
+            let (dir, inner) = (f.a.join("폴더"), f.a.join("폴더").join("안"));
+            fs::create_dir_all(&inner).unwrap();
+            fs::write(inner.join("x.txt"), "x").unwrap();
+            let plan = || plan_trash(&[key(&dir), key(&inner.join("x.txt"))]);
+            assert_eq!(plan().items.len(), 1, "what is inside goes along");
+            let (delete, trash) = (plan(), plan());
+            match change {
+                "add" => fs::write(inner.join("new.txt"), "new").unwrap(),
+                "edit" => fs::write(inner.join("x.txt"), "longer").unwrap(),
+                _ => fs::remove_file(inner.join("x.txt")).unwrap(),
+            }
+            for report in [run_delete(delete, &Progress::default()), run_trash(trash, &Progress::default())] {
+                assert_eq!(report.done, 0, "{change}");
+                assert_eq!(report.failures[0].error.code, Code::Changed);
+            }
+            assert!(inner.is_dir());
+        }
     }
 
     #[test]

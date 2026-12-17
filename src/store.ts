@@ -2375,8 +2375,9 @@ export function askTrash(id: number, given?: PathKey[], permanent = false) {
 
 async function runPlan(
   id: number, token: number, kind: Job["kind"], onConflict: OnConflict, dest: PathKey | null, cut: PathKey[] | null,
+  deleteSources = false,
 ) {
-  const report = await track(token, kind, () => api.runPlan(token, onConflict));
+  const report = await track(token, kind, () => api.runPlan(token, onConflict, deleteSources));
   if (cut && !report.cancelled) {
     forgetMoved(cut);
     await api.clipboardClear(cut).catch(fail);
@@ -2389,7 +2390,8 @@ export function confirmPlan(d: Extract<Dialog, { type: "paste" | "trash" }>, onC
   dialog.value = null;
   const id = activeId.peek();
   if (d.type === "trash") return working(() => runPlan(id, d.token, d.permanent ? "delete" : "trash", onConflict, null, null));
-  return working(() => runPlan(id, d.token, d.plan.mode, onConflict, d.plan.dest, d.cut));
+  // The dialog said so for originals on a drive without a Recycle Bin.
+  return working(() => runPlan(id, d.token, d.plan.mode, onConflict, d.plan.dest, d.cut, d.plan.deletesSources));
 }
 
 export function discardPlan(token: number) {

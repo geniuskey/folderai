@@ -806,6 +806,33 @@ fn move_across_volumes_recycles_the_source() {
     assert!(!src.exists());
 }
 
+/// The admin share has no Recycle Bin, as a USB drive or another computer's share.
+#[test]
+#[ignore = "needs the admin share \\\\localhost\\C$"]
+fn moving_off_a_drive_without_recycle_bin_deletes_only_once_confirmed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let local = tmp.path().to_str().unwrap();
+    let share = PathBuf::from(format!(r"\\localhost\{}${}", &local[..1], &local[2..]));
+    let dest = tmp.path().join("dest");
+    fs::create_dir(&dest).unwrap();
+    for (name, confirmed) in [("그대로", false), ("옮김", true)] {
+        let src = share.join(name);
+        fs::create_dir_all(src.join("안")).unwrap();
+        fs::write(src.join("안").join("x.jpg"), "photo").unwrap();
+        let mut plan = ops::plan_paste(&[key(&src)], &dest, Mode::Move).unwrap();
+        assert!(plan.recycles_sources && plan.deletes_sources, "the user must be told first");
+        plan.delete_confirmed = confirmed;
+        let r = ops::run_paste(plan, OnConflict::Skip, &Progress::default());
+        assert_eq!(fs::read_to_string(dest.join(name).join("안").join("x.jpg")).unwrap(), "photo");
+        assert_eq!(src.exists(), !confirmed, "{r:?}");
+        if confirmed {
+            assert!(r.failures.is_empty() && r.chains.is_empty(), "{r:?}");
+        } else {
+            assert_eq!(r.failures[0].error.code, Code::SourceKept);
+        }
+    }
+}
+
 #[test]
 fn deletions_copies_and_new_folders_can_be_undone_and_redone() {
     let tmp = tempfile::tempdir().unwrap();

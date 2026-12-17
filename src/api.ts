@@ -416,6 +416,8 @@ export type PastePlan = {
   items: PlanItem[];
   rejected: Failure[];
   recyclesSources: boolean;
+  /** Some originals are on a drive without a Recycle Bin, so they are deleted for good. */
+  deletesSources: boolean;
   replacedInside: PlanItem[];
 };
 export type TrashPlan = { items: PlanItem[]; rejected: Failure[] };
@@ -808,7 +810,8 @@ export const api = {
   /** `permanent` skips the Recycle Bin. */
   planTrash: (targets: PathKey[], permanent = false) =>
     invoke<{ token: number; plan: TrashPlan }>("plan_trash", { targets, permanent }),
-  runPlan: (token: number, onConflict: OnConflict) => invoke<Report>("run_plan", { token, onConflict }),
+  runPlan: (token: number, onConflict: OnConflict, deleteSources = false) =>
+    invoke<Report>("run_plan", { token, onConflict, deleteSources }),
   discardPlan: (token: number) => invoke<void>("discard_plan", { token }),
   /** `job` comes from `agentStart`, and can be followed and cancelled like any other. */
   compareRoots: (left: string, right: string) => invoke<[PathKey, PathKey]>("compare_roots", { left, right }),

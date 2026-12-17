@@ -165,12 +165,12 @@ impl Packed {
                     packed.folders.entry(key).or_default();
                     // A folder only implied by a path has no time of its own.
                     let modified = if implied { i64::MIN } else { modified };
-                    Item { name: name.into(), stamp: Stamp { kind: Kind::Dir, size: 0, modified }, size: 0, online: false }
+                    Item { name: name.into(), stamp: Stamp { kind: Kind::Dir, size: 0, modified, below: None }, size: 0, online: false }
                 } else {
                     packed.files.insert(key, i);
                     // What cannot be read here is never taken to be the same.
                     let online = raw.encrypted || raw.method || raw.bomb;
-                    Item { name: name.into(), stamp: Stamp { kind: Kind::File, size: raw.size, modified }, size: raw.size, online }
+                    Item { name: name.into(), stamp: Stamp { kind: Kind::File, size: raw.size, modified, below: None }, size: raw.size, online }
                 };
                 let items = packed.folders.entry(parts[..n - 1].join("/").to_lowercase()).or_default();
                 let lower = name.to_lowercase();
@@ -416,7 +416,7 @@ fn read_items(dir: &Path, shown: Shown) -> Result<Vec<Item>> {
             continue;
         }
         let kind = kind_of(meta.file_type());
-        let stamp = Stamp { kind, size: if kind == Kind::File { meta.len() } else { 0 }, modified: modified_ms(&meta) };
+        let stamp = Stamp { kind, size: if kind == Kind::File { meta.len() } else { 0 }, modified: modified_ms(&meta), below: None };
         let online = match kind {
             Kind::File => !platform::is_present(&meta),
             Kind::Dir => platform::needs_recall(&meta),
@@ -817,6 +817,14 @@ impl Comparison {
                 let name = pair.items.iter().flatten().next().map(|i| i.name.clone()).unwrap_or_default();
                 let named = |side: Side| pair.items[side.i()].as_ref().map_or(&name, |i| &i.name);
                 let source = pair.items.iter().flatten().find(|i| i.stamp.kind == Kind::Dir);
+                let paths = Side::BOTH.map(|side| folder.paths[side.i()].join(named(side)));
+                let mut stamps = pair.items.clone().map(|i| i.map(|i| i.stamp));
+                // A folder that goes to the Recycle Bin is held to all it has now.
+                for side in &to {
+                    if stamps[side.i()].is_some_and(|s| s.kind == Kind::Dir) {
+                        stamps[side.i()] = ops::stamp_all(&paths[side.i()]).ok().filter(|s| s.kind == Kind::Dir);
+                    }
+                }
                 plan.steps.push(Step {
                     path: folder.rel.join(named(Left)).to_string_lossy().into_owned(),
                     folder: source.is_some(),
@@ -824,8 +832,8 @@ impl Comparison {
                     to,
                     sizes: pair.items.clone().map(|i| i.map(|i| i.size)),
                     conflict,
-                    paths: Side::BOTH.map(|side| folder.paths[side.i()].join(named(side))),
-                    stamps: pair.items.clone().map(|i| i.map(|i| i.stamp)),
+                    paths,
+                    stamps,
                 });
             }
         }
@@ -936,7 +944,7 @@ pub fn run(plan: &SyncPlan, picks: &[Pick], progress: &Progress) -> Report {
 }
 
 fn remove(path: &Path, seen: Stamp, report: &mut Report) -> Result<Option<PathBuf>> {
-    if !ops::stamp(path)?.is_still(&seen) {
+    if !ops::stamp_all(path)?.is_still(&seen) {
         return Err(Error::new(Code::Changed, path.display().to_string()));
     }
     let item = platform::recycle(path)?;
@@ -969,7 +977,7 @@ mod tests {
     }
 
     fn stamp(modified: i64, size: u64) -> Stamp {
-        Stamp { kind: Kind::File, size, modified }
+        Stamp { kind: Kind::File, size, modified, below: None }
     }
 
     fn two() -> (tempfile::TempDir, PathBuf, PathBuf) {
@@ -1258,6 +1266,18 @@ mod tests {
         assert_eq!(fs::read_to_string(l.join("theirs.txt")).unwrap(), "late");
         assert_eq!(fs::read_to_string(l.join("a/newer.txt")).unwrap(), "new");
         assert_eq!(report.chains.len(), 1);
+    }
+
+    #[test]
+    fn a_mirrored_folder_that_got_new_files_is_kept() {
+        let (_tmp, l, r) = two();
+        write(&r.join("old/deep/x.txt"), "x", T0);
+        let plan = compared(&l, &r, Options::default()).plan(Direction::ToRight, true);
+        assert_eq!(steps(&plan), [("old".into(), Action::Remove, vec![Side::Right], false)]);
+        write(&r.join("old/deep/new.txt"), "new", T0);
+        let report = run(&plan, &[Pick { step: 0, to: Side::Right }], &Progress::default());
+        assert_eq!(report.failures[0].error.code, Code::Changed);
+        assert!(r.join("old/deep/new.txt").exists() && r.join("old/deep/x.txt").exists());
     }
 
     #[cfg(windows)]

@@ -3,8 +3,8 @@
 //! Every change can be reversed, and reversing it is a change of its own. So
 //! redo is nothing but undoing an undo. Nothing is replaced or deleted along
 //! the way: what an undo takes away goes to the Recycle Bin, after the user
-//! has confirmed the list. A file that replaced another one is not recorded,
-//! because the earlier one is gone.
+//! has confirmed the list. A file that was replaced comes back from the
+//! Recycle Bin, unless there was none to keep it.
 
 use crate::ops::{self, Failure, Report, Stamp};
 use crate::platform::{self, Recycled};
@@ -198,7 +198,7 @@ pub fn reverse(entry: Entry, progress: &Progress) -> (Report, Outcome) {
 fn reverse_one(change: Change, report: &mut Report) -> Result<Change> {
     match change {
         Change::Added { path, stamp } => {
-            if !ops::stamp(&path)?.is_still(&stamp) {
+            if !ops::stamp_all(&path)?.is_still(&stamp) {
                 return Err(Error::new(Code::Changed, path.display().to_string()));
             }
             let item = platform::recycle(&path)?;
@@ -217,7 +217,7 @@ fn reverse_one(change: Change, report: &mut Report) -> Result<Change> {
             platform::restore(&item, &original)?;
             report.touch(&original);
             report.created.push(PathKey(original.clone()));
-            let stamp = ops::stamp(&original)?;
+            let stamp = ops::stamp_all(&original)?;
             Ok(Change::Added { path: original, stamp })
         }
         Change::MadeDir(path) => {
@@ -339,25 +339,58 @@ mod tests {
     }
 
     #[test]
-    fn only_the_previewed_entry_is_undone_and_replacing_is_not_recorded() {
+    fn only_the_previewed_entry_is_undone_and_replaced_files_come_back() {
         let tmp = tempfile::tempdir().unwrap();
         let (a, dir) = (tmp.path().join("a.txt"), tmp.path().join("dir"));
+        let replaced = dir.join("a.txt");
         fs::write(&a, "new").unwrap();
         fs::create_dir(&dir).unwrap();
-        fs::write(dir.join("a.txt"), "old").unwrap();
+        let read = |p: &Path| fs::read_to_string(p).unwrap();
         let mut history = History::default();
         for mode in [Mode::Copy, Mode::Move] {
+            fs::write(&replaced, "old").unwrap();
             let plan = ops::plan_paste(&[key(&a)], &dir, mode).unwrap();
             let mut report = ops::run_paste(plan, OnConflict::Replace, &Progress::default());
             assert_eq!(report.done, 1);
             history.record(1, Kind::Copy, &mut report);
-            assert!(history.available().undo.is_none());
+            assert_eq!(read(&replaced), "new");
+            let undone = again(&mut history, false);
+            assert!(undone.failures.is_empty(), "{mode:?} {undone:?}");
+            assert_eq!((read(&a), read(&replaced)), ("new".into(), "old".into()));
+            assert!(again(&mut history, true).failures.is_empty());
+            assert_eq!(read(&replaced), "new");
+            assert_eq!(a.exists(), mode == Mode::Copy);
         }
         history.record(2, Kind::Create, &mut ops::create_folder(&dir, "x").unwrap());
         let seen = history.preview(false).unwrap().id;
         history.record(3, Kind::Create, &mut ops::create_folder(&dir, "y").unwrap());
         assert_eq!(history.take(seen, false).unwrap_err().code, Code::Expired);
         assert!(history.take(3, false).is_ok());
+    }
+
+    #[test]
+    fn undo_keeps_a_copied_folder_only_once_something_new_is_inside() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, dest, note) = (tmp.path().join("사진"), tmp.path().join("dest"), tmp.path().join("note.txt"));
+        fs::create_dir_all(src.join("2024")).unwrap();
+        fs::write(src.join("2024").join("a.jpg"), "a").unwrap();
+        fs::create_dir(&dest).unwrap();
+        fs::write(&note, "note").unwrap();
+        let copy = dest.join("사진");
+        let mut history = History::default();
+        let plan = ops::plan_paste(&[key(&src)], &dest, Mode::Copy).unwrap();
+        history.record(1, Kind::Copy, &mut ops::run_paste(plan, OnConflict::Skip, &Progress::default()));
+        let plan = ops::plan_paste(&[key(&note)], &copy.join("2024"), Mode::Copy).unwrap();
+        history.record(2, Kind::Copy, &mut ops::run_paste(plan, OnConflict::Skip, &Progress::default()));
+
+        // Undone in turn, the folder holds what it did after the copy.
+        assert!(again(&mut history, false).failures.is_empty());
+        assert!(again(&mut history, false).failures.is_empty());
+        assert!(!copy.exists());
+        assert!(again(&mut history, true).failures.is_empty());
+        fs::write(copy.join("2024").join("b.jpg"), "work").unwrap();
+        assert_eq!(again(&mut history, false).failures[0].error.code, Code::Changed);
+        assert_eq!(fs::read_to_string(copy.join("2024").join("b.jpg")).unwrap(), "work");
     }
 
     #[test]

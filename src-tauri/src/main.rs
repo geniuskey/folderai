@@ -87,7 +87,8 @@ struct Pending {
 }
 
 /// Asks the user in the window about the assistant's changes, unless the
-/// settings let them run right away. Removing always asks.
+/// settings let them run right away. Anything that would go to the Recycle
+/// Bin, including originals moved from another drive, always asks.
 struct Asking<'a> {
     app: &'a App,
     job: u64,
@@ -95,7 +96,7 @@ struct Asking<'a> {
 
 impl agent::Gate for Asking<'_> {
     fn decide(&self, draft: &Draft, progress: &Progress) -> Result<Option<Vec<usize>>> {
-        let removes = draft.steps.iter().any(|step| step.op == agent::Op::Trash);
+        let removes = draft.recycles_sources || draft.steps.iter().any(|step| step.op == agent::Op::Trash);
         if lock(&self.app.settings).ai.auto_apply && !removes {
             return Ok(Some((0..draft.steps.len()).collect()));
         }
@@ -1522,14 +1523,17 @@ async fn plan_trash(app: State<'_, Shared>, targets: Vec<PathKey>, permanent: bo
     .await
 }
 
-/// Runs exactly the plan the user was shown. A token works once.
+/// Runs exactly the plan the user was shown. A token works once. Originals
+/// that can only be deleted for good are kept unless `delete_sources` says
+/// the user agreed to that.
 #[tauri::command]
-async fn run_plan(app: State<'_, Shared>, token: u64, on_conflict: OnConflict) -> Result<Report> {
+async fn run_plan(app: State<'_, Shared>, token: u64, on_conflict: OnConflict, delete_sources: Option<bool>) -> Result<Report> {
     pool(app, move |app| {
         let plan = lock(&app.plans).remove(&token);
         let plan = plan.ok_or_else(|| Error::from(Code::Expired))?;
         let (kind, report) = app.job(token, |progress| match plan {
-            Plan::Paste(plan, _staged) => {
+            Plan::Paste(mut plan, _staged) => {
+                plan.delete_confirmed = plan.deletes_sources && delete_sources == Some(true);
                 let kind = if plan.mode == Mode::Copy { history::Kind::Copy } else { history::Kind::Move };
                 (kind, ops::run_paste(plan, on_conflict, progress))
             }

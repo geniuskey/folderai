@@ -778,7 +778,7 @@ impl Entry {
     pub(crate) fn new(path: PathBuf, meta: &Metadata) -> Self {
         let kind = kind_of(meta.file_type());
         let size = if kind == Kind::File { meta.len() } else { 0 };
-        Self { path, stamp: Stamp { kind, size, modified: modified_ms(meta) }, recall: platform::needs_recall(meta) }
+        Self { path, stamp: Stamp { kind, size, modified: modified_ms(meta), below: None }, recall: platform::needs_recall(meta) }
     }
 
     pub(crate) fn find(path: &Path) -> Option<Self> {

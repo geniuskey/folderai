@@ -186,14 +186,14 @@ function PasteDialog({ d }: { d: Of<"paste"> }) {
         ) : (
           <>
             <button class="standard" autofocus onClick={cancel}>{t("cancel")}</button>
-            <button id="confirm" class="primary" onClick={() => run("skip")}>{t("continue")}</button>
+            <button id="confirm" class={plan.deletesSources ? "danger" : "primary"} onClick={() => run("skip")}>{t("continue")}</button>
           </>
         )
       }
     >
       {plan.recyclesSources && (
         <>
-          <p>{t("crossVolumeText")}</p>
+          <p>{t(plan.deletesSources ? "crossVolumeDeleteText" : "crossVolumeText")}</p>
           <Items items={plan.items} />
         </>
       )}

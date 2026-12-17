@@ -355,6 +355,17 @@ mod imp {
         }
     }
 
+    /// Windows keeps no Recycle Bin on removable drives or network shares.
+    /// Where that cannot be told, recycling is tried, and refused if it fails.
+    pub fn has_recycle_bin(path: &Path) -> bool {
+        const REMOVABLE: u32 = 2;
+        const REMOTE: u32 = 4;
+        let Some(mut root) = volume(path) else { return true };
+        root.push(0);
+        let kind = unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) };
+        kind != REMOVABLE && kind != REMOTE
+    }
+
     pub(crate) const THIS_PC: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
 
     /// The shell drops trailing dots and spaces, so `a.` would act on `a`.
@@ -2155,6 +2166,11 @@ mod imp {
             (Some(a), Some(b)) => a == b,
             _ => false,
         }
+    }
+
+    /// Whether the trash takes an item is only found out by trying.
+    pub fn has_recycle_bin(_: &Path) -> bool {
+        true
     }
 
     pub use super::bin::{recycle, restore, Recycled};
