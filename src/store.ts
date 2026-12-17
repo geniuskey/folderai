@@ -977,7 +977,7 @@ async function load(
     // An analysis lists the largest items first, whatever they are.
     const grouping = group && !(tab.analysis && !query) ? { by: group, dates: dateGroupStarts() } : null;
     const compare = comparing.peek();
-    const differences = !query && compare?.differencesOnly && panes.peek()?.includes(id) ? compare.id : null;
+    const differences = !query && compare?.differencesOnly && !compare.detached && panes.peek()?.includes(id) ? compare.id : null;
     opened = await api.listOpen(path, sort, desc, scan, search?.search ?? null, grouping, differences);
   } catch (e) {
     error = asError(e);

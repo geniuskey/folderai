@@ -260,6 +260,7 @@ const en: Record<Key, string> = {
   compareState_inside: "Differences inside", compareState_skipped: "Not compared",
   syncShort_toRight: "To right", syncShort_toLeft: "To left", syncShort_both: "Both ways",
   syncPicked_toRight: "Selected → right", syncPicked_toLeft: "Selected → left", syncPicked_both: "Selected both ways",
+  syncShown_toRight: "Shown → right", syncShown_toLeft: "Shown → left", syncShown_both: "Shown both ways",
   compareArchiveReadOnly: "Archives can be compared but not synced.",
   compareLeftRoot: "Left folder or archive", compareRightRoot: "Right folder or archive", compareApplyRoots: "Compare these paths (Enter)",
   compareStop: "Stop", compareUp: "Compare the parent folder", compareSwapShort: "Swap", compareNameFilter: "Name filter", compareNameFilterHint: "Filter: *.ts; -node_modules",

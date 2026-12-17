@@ -71,14 +71,17 @@ async function compare(original?: Comparing["roots"]) {
   const [left, right] = ids?.map(getTab) ?? [];
   release(now);
   compareViews.value = new Map();
-  const roots = original ?? (left && right && inFolder(left) && inFolder(right) ? [left.path, right.path] as const : null);
+  // An archive has no pane to compare again: it is compared where it was.
+  const roots = original ?? (now.detached ? now.roots
+    : left && right && inFolder(left) && inFolder(right) ? [left.path, right.path] as const : null);
   if (!roots) {
-    comparing.value = { ...now, id: null, roots: null, summary: null, error: { code: "notADirectory", detail: "" } };
+    comparing.value = { ...now, id: null, summary: null, error: { code: "notADirectory", detail: "" } };
     return;
   }
   const job = await api.agentStart();
   if (!comparing.peek() || (!now.detached && panes.peek() !== ids)) return;
-  comparing.value = { ...now, id: null, roots: null, summary: null, job, error: null };
+  // The roots stay, so that a comparison stopped or failed can be done again from its tab.
+  comparing.value = { ...now, id: null, roots, summary: null, job, error: null };
   const started = Date.now();
   try {
     const { id, summary, archives } = await track(job, "compare", () => api.compareFolders(job, roots[0], roots[1], now.options));
@@ -87,13 +90,13 @@ async function compare(original?: Comparing["roots"]) {
       update({ id, summary, roots, archives, job: null, took: Date.now() - started });
       const shown = comparisons.peek().find((x) => x.folders);
       if (now.detached) showResults();
-      else if (shown) patchComparison(shown.id, { folders: { id, roots } });
+      else if (shown) patchComparison(shown.id, resultsOf(id, roots));
     });
-    if (comparing.peek()?.differencesOnly) relist();
+    if (comparing.peek()?.differencesOnly && !now.detached) relist();
   } catch (e) {
     const error = asError(e);
     if (comparing.peek()?.job !== job) return;
-    update({ job: null, error: error.code === "cancelled" ? null : error, ...(now.detached ? { roots } : {}) });
+    update({ job: null, error: error.code === "cancelled" ? null : error });
     // Without the split view there is nowhere else to tell. A stopped one keeps its tab, to compare again.
     if (now.detached && error.code !== "cancelled") {
       stopCompare();
@@ -104,14 +107,15 @@ async function compare(original?: Comparing["roots"]) {
 
 export const compareNow = () => working(compare);
 
-const asCompared = (path: PathKey) => ({ path, name: path.split(/[\\/]/).filter(Boolean).at(-1) ?? path, ext: "", modified: null });
+const asCompared = (path: PathKey): ComparedFile => ({ path, name: path.split(/[\\/]/).filter(Boolean).at(-1) ?? path, ext: "", modified: null });
+const resultsOf = (id: number, roots: readonly [PathKey, PathKey]) =>
+  ({ folders: { id, roots }, files: [asCompared(roots[0]), asCompared(roots[1])] as [ComparedFile, ComparedFile] });
 
 /** The comparison as both folders lined up, in a tab of its own. */
 export function showResults() {
   const now = comparing.peek();
   if (now?.id == null || !now.roots) return;
-  const folders = { id: now.id, roots: now.roots };
-  const files = [asCompared(now.roots[0]), asCompared(now.roots[1])] as [ComparedFile, ComparedFile];
+  const { folders, files } = resultsOf(now.id, now.roots);
   const shown = comparisons.peek().find((x) => x.folders);
   if (!shown) return openComparison(files, folders);
   patchComparison(shown.id, { folders, files });
@@ -131,13 +135,16 @@ export async function changeRoots(left: string, right: string) {
   } catch (e) {
     return fail(e);
   }
+  const live = comparing.peek();
+  if (!live) return;
   const ids = panes.peek();
   const detached = now.detached || !ids || isArchive(roots[0]) || isArchive(roots[1]);
+  // The old comparison ends first, so that the panes moving to the new roots are not taken for a move of their own.
+  const views = [...compareViews.peek().keys()];
+  release(live);
+  comparing.value = { ...live, id: null, detached };
+  compareViews.value = new Map();
   if (detached) {
-    const views = [...compareViews.peek().keys()];
-    release(comparing.peek()!);
-    comparing.value = { ...comparing.peek()!, id: null, detached: true };
-    compareViews.value = new Map();
     if (now.differencesOnly) relist(views);
   } else {
     await Promise.all(roots.map((path, i) => {
@@ -316,13 +323,20 @@ export async function compareSelection(tab: Tab) {
   }
 }
 
-/** Shows what a sync would do, of everything or of the items at `only`. Nothing runs until the user confirms it. */
-export const askSync = (direction: SyncDirection, only: [number, number][] | null = null) =>
+type Scope = [number, number][] | null;
+
+/**
+ * Shows what a sync would do, of everything or of the items at `only`, of comparison `of` when
+ * given. Nothing runs until the user confirms it.
+ */
+export const askSync = (direction: SyncDirection, only: Scope | (() => Promise<Scope>) = null, of?: number) =>
   working(async () => {
     const now = comparing.peek();
-    if (now?.id === null || now?.id === undefined) return;
+    if (now?.id === null || now?.id === undefined || (of !== undefined && of !== now.id)) return;
     if (now.archives?.some(Boolean)) return notify(t("compareArchiveReadOnly"));
-    const { token, plan } = await api.planSync(now.id, direction, now.mirror && direction !== "both", only);
+    const scope = typeof only === "function" ? await only() : only;
+    if (comparing.peek()?.id !== now.id) return;
+    const { token, plan } = await api.planSync(now.id, direction, now.mirror && direction !== "both", scope);
     if (plan.steps.length) {
       dialog.value = { type: "sync", token, plan };
       return;
@@ -457,4 +471,31 @@ export function lineUp(
   };
   walk(0, 0, "");
   return { lines, missing };
+}
+
+/**
+ * What a sync takes while filters hide rows: each item below the roots, or below the
+ * rows `picked`, that the filters and the search `query` let through, and nothing
+ * they hide, even inside a picked folder. Folders are walked only where they differ inside.
+ */
+export async function shownScope(
+  load: (folder: number) => Promise<CompareRows | null>, filter: LinedFilter,
+  pass: ((name: string, folder: boolean) => boolean) | null, query: string, picked: ReadonlySet<string> | null,
+): Promise<[number, number][]> {
+  const text = query.toLowerCase().replace(/\\/g, "/");
+  const only: [number, number][] = [];
+  const walk = async (folder: number, prefix: string, taken: boolean): Promise<void> => {
+    const listed = await load(folder);
+    if (!listed) return;
+    await Promise.all(listed.entries.map(async (entry) => {
+      if (pass && !pass(entryName(entry), isFolder(entry))) return;
+      const key = prefix + entryName(entry).toLowerCase();
+      const within = taken || !picked || picked.has(key);
+      if (entry.sub !== null && entry.state !== "skipped") {
+        if (entry.state === "inside") await walk(entry.sub, key + "/", within);
+      } else if (within && shows(entry, filter) && key.includes(text)) only.push(entry.at);
+    }));
+  };
+  await walk(0, "", false);
+  return only;
 }

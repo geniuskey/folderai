@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import type { CompareEntry, CompareRows, CompareState, CompareView, Row, SyncPlan, SyncStep } from "./api";
 import { activeId, closeTab, comparisonId, comparisons, comparing, confirmWindowClose, cycleTab, dialog, guardWindow, openComparison, panes, patch, patchComparison, selectTab, tabs, type Tab } from "./store";
-import { chooseFolders, compareContents, comparePair, comparePaths, compareSelection, refreshResults, toggleCompare, firstChoices, followCompare, changeRoots, nameFilter, parentPath, lineUp, markOf, picksOf, syncTotals } from "./folderCompare";
+import {
+  askSync, chooseFolders, compareContents, compareNow, comparePair, comparePaths, compareSelection, refreshResults, toggleCompare, firstChoices, followCompare, changeRoots,
+  nameFilter, parentPath, lineUp, markOf, picksOf, shownScope, syncTotals, type LinedFilter,
+} from "./folderCompare";
 
 const step = (path: string, action: SyncStep["action"], to: SyncStep["to"], sizes: SyncStep["sizes"], conflict = false): SyncStep =>
   ({ path, folder: false, action, to, sizes, conflict });
@@ -273,6 +276,109 @@ describe("comparing the selected pair", () => {
     expect(compare).toHaveBeenCalledWith(8, "/a", "/b", options);
     expect(comparisons.peek().map(x => x.folders)).toEqual([{ id: 9, roots }]);
   });
+
+  const summary = { leftOnly: 0, rightOnly: 0, leftNewer: 0, rightNewer: 0, same: 1, differs: 0, skipped: 0 };
+  const options = { by: "content", ignoreHour: false } as const;
+  const shownTab = (roots: readonly [string, string], id = 7) =>
+    openComparison([{ path: roots[0], name: "a", ext: "", modified: null }, { path: roots[1], name: "b", ext: "", modified: null }], { id, roots });
+
+  it("compares a stopped or failed split comparison again from its tab", async () => {
+    vi.stubGlobal("window", { setInterval });
+    tabs.value = [tab(1), tab(2)];
+    panes.value = [1, 2];
+    const roots = ["/a", "/b"] as const;
+    comparing.value = { id: 7, roots, options, job: null, summary: null, error: null, mirror: false, differencesOnly: false };
+    shownTab(roots);
+    vi.spyOn(api, "compareRelease").mockResolvedValue(undefined);
+    vi.spyOn(api, "agentStart").mockResolvedValue(8);
+    const compare = vi.spyOn(api, "compareFolders").mockRejectedValueOnce({ code: "cancelled", detail: "" });
+    await refreshResults();
+    expect(comparing.peek()).toMatchObject({ id: null, roots, job: null, error: null });
+    compare.mockRejectedValueOnce({ code: "accessDenied", detail: "" });
+    await refreshResults();
+    expect(comparing.peek()).toMatchObject({ id: null, roots, error: { code: "accessDenied" } });
+    compare.mockResolvedValue({ id: 9, summary });
+    await refreshResults();
+    expect(compare).toHaveBeenCalledTimes(3);
+    expect(comparing.peek()).toMatchObject({ id: 9, roots, error: null });
+  });
+
+  it("names the tab after the folders compared now", async () => {
+    vi.stubGlobal("window", { setInterval });
+    tabs.value = [tab(1), tab(2)];
+    panes.value = [1, 2];
+    shownTab(["/a", "/b"]);
+    comparing.value = { id: 7, roots: ["/b", "/c/d"], options, job: null, summary: null, error: null, mirror: false, differencesOnly: false };
+    vi.spyOn(api, "compareRelease").mockResolvedValue(undefined);
+    vi.spyOn(api, "agentStart").mockResolvedValue(8);
+    vi.spyOn(api, "compareFolders").mockResolvedValue({ id: 9, summary });
+    await refreshResults();
+    expect(comparisons.peek()[0].folders).toEqual({ id: 9, roots: ["/b", "/c/d"] });
+    expect(comparisons.peek()[0].files.map(f => [f.path, f.name])).toEqual([["/b", "b"], ["/c/d", "d"]]);
+  });
+
+  it("compares an archive again where it was, even with the split view open", async () => {
+    vi.stubGlobal("window", { setInterval });
+    tabs.value = [{ ...tab(1), path: "/x", query: "" }, { ...tab(2), path: "/y", query: "" }];
+    panes.value = [1, 2];
+    const roots = ["/a/pack.zip", "/b"] as const;
+    comparing.value = { id: 7, roots, options, job: null, summary: null, error: null, mirror: false, differencesOnly: false, detached: true };
+    shownTab(roots);
+    vi.spyOn(api, "compareRelease").mockResolvedValue(undefined);
+    vi.spyOn(api, "agentStart").mockResolvedValue(8);
+    const compare = vi.spyOn(api, "compareFolders").mockResolvedValue({ id: 9, summary, archives: ["/a/pack.zip", null] });
+    await compareNow();
+    expect(compare).toHaveBeenCalledWith(8, "/a/pack.zip", "/b", options);
+    expect(comparing.peek()).toMatchObject({ id: 9, roots, error: null });
+    expect(comparisons.peek()[0].folders).toEqual({ id: 9, roots });
+  });
+
+  it("ends the old comparison before the panes move to other roots", async () => {
+    vi.stubGlobal("window", { setInterval });
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+    const { layout } = await import("./layout");
+    const previous = layout.peek();
+    layout.value = { ...previous, explorerPane: true };
+    try {
+      tabs.value = [1, 2].map(id => ({ ...tab(id), path: id === 1 ? "/a" : "/b", query: "", back: [], sort: "name" }));
+      panes.value = [1, 2];
+      comparing.value = { id: 7, roots: ["/a", "/b"], options, job: null, summary: null, error: null, mirror: false, differencesOnly: false };
+      shownTab(["/a", "/b"]);
+      vi.spyOn(api, "compareRoots").mockImplementation(async (l, r) => [l, r]);
+      const release = vi.spyOn(api, "compareRelease").mockResolvedValue(undefined);
+      vi.spyOn(api, "listClose").mockResolvedValue(undefined);
+      const listed: (number | null)[] = [];
+      vi.spyOn(api, "listOpen").mockImplementation(async () => {
+        listed.push(comparing.peek()?.id ?? null);
+        return { listing: 3, total: 0, groups: [] };
+      });
+      vi.spyOn(api, "places").mockResolvedValue([]);
+      vi.spyOn(api, "agentStart").mockResolvedValue(8);
+      vi.spyOn(api, "compareFolders").mockResolvedValue({ id: 9, summary });
+      await changeRoots("/a/x", "/b/x");
+      expect(release).toHaveBeenCalledWith(7);
+      expect(listed).toEqual([null, null]);
+      expect(comparisons.peek()[0].folders).toEqual({ id: 9, roots: ["/a/x", "/b/x"] });
+    } finally {
+      layout.value = previous;
+    }
+  });
+
+  it("plans a sync only of the comparison it was asked for, with the scope worked out first", async () => {
+    vi.stubGlobal("window", { setInterval, setTimeout });
+    comparing.value = { id: 7, roots: ["/a", "/b"], options, job: null, summary: null, error: null, mirror: true, differencesOnly: false };
+    const plan = vi.spyOn(api, "planSync").mockResolvedValue({ token: 1, plan: { direction: "toRight", mirror: true, steps: [], online: 0 } });
+    vi.spyOn(api, "discardPlan").mockResolvedValue(undefined);
+    await askSync("toRight", [[0, 1]], 6);
+    expect(plan).not.toHaveBeenCalled();
+    await askSync("toRight", async () => [[0, 2]], 7);
+    expect(plan).toHaveBeenCalledWith(7, "toRight", true, [[0, 2]]);
+    await askSync("toRight", async () => {
+      comparing.value = { ...comparing.peek()!, id: 8 };
+      return [[0, 3]];
+    }, 7);
+    expect(plan).toHaveBeenCalledTimes(1);
+  });
 });
 
 const item = (name: string, folder = false) => ({ name, folder, size: folder ? null : 1, modified: 0, online: false });
@@ -285,6 +391,44 @@ const entry = (name: string, state: CompareState, opts: { folder?: boolean; sub?
   };
 };
 const names = (lines: { entry: CompareEntry }[]) => lines.map((l) => (l.entry.items[0] ?? l.entry.items[1])!.name);
+
+describe("the scope of a sync while filters hide rows", () => {
+  const at = (folder: number, pair: number, e: CompareEntry): CompareEntry => ({ ...e, at: [folder, pair] });
+  const rows = new Map<number, CompareRows>([
+    [0, { paths: ["/a", "/b"], entries: [
+      at(0, 0, entry("src", "inside", { folder: true, sub: 1 })), at(0, 1, entry("node_modules", "inside", { folder: true, sub: 2 })),
+      at(0, 2, entry("twin", "same", { folder: true, sub: 3 })), at(0, 3, entry("new.ts", "leftOnly", { side: "left" })),
+      at(0, 4, entry("gone.ts", "rightOnly", { side: "right" })),
+    ] }],
+    [1, { paths: ["/a/src", "/b/src"], entries: [
+      at(1, 0, entry("main.ts", "differs")), at(1, 1, entry("node_modules", "inside", { folder: true, sub: 4 })),
+      at(1, 2, entry("extra.js", "rightOnly", { side: "right" })), at(1, 3, entry("same.ts", "same")),
+    ] }],
+    [2, { paths: ["/a/node_modules", "/b/node_modules"], entries: [at(2, 0, entry("lib.js", "leftNewer"))] }],
+    [4, { paths: ["/a/src/node_modules", "/b/src/node_modules"], entries: [at(4, 0, entry("dep.js", "rightOnly", { side: "right" }))] }],
+  ]);
+  const loaded: number[] = [];
+  const load = async (folder: number) => (loaded.push(folder), rows.get(folder) ?? null);
+  const scope = (filter: LinedFilter, names: string, query = "", picked: string[] | null = null) =>
+    shownScope(load, filter, nameFilter(names), query, picked && new Set(picked)).then(x => x.sort((a, b) => a[0] - b[0] || a[1] - b[1]));
+
+  it("leaves out what the name filter hides, at any depth and inside a picked folder", async () => {
+    expect(await scope("all", "-node_modules")).toEqual([[0, 3], [0, 4], [1, 0], [1, 2], [1, 3]]);
+    expect(await scope("differences", "-node_modules", "", ["src"])).toEqual([[1, 0], [1, 2]]);
+    expect(await scope("all", "*.ts", "", ["src"])).toEqual([[1, 0], [1, 3]]);
+    expect(loaded).not.toContain(3);
+  });
+
+  it("takes only the rows a view filter shows", async () => {
+    expect(await scope("orphans", "", "", ["src"])).toEqual([[1, 2], [4, 0]]);
+    expect(await scope("same", "")).toEqual([[1, 3]]);
+  });
+
+  it("takes only what a search finds, and of it what is picked", async () => {
+    expect(await scope("all", "", "SRC/", null)).toEqual([[1, 0], [1, 2], [1, 3], [4, 0]]);
+    expect(await scope("all", "-node_modules", "src\\", ["src/main.ts"])).toEqual([[1, 0]]);
+  });
+});
 
 describe("lining up a comparison", () => {
   it("puts folders first, then names in natural order regardless of case", () => {

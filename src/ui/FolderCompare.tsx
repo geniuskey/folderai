@@ -35,10 +35,10 @@ function Counts({ now }: { now: Comparing }) {
   );
 }
 
-/** The comparison of the two panes, how it compares and what a sync would do. */
+/** The comparison of the two panes, how it compares and what a sync would do. One the panes do not show is only in its tab. */
 export function CompareBar() {
   const now = comparing.value;
-  if (!now) return null;
+  if (!now || now.detached) return null;
   const ids = panes.value ?? [];
   const inStep = now.id !== null && ids.every((id) => compareViews.value.has(id));
   const idle = !busy.value && !job.value;

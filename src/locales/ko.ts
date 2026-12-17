@@ -258,6 +258,7 @@ export default {
   compareState_inside: "안에 차이가 있음", compareState_skipped: "비교하지 않음",
   syncShort_toRight: "오른쪽으로", syncShort_toLeft: "왼쪽으로", syncShort_both: "양방향",
   syncPicked_toRight: "선택 → 오른쪽", syncPicked_toLeft: "선택 → 왼쪽", syncPicked_both: "선택 양방향",
+  syncShown_toRight: "보이는 항목 → 오른쪽", syncShown_toLeft: "보이는 항목 → 왼쪽", syncShown_both: "보이는 항목 양방향",
   compareArchiveReadOnly: "압축 파일은 비교만 할 수 있고 동기화할 수 없습니다.",
   compareLeftRoot: "왼쪽 폴더 또는 압축 파일", compareRightRoot: "오른쪽 폴더 또는 압축 파일", compareApplyRoots: "이 경로로 다시 비교 (Enter)",
   compareStop: "중지", compareUp: "상위 폴더와 비교", compareSwapShort: "좌우 바꾸기", compareNameFilter: "이름 필터", compareNameFilterHint: "필터: *.ts; -node_modules",

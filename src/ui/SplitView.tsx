@@ -15,7 +15,7 @@ export function SplitView({ ids }: { ids: readonly [number, number] }) {
   const [first, second] = ids.map((id) => tabs.value.find((x) => x.id === id));
   return (
     <>
-      <main class={comparing.value ? "main compared" : "main"}>
+      <main class={comparing.value && !comparing.value.detached ? "main compared" : "main"}>
         <CompareBar />
         {first && <Pane tab={first} on={first.id === activeId.value} />}
       </main>

@@ -10,7 +10,7 @@ import { counterpart, differenceReport, lineRange, type Change, type Column } fr
 import { shortcut } from "../os";
 import { previewKind } from "../preview";
 import {
-  asError, closeComparison, comparing, comparisonId, dialog, fail, notify, patchComparison, saveText, settings, type ComparisonTab,
+  asError, closeComparison, comparing, comparisonId, comparisons, dialog, fail, notify, patchComparison, saveText, settings, type ComparisonTab,
 } from "../store";
 import { editorEncodingName, endingOf } from "../textEditing";
 import { Glyph } from "./Icon";
@@ -265,6 +265,13 @@ function TextCompare({ tab, initial, actions }: Props & { initial: [EditableText
       const updated = { encoding, revision: next, text };
       setSaved(i ? [saved[0], updated] : [updated, saved[1]]);
       session.remember(i);
+      const info = await api.itemInfo(files[i].path).catch(() => null);
+      const now = comparisons.peek().find(x => x.id === id)?.files;
+      if (info && now?.[i].path === files[i].path) {
+        const next = [...now] as Files;
+        next[i] = { ...now[i], modified: info.modified, bytes: info.size ?? undefined };
+        patchComparison(id, { files: next });
+      }
       if (comparing.peek()?.roots) void refreshResults();
     } catch (e) {
       const code = asError(e).code;
@@ -365,6 +372,7 @@ function TextCompare({ tab, initial, actions }: Props & { initial: [EditableText
           session?.swap();
           setSaved([saved[1], saved[0]]);
           setFocus(focus ? 0 : 1);
+          setCaret(null);
           patchComparison(id, { files: [files[1], files[0]] });
         }, locked || !session)}
         {actions}

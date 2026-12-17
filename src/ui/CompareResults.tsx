@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, type ComparedFile, type CompareItem, type CompareResults, type CompareRows, type CompareState, type ResultItem } from "../api";
-import { askSync, changeRoots, entryName, isArchive, lineUp, nameFilter, parentPath, refreshResults, setMirror, type Lined, type LinedFilter } from "../folderCompare";
+import {
+  askSync, changeRoots, entryName, isArchive, lineUp, nameFilter, parentPath, refreshResults, setMirror, shownScope, type Lined, type LinedFilter,
+} from "../folderCompare";
 import { bytes, dateTime, number } from "../format";
 import { errorText, t } from "../i18n";
 import { WINDOWS } from "../os";
@@ -22,6 +24,7 @@ const CENTER: Record<CompareState, string> = {
   leftOnly: "◀", rightOnly: "▶", leftNewer: "◀", rightNewer: "▶", same: "=", differs: "≠", inside: "≠", skipped: "–",
 };
 const ORPHANS = new Set<CompareState>(["leftOnly", "rightOnly"]);
+const NONE: ReadonlyMap<number, CompareRows> = new Map();
 
 const splitName = (name: string) => {
   const dot = name.lastIndexOf(".");
@@ -43,6 +46,13 @@ const fromResult = (item: ResultItem | null): Shown | null => item && {
   modified: item.modified, path: item.path, online: item.online,
 };
 const isPair = (line: Line) => line.items.every(item => item && !item.folder && !item.online);
+const relativeKey = (row: CompareResults["rows"][number]) => (row.sides[0] ?? row.sides[1])!.relative.toLowerCase().replace(/\\/g, "/");
+/** A found item is shown if the name filter lets it and each folder it is in through. */
+const passes = (row: CompareResults["rows"][number], pass: (name: string, folder: boolean) => boolean) => {
+  const names = (row.sides[0] ?? row.sides[1])!.relative.split(/[\\/]/);
+  const folder = row.sides.some(s => s?.kind === "dir");
+  return names.every((name, i) => pass(name, i < names.length - 1 || folder));
+};
 
 function Cell({ item, tone, line, toggle }: { item: Shown | null; tone: string; line: Line; toggle: () => void }) {
   if (!item) return <div class="fr-side fr-none" />;
@@ -103,7 +113,11 @@ export function FolderResults({ tab }: Props) {
   const { id, roots } = tab.folders!;
   const now = comparing.value;
   const [filter, setFilter] = useState<LinedFilter>(now?.differencesOnly ? "differences" : "all");
-  const [rows, setRows] = useState<ReadonlyMap<number, CompareRows>>(new Map());
+  // Rows of the comparison they were listed for, never of another.
+  const [listed, setListed] = useState<{ of: number; rows: ReadonlyMap<number, CompareRows> }>({ of: id, rows: NONE });
+  const rows = listed.of === id ? listed.rows : NONE;
+  const shownId = useRef(id);
+  shownId.current = id;
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [cursor, setCursor] = useState<string | null>(null);
@@ -114,7 +128,7 @@ export function FolderResults({ tab }: Props) {
   const idle = !busy.value && !job.value;
 
   // A new comparison, after a sync or with other options, keeps what was open and picked.
-  useEffect(() => { setRows(new Map()); setError(""); }, [id]);
+  useEffect(() => setError(""), [id]);
   const [names, setNames] = useState("");
   const pass = useMemo(() => nameFilter(names), [names]);
   const lined = useMemo(() => lineUp(rows, open, filter, pass), [rows, open, filter, pass]);
@@ -123,10 +137,10 @@ export function FolderResults({ tab }: Props) {
     let live = true;
     void Promise.all(lined.missing.map(folder => api.compareRows(id, folder).then(r => [folder, r] as const))).then(got => {
       if (!live) return;
-      setRows(old => {
-        const next = new Map(old);
+      setListed(old => {
+        const next = new Map(old.of === id ? old.rows : NONE);
         for (const [folder, r] of got) if (r) next.set(folder, r);
-        return next;
+        return { of: id, rows: next };
       });
     }, e => { if (live) setError(errorText(asError(e).code)); });
     return () => { live = false; };
@@ -142,18 +156,19 @@ export function FolderResults({ tab }: Props) {
   }, [id, query, filter]);
 
   const lines: Line[] = useMemo(() => found
-    ? found.rows.filter(row => filter !== "orphans" || ORPHANS.has(row.state)).map(row => ({
-      key: (row.sides[0] ?? row.sides[1])!.relative.toLowerCase(), depth: 0, state: row.state,
+    ? found.rows.filter(row => (filter !== "orphans" || ORPHANS.has(row.state)) && (!pass || passes(row, pass))).map(row => ({
+      key: relativeKey(row), depth: 0, state: row.state,
       folder: row.sides.some(s => s?.kind === "dir"), items: row.sides.map(fromResult) as Line["items"],
     }))
     : lined.lines.map(l => ({
       key: l.key, depth: l.depth, state: l.entry.state, folder: l.entry.sub !== null || l.entry.items.some(i => i?.folder),
       open: l.open, lined: l, items: l.entry.items.map((item, i) => shownOf(item, l.paths[i])) as Line["items"],
-    })), [found, lined, filter]);
+    })), [found, lined, filter, pass]);
 
   const at = lines.findIndex(line => line.key === cursor);
-  const chosen = found ? [] : lines.filter(line => picked.has(line.key) && line.lined);
-  const only = chosen.length ? chosen.map(line => line.lined!.entry.at) : null;
+  const chosen = lines.filter(line => picked.has(line.key));
+  // "Differences" hides only what a sync leaves alone, so only the other filters narrow it.
+  const narrowed = filter === "same" || filter === "orphans" || !!pass || !!query || !!found;
   const ready = rows.has(0);
 
   const toggle = (line: Line) => {
@@ -179,7 +194,7 @@ export function FolderResults({ tab }: Props) {
   };
   const expand = async () => {
     const loaded = new Map(rows);
-    const opened = new Set(open);
+    const opened: string[] = [];
     const walk = async (folder: number, prefix: string): Promise<void> => {
       let listed = loaded.get(folder);
       if (!listed) {
@@ -189,16 +204,17 @@ export function FolderResults({ tab }: Props) {
       }
       await Promise.all(listed.entries.filter(e => e.state === "inside" && e.sub !== null).map(e => {
         const key = prefix + entryName(e).toLowerCase();
-        opened.add(key);
+        opened.push(key);
         return walk(e.sub!, key + "/");
       }));
     };
     try {
       await walk(0, "");
-      setRows(loaded);
-      setOpen(opened);
+      if (shownId.current !== id) return;
+      setListed(old => ({ of: id, rows: new Map([...loaded, ...(old.of === id ? old.rows : NONE)]) }));
+      setOpen(old => new Set([...old, ...opened]));
     } catch (e) {
-      setError(errorText(asError(e).code));
+      if (shownId.current === id) setError(errorText(asError(e).code));
     }
   };
   const activate = (line: Line) => {
@@ -252,12 +268,18 @@ export function FolderResults({ tab }: Props) {
     run();
   };
 
+  /** What is shown, or of it what is picked: a picked folder takes only what the filters show below it. */
+  const scope = () => {
+    if (!narrowed) return chosen.length ? chosen.map(line => line.lined!.entry.at) : null;
+    const load = (folder: number) => Promise.resolve(rows.get(folder) ?? api.compareRows(id, folder));
+    return () => shownScope(load, filter, pass, query, chosen.length ? new Set(chosen.map(line => line.key)) : null);
+  };
   const sync = (direction: "toRight" | "toLeft" | "both", glyph: GlyphName) => {
-    const label = t(only ? `syncPicked_${direction}` : `syncShort_${direction}`);
+    const short = chosen.length ? `syncPicked_${direction}` as const : narrowed ? `syncShown_${direction}` as const : null;
     const packed = now?.archives?.some(Boolean);
     return <button class="compare-tool" disabled={!ready || !idle || packed}
-      title={packed ? t("compareArchiveReadOnly") : t(only ? `syncPicked_${direction}` : `sync${direction === "both" ? "Both" : direction === "toRight" ? "ToRight" : "ToLeft"}`)}
-      onClick={() => void askSync(direction, only)}><Glyph name={glyph} /><span>{label}</span></button>;
+      title={packed ? t("compareArchiveReadOnly") : t(short ?? `sync${direction === "both" ? "Both" : direction === "toRight" ? "ToRight" : "ToLeft"}`)}
+      onClick={() => void askSync(direction, scope(), id)}><Glyph name={glyph} /><span>{t(short ?? `syncShort_${direction}`)}</span></button>;
   };
   const s = now?.summary;
   const counts: [string, number, string][] = s ? [
