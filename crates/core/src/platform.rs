@@ -670,10 +670,12 @@ mod imp {
         let shown = path.display().to_string();
         let (file, dir) = (wide(path), wide(path.parent().unwrap_or(path)));
         on_sta(move || {
+            // No verb runs the type's default one, as Explorer does: fonts,
+            // for one, have "preview" and no "open".
             let code = unsafe {
                 ShellExecuteW(
                     None,
-                    windows::core::w!("open"),
+                    PCWSTR::null(),
                     PCWSTR(file.as_ptr()),
                     PCWSTR::null(),
                     PCWSTR(dir.as_ptr()),
