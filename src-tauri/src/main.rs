@@ -641,7 +641,12 @@ async fn save_text_editor(
     text: String,
     encoding: folderai_core::text_edit::Encoding,
 ) -> Result<String> {
-    pool(app, move |_| folderai_core::text_edit::save(&path.0, &revision, &text, encoding)).await
+    pool(app, move |app| {
+        let (revision, report) = folderai_core::text_edit::save(&path.0, &revision, &text, encoding)?;
+        app.recorded(history::Kind::Edit, report);
+        Ok(revision)
+    })
+    .await
 }
 
 /// Each argument is one the page names.

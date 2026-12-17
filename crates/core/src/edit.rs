@@ -3,7 +3,7 @@
 //! where undo can bring it back.
 
 use crate::history::Change;
-use crate::ops::{self, Report};
+use crate::ops::{self, Report, Stamp};
 use crate::scan::Kind;
 use crate::{paths, platform, Code, Error, PathKey, Result};
 use std::fs;
@@ -61,11 +61,18 @@ pub fn save_copy(path: &Path, bytes: &[u8], ext: &str, label: &str) -> Result<Re
 /// `modified` as listed). The new contents are written in full first.
 pub fn replace(path: &Path, bytes: &[u8], size: u64, modified: i64) -> Result<Report> {
     check(bytes)?;
-    let changed = || Error::new(Code::Changed, path.display().to_string());
     let seen = ops::stamp(path)?;
     if seen.kind != Kind::File || seen.size != size || seen.modified != modified {
-        return Err(changed());
+        return Err(Error::new(Code::Changed, path.display().to_string()));
     }
+    swap(path, bytes, seen)
+}
+
+/// Puts `bytes` in place of the file as it was `seen`, which goes to the
+/// Recycle Bin, so that undo brings it back. Where it cannot go there, or the
+/// file changed, nothing does.
+pub(crate) fn swap(path: &Path, bytes: &[u8], seen: Stamp) -> Result<Report> {
+    let changed = || Error::new(Code::Changed, path.display().to_string());
     let name = path.file_name().ok_or_else(changed)?.to_string_lossy();
     let temp = write_free(&path.with_file_name(format!("~{name}.folderai")), bytes)?;
     let recycled = ops::stamp(path).and_then(|now| {

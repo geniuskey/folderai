@@ -10,7 +10,7 @@ import { counterpart, differenceReport, lineRange, type Change, type Column } fr
 import { shortcut } from "../os";
 import { previewKind } from "../preview";
 import {
-  asError, closeComparison, comparing, comparisonId, dialog, fail, notify, patchComparison, settings, type ComparisonTab,
+  asError, closeComparison, comparing, comparisonId, dialog, fail, notify, patchComparison, saveText, settings, type ComparisonTab,
 } from "../store";
 import { editorEncodingName, endingOf } from "../textEditing";
 import { Glyph } from "./Icon";
@@ -261,7 +261,7 @@ function TextCompare({ tab, initial, actions }: Props & { initial: [EditableText
     const { encoding, revision } = saved[i];
     try {
       const text = session.text(i);
-      const next = await api.saveTextEditor(files[i].path, revision, text, encoding);
+      const next = await saveText(files[i].path, revision, text, encoding);
       const updated = { encoding, revision: next, text };
       setSaved(i ? [saved[0], updated] : [updated, saved[1]]);
       session.remember(i);

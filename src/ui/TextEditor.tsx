@@ -5,7 +5,7 @@ import type { Row, TextEncoding } from "../api";
 import { errorText, t } from "../i18n";
 import { DEFAULTS, EDITOR_FONT, layout, setLayout } from "../layout";
 import { MAC, shortcut, WINDOWS } from "../os";
-import { previewDirty, selectTab, asError, getTab, holdTabs, keepPageWhile, notify, openPreview, reload } from "../store";
+import { previewDirty, selectTab, asError, getTab, holdTabs, keepPageWhile, notify, openPreview, reload, saveText } from "../store";
 import { editorEncodingName, ENDINGS, lineEnding, sameFormat, UNICODE_ENCODINGS, withEnding } from "../textEditing";
 import { EncodingOptions, previewEncoding } from "./EncodingPicker";
 import type { Column, Ending, Format } from "../textEditing";
@@ -227,7 +227,7 @@ export function TextEditor({ edit }: { edit: TextEdit }) {
     setPending(true);
     setMessage(null);
     try {
-      const revision = await api.saveTextEditor(row.path, saved.current.revision, withEnding(value, to.ending), to.encoding);
+      const revision = await saveText(row.path, saved.current.revision, withEnding(value, to.ending), to.encoding);
       saved.current = { revision, ...to, version };
       format.current = to;
       // A preview read in a chosen encoding goes on in the one saved in.

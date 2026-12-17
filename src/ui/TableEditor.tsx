@@ -9,7 +9,7 @@ import type { Area, Rows, Selection } from "../csvGrid";
 import { errorText, t } from "../i18n";
 import { layout, setLayout } from "../layout";
 import { MAC, shortcut } from "../os";
-import { asError, getTab, reload } from "../store";
+import { asError, getTab, reload, saveText } from "../store";
 import { editorEncodingName, ENDINGS, lineEnding, UNICODE_ENCODINGS } from "../textEditing";
 import type { Ending, Format } from "../textEditing";
 import type { Item } from "./commands";
@@ -127,7 +127,7 @@ export function TableEditor({ edit, ext }: { edit: TextEdit; ext: string }) {
     setPending(true);
     setMessage(null);
     try {
-      const next = await api.saveTextEditor(row.path, revision, serializeDelimited(now, delimiter, ending, trailing), encoding);
+      const next = await saveText(row.path, revision, serializeDelimited(now, delimiter, ending, trailing), encoding);
       saved.current = { ...saved.current, revision: next, encoding, rows: now };
       setTarget(null);
       show(current.current, null);

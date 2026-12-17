@@ -5,7 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
 import type {
   AgentEvent, AgentReply, AppError, ArcData, ChartData, Chosen, Clip, ComparedFile, CompareOptions, CompareSummary, CompareView, Draft, Drive, Favorite, GitView, Group, GroupBy, History, Located, MenuCommand, MenuTarget, Mode, NewType, OnConflict, PastePlan, PathKey, Place, PlanStep, Preview, Report, Row,
-  Rule, SearchSummary, Settings, SortBy, Status, Summary, SyncPlan, TrashPlan, Turn, Update,
+  Rule, SearchSummary, Settings, SortBy, Status, Summary, SyncPlan, TextEncoding, TrashPlan, Turn, Update,
 } from "./api";
 import { withIds } from "./batchRename";
 import { addGroup, favoritePaths, mapFolders, moveGroup, placeFolders, removeFolders, renameGroup, ungroup } from "./favorites";
@@ -2849,6 +2849,14 @@ export function clearChat(id: number) {
   stopAgent(id);
   patch(id, { chat: [], summary: null, prompt: "", queued: [] });
   document.getElementById("prompt")?.focus();
+}
+
+/** Saves a document. What it replaces goes to the Recycle Bin, and undo brings it back. */
+export async function saveText(path: PathKey, revision: string, text: string, encoding: TextEncoding) {
+  const next = await api.saveTextEditor(path, revision, text, encoding);
+  void emit("operated", thisWindow()).catch(fail);
+  history.value = await api.historyAvailable().catch(() => history.peek());
+  return next;
 }
 
 /** Saves an image edited in the preview pane. False if it was not saved. */

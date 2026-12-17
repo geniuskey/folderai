@@ -1,6 +1,7 @@
 //! Reads complete documents and publishes edits only if their original bytes still match.
 
-use crate::{Code, Result, paths, platform, text};
+use crate::ops::{self, Report};
+use crate::{Code, Result, edit, paths, platform, text};
 use encoding_rs::{EUC_KR, UTF_16BE, UTF_16LE, UTF_8, WINDOWS_1252};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
@@ -230,7 +231,11 @@ pub fn open(path: &Path, encoding: Option<Encoding>) -> Result<Document> {
     })
 }
 
-pub fn save(path: &Path, expected: &str, text: &str, encoding: Encoding) -> Result<String> {
+/// Saves the text in place of the file, which goes to the Recycle Bin, as with
+/// an edited image: the report holds what undo needs to bring it back. A drive
+/// without a Recycle Bin, such as a USB stick or a share, gets the file
+/// replaced as any editor does, and nothing to undo.
+pub fn save(path: &Path, expected: &str, text: &str, encoding: Encoding) -> Result<(String, Report)> {
     if text.len() > LIMIT * 2 {
         return Err(Code::TooLarge.into());
     }
@@ -239,6 +244,8 @@ pub fn save(path: &Path, expected: &str, text: &str, encoding: Encoding) -> Resu
         return Err(Code::TooLarge.into());
     }
     let _guard = SAVES.lock().unwrap_or_else(|error| error.into_inner());
+    // Taken before the contents are read, so that a write after that shows.
+    let seen = ops::stamp(path)?;
     let (original, permissions) = read(path)?;
     if revision(&original) != expected {
         return Err(Code::Changed.into());
@@ -246,24 +253,37 @@ pub fn save(path: &Path, expected: &str, text: &str, encoding: Encoding) -> Resu
     if permissions.readonly() {
         return Err(Code::AccessDenied.into());
     }
+    let report = match edit::swap(path, &bytes, seen) {
+        Err(e) if e.code == Code::RecycleUnavailable => {
+            overwrite(path, &bytes, &original, permissions)?;
+            Report::default()
+        }
+        other => other?,
+    };
+    Ok((revision(&bytes), report))
+}
+
+fn overwrite(path: &Path, bytes: &[u8], original: &[u8], permissions: fs::Permissions) -> Result<()> {
     let parent = path.parent().ok_or(Code::InvalidPath)?;
     let mut temp = tempfile::Builder::new()
         .prefix(".folderai-edit-")
         .tempfile_in(paths::io(parent))?;
-    temp.write_all(&bytes)?;
+    temp.write_all(bytes)?;
     temp.as_file().set_permissions(permissions)?;
     temp.as_file().sync_all()?;
     if read(path)?.0 != original {
         return Err(Code::Changed.into());
     }
     temp.persist(paths::io(path)).map_err(|e| e.error)?;
-    Ok(revision(&bytes))
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    // Saving recycles what it replaces, which tests leave to Windows.
+    #[cfg(windows)]
     #[test]
     fn preserves_bom_and_line_endings_and_checks_revisions() {
         let dir = tempfile::tempdir().unwrap();
@@ -282,7 +302,7 @@ mod tests {
             let document = open(&path, None).unwrap();
             assert_eq!(document.encoding, encoding);
             assert_eq!(document.text, text);
-            let updated = save(&path, &document.revision, "수정\r\n", encoding).unwrap();
+            let updated = save(&path, &document.revision, "수정\r\n", encoding).unwrap().0;
             assert_eq!(
                 fs::read(&path).unwrap(),
                 encode("수정\r\n", encoding).unwrap()
@@ -335,6 +355,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<Encoding>("\"utf16Be\"").unwrap(), Utf16Be);
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_document_opens_in_a_chosen_encoding_only_without_loss() {
         let dir = tempfile::tempdir().unwrap();
@@ -350,5 +371,31 @@ mod tests {
         assert_eq!(open(&path, Some(Encoding::Utf8)).unwrap_err().code, Code::Unsupported);
         fs::write(&path, b"a\x93").unwrap();
         assert_eq!(open(&path, Some(sjis)).unwrap_err().code, Code::Unsupported);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_saved_document_can_be_undone_and_redone() {
+        use crate::history::{reverse, History, Kind};
+        use crate::progress::Progress;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("메모.txt");
+        fs::write(&path, "first\r\n").unwrap();
+        let document = open(&path, None).unwrap();
+        let (revision, mut report) = save(&path, &document.revision, "second\r\n", Encoding::Utf8).unwrap();
+        assert_eq!(open(&path, None).unwrap().revision, revision);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        let mut history = History::default();
+        history.record(1, Kind::Edit, &mut report);
+        let preview = history.preview(false).unwrap();
+        assert_eq!(preview.recycles, [crate::PathKey(path.clone())]);
+        let (undone, outcome) = reverse(history.take(preview.id, false).unwrap(), &Progress::default());
+        assert!(undone.failures.is_empty(), "{undone:?}");
+        assert_eq!(fs::read(&path).unwrap(), b"first\r\n");
+        history.put(false, outcome, || 2);
+        let preview = history.preview(true).unwrap();
+        let (redone, _) = reverse(history.take(preview.id, true).unwrap(), &Progress::default());
+        assert!(redone.failures.is_empty(), "{redone:?}");
+        assert_eq!(fs::read(&path).unwrap(), b"second\r\n");
     }
 }
