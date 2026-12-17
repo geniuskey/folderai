@@ -509,12 +509,29 @@ function languageOf(row: ComparedFile, contents: string) {
     ?? modes.find((mode) => mode.id === guessed || mode.aliases?.some((name) => name.toLowerCase() === guessed));
 }
 
+/** Monaco's themes, with changed lines pink on both sides and what changed in them deeper, as Beyond Compare draws them. */
+let themed = false;
+function appTheme(dark: boolean) {
+  if (!themed) {
+    themed = true;
+    const diff = (line: string, text: string, ruler: string) => ({
+      "diffEditor.insertedLineBackground": line, "diffEditor.removedLineBackground": line,
+      "diffEditor.insertedTextBackground": text, "diffEditor.removedTextBackground": text,
+      "diffEditorGutter.insertedLineBackground": line, "diffEditorGutter.removedLineBackground": line,
+      "diffEditorOverview.insertedForeground": ruler, "diffEditorOverview.removedForeground": ruler,
+    });
+    monaco.editor.defineTheme("folderai", { base: "vs", inherit: true, rules: [], colors: diff("#ff8c8c2e", "#ff3b3b47", "#e0505099") });
+    monaco.editor.defineTheme("folderai-dark", { base: "vs-dark", inherit: true, rules: [], colors: diff("#ff6b6b24", "#ff6b6b5c", "#ff6b6b99") });
+  }
+  monaco.editor.setTheme(dark ? "folderai-dark" : "folderai");
+}
+
 export function createEditor(host: HTMLElement, row: Row, contents: string, options: Options, label: string, ui: Ui) {
   const language = languageOf(row, contents);
   const model = monaco.editor.createModel(normalize(contents), language?.id ?? "plaintext");
   model.setEOL(monaco.editor.EndOfLineSequence.LF);
   const dark = matchMedia("(prefers-color-scheme: dark)");
-  const syncTheme = () => monaco.editor.setTheme(dark.matches ? "vs-dark" : "vs");
+  const syncTheme = () => appTheme(dark.matches);
   syncTheme();
   dark.addEventListener("change", syncTheme);
   const editor = monaco.editor.create(host, {
@@ -690,17 +707,18 @@ type CompareEvents = {
   edit: (dirty: boolean[]) => void;
   pick: (side: Side, line: number) => void;
   focus: (side: Side) => void;
+  cursor: (side: Side, line: number, column: number) => void;
 };
 const sides = [0, 1] as const;
 
 export function createComparison(host: HTMLElement, fontSize: number, files: ComparedFile[], texts: string[], events: CompareEvents) {
   const dark = matchMedia("(prefers-color-scheme: dark)");
-  const theme = () => monaco.editor.setTheme(dark.matches ? "vs-dark" : "vs");
+  const theme = () => appTheme(dark.matches);
   theme();
   dark.addEventListener("change", theme);
   const diff = monaco.editor.createDiffEditor(host, {
     automaticLayout: true, originalEditable: true, renderSideBySide: true, useInlineViewWhenSpaceIsLimited: false,
-    renderMarginRevertIcon: false, renderGutterMenu: false, ignoreTrimWhitespace: false, enableSplitViewResizing: false,
+    renderMarginRevertIcon: false, renderGutterMenu: false, renderIndicators: false, ignoreTrimWhitespace: false, enableSplitViewResizing: false, glyphMargin: true,
     fontSize, fontFamily: "Cascadia Mono, Consolas, Menlo, monospace", lineNumbersMinChars: 3,
     scrollBeyondLastLine: false, minimap: { enabled: false }, folding: false, renderControlCharacters: true,
     maxFileSize: 32, maxComputationTime: 10000, renderOverviewRuler: true, renderValidationDecorations: "off",
@@ -708,14 +726,59 @@ export function createComparison(host: HTMLElement, fontSize: number, files: Com
   const docs = sides.map(i => compareDocument(files[i], texts[i], texts[1 - i]));
   const views = [diff.getOriginalEditor(), diff.getModifiedEditor()];
   const marks = views.map(view => view.createDecorationsCollection());
+  // One frame around the whole current difference, however many rows its wrapped lines take, as Beyond Compare draws it.
+  const framed: ([number, number] | null)[] = [null, null];
+  const frames = views.map(view => {
+    const frame = document.createElement("div");
+    frame.className = "compare-frame";
+    frame.hidden = true;
+    return frame;
+  });
+  const drawFrame = (i: Side) => {
+    const view = views[i];
+    const lines = framed[i];
+    const frame = frames[i];
+    // The editor builds its own elements only once it is laid out.
+    if (!frame.isConnected) (view.getDomNode()?.querySelector(".overflow-guard") ?? view.getDomNode())?.appendChild(frame);
+    frame.hidden = !lines;
+    if (!lines) return;
+    const [start, end] = lines;
+    const layout = view.getLayoutInfo();
+    // An empty side is framed across its gap, between the lines around it.
+    const top = start < end ? view.getTopForLineNumber(start + 1) : start ? view.getBottomForLineNumber(start) : 0;
+    const bottom = start < end ? view.getBottomForLineNumber(end) : view.getTopForLineNumber(start + 1);
+    frame.style.top = `${top - view.getScrollTop()}px`;
+    frame.style.height = `${Math.max(2, bottom - top)}px`;
+    frame.style.left = `${layout.contentLeft}px`;
+    frame.style.width = `${layout.contentWidth - layout.verticalScrollbarWidth}px`;
+  };
+  sides.forEach(i => {
+    const view = views[i];
+    const redraw = () => drawFrame(i);
+    view.onDidScrollChange(redraw);
+    view.onDidLayoutChange(redraw);
+    view.onDidContentSizeChange(redraw);
+  });
   const important = views.map(view => view.createDecorationsCollection());
+  // An arrow beside each difference copies it to the other side, as Beyond Compare's do.
+  const arrows = views.map(view => view.createDecorationsCollection());
+  let locked = false;
   let rules: Rules | undefined;
   let worker: Worker | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let available: Change[] | undefined;
+  const start = (c: Change, i: Side) => Math.max(1, Math.min(lineRange(c, i)[0] + 1, docs[i].model.getLineCount()));
+  const drawArrows = () => sides.forEach(i => arrows[i].set(locked || !available ? [] : available.map(c => ({
+    range: new monaco.Range(start(c, i), 1, start(c, i), 1),
+    options: {
+      glyphMarginClassName: i ? "compare-copy to-left" : "compare-copy to-right",
+      glyphMarginHoverMessage: { value: t(i ? "compareCopyLeft" : "compareCopyRight") },
+    },
+  }))));
   const update = (list?: Change[], limited = false) => {
     available = list;
     events.update(list, limited);
+    drawArrows();
     sides.forEach(i => {
       marks[i].clear();
       important[i].set(rules && list ? list.flatMap(c => {
@@ -754,9 +817,21 @@ export function createComparison(host: HTMLElement, fontSize: number, files: Com
   const dirty = () => events.edit(docs.map(d => d.dirty()));
   sides.forEach(i => {
     const view = views[i];
-    view.onDidFocusEditorText(() => events.focus(i));
+    view.onDidFocusEditorText(() => {
+      events.focus(i);
+      const at = view.getPosition();
+      if (at) events.cursor(i, at.lineNumber, at.column);
+    });
+    view.onDidChangeCursorPosition(e => events.cursor(i, e.position.lineNumber, e.position.column));
     view.onMouseDown(e => {
-      if (e.target.position) events.pick(i, e.target.position.lineNumber);
+      const line = e.target.position?.lineNumber;
+      if (!line) return;
+      events.pick(i, line);
+      if (e.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN || locked || !available) return;
+      const change = available.find(c => start(c, i) === line);
+      if (!change) return;
+      const lines = docs.map(doc => doc.model.getLinesContent()) as [string[], string[]];
+      apply(1 - i as Side, blockEdits(lines, [change], 1 - i as Side));
     });
     docs[i].model.onDidChangeContent(() => { dirty(); recompute(); });
   });
@@ -785,16 +860,18 @@ export function createComparison(host: HTMLElement, fontSize: number, files: Com
       diff.setModel(null);
       recompute();
       diff.updateOptions({
-        ignoreTrimWhitespace: next.spaces !== "exact", renderIndicators: !rules, renderOverviewRuler: !rules,
+        ignoreTrimWhitespace: next.spaces !== "exact", renderOverviewRuler: !rules,
       });
       attach();
       host.classList.toggle("compare-filtered", !!rules);
     },
-    display(fold: boolean, symbols: boolean, wrap: boolean, moves: boolean, locked: boolean) {
+    display(fold: boolean, symbols: boolean, wrap: boolean, moves: boolean, readOnly: boolean) {
+      locked = readOnly;
+      drawArrows();
       diff.updateOptions({
         hideUnchangedRegions: { enabled: fold }, renderWhitespace: symbols ? "all" : "selection",
         diffWordWrap: wrap ? "on" : "off", experimental: { showMoves: moves },
-        readOnly: locked, originalEditable: !locked,
+        readOnly, originalEditable: !readOnly,
       });
     },
     swap() {
@@ -827,20 +904,27 @@ export function createComparison(host: HTMLElement, fontSize: number, files: Com
       apply(i, blockEdits(lines, selected, i));
     },
     highlight(change: Change | undefined, reveal: boolean) {
-      if (!change) return marks.forEach(mark => mark.clear());
+      if (!change) {
+        marks.forEach(mark => mark.clear());
+        sides.forEach(i => { framed[i] = null; drawFrame(i); });
+        return;
+      }
       sides.forEach(i => {
         const [start, end] = lineRange(change, i);
         const first = Math.min(start + 1, docs[i].model.getLineCount());
         marks[i].set([{
           range: new monaco.Range(first, 1, Math.max(first, end), 1),
-          options: { isWholeLine: true, linesDecorationsClassName: "compare-current", className: "compare-active-line" },
+          options: { isWholeLine: true, linesDecorationsClassName: start < end ? "compare-current" : undefined },
         }]);
+        framed[i] = [start, end];
+        drawFrame(i);
         if (reveal) views[i].revealLineInCenterIfOutsideViewport(first);
       });
     },
     dispose() {
       stop();
       dark.removeEventListener("change", theme);
+      frames.forEach(frame => frame.remove());
       diff.setModel(null);
       diff.dispose();
       docs.forEach(doc => doc.model.dispose());

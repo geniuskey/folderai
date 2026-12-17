@@ -1,4 +1,6 @@
 //! Two folders compared item by item, and a sync that makes them alike.
+//! Either side may also be a ZIP, 7z or RAR archive, read like a folder
+//! without being extracted; nothing is ever synced into or out of one.
 //!
 //! The comparison reads names, sizes and times. Only the content mode reads
 //! files, and only local ones whose sizes match. A sync is always a plan that
@@ -7,6 +9,8 @@
 //! mirror removes go to the Recycle Bin), and contents that are only in the
 //! cloud are never read.
 
+use crate::archive::formats::{self, Format, Raw, Sink};
+use crate::archive::entries::safe_parts;
 use crate::dupes::{hash, par_map};
 use crate::history::Change;
 use crate::listing::Shown;
@@ -15,6 +19,7 @@ use crate::progress::Progress;
 use crate::scan::{kind_of, modified_ms, Kind};
 use crate::{paths, platform, Code, Error, PathKey, Result};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
@@ -63,7 +68,7 @@ impl Side {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-enum State {
+pub enum State {
     LeftOnly,
     RightOnly,
     LeftNewer,
@@ -131,14 +136,158 @@ pub struct Summary {
     pub skipped: usize,
 }
 
+/// An archive's entries as folders of items, by their lowercase path below it joined with `/`.
+struct Packed {
+    root: PathBuf,
+    format: Format,
+    raws: Vec<Raw>,
+    folders: HashMap<String, Vec<Item>>,
+    /// The raw entry of each file, by the same paths.
+    files: HashMap<String, usize>,
+}
+
+impl Packed {
+    fn open(root: &Path) -> Result<Self> {
+        let (format, raws) = formats::entries(root)?;
+        let mut packed = Packed { root: root.to_path_buf(), format, raws: vec![], folders: HashMap::new(), files: HashMap::new() };
+        packed.folders.insert(String::new(), vec![]);
+        for (i, raw) in raws.iter().enumerate() {
+            let Some(parts) = safe_parts(&raw.name) else { continue };
+            if raw.link {
+                continue;
+            }
+            let modified = raw.modified.unwrap_or(i64::MIN);
+            for n in 1..=parts.len() {
+                let name = parts[n - 1];
+                let implied = n < parts.len();
+                let key = parts[..n].join("/").to_lowercase();
+                let item = if implied || raw.dir {
+                    packed.folders.entry(key).or_default();
+                    // A folder only implied by a path has no time of its own.
+                    let modified = if implied { i64::MIN } else { modified };
+                    Item { name: name.into(), stamp: Stamp { kind: Kind::Dir, size: 0, modified }, size: 0, online: false }
+                } else {
+                    packed.files.insert(key, i);
+                    // What cannot be read here is never taken to be the same.
+                    let online = raw.encrypted || raw.method || raw.bomb;
+                    Item { name: name.into(), stamp: Stamp { kind: Kind::File, size: raw.size, modified }, size: raw.size, online }
+                };
+                let items = packed.folders.entry(parts[..n - 1].join("/").to_lowercase()).or_default();
+                let lower = name.to_lowercase();
+                match items.iter().position(|x| x.name.to_string_lossy().to_lowercase() == lower) {
+                    // A folder named by its own entry keeps that entry's time.
+                    Some(_) if implied => {}
+                    Some(at) => items[at] = item,
+                    None => items.push(item),
+                }
+            }
+        }
+        packed.raws = raws;
+        Ok(packed)
+    }
+
+    fn key(&self, dir: &Path) -> Option<String> {
+        let below = dir.strip_prefix(&self.root).ok()?;
+        Some(below.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect::<Vec<_>>().join("/"))
+    }
+
+    fn items(&self, dir: &Path) -> Result<Vec<Item>> {
+        let key = self.key(dir).ok_or_else(|| Error::new(Code::NotFound, dir.display().to_string()))?;
+        self.folders.get(&key).cloned().ok_or_else(|| Error::new(Code::NotFound, dir.display().to_string()))
+    }
+
+    fn measure(&self, dir: &Path) -> (u64, bool) {
+        let prefix = self.key(dir).map(|k| k + "/").unwrap_or_default();
+        self.files.iter().filter(|(path, _)| path.starts_with(&prefix)).fold((0, false), |(size, online), (_, &i)| {
+            let raw = &self.raws[i];
+            (size + raw.size, online || raw.encrypted || raw.method || raw.bomb)
+        })
+    }
+
+    /// Hashes of the files at `paths`, reading the archive once; those that cannot be read are left out.
+    fn hashes(&self, paths: &[PathBuf], progress: &Progress) -> Result<HashMap<PathBuf, [u8; 32]>> {
+        let mut wanted: Vec<(usize, PathBuf)> =
+            paths.iter().filter_map(|p| Some((*self.files.get(&self.key(p)?)?, p.clone()))).collect();
+        wanted.sort_by_key(|(i, _)| *i);
+        wanted.dedup_by_key(|(i, _)| *i);
+        let indexes: Vec<usize> = wanted.iter().map(|(i, _)| *i).collect();
+        let mut sink = Hashing { progress, current: None, done: HashMap::new() };
+        formats::read(&self.root, self.format, &self.raws, &indexes, &mut sink)?;
+        progress.check()?;
+        Ok(wanted.into_iter().filter_map(|(i, path)| Some((path, sink.done.remove(&i)?))).collect())
+    }
+}
+
+struct Hashing<'a> {
+    progress: &'a Progress,
+    current: Option<Sha256>,
+    done: HashMap<usize, [u8; 32]>,
+}
+
+impl Sink for Hashing<'_> {
+    fn begin(&mut self, _: usize, _: &Raw) -> Result<()> {
+        self.current = Some(Sha256::new());
+        Ok(())
+    }
+    fn data(&mut self, bytes: &[u8]) -> Result<()> {
+        self.progress.copied(bytes.len() as u64);
+        if let Some(h) = &mut self.current {
+            h.update(bytes);
+        }
+        Ok(())
+    }
+    fn end(&mut self, index: usize, failure: Option<Error>) {
+        if let (Some(h), None) = (self.current.take(), failure) {
+            self.done.insert(index, h.finalize().into());
+        }
+    }
+    fn stopped(&self) -> bool {
+        self.progress.is_cancelled()
+    }
+}
+
 pub struct Comparison {
     roots: [PathBuf; 2],
+    /// The sides that are archives.
+    packed: [Option<Packed>; 2],
     options: Options,
     /// Each after its parent.
     folders: Vec<Folder>,
     /// By lowercase path below the roots.
     index: HashMap<String, usize>,
     pub summary: Summary,
+}
+
+/// One side of a row of the two folders lined up.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntryItem {
+    pub name: String,
+    pub folder: bool,
+    /// All files below, for a folder only on this side; nothing for other folders.
+    pub size: Option<u64>,
+    pub modified: Option<i64>,
+    pub online: bool,
+}
+
+/// An item and the one of the same name on the other side, as a two-pane compare lines them up.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Entry {
+    pub items: [Option<EntryItem>; 2],
+    pub state: State,
+    /// The pair's folder, to list next, for folders on both sides.
+    pub sub: Option<usize>,
+    /// Where it is, to ask for a sync of only some items.
+    pub at: [usize; 2],
+}
+
+/// A folder of the comparison on both sides, with its items lined up.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rows {
+    pub paths: [PathKey; 2],
+    pub entries: Vec<Entry>,
 }
 
 /// What the comparison says about the items of one folder.
@@ -297,7 +446,29 @@ fn measure(dir: &Path, shown: Shown, progress: &Progress) -> Result<(u64, bool)>
     Ok((size, online))
 }
 
+/// The archive that `path` is, or that it names a folder in, which a comparison reads like a folder.
+pub fn archive_of(path: &Path) -> Option<&Path> {
+    path.ancestors()
+        .take_while(|p| p.parent().is_some())
+        .find(|p| Format::of(p).is_some() && fs::metadata(paths::io(p)).is_ok_and(|m| m.is_file()))
+}
+
 pub fn validate_roots(left: &Path, right: &Path) -> Result<()> {
+    if archive_of(left).is_some() || archive_of(right).is_some() {
+        for root in [left, right] {
+            match archive_of(root) {
+                Some(archive) if archive != root => {
+                    if Packed::open(archive)?.items(root).is_err() {
+                        return Err(Error::new(Code::NotADirectory, root.display().to_string()));
+                    }
+                }
+                Some(_) => {}
+                None if fs::metadata(paths::io(root))?.is_dir() => {}
+                None => return Err(Error::new(Code::NotADirectory, root.display().to_string())),
+            }
+        }
+        return Ok(());
+    }
     let mut real = Vec::new();
     for root in [left, right] {
         if !fs::metadata(paths::io(root))?.is_dir() {
@@ -316,8 +487,11 @@ pub fn compare(left: &Path, right: &Path, options: Options, shown: Shown, progre
     validate_roots(left, right)?;
     let roots = [left.to_path_buf(), right.to_path_buf()];
     let root = Folder { paths: roots.clone(), rel: PathBuf::new(), pairs: vec![], parent: None };
+    let packed = [left, right].map(|root| archive_of(root).map(Packed::open));
+    let [a, b] = packed;
+    let packed = [a.transpose()?, b.transpose()?];
     let mut c = Comparison {
-        roots, options, folders: vec![root], index: HashMap::from([(String::new(), 0)]), summary: Summary::default(),
+        roots, packed, options, folders: vec![root], index: HashMap::from([(String::new(), 0)]), summary: Summary::default(),
     };
     let mut keys = vec![String::new()];
     let mut todo = vec![0];
@@ -356,7 +530,11 @@ impl Comparison {
         for side in Side::BOTH {
             let dir = self.folders[f].paths[side.i()].clone();
             progress.working_on(&dir);
-            for item in read_items(&dir, shown)? {
+            let items = match &self.packed[side.i()] {
+                Some(packed) => packed.items(&dir)?,
+                None => read_items(&dir, shown)?,
+            };
+            for item in items {
                 let key = key_of(&item.name);
                 paired.entry(key).or_default()[side.i()] = Some(item);
             }
@@ -382,7 +560,12 @@ impl Comparison {
                 [Some(a), None] | [None, Some(a)] => {
                     if a.stamp.kind == Kind::Dir && !a.online {
                         // What cannot be read is reported by the copy, if it comes to that.
-                        match measure(&self.folders[f].paths[side.i()].join(&a.name), shown, progress) {
+                        let dir = self.folders[f].paths[side.i()].join(&a.name);
+                        let measured = match &self.packed[side.i()] {
+                            Some(packed) => Ok(packed.measure(&dir)),
+                            None => measure(&dir, shown, progress),
+                        };
+                        match measured {
                             Ok(measured) => (a.size, a.online) = measured,
                             Err(e) if e.code == Code::Cancelled => return Err(e),
                             Err(_) => {}
@@ -425,9 +608,21 @@ impl Comparison {
             }
         }
         progress.expect(todo.iter().map(|x| x.4 * 2).sum());
+        let mut read = [None, None];
+        for (side, packed) in self.packed.iter().enumerate() {
+            if let Some(packed) = packed {
+                progress.working_on(&packed.root);
+                let paths: Vec<PathBuf> = todo.iter().map(|x| if side == 0 { x.2.clone() } else { x.3.clone() }).collect();
+                read[side] = Some(packed.hashes(&paths, progress)?);
+            }
+        }
+        let digest = |side: usize, path: &PathBuf, size: u64| match &read[side] {
+            Some(read) => read.get(path).copied(),
+            None => hash(path, size, progress).ok(),
+        };
         let hashed = par_map(&todo, progress, |(_, _, left, right, size)| {
             progress.working_on(left);
-            Some(hash(left, *size, progress).ok()? == hash(right, *size, progress).ok()?)
+            Some(digest(0, left, *size)? == digest(1, right, *size)?)
         });
         progress.check()?;
         for ((f, p, ..), same) in todo.iter().zip(hashed) {
@@ -506,6 +701,32 @@ impl Comparison {
         Some(view)
     }
 
+    /// The items of folder `f` of the comparison lined up, 0 for the roots.
+    /// The archive each side is in, which is only read.
+    pub fn archives(&self) -> [Option<PathKey>; 2] {
+        self.packed.each_ref().map(|p| p.as_ref().map(|p| PathKey(p.root.clone())))
+    }
+
+    pub fn rows(&self, f: usize) -> Option<Rows> {
+        let folder = self.folders.get(f)?;
+        let entries = folder.pairs.iter().enumerate().map(|(p, pair)| Entry {
+            items: pair.items.clone().map(|i| i.map(|i| {
+                let folder = i.stamp.kind == Kind::Dir;
+                EntryItem {
+                    name: i.name.to_string_lossy().into_owned(),
+                    folder,
+                    size: (!folder || pair.items.iter().flatten().count() == 1).then_some(i.size),
+                    modified: (i.stamp.modified != i64::MIN).then_some(i.stamp.modified),
+                    online: i.online,
+                }
+            })),
+            state: pair.state,
+            sub: pair.sub,
+            at: [f, p],
+        });
+        Some(Rows { paths: folder.paths.clone().map(PathKey), entries: entries.collect() })
+    }
+
     pub fn results(&self, filter: Filter) -> Results {
         let query = filter.query.to_lowercase().replace(std::path::MAIN_SEPARATOR, "/");
         let mut page = Results { total: 0, rows: vec![] };
@@ -546,10 +767,31 @@ impl Comparison {
     }
 
     pub fn plan(&self, direction: Direction, mirror: bool) -> SyncPlan {
+        self.plan_of(direction, mirror, None)
+    }
+
+    /// A plan for the items at `only`, given as [folder, pair], and all below them.
+    pub fn plan_only(&self, direction: Direction, mirror: bool, only: &[[usize; 2]]) -> SyncPlan {
+        self.plan_of(direction, mirror, Some(&only.iter().copied().collect()))
+    }
+
+    fn plan_of(&self, direction: Direction, mirror: bool, only: Option<&HashSet<[usize; 2]>>) -> SyncPlan {
+        // Folders come after their parents, so each knows whether one above it was picked.
+        let mut picked_above = vec![only.is_none(); self.folders.len()];
+        if let Some(only) = only {
+            for (f, folder) in self.folders.iter().enumerate() {
+                if let Some((parent, pair)) = folder.parent {
+                    picked_above[f] = picked_above[parent] || only.contains(&[parent, pair]);
+                }
+            }
+        }
         let mirror = mirror && direction != Direction::Both;
         let mut plan = SyncPlan { direction, mirror, steps: vec![], online: 0 };
-        for folder in &self.folders {
-            for pair in &folder.pairs {
+        for (f, folder) in self.folders.iter().enumerate() {
+            for (p, pair) in folder.pairs.iter().enumerate() {
+                if !picked_above[f] && !only.is_some_and(|only| only.contains(&[f, p])) {
+                    continue;
+                }
                 use {Action::*, Direction::*, Side::*, State::*};
                 let (action, mut to, conflict) = match (pair.state, direction) {
                     (Same | Inside | Skipped, _) => continue,
@@ -858,6 +1100,98 @@ mod tests {
         let e = compare(&l, &l.join("inner"), Options::default(), Shown::ALL, &Progress::default()).err().unwrap();
         assert_eq!(e.code, Code::IntoItself);
         assert!(compare(&l, &l, Options::default(), Shown::ALL, &Progress::default()).is_err());
+    }
+
+    #[test]
+    fn rows_line_up_both_sides_and_a_plan_can_take_only_some() {
+        let (_tmp, l, r) = two();
+        write(&l.join("new.txt"), "new", T0 + 100);
+        write(&r.join("new.txt"), "old", T0);
+        write(&l.join("only/inside.txt"), "12345", T0);
+        write(&r.join("theirs.txt"), "x", T0);
+        write(&l.join("sub/deep.txt"), "12", T0 + 60);
+        write(&r.join("sub/deep.txt"), "1", T0);
+        let c = compared(&l, &r, Options::default());
+        let rows = c.rows(0).unwrap();
+        assert_eq!(rows.paths, [PathKey(l.clone()), PathKey(r.clone())]);
+        let line = |e: &Entry| (e.items.clone().map(|i| i.map(|i| i.name)), e.state);
+        let names = |a: Option<&str>, b: Option<&str>| [a.map(str::to_owned), b.map(str::to_owned)];
+        assert_eq!(rows.entries.iter().map(line).collect::<Vec<_>>(), [
+            (names(Some("new.txt"), Some("new.txt")), State::LeftNewer),
+            (names(Some("only"), None), State::LeftOnly),
+            (names(Some("sub"), Some("sub")), State::Inside),
+            (names(None, Some("theirs.txt")), State::RightOnly),
+        ]);
+        let only = &rows.entries[1].items[0].as_ref().unwrap();
+        assert_eq!((only.folder, only.size), (true, Some(5)));
+        assert_eq!(rows.entries[2].items[0].as_ref().unwrap().size, None);
+        assert!(rows.entries[0].items[0].as_ref().unwrap().modified.is_some());
+        let sub = c.rows(rows.entries[2].sub.unwrap()).unwrap();
+        assert_eq!(sub.entries[0].state, State::LeftNewer);
+        assert!(c.rows(99).is_none());
+
+        let picked = c.plan_only(Direction::ToRight, false, &[rows.entries[2].at, rows.entries[1].at]);
+        assert_eq!(steps(&picked).iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["only", "sub/deep.txt"]);
+        assert_eq!(steps(&c.plan_only(Direction::ToRight, false, &[])), []);
+    }
+
+    fn zip_of(path: &Path, files: &[(&str, &str)]) {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+        let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+        let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        for (name, text) in files {
+            match name.strip_suffix('/') {
+                Some(dir) => zip.add_directory(dir, options).unwrap(),
+                None => {
+                    zip.start_file(*name, options).unwrap();
+                    zip.write_all(text.as_bytes()).unwrap();
+                }
+            }
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn an_archive_compares_like_a_folder_by_contents() {
+        let (_tmp, l, r) = two();
+        let zip = l.parent().unwrap().join("pack.zip");
+        zip_of(&zip, &[("same.txt", "1"), ("changed.txt", "aa"), ("docs/", ""), ("docs/only.md", "x"), ("deep/a/b.txt", "b")]);
+        write(&r.join("same.txt"), "1", T0);
+        write(&r.join("changed.txt"), "ab", T0);
+        write(&r.join("deep/a/b.txt"), "b", T0);
+        write(&r.join("mine.txt"), "m", T0);
+        let c = compared(&zip, &r, Options::default());
+        assert_eq!(c.archives(), [Some(PathKey(zip.clone())), None]);
+        let rows = c.rows(0).unwrap();
+        let states: Vec<_> = rows.entries.iter().map(|e| (e.items.clone().map(|i| i.map(|i| i.name)), e.state)).collect();
+        let name = |s: &str| Some(s.to_owned());
+        assert_eq!(states, [
+            ([name("changed.txt"), name("changed.txt")], State::RightNewer),
+            ([name("deep"), name("deep")], State::Same),
+            ([name("docs"), None], State::LeftOnly),
+            ([None, name("mine.txt")], State::RightOnly),
+            ([name("same.txt"), name("same.txt")], State::Same),
+        ]);
+        assert_eq!(rows.entries[2].items[0].as_ref().unwrap().size, Some(1));
+        let deep = c.rows(rows.entries[1].sub.unwrap()).unwrap();
+        assert_eq!(deep.paths[0].0, zip.join("deep"));
+        assert_eq!(c.summary.same, 2);
+
+        let other = l.parent().unwrap().join("other.zip");
+        zip_of(&other, &[("same.txt", "1"), ("changed.txt", "ac")]);
+        let both = compared(&zip, &other, Options::default());
+        assert!(both.archives().iter().all(Option::is_some));
+        assert_eq!((both.summary.same, both.summary.differs, both.summary.left_only), (1, 1, 2));
+        assert!(validate_roots(&zip, &l.join("missing")).is_err());
+
+        // A folder inside an archive compares like any other.
+        write(&r.join("sub/only.md"), "x", T0);
+        let inner = compared(&zip.join("docs"), &r.join("sub"), Options::default());
+        assert_eq!(inner.summary.same, 1);
+        assert_eq!(inner.rows(0).unwrap().paths[0].0, zip.join("docs"));
+        assert!(validate_roots(&zip.join("docs"), &r).is_ok());
+        assert!(validate_roots(&zip.join("nothing"), &r).is_err());
     }
 
     fn steps(plan: &SyncPlan) -> Vec<(String, Action, Vec<Side>, bool)> {

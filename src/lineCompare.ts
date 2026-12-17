@@ -13,6 +13,22 @@ export function lineRange(change: Change, column: Column): [number, number] {
   return end ? [start - 1, end] : [start, start];
 }
 
+/**
+ * The line on the other side that `line` (from 1) of `column` lines up with,
+ * or null where the other side has a gap; `changes` in order.
+ */
+export function counterpart(changes: readonly Change[], column: Column, line: number): number | null {
+  let [end, otherEnd] = [0, 0];
+  for (const change of changes) {
+    const [first, last] = lineRange(change, column);
+    const [otherFirst, otherLast] = lineRange(change, column ? 0 : 1);
+    if (line - 1 < first) break;
+    if (line - 1 < last) return otherFirst + line - 1 - first < otherLast ? otherFirst + line - first : null;
+    [end, otherEnd] = [last, otherLast];
+  }
+  return line - end + otherEnd;
+}
+
 /** A batch is one undo step. Ranges all refer to the same document version. */
 export function blockEdits(lines: [string[], string[]], changes: Change[], to: Column) {
   const from = to ? 0 : 1;

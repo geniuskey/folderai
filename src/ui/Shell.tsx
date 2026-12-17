@@ -25,7 +25,7 @@ import type { GlyphName } from "./Icon";
 import { JobPanel } from "./JobPanel";
 import { dropDown, dropDownLater, Menu, openAt, openClipHistory, openSort, openView } from "./Menu";
 import type { Item } from "./commands";
-import { Analysis, AppFavorites, Assistant, Diagnosis, Dialogs, FileCompare, Palette, PreviewPane, SettingsPane } from "./lazy";
+import { Analysis, AppFavorites, Assistant, Diagnosis, Dialogs, FileCompare, FolderResults, Palette, PreviewPane, SettingsPane } from "./lazy";
 import { QuickLook } from "./QuickLook";
 import { FileWorkflows } from "./FileWorkflows";
 import { ImageConversion } from "./ImageConversion";
@@ -107,10 +107,15 @@ export function Shell() {
       }}
     >
       <TabBar />
-      {comparisons.value.map(x => <section class="comparison file-comparison" key={x.id}
-        role="tabpanel" aria-label={t("compareFiles")} hidden={x !== comparison}>
-        <FileCompare tab={x} />
-      </section>)}
+      {comparisons.value.map(x => x.folders
+        ? <section class="comparison file-comparison folder-results" key={x.id}
+          role="tabpanel" aria-label={t("compareResults")} hidden={x !== comparison}>
+          <FolderResults tab={x} />
+        </section>
+        : <section class="comparison file-comparison" key={x.id}
+          role="tabpanel" aria-label={t("compareFiles")} hidden={x !== comparison}>
+          <FileCompare tab={x} />
+        </section>)}
       {!comparison && <>
         <Toolbar tab={tab} />
         {sidebar && <Sidebar tab={tab} />}

@@ -144,7 +144,6 @@ export type Dialog =
   | { type: "networkLocation" }
   | { type: "batchRename"; tab: number; items: Source[] }
   | { type: "compareFolders"; left: string; right: string }
-  | { type: "compareResults"; id: number; roots: readonly [PathKey, PathKey] }
   | { type: "sync"; token: number; plan: SyncPlan };
 
 export const tabs = signal<Tab[]>([]);
@@ -154,7 +153,10 @@ export const activeId = signal(0);
  * the folder history, workspace or cross-window folder handoff. */
 export type ComparisonTab = {
   id: number;
+  /** The two items compared: for folders, their roots. */
   files: [ComparedFile, ComparedFile];
+  /** The folder comparison it shows, instead of two files. */
+  folders?: { id: number; roots: readonly [PathKey, PathKey] };
   dirty: boolean;
   saving: boolean;
   discard: false | "tab" | "window";
@@ -172,10 +174,10 @@ export function selectTab(id: number) {
   });
 }
 
-export function openComparison(files: ComparisonTab["files"]) {
+export function openComparison(files: ComparisonTab["files"], folders?: ComparisonTab["folders"]) {
   const id = nextComparison--;
   batch(() => {
-    comparisons.value = [...comparisons.peek(), { id, files, dirty: false, saving: false, discard: false }];
+    comparisons.value = [...comparisons.peek(), { id, files, folders, dirty: false, saving: false, discard: false }];
     selectTab(id);
   });
 }
@@ -220,6 +222,12 @@ export type Comparing = {
   /** The job comparing, while it runs. */
   job: number | null;
   error: AppError | null;
+  /** Compared apart from the split view, as archives are: it shows only in its tab. */
+  detached?: boolean;
+  /** How long the last comparison took, in milliseconds. */
+  took?: number;
+  /** The archive each side is in, which a sync never changes. */
+  archives?: readonly [PathKey | null, PathKey | null];
 };
 export const comparing = signal<Comparing | null>(null);
 /** What the comparison says about the folder each pane shows, by tab. */

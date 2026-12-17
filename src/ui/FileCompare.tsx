@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { diffChars } from "diff";
 import { api, type ComparedFile, type EditableText } from "../api";
 import { exact, type Rules } from "../compareRules";
 import { refreshResults, showResults } from "../folderCompare";
-import { number } from "../format";
+import { bytes, dateTime, number } from "../format";
 import { errorText, t } from "../i18n";
 import { layout } from "../layout";
-import { differenceReport, lineRange, type Change, type Column } from "../lineCompare";
+import { counterpart, differenceReport, lineRange, type Change, type Column } from "../lineCompare";
 import { shortcut } from "../os";
 import { previewKind } from "../preview";
 import {
@@ -13,6 +14,8 @@ import {
 } from "../store";
 import { editorEncodingName, endingOf } from "../textEditing";
 import { Glyph } from "./Icon";
+import { openAt } from "./Menu";
+import type { Item } from "./commands";
 import { findByte, HexCompare } from "./HexCompare";
 import { TableCompare } from "./TableCompare";
 import { Pictures } from "./Pictures";
@@ -86,10 +89,12 @@ function CompareContent({ tab, reload }: Props & { reload: () => void }) {
   }, [binary]);
 
   const actions = <>
-    <button title={`${t("compareAgain")} (F5)`} aria-label={t("compareAgain")} class="icon" disabled={tab.dirty || tab.saving} onClick={reload}>
-      <Glyph name="refresh" />
+    <button title={`${t("compareAgain")} (F5)`} class="compare-tool" disabled={tab.dirty || tab.saving} onClick={reload}>
+      <Glyph name="refresh" /><span>{t("compareAgainShort")}</span>
     </button>
-    {comparing.value?.id != null && <button onClick={showResults}>{t("compareResults")}</button>}
+    {comparing.value?.id != null && <button class="compare-tool" onClick={showResults}>
+      <Glyph name="list" /><span>{t("compareResults")}</span>
+    </button>}
   </>;
   if (documents) return <TextCompare tab={tab} initial={documents} actions={actions} />;
   return <>
@@ -135,6 +140,24 @@ function ChangeList({ session, changes, at, jump }: {
   </div>;
 }
 
+const visibleSpace = (text: string) => text.replace(/ /g, "·").replace(/\t/g, "→");
+
+/** The first line of the current difference on both sides, character by character with spaces shown, as Beyond Compare's line detail. */
+function LineDetail({ lines }: { lines: [string | null, string | null] }) {
+  const [a, b] = lines;
+  const parts = a !== null && b !== null && a.length + b.length < 4000 ? diffChars(a, b) : null;
+  const side = (i: 0 | 1) => {
+    const text = lines[i];
+    if (text === null) return <span class="muted">—</span>;
+    if (!parts) return visibleSpace(text);
+    return parts.filter(p => i ? !p.removed : !p.added).map((p, n) =>
+      p.added || p.removed ? <mark key={n}>{visibleSpace(p.value)}</mark> : visibleSpace(p.value));
+  };
+  return <div class="compare-detail" aria-label={t("compareLineDetail")}>
+    {columns.map(i => <div key={i}><b aria-hidden="true">{i ? "⇦" : "⇨"}</b><code>{side(i)}¶</code></div>)}
+  </div>;
+}
+
 function TextCompare({ tab, initial, actions }: Props & { initial: [EditableText, EditableText]; actions: preact.ComponentChildren }) {
   const { id, files, saving, discard } = tab;
   const host = useRef<HTMLDivElement>(null);
@@ -144,7 +167,7 @@ function TextCompare({ tab, initial, actions }: Props & { initial: [EditableText
   const [rules, setRules] = useState<Rules>(exact);
   const [fold, setFold] = useState(false);
   const [symbols, setSymbols] = useState(false);
-  const [wrap, setWrap] = useState(false);
+  const [wrap, setWrap] = useState(true);
   const [alternate, setAlternate] = useState<"hex" | string[]>();
   const [list, setList] = useState(false);
   const [moves, setMoves] = useState(false);
@@ -154,6 +177,7 @@ function TextCompare({ tab, initial, actions }: Props & { initial: [EditableText
   const [index, setIndex] = useState(0);
   const [error, setError] = useState("");
   const [focus, setFocus] = useState<Column>(1);
+  const [caret, setCaret] = useState<{ side: Column; line: number; column: number } | null>(null);
   const current = useRef<Change[]>([]);
   const reveal = useRef(true);
   const locked = saving || !!discard;
@@ -181,6 +205,7 @@ function TextCompare({ tab, initial, actions }: Props & { initial: [EditableText
           setLimited(!!limit);
         },
         focus: setFocus,
+        cursor: (side, line, column) => setCaret({ side, line, column }),
         edit(flags) {
           setDirty(flags);
           patchComparison(id, { dirty: flags.some(Boolean) });
@@ -212,6 +237,22 @@ function TextCompare({ tab, initial, actions }: Props & { initial: [EditableText
     session?.highlight(change, reveal.current);
     reveal.current = false;
   }, [session, changes, visible, change, at]);
+
+  // The line at the cursor and the one beside it, or else the first line of the current difference.
+  const inside = !!caret && !!changes?.some(c => {
+    const [first, end] = lineRange(c, caret.side);
+    return first < caret.line && caret.line <= end;
+  });
+  const detail: [string | null, string | null] | null = !session ? null : caret && changes ? (() => {
+    const other = counterpart(changes, caret.side, caret.line);
+    const lines: [string | null, string | null] = [null, null];
+    lines[caret.side] = caret.line <= session.lines(caret.side) ? session.line(caret.side, caret.line) : null;
+    lines[caret.side ? 0 : 1] = other !== null && other >= 1 && other <= session.lines(caret.side ? 0 : 1) ? session.line(caret.side ? 0 : 1, other) : null;
+    return lines;
+  })() : change ? columns.map(i => {
+    const [first, end] = lineRange(change, i);
+    return first < end ? session.line(i, first + 1) : null;
+  }) as [string | null, string | null] : null;
 
   const save = async (i: Column) => {
     if (!session || !dirty[i] || locked) return;
@@ -258,6 +299,28 @@ function TextCompare({ tab, initial, actions }: Props & { initial: [EditableText
   const status = limited ? t("compareLimit") : !changes ? t("loading") : count ? t("comparePosition", number(at + 1), number(count))
     : changes.length ? t("noResults") : tab.dirty ? t("compareEquivalent") : saved[0].revision === saved[1].revision ? t("compareIdentical")
     : rules.ignoreCase || rules.blanks || rules.spaces !== "exact" ? t("compareEquivalent") : t("compareSameText");
+  const menu = (e: MouseEvent, items: Item[]) => {
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    openAt(box.left, box.bottom + 2, items, undefined, e.currentTarget as HTMLElement);
+  };
+  const spaces = (value: Rules["spaces"], key: "compareSpaces" | "compareTrim" | "compareNoSpaces"): Item =>
+    ({ label: t(key), checked: rules.spaces === value, run: () => setRules({ ...rules, spaces: value }) });
+  const ruleItems = (): Item[] => [
+    spaces("exact", "compareSpaces"), spaces("trim", "compareTrim"), spaces("all", "compareNoSpaces"),
+    { label: t("compareCase"), checked: rules.ignoreCase, line: true, run: () => setRules({ ...rules, ignoreCase: !rules.ignoreCase }) },
+    { label: t("compareBlank"), checked: rules.blanks, run: () => setRules({ ...rules, blanks: !rules.blanks }) },
+  ];
+  const viewItems = (): Item[] => [
+    { label: t("wrapLines"), checked: wrap, run: () => setWrap(!wrap) },
+    { label: t("textShowSymbols"), checked: symbols, run: () => setSymbols(!symbols) },
+    { label: t("compareMoves"), checked: moves, run: () => setMoves(!moves) },
+    { label: t("compareList"), checked: list, line: true, run: () => setList(!list) },
+  ];
+  const ruled = rules.ignoreCase || rules.blanks || rules.spaces !== "exact";
+  const newer = files[0].modified && files[1].modified && files[0].modified !== files[1].modified
+    ? (files[0].modified > files[1].modified ? 0 : 1) : -1;
+  const tool = (glyph: Parameters<typeof Glyph>[0]["name"], label: string, run: () => void, disabled = false, title = label) =>
+    <button class="compare-tool" title={title} disabled={disabled} onClick={run}><Glyph name={glyph} /><span>{label}</span></button>;
   return <>
     {alternate && <>
       <div class="comparison-tools">
@@ -269,60 +332,64 @@ function TextCompare({ tab, initial, actions }: Props & { initial: [EditableText
       {alternate === "hex" ? <ByteCompare files={files} images={false} /> : <TableCompare texts={alternate} files={files} />}
     </>}
     <div class={list ? "compare-text with-list" : "compare-text"} hidden={!!alternate}>
-      <div class="comparison-tools compare-navigation">
-        <button title="Shift+F7" class="standard" disabled={!count} onClick={() => go(-1)}>↑ {t("viewPrev")}</button>
-        <strong role="status">{status}</strong>
-        <button title="F7" class="standard" disabled={!count} onClick={() => go(1)}>{t("viewNext")} ↓</button>
+      <div class="compare-toolbar" role="toolbar" aria-label={t("compareFiles")}>
+        {tool("up", t("viewPrev"), () => go(-1), !count, `${t("viewPrev")} (Shift+F7)`)}
+        {tool("down", t("viewNext"), () => go(1), !count, `${t("viewNext")} (F7)`)}
+        <strong class="compare-status" role="status">{status}</strong>
+        <span class="compare-sep" />
+        <div class="segmented" role="group" aria-label={t("compareShowLines")}>
+          <button class="compare-tool" aria-pressed={!fold} onClick={() => setFold(false)}><Glyph name="list" /><span>{t("compareShowAll")}</span></button>
+          <button class="compare-tool" aria-pressed={fold} onClick={() => setFold(true)}><Glyph name="compact" /><span>{t("compareShowDiffs")}</span></button>
+        </div>
         <select aria-label={t("compareFilter")} value={filter} onChange={e => {
           reveal.current = true;
           setIndex(0);
           setFilter(e.currentTarget.value as Filter);
         }}>{filters.map((f, i) => <option value={f} key={f}>{t(f)} · {counts[i] ?? "…"}</option>)}</select>
-        <button disabled={tab.dirty || locked} onClick={() => setAlternate("hex")}>HEX</button>
+        <span class="compare-sep" />
+        <button class="compare-tool" aria-pressed={ruled} aria-haspopup="menu" onClick={e => menu(e, ruleItems())}>
+          <Glyph name="settings" /><span>{t("compareRules")} ▾</span>
+        </button>
+        <button class="compare-tool" aria-haspopup="menu" onClick={e => menu(e, viewItems())}>
+          <Glyph name="details" /><span>{t("view")} ▾</span>
+        </button>
+        {tool("textFile", "HEX", () => setAlternate("hex"), tab.dirty || locked)}
         {files.every(f => f.ext === "csv" || f.ext === "tsv") &&
-          <button class="standard" disabled={!session || locked} onClick={() => session && setAlternate(columns.map(session.text))}>{t("compareTable")}</button>}
-        <button aria-pressed={list} onClick={() => setList(!list)}>{t("compareList")}</button>
+          tool("details", t("compareTable"), () => session && setAlternate(columns.map(session.text)), !session || locked)}
         <span class="grow" />
-        <button disabled={!session || !count} onClick={() => {
+        {tool("copy", t("compareReport"), () => {
           if (session) void navigator.clipboard.writeText(differenceReport(files.map(pathOf), visible, session.line))
             .then(() => notify(t("viewCopied")), fail);
-        }}>{t("compareReport")}</button>
-        <button disabled={locked || !session} onClick={() => {
+        }, !session || !count)}
+        {tool("invert", t("compareSwap"), () => {
           session?.swap();
           setSaved([saved[1], saved[0]]);
           setFocus(focus ? 0 : 1);
           patchComparison(id, { files: [files[1], files[0]] });
-        }}>⇄ {t("compareSwap")}</button>
+        }, locked || !session)}
         {actions}
       </div>
-      <div class="comparison-tools compare-options">
-        <select aria-label={t("compareSpaces")} value={rules.spaces} onChange={e => setRules({ ...rules, spaces: e.currentTarget.value as Rules["spaces"] })}>
-          <option value="exact">{t("compareSpaces")}</option>
-          <option value="trim">{t("compareTrim")}</option>
-          <option value="all">{t("compareNoSpaces")}</option>
-        </select>
-        <label><input type="checkbox" checked={rules.ignoreCase} onChange={() => setRules({ ...rules, ignoreCase: !rules.ignoreCase })} />{t("compareCase")}</label>
-        <label><input type="checkbox" checked={rules.blanks} onChange={() => setRules({ ...rules, blanks: !rules.blanks })} />{t("compareBlank")}</label>
-        <label><input type="checkbox" checked={fold} onChange={() => setFold(!fold)} />{t("compareFold")}</label>
-        <label><input type="checkbox" checked={moves} onChange={() => setMoves(!moves)} />{t("compareMoves")}</label>
-        <label><input type="checkbox" checked={symbols} onChange={() => setSymbols(!symbols)} />{t("textShowSymbols")}</label>
-        <label><input type="checkbox" checked={wrap} onChange={() => setWrap(!wrap)} />{t("wrapLines")}</label>
-      </div>
-      <div class="comparison-names compare-heads">
+      <div class="compare-heads">
         {columns.map(i => <div key={i} class={focus === i ? "focused" : ""}>
-          <strong class="path" title={pathOf(files[i])}>{dirty[i] && "● "}{pathOf(files[i])}</strong>
-          <div class="comparison-tools">
-            <button class="standard" disabled={!change || locked} title={shortcut(i ? "Ctrl+Alt+→" : "Ctrl+Alt+←")}
-              onClick={() => merge(i)}>{t(i ? "compareCopyRight" : "compareCopyLeft")}</button>
-            <button disabled={!change || locked} onClick={() => merge(i, true)}>{t(i ? "compareAllRight" : "compareAllLeft", number(count))}</button>
-            <span class="grow" />
+          <div class="compare-path">
+            <strong class="path" title={pathOf(files[i])}>{dirty[i] && "● "}{pathOf(files[i])}</strong>
             <button class="icon" title={t("textFind")} aria-label={t("textFind")} onClick={() => session?.run(i, "actions.find")}><Glyph name="search" /></button>
             <button class="icon" disabled={locked} title={t("undo")} aria-label={t("undo")} onClick={() => session?.run(i, "undo")}><Glyph name="undo" /></button>
             <button class="icon" disabled={locked} title={t("redo")} aria-label={t("redo")} onClick={() => session?.run(i, "redo")}><Glyph name="redo" /></button>
             {dirty[i] && <button class="icon" disabled={locked} title={t("compareReset")} aria-label={t("compareReset")}
               onClick={() => session?.reset(i, saved[i].text)}><Glyph name="refresh" /></button>}
-            <button class={dirty[i] ? "primary" : "standard"} disabled={!dirty[i] || locked} title={shortcut("Ctrl+S")}
-              onClick={() => void save(i)}>{t(i ? "compareSaveRight" : "compareSaveLeft")}</button>
+            <button class={dirty[i] ? "icon primary" : "icon"} disabled={!dirty[i] || locked} title={`${t(i ? "compareSaveRight" : "compareSaveLeft")} (${shortcut("Ctrl+S")})`}
+              aria-label={t(i ? "compareSaveRight" : "compareSaveLeft")} onClick={() => void save(i)}><Glyph name="save" /></button>
+          </div>
+          <div class="compare-info">
+            {files[i].modified ? <span class={newer === i ? "newer" : ""}>{dateTime(files[i].modified)}</span> : null}
+            {files[i].bytes !== undefined && <span title={bytes(files[i].bytes!)}>{t("compareBytes", number(files[i].bytes!))}</span>}
+            <span>{editorEncodingName(saved[i].encoding)}</span>
+            {endings[i] && <span>{endings[i] === "mixed" ? t("previewEndingMixed") : endings[i]}</span>}
+            <span>{number(session?.lines(i) ?? 0)} {t("textLines")}</span>
+            <span class="grow" />
+            <button class="link" disabled={!change || locked} title={shortcut(i ? "Ctrl+Alt+→" : "Ctrl+Alt+←")}
+              onClick={() => merge(i, true)}>{t(i ? "compareAllRight" : "compareAllLeft", number(count))}</button>
           </div>
         </div>)}
       </div>
@@ -330,9 +397,11 @@ function TextCompare({ tab, initial, actions }: Props & { initial: [EditableText
         <div class="text-editor-host" ref={host} />
         {list && session && <ChangeList session={session} changes={visible} at={at} jump={n => go(n - at)} />}
       </div>
-      <div class="comparison-names compare-footer">
-        {columns.map(i => <small key={i}>{editorEncodingName(saved[i].encoding)} · {number(session?.lines(i) ?? 0)} {t("textLines")}
-          {endings[i] && " · "}{endings[i] === "mixed" ? t("previewEndingMixed") : endings[i]}</small>)}
+      {session && detail && <LineDetail lines={detail} />}
+      <div class="compare-statusbar" role="status">
+        <span>{t("compareSections", number(changes?.length ?? 0))}</span>
+        {caret && <span class={inside ? "differs" : ""}>{t(inside ? "compareLineDiffers" : "compareLineSame")}</span>}
+        {caret && <span>{t(caret.side ? "compareRightAt" : "compareLeftAt", number(caret.line), number(caret.column))}</span>}
       </div>
     </div>
     {error && <span class="warning" role="alert">{error}</span>}

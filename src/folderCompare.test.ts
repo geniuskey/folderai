@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
-import type { Row, CompareView, SyncPlan, SyncStep } from "./api";
+import type { CompareEntry, CompareRows, CompareState, CompareView, Row, SyncPlan, SyncStep } from "./api";
 import { activeId, closeTab, comparisonId, comparisons, comparing, confirmWindowClose, cycleTab, dialog, guardWindow, openComparison, panes, patch, patchComparison, selectTab, tabs, type Tab } from "./store";
-import { chooseFolders, compareContents, comparePair, comparePaths, compareSelection, refreshResults, toggleCompare, firstChoices, markOf, picksOf, syncTotals } from "./folderCompare";
+import { chooseFolders, compareContents, comparePair, comparePaths, compareSelection, refreshResults, toggleCompare, firstChoices, followCompare, changeRoots, nameFilter, parentPath, lineUp, markOf, picksOf, syncTotals } from "./folderCompare";
 
 const step = (path: string, action: SyncStep["action"], to: SyncStep["to"], sizes: SyncStep["sizes"], conflict = false): SyncStep =>
   ({ path, folder: false, action, to, sizes, conflict });
@@ -192,7 +192,9 @@ describe("comparing the selected pair", () => {
       dialog.value = null;
       await compareContents(tabs.peek()[1]);
       expect(compare).toHaveBeenLastCalledWith(1, "/1", "/2", { by: "content", ignoreHour: true });
-      expect(dialog.peek()).toEqual({ type: "compareResults", id: 2, roots: ["/1", "/2"] });
+      expect(dialog.peek()).toBeNull();
+      expect(comparisons.peek()[0].folders).toEqual({ id: 2, roots: ["/1", "/2"] });
+      expect(comparisonId.peek()).toBe(comparisons.peek()[0].id);
     } finally {
       layout.value = previous;
     }
@@ -217,9 +219,40 @@ describe("comparing the selected pair", () => {
       const folder = (path: string) => ({ path, kind: "dir", folder: true }) as Row;
       await comparePair(folder("/parent/a"), folder("/parent/b"));
       expect(compare).toHaveBeenCalledWith(1, "/parent/a", "/parent/b", { by: "content", ignoreHour: false });
-      expect(dialog.peek()).toEqual({ type: "compareResults", id: 2, roots: ["/parent/a", "/parent/b"] });
+      expect(comparisons.peek()[0].folders).toEqual({ id: 2, roots: ["/parent/a", "/parent/b"] });
+      expect(comparisons.peek()[0].files.map(f => f.name)).toEqual(["a", "b"]);
     } finally {
       layout.value = previous;
+    }
+  });
+
+  it("compares an archive with a folder in a tab of its own, which ends the comparison when closed", async () => {
+    vi.stubGlobal("window", { setInterval });
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+    vi.spyOn(api, "agentStart").mockResolvedValue(1);
+    vi.spyOn(api, "compareRelease").mockResolvedValue(undefined);
+    const compare = vi.spyOn(api, "compareFolders").mockResolvedValue({
+      id: 2, summary: { leftOnly: 1, rightOnly: 0, leftNewer: 0, rightNewer: 0, same: 0, differs: 0, skipped: 0 }, archives: ["/a/pack.zip", null],
+    });
+    const stop = followCompare();
+    try {
+      await comparePair({ path: "/a/pack.zip", kind: "file", folder: false } as Row, { path: "/b", kind: "dir", folder: true } as Row);
+      expect(compare).toHaveBeenCalledWith(1, "/a/pack.zip", "/b", { by: "content", ignoreHour: false });
+      expect(panes.peek()).toBeNull();
+      expect(comparisons.peek().map(x => [x.folders, x.files[0].name])).toEqual([[{ id: 2, roots: ["/a/pack.zip", "/b"] }, "pack.zip"]]);
+      expect(comparing.peek()?.archives).toEqual(["/a/pack.zip", null]);
+
+      // Another path, here a folder in the archive, is compared in the same tab.
+      vi.spyOn(api, "compareRoots").mockImplementation(async (l, r) => [l, r]);
+      compare.mockResolvedValue({ ...await compare.mock.results[0].value, id: 3 });
+      const tabId = comparisons.peek()[0].id;
+      await changeRoots("/a/pack.zip/docs", "/b");
+      expect(compare).toHaveBeenLastCalledWith(1, "/a/pack.zip/docs", "/b", { by: "content", ignoreHour: false });
+      expect(comparisons.peek().map(x => [x.id, x.folders, x.files[0].name])).toEqual([[tabId, { id: 3, roots: ["/a/pack.zip/docs", "/b"] }, "docs"]]);
+      closeTab(comparisons.peek()[0].id);
+      expect(comparing.peek()).toBeNull();
+    } finally {
+      stop();
     }
   });
 
@@ -230,7 +263,7 @@ describe("comparing the selected pair", () => {
     const options = { by: "content", ignoreHour: false } as const;
     const roots = ["/a", "/b"] as const;
     comparing.value = { id: 7, roots, options, job: null, summary: null, error: null, mirror: false, differencesOnly: false };
-    dialog.value = { type: "compareResults", id: 7, roots };
+    openComparison([{ path: "/a", name: "a", ext: "", modified: null }, { path: "/b", name: "b", ext: "", modified: null }], { id: 7, roots });
     vi.spyOn(api, "compareRelease").mockResolvedValue(undefined);
     vi.spyOn(api, "agentStart").mockResolvedValue(8);
     const compare = vi.spyOn(api, "compareFolders").mockResolvedValue({
@@ -238,6 +271,98 @@ describe("comparing the selected pair", () => {
     });
     await refreshResults();
     expect(compare).toHaveBeenCalledWith(8, "/a", "/b", options);
-    expect(dialog.peek()).toEqual({ type: "compareResults", id: 9, roots });
+    expect(comparisons.peek().map(x => x.folders)).toEqual([{ id: 9, roots }]);
+  });
+});
+
+const item = (name: string, folder = false) => ({ name, folder, size: folder ? null : 1, modified: 0, online: false });
+
+const entry = (name: string, state: CompareState, opts: { folder?: boolean; sub?: number; side?: "left" | "right" } = {}): CompareEntry => {
+  const it = item(name, opts.folder);
+  return {
+    items: opts.side === "left" ? [it, null] : opts.side === "right" ? [null, it] : [it, { ...it }],
+    state, sub: opts.sub ?? null, at: [0, 0],
+  };
+};
+const names = (lines: { entry: CompareEntry }[]) => lines.map((l) => (l.entry.items[0] ?? l.entry.items[1])!.name);
+
+describe("lining up a comparison", () => {
+  it("puts folders first, then names in natural order regardless of case", () => {
+    const rows = new Map<number, CompareRows>([[0, {
+      paths: ["C:\\a", "D:\\b"],
+      entries: [
+        entry("file10", "same"), entry("File2", "same"), entry("zeta", "same", { folder: true }),
+        entry("alpha", "same", { folder: true }), entry("file1", "same"),
+      ],
+    }]]);
+    const { lines, missing } = lineUp(rows, new Set(), "all");
+    expect(names(lines)).toEqual(["alpha", "zeta", "file1", "File2", "file10"]);
+    expect(lines.every((l) => l.depth === 0 && !l.open)).toBe(true);
+    expect(lines.map((l) => l.key)).toEqual(["alpha", "zeta", "file1", "file2", "file10"]);
+    expect(missing).toEqual([]);
+  });
+
+  it("lists an open folder's items below it, one level deeper", () => {
+    const rows = new Map<number, CompareRows>([
+      [0, { paths: ["/home/a", "/home/b"], entries: [entry("Src", "inside", { folder: true, sub: 1 }), entry("z.txt", "same")] }],
+      [1, { paths: ["/home/a/Src", "/home/b/Src"], entries: [entry("Lib", "same", { folder: true, sub: 2 }), entry("main.rs", "differs")] }],
+    ]);
+    const { lines, missing } = lineUp(rows, new Set(["src", "src/lib"]), "all");
+    expect(lines.map((l) => [l.key, l.depth, l.open])).toEqual([
+      ["src", 0, true], ["src/lib", 1, true], ["src/main.rs", 1, false], ["z.txt", 0, false],
+    ]);
+    expect(missing).toEqual([2]);
+    expect(lineUp(rows, new Set(), "all").lines.map((l) => l.key)).toEqual(["src", "z.txt"]);
+  });
+
+  it("joins each side's path with that path's own separator, and none where the item is missing", () => {
+    const rows = new Map<number, CompareRows>([[0, {
+      paths: ["C:\\a", "/home/a"],
+      entries: [entry("both.txt", "same"), entry("left.txt", "leftOnly", { side: "left" }), entry("right.txt", "rightOnly", { side: "right" })],
+    }]]);
+    expect(lineUp(rows, new Set(), "all").lines.map((l) => l.paths)).toEqual([
+      ["C:\\a\\both.txt", "/home/a/both.txt"],
+      ["C:\\a\\left.txt", null],
+      [null, "/home/a/right.txt"],
+    ]);
+    const root = new Map<number, CompareRows>([[0, { paths: ["C:\\", "/"], entries: [entry("x", "same")] }]]);
+    expect(lineUp(root, new Set(), "all").lines[0].paths).toEqual(["C:\\x", "/x"]);
+  });
+
+  it("shows the rows each filter asks for", () => {
+    const rows = new Map<number, CompareRows>([[0, {
+      paths: ["/a", "/b"],
+      entries: [
+        entry("same.txt", "same"), entry("differs.txt", "differs"), entry("newer.txt", "leftNewer"),
+        entry("left.txt", "leftOnly", { side: "left" }), entry("right.txt", "rightOnly", { side: "right" }),
+        entry("inner", "inside", { folder: true, sub: 1 }), entry("twin", "same", { folder: true, sub: 2 }),
+      ],
+    }]]);
+    const shown = (filter: LinedFilter) => names(lineUp(rows, new Set(), filter).lines);
+    expect(shown("all")).toEqual(["inner", "twin", "differs.txt", "left.txt", "newer.txt", "right.txt", "same.txt"]);
+    expect(shown("differences")).toEqual(["inner", "differs.txt", "left.txt", "newer.txt", "right.txt"]);
+    expect(shown("same")).toEqual(["inner", "twin", "same.txt"]);
+    expect(shown("orphans")).toEqual(["inner", "left.txt", "right.txt"]);
+  });
+});
+
+describe("filtering and moving up the roots", () => {
+  it("picks files by pattern and leaves out what starts with a minus, folders included", () => {
+    expect(nameFilter("")).toBeNull();
+    expect(nameFilter("*.*")).toBeNull();
+    const pass = nameFilter("*.ts; *.MD -node_modules, -*.test.ts")!;
+    expect(["a.ts", "README.md", "a.test.ts", "b.js"].map(n => pass(n, false))).toEqual([true, true, false, false]);
+    expect(pass("src", true)).toBe(true);
+    expect(pass("node_modules", true)).toBe(false);
+    expect(nameFilter("file?.txt")!("file1.txt", false)).toBe(true);
+    expect(nameFilter("a+b.txt")!("a+b.txt", false)).toBe(true);
+  });
+
+  it("goes up to the folder or archive that holds a root, and stops at the drive", () => {
+    expect(parentPath("C:\\x\\pack.zip\\src")).toBe("C:\\x\\pack.zip");
+    expect(parentPath("C:\\x\\pack.zip")).toBe("C:\\x");
+    expect(parentPath("C:\\x\\")).toBe("C:\\");
+    expect(parentPath("C:\\")).toBe("C:\\");
+    expect(parentPath("/home/a/b")).toBe("/home/a");
   });
 });

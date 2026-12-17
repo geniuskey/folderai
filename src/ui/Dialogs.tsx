@@ -9,7 +9,6 @@ import type {
 } from "../api";
 import { Modal } from "./Modal";
 import { FolderPicker } from "./FolderPicker";
-import { FolderResults } from "./CompareResults";
 import { confirmSync, firstChoices, picksOf, syncTotals } from "../folderCompare";
 import { bytes, dateTime, number } from "../format";
 import { errorText, t } from "../i18n";
@@ -56,8 +55,6 @@ export function Dialogs() {
       return <BatchRenameDialog d={d} />;
     case "compareFolders":
       return <FolderPicker initial={d} close={close} />;
-    case "compareResults":
-      return <FolderResults key={d.id} id={d.id} roots={d.roots} close={close} />;
     case "sync":
       return <SyncDialog token={d.token} plan={d.plan} />;
   }

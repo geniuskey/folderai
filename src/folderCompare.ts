@@ -1,11 +1,13 @@
-import { effect, signal } from "@preact/signals";
+import { batch, effect, signal } from "@preact/signals";
 import { api } from "./api";
-import type { CompareMark, CompareOptions, CompareView, PathKey, Row, Side, SyncAction, SyncDirection, SyncPick, SyncPlan } from "./api";
+import type {
+  ComparedFile, CompareEntry, CompareMark, CompareOptions, CompareRows, CompareView, PathKey, Row, Side, SyncAction, SyncDirection, SyncPick, SyncPlan,
+} from "./api";
 import { t } from "./i18n";
 import { selectedRows } from "./selectedRows";
 import { showSplit } from "./split";
 import {
-  activeId, asError, busy, compareViews, comparing, dialog, fail, finish, getTab, inFolder, navigate, notify, openComparison, panes, reload, tabs, track, working,
+  activeId, asError, busy, closeComparison, compareViews, comparing, comparisons, dialog, fail, finish, getTab, inFolder, navigate, notify, openComparison, panes, patchComparison, reload, selectTab, tabs, track, working,
 } from "./store";
 import type { Comparing, Tab } from "./store";
 
@@ -64,9 +66,9 @@ function relist(ids: readonly number[] = panes.peek() ?? []) {
 /** Refresh the original roots after saving, even when browsing a subfolder. */
 async function compare(original?: Comparing["roots"]) {
   const now = comparing.peek();
-  const ids = panes.peek();
-  if (!now || !ids) return;
-  const [left, right] = ids.map(getTab);
+  const ids = now?.detached ? null : panes.peek();
+  if (!now || (!ids && !now.detached)) return;
+  const [left, right] = ids?.map(getTab) ?? [];
   release(now);
   compareViews.value = new Map();
   const roots = original ?? (left && right && inFolder(left) && inFolder(right) ? [left.path, right.path] as const : null);
@@ -75,42 +77,95 @@ async function compare(original?: Comparing["roots"]) {
     return;
   }
   const job = await api.agentStart();
-  if (!comparing.peek() || panes.peek() !== ids) return;
+  if (!comparing.peek() || (!now.detached && panes.peek() !== ids)) return;
   comparing.value = { ...now, id: null, roots: null, summary: null, job, error: null };
+  const started = Date.now();
   try {
-    const { id, summary } = await track(job, "compare", () => api.compareFolders(job, roots[0], roots[1], now.options));
+    const { id, summary, archives } = await track(job, "compare", () => api.compareFolders(job, roots[0], roots[1], now.options));
     if (comparing.peek()?.job !== job) return void api.compareRelease(id);
-    update({ id, summary, roots, job: null });
+    batch(() => {
+      update({ id, summary, roots, archives, job: null, took: Date.now() - started });
+      const shown = comparisons.peek().find((x) => x.folders);
+      if (now.detached) showResults();
+      else if (shown) patchComparison(shown.id, { folders: { id, roots } });
+    });
     if (comparing.peek()?.differencesOnly) relist();
   } catch (e) {
     const error = asError(e);
-    if (comparing.peek()?.job === job) update({ job: null, error: error.code === "cancelled" ? null : error });
+    if (comparing.peek()?.job !== job) return;
+    update({ job: null, error: error.code === "cancelled" ? null : error, ...(now.detached ? { roots } : {}) });
+    // Without the split view there is nowhere else to tell. A stopped one keeps its tab, to compare again.
+    if (now.detached && error.code !== "cancelled") {
+      stopCompare();
+      fail(e);
+    }
   }
 }
 
 export const compareNow = () => working(compare);
 
+const asCompared = (path: PathKey) => ({ path, name: path.split(/[\\/]/).filter(Boolean).at(-1) ?? path, ext: "", modified: null });
+
+/** The comparison as both folders lined up, in a tab of its own. */
 export function showResults() {
   const now = comparing.peek();
-  if (now?.id != null && now.roots && !dialog.peek()) dialog.value = { type: "compareResults", id: now.id, roots: now.roots };
+  if (now?.id == null || !now.roots) return;
+  const folders = { id: now.id, roots: now.roots };
+  const files = [asCompared(now.roots[0]), asCompared(now.roots[1])] as [ComparedFile, ComparedFile];
+  const shown = comparisons.peek().find((x) => x.folders);
+  if (!shown) return openComparison(files, folders);
+  patchComparison(shown.id, { folders, files });
+  selectTab(shown.id);
 }
 
-export async function refreshResults(by?: CompareOptions["by"]) {
+/**
+ * Compares other folders or archives in the same tab: the panes go along to
+ * folders, and an archive, which no pane can show, leaves them behind.
+ */
+export async function changeRoots(left: string, right: string) {
   const now = comparing.peek();
-  const reopen = dialog.peek()?.type === "compareResults";
-  if (reopen) dialog.value = null;
-  if (!now?.roots) return;
-  if (by) saveOptions({ ...now.options, by });
-  await working(() => compare(now.roots));
-  if (reopen) showResults();
+  if (!now || busy.peek() || dialog.peek()) return;
+  let roots: readonly [PathKey, PathKey];
+  try {
+    roots = await api.compareRoots(left, right);
+  } catch (e) {
+    return fail(e);
+  }
+  const ids = panes.peek();
+  const detached = now.detached || !ids || isArchive(roots[0]) || isArchive(roots[1]);
+  if (detached) {
+    const views = [...compareViews.peek().keys()];
+    release(comparing.peek()!);
+    comparing.value = { ...comparing.peek()!, id: null, detached: true };
+    compareViews.value = new Map();
+    if (now.differencesOnly) relist(views);
+  } else {
+    await Promise.all(roots.map((path, i) => {
+      const tab = getTab(ids[i]);
+      if (tab && (tab.path !== path || tab.query)) return navigate(tab.id, path);
+    }));
+    if (panes.peek() !== ids) return;
+  }
+  await working(() => compare(roots));
 }
 
-async function startCompare(by: CompareOptions["by"] = "content") {
+export async function refreshResults(options?: Partial<CompareOptions>) {
+  const now = comparing.peek();
+  if (!now?.roots) return;
+  if (options) saveOptions({ ...now.options, ...options });
+  await working(() => compare(now.roots));
+}
+
+async function startCompare(by: CompareOptions["by"] = "content", detached?: readonly [PathKey, PathKey]) {
   comparing.value = {
     id: null, roots: null, summary: null, options: savedOptions(by), differencesOnly: false, mirror: false, job: null, error: null,
+    detached: !!detached,
   };
-  await compareNow();
+  await working(() => compare(detached));
 }
+
+/** A ZIP, 7z or RAR file, which compares like a folder but is never synced. */
+export const isArchive = (path: string) => /\.(zip|7z|rar)([\\/]|$)/i.test(path);
 
 export function stopCompare() {
   const now = comparing.peek();
@@ -121,6 +176,7 @@ export function stopCompare() {
   const shown = [...new Set([...compareViews.peek().keys(), ...(panes.peek() ?? [])])];
   comparing.value = null;
   compareViews.value = new Map();
+  for (const x of comparisons.peek()) if (x.folders) closeComparison(x.id);
   if (now.differencesOnly) relist(shown);
 }
 
@@ -172,11 +228,17 @@ export async function compareWith(path: PathKey) {
 export const compareFirst = signal<Row | null>(null);
 
 export async function comparePair(left: Row, right: Row) {
+  const folderLike = (row: Row) => row.folder || (row.kind === "file" && isArchive(row.path));
+  if (left.path !== right.path && (isArchive(left.path) || isArchive(right.path)) && folderLike(left) && folderLike(right)) {
+    if (left.cloud === "online" || right.cloud === "online") return notify(t("compareLocal"));
+    return comparePaths(left.path, right.path);
+  }
   if (left.path === right.path || left.kind !== right.kind || left.kind === "link") return notify(t("comparePickPair"));
   if (left.cloud === "online" || right.cloud === "online") return notify(t("compareLocal"));
   if (dialog.peek()) return;
   if (!left.folder) {
-    openComparison([left, right]);
+    const file = (row: Row) => ({ ...row, bytes: row.size?.state === "known" ? row.size.bytes : undefined });
+    openComparison([file(left), file(right)]);
     return;
   }
   await comparePaths(left.path, right.path);
@@ -185,6 +247,8 @@ export async function comparePair(left: Row, right: Row) {
 export async function comparePaths(left: PathKey, right: PathKey, by: CompareOptions["by"] = "content") {
   if (busy.peek() || dialog.peek()) return;
   stopCompare();
+  // An archive has no pane to show it in: the comparison is only a tab.
+  if (isArchive(left) || isArchive(right)) return startCompare(by, [left, right]);
   const ids = await showSplit();
   if (!ids) return;
   await Promise.all([left, right].map((path, i) => {
@@ -252,12 +316,13 @@ export async function compareSelection(tab: Tab) {
   }
 }
 
-/** Shows what a sync would do. Nothing runs until the user confirms it. */
-export const askSync = (direction: SyncDirection) =>
+/** Shows what a sync would do, of everything or of the items at `only`. Nothing runs until the user confirms it. */
+export const askSync = (direction: SyncDirection, only: [number, number][] | null = null) =>
   working(async () => {
     const now = comparing.peek();
     if (now?.id === null || now?.id === undefined) return;
-    const { token, plan } = await api.planSync(now.id, direction, now.mirror && direction !== "both");
+    if (now.archives?.some(Boolean)) return notify(t("compareArchiveReadOnly"));
+    const { token, plan } = await api.planSync(now.id, direction, now.mirror && direction !== "both", only);
     if (plan.steps.length) {
       dialog.value = { type: "sync", token, plan };
       return;
@@ -271,7 +336,7 @@ export function confirmSync(token: number, picks: SyncPick[]) {
   return working(async () => {
     const report = await track(token, "sync", () => api.runSync(token, picks));
     await finish(activeId.peek(), report, null);
-    await compare();
+    await compare(comparing.peek()?.roots ?? undefined);
   });
 }
 
@@ -298,6 +363,11 @@ export function followCompare() {
     const now = comparing.value;
     const ids = panes.value;
     const all = tabs.value;
+    if (now?.detached) {
+      // It lasts as long as its tab.
+      if (now.id !== null && now.job === null && !comparisons.value.some((x) => x.folders)) stopCompare();
+      return;
+    }
     if (!ids) {
       if (now) stopCompare();
       return;
@@ -323,4 +393,68 @@ export function followCompare() {
       void shown(id, tab.path, now.id, before?.startsWith(`${now.id}:`) ?? false);
     }
   });
+}
+
+export type LinedFilter = "all" | "differences" | "same" | "orphans";
+/** A row of the lined-up folders: `key` is its path below the roots in lower case. */
+export type Lined = { entry: CompareEntry; depth: number; key: string; open: boolean; paths: [PathKey | null, PathKey | null] };
+
+export const entryName = (entry: CompareEntry) => (entry.items[0] ?? entry.items[1])!.name;
+const isFolder = (entry: CompareEntry) => entry.items.some((item) => item?.folder);
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const join = (dir: PathKey, name: string) => dir + (/[\\/]$/.test(dir) ? "" : dir.includes("/") && !dir.includes("\\") ? "/" : "\\") + name;
+
+function shows(entry: CompareEntry, filter: LinedFilter) {
+  switch (filter) {
+    case "all": return true;
+    case "differences": return entry.state !== "same";
+    case "same": return entry.state === "same" || entry.sub !== null;
+    case "orphans": return entry.state === "leftOnly" || entry.state === "rightOnly" || entry.state === "inside";
+  }
+}
+
+/** Both folders as one list: folders first, each open one followed by what is in it, and the folders still to load. */
+/**
+ * Names to show, as Beyond Compare's filters: patterns like `*.ts` split by
+ * `;`, commas or spaces pick the files, and those starting with `-` leave out
+ * files and folders. Nothing to filter by gives null.
+ */
+export function nameFilter(text: string): ((name: string, folder: boolean) => boolean) | null {
+  const regex = (glob: string) =>
+    new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "i");
+  const parts = text.split(/[;,\s]+/).filter((p) => p && p !== "*.*" && p !== "*");
+  const out = parts.filter((p) => p.startsWith("-") && p.length > 1).map((p) => regex(p.slice(1)));
+  const only = parts.filter((p) => !p.startsWith("-")).map(regex);
+  if (!out.length && !only.length) return null;
+  return (name, folder) => !out.some((r) => r.test(name)) && (folder || !only.length || only.some((r) => r.test(name)));
+}
+
+/** The folder or archive that holds `path`, as typed. */
+export const parentPath = (path: string) => {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  const at = Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/"));
+  return at <= 0 ? path : trimmed.slice(0, at) + (/^[a-z]:$/i.test(trimmed.slice(0, at)) ? "\\" : "");
+};
+
+export function lineUp(
+  rows: ReadonlyMap<number, CompareRows>, open: ReadonlySet<string>, filter: LinedFilter,
+  pass: ((name: string, folder: boolean) => boolean) | null = null,
+) {
+  const lines: Lined[] = [];
+  const missing: number[] = [];
+  const walk = (folder: number, depth: number, prefix: string) => {
+    const listed = rows.get(folder);
+    if (!listed) return void missing.push(folder);
+    const entries = listed.entries.filter((e) => shows(e, filter) && (!pass || pass(entryName(e), isFolder(e))))
+      .sort((a, b) => Number(isFolder(b)) - Number(isFolder(a)) || collator.compare(entryName(a), entryName(b)));
+    for (const entry of entries) {
+      const key = prefix + entryName(entry).toLowerCase();
+      const opened = entry.sub !== null && open.has(key);
+      const paths = entry.items.map((item, i) => item && join(listed.paths[i], item.name)) as Lined["paths"];
+      lines.push({ entry, depth, key, open: opened, paths });
+      if (opened) walk(entry.sub!, depth + 1, key + "/");
+    }
+  };
+  walk(0, 0, "");
+  return { lines, missing };
 }

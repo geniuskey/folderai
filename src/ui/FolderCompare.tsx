@@ -22,17 +22,15 @@ export function CompareBadge({ mark }: { mark: CompareMark }) {
 
 function Counts({ now }: { now: Comparing }) {
   const s = now.summary!;
-  const parts: [string, number, CompareMark][] = [
-    [t("compareLeftOnly"), s.leftOnly, "here"], [t("compareRightOnly"), s.rightOnly, "here"],
-    [t("compareLeftNewer"), s.leftNewer, "newer"], [t("compareRightNewer"), s.rightNewer, "newer"],
-    [t("compare_differs"), s.differs, "differs"], [t("compare_same"), s.same, "same"], [t("compare_skipped"), s.skipped, "skipped"],
+  const parts: [string, number, string][] = [
+    [t("compare_differs"), s.differs, "differs"], [t("compareLeftNewer"), s.leftNewer, "newer"], [t("compareRightNewer"), s.rightNewer, "newer"],
+    [t("compareLeftOnly"), s.leftOnly, "orphan"], [t("compareRightOnly"), s.rightOnly, "orphan"],
+    [t("compare_same"), s.same, "same"], [t("compare_skipped"), s.skipped, "skipped"],
   ];
   const shown = parts.filter(([, n], i) => n > 0 || i === 5);
   return (
-    <span class="compare-counts" role="status">
-      {shown.map(([label, n, mark]) => (
-        <span key={label} class={`compare-count ${mark}`}>{label} {number(n)}</span>
-      ))}
+    <span class="compare-counts fr-counts" role="status">
+      {shown.map(([label, n, tone]) => <span key={label} class={tone}>{label} {number(n)}</span>)}
     </span>
   );
 }
@@ -45,9 +43,8 @@ export function CompareBar() {
   const inStep = now.id !== null && ids.every((id) => compareViews.value.has(id));
   const idle = !busy.value && !job.value;
   const sync = (direction: SyncDirection, glyph: GlyphName, label: string) => (
-    <button class="icon named" title={label} disabled={!inStep || !idle} onClick={() => void askSync(direction)}>
+    <button class="icon" title={label} aria-label={label} disabled={!inStep || !idle} onClick={() => void askSync(direction)}>
       <Glyph name={glyph} />
-      <span class="text">{label}</span>
     </button>
   );
   const nested = now.error?.code === "intoItself" || now.error?.code === "notADirectory";

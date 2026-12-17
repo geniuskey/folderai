@@ -324,13 +324,13 @@ export function TabBar() {
             </div>
           );
         })}
-        {comparisons.value.map(({ id, files, dirty }) => {
+        {comparisons.value.map(({ id, files, dirty, folders }) => {
           const title = files.map(f => f.path.startsWith("\0") ? f.name : f.path).join(" ↔ ");
           const on = selectedTabId.value === id;
           return <div key={id} data-id={id} class={`tab comparison-tab${on ? " on" : ""}`}>
             <button role="tab" aria-selected={on} title={title} onClick={() => selectTab(id)}
               onMouseDown={e => e.button === 1 && e.preventDefault()} onAuxClick={e => e.button === 1 && closeTab(id)}>
-              <Glyph name="compare" />
+              <Glyph name={folders ? "folder" : "compare"} />
               <span class="text">{dirty && "● "}{files[0].name} ↔ {files[1].name}</span>
             </button>
             <button class="close" aria-label={t("closeTab")} title={`${t("closeTab")} (${shortcut("Ctrl+W")})`} onClick={() => closeTab(id)}>

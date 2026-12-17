@@ -429,7 +429,14 @@ export type CompareSummary = {
 export type Side = "left" | "right";
 /** How an item compares, from the side that shows it. `here` is not on the other side. */
 export type CompareMark = "here" | "newer" | "older" | "same" | "differs" | "inside" | "skipped";
-export type ComparedFile = Pick<Row, "path" | "name" | "ext" | "modified">;
+/** `bytes` when the opener knew the size. */
+export type ComparedFile = Pick<Row, "path" | "name" | "ext" | "modified"> & { bytes?: number };
+export type CompareState = keyof CompareSummary | "inside";
+/** For a folder, `size` is all files below it, and only for one that is on one side. */
+export type CompareItem = { name: string; folder: boolean; size: number | null; modified: number | null; online: boolean };
+/** `sub` is the folder to list below a pair of folders; `at` names it to sync only some items. */
+export type CompareEntry = { items: [CompareItem | null, CompareItem | null]; state: CompareState; sub: number | null; at: [number, number] };
+export type CompareRows = { paths: [PathKey, PathKey]; entries: CompareEntry[] };
 export type ResultItem = Pick<Row, "path" | "kind" | "modified"> & { relative: string; size: number; online: boolean };
 export type CompareResults = {
   total: number;
@@ -806,7 +813,7 @@ export const api = {
   /** `job` comes from `agentStart`, and can be followed and cancelled like any other. */
   compareRoots: (left: string, right: string) => invoke<[PathKey, PathKey]>("compare_roots", { left, right }),
   compareFolders: (job: number, left: PathKey, right: PathKey, options: CompareOptions) =>
-    invoke<{ id: number; summary: CompareSummary }>("compare_folders", { job, left, right, options }),
+    invoke<{ id: number; summary: CompareSummary; archives: [PathKey | null, PathKey | null] }>("compare_folders", { job, left, right, options }),
   /** Null for a folder that is not on both sides of the comparison. */
   compareView: (id: number, path: PathKey) => invoke<CompareView | null>("compare_view", { id, path }),
   compareResults: (id: number, filter: { state: keyof CompareSummary | null; differences: boolean; query: string; offset: number }) =>
@@ -814,8 +821,10 @@ export const api = {
   compareBytes: (job: number, left: PathKey, right: PathKey, start = 0, reverse = false) =>
     invoke<number | null>("compare_bytes", { job, left, right, start, reverse }),
   compareRelease: (id: number) => invoke<void>("compare_release", { id }),
-  planSync: (id: number, direction: SyncDirection, mirror: boolean) =>
-    invoke<{ token: number; plan: SyncPlan }>("plan_sync", { id, direction, mirror }),
+  compareRows: (id: number, folder: number) => invoke<CompareRows | null>("compare_rows", { id, folder }),
+  /** With `only`, just those items and what is below them. */
+  planSync: (id: number, direction: SyncDirection, mirror: boolean, only: [number, number][] | null = null) =>
+    invoke<{ token: number; plan: SyncPlan }>("plan_sync", { id, direction, mirror, only }),
   runSync: (token: number, picks: SyncPick[]) => invoke<Report>("run_sync", { token, picks }),
   /** With `from`, the trail has only the events after that many. */
   jobStatus: (job: number, from?: number) => invoke<Status | null>("job_status", { job, from }),

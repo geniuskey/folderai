@@ -1582,6 +1582,8 @@ async fn history_run(app: State<'_, Shared>, id: u64, redo: bool) -> Result<Repo
 struct Compared {
     id: u64,
     summary: folder_sync::Summary,
+    /// The archive each side is in, which a sync never changes.
+    archives: [Option<PathKey>; 2],
 }
 
 /// Check both typed paths before changing either pane.
@@ -1612,7 +1614,7 @@ async fn compare_folders(
     pool(app, move |app| {
         let shown = lock(&app.settings).shown();
         let comparison = app.job(job, |progress| folder_sync::compare(&left.0, &right.0, options, shown, progress))?;
-        let compared = Compared { id: app.id(), summary: comparison.summary.clone() };
+        let compared = Compared { id: app.id(), summary: comparison.summary.clone(), archives: comparison.archives() };
         lock(&app.comparisons).insert(compared.id, Arc::new(comparison));
         app.own(compared.id, &window);
         Ok(compared)
@@ -1624,6 +1626,12 @@ async fn compare_folders(
 #[tauri::command]
 async fn compare_view(app: State<'_, Shared>, id: u64, path: PathKey) -> Result<Option<folder_sync::View>> {
     pool(app, move |app| Ok(app.comparison(id)?.view(&path.0))).await
+}
+
+/// The items of a folder of the comparison lined up with the other side's, 0 for the roots.
+#[tauri::command]
+async fn compare_rows(app: State<'_, Shared>, id: u64, folder: usize) -> Result<Option<folder_sync::Rows>> {
+    pool(app, move |app| Ok(app.comparison(id)?.rows(folder))).await
 }
 
 #[tauri::command]
@@ -1646,9 +1654,22 @@ async fn compare_release(app: State<'_, Shared>, id: u64) -> Result<()> {
 }
 
 #[tauri::command]
-async fn plan_sync(app: State<'_, Shared>, id: u64, direction: Direction, mirror: bool) -> Result<Planned<SyncPlan>> {
+async fn plan_sync(
+    app: State<'_, Shared>,
+    id: u64,
+    direction: Direction,
+    mirror: bool,
+    only: Option<Vec<[usize; 2]>>,
+) -> Result<Planned<SyncPlan>> {
     pool(app, move |app| {
-        let plan = app.comparison(id)?.plan(direction, mirror);
+        let comparison = app.comparison(id)?;
+        if comparison.archives().iter().any(Option::is_some) {
+            return Err(Code::Unsupported.into());
+        }
+        let plan = match &only {
+            Some(only) => comparison.plan_only(direction, mirror, only),
+            None => comparison.plan(direction, mirror),
+        };
         let token = app.id();
         lock(&app.syncs).insert(token, plan.clone());
         Ok(Planned { token, plan })
@@ -2472,6 +2493,7 @@ fn main() {
             compare_folders,
             compare_view,
             compare_results,
+            compare_rows,
             compare_bytes,
             compare_release,
             plan_sync,

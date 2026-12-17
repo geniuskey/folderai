@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { blockEdits, differenceReport, editEndings, lineRange, type Change, type Column } from "./lineCompare";
+import { blockEdits, counterpart, differenceReport, editEndings, lineRange, type Change, type Column } from "./lineCompare";
 import { exact, filteredChanges } from "./compareRules";
 import { lineEnding } from "./textEditing";
 
@@ -87,4 +87,12 @@ it("applies whole batches in both directions, including empty lines and EOF", ()
       }
     }
   }
+});
+
+it("finds the line beside each line, across changes and gaps", () => {
+  // Line 2 changed into two lines, and line 5 was removed.
+  const changes = [change(2, 2, 2, 3), change(5, 5, 5, 0)];
+  expect([1, 2, 3, 4, 5, 6].map(n => counterpart(changes, 0, n))).toEqual([1, 2, 4, 5, null, 6]);
+  expect([1, 2, 3, 4, 5, 6].map(n => counterpart(changes, 1, n))).toEqual([1, 2, null, 3, 4, 6]);
+  expect(counterpart([], 1, 7)).toBe(7);
 });
