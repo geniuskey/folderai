@@ -1072,7 +1072,9 @@ try {
     assert.equal(fs.readFileSync(target, "utf8"), "original");
     await paste("#replace");
     await page.locator("dialog").waitFor({ state: "detached" });
-    for (let i = 0; i < 50 && fs.readFileSync(target, "utf8") !== "fresh"; i++) await sleep(100);
+    // The replaced file goes to the Recycle Bin first, so for a moment there is none.
+    const now = () => { try { return fs.readFileSync(target, "utf8"); } catch { return null; } };
+    for (let i = 0; i < 50 && now() !== "fresh"; i++) await sleep(100);
     assert.equal(fs.readFileSync(target, "utf8"), "fresh");
     // The app selects what it has pasted once it is done.
     await page.waitForSelector('.row.selected[data-name="메모.txt"]');
