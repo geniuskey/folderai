@@ -448,6 +448,8 @@ fn rest(app: &AppHandle, shared: &Arc<App>, label: &str) -> bool {
     // its handles taken away.
     std::thread::spawn(move || {
         shared.let_go(window.label(), &HashSet::new());
+        folderai_core::thumbs::let_go();
+        folderai_core::similar::let_go();
         if window.reload().is_err() {
             let _ = window.destroy();
         }
@@ -462,8 +464,10 @@ pub(crate) fn is_resting(app: &App, label: &str) -> bool {
 
 /// Its page has started; the window can be shown as it is.
 pub fn ready(window: &WebviewWindow) {
-    if let Some(resting) = lock(&window.state::<Shared>().windows).resting.as_mut().filter(|r| r.label == window.label()) {
-        resting.ready = true;
+    let shared = window.state::<Shared>();
+    let resting = lock(&shared.windows).resting.as_mut().filter(|r| r.label == window.label()).map(|r| r.ready = true).is_some();
+    if resting {
+        sleep(window, true);
     }
 }
 
@@ -479,6 +483,7 @@ fn wake(app: &AppHandle, shared: &App, summon: bool) -> bool {
     trim(&window, false);
     if resting.ready {
         drop(windows);
+        sleep(&window, false);
         let _ = window.show();
         let _ = window.set_focus();
         if summon {
@@ -525,6 +530,30 @@ fn trim(window: &WebviewWindow, low: bool) {
         unsafe {
             if let Ok(core) = webview.controller().CoreWebView2().and_then(|core| core.cast::<ICoreWebView2_19>()) {
                 let _ = core.SetMemoryUsageTargetLevel(level);
+            }
+        }
+    });
+}
+
+/// A hidden page that is ready is suspended, so that its timers stop and
+/// its renderer can give back memory; showing it resumes it.
+fn sleep(window: &WebviewWindow, on: bool) {
+    #[cfg(not(windows))]
+    let _ = (window, on);
+    #[cfg(windows)]
+    let _ = window.with_webview(move |webview| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+        use webview2_com::TrySuspendCompletedHandler;
+        use windows::core::Interface;
+        let controller = webview.controller();
+        // SAFETY: with_webview runs this on the thread that owns the controller.
+        unsafe {
+            // Suspending needs the page to be invisible, not only its window.
+            let _ = controller.SetIsVisible(!on);
+            if on {
+                if let Ok(core) = controller.CoreWebView2().and_then(|core| core.cast::<ICoreWebView2_3>()) {
+                    let _ = core.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(()))));
+                }
             }
         }
     });

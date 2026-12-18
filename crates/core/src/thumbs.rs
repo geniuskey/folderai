@@ -83,16 +83,24 @@ struct Key {
     size: u32,
 }
 
-const MAX_BYTES: usize = 96 << 20;
+/// Kept as BMP, so about 128 thumbnails at 256 pixels; Windows keeps its
+/// own cache, from which they come back quickly.
+const MAX_BYTES: usize = 32 << 20;
 const MAX_ENTRIES: usize = 8192;
 /// What remembering that a file has no thumbnail costs.
 const MISSING: usize = 256;
 
+type Cache = Lru<Key, Option<Arc<Vec<u8>>>>;
+static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
+
+/// Frees the thumbnails kept, while no window shows any.
+pub fn let_go() {
+    *lock(&CACHE) = None;
+}
+
 /// The thumbnail as a BMP file, or `None` if Windows makes none for the file.
 /// Both are remembered, so a list scrolled back and forth asks only once.
 pub fn load(path: &Path, modified: i64, len: u64, size: u32) -> Option<Arc<Vec<u8>>> {
-    type Cache = Lru<Key, Option<Arc<Vec<u8>>>>;
-    static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
     let size = size.clamp(16, 1024);
     let key = Key { path: path.to_path_buf(), modified, len, size };
     if let Some(hit) = lock(&CACHE).as_mut().and_then(|c| c.get(&key)) {

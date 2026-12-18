@@ -353,6 +353,12 @@ struct Kept {
 static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
 static FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
+/// Frees what is kept in memory while nothing looks for similar photos; it
+/// is read from the file again when something does.
+pub fn let_go() {
+    *lock(&KEPT) = None;
+}
+
 /// What is measured is kept in `file` from now on.
 pub fn keep_in(file: PathBuf) {
     *lock(&FILE) = Some(file);
