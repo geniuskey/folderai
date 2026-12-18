@@ -5,7 +5,7 @@
 
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 /// Everything it is drawn from.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -19,7 +19,7 @@ pub struct Look {
 /// The window waiting under the splash, if any.
 static WAITING: Mutex<Option<String>> = Mutex::new(None);
 
-/// A page that never reports back is shown anyway; it can still say why.
+/// How long a page that never reports back stays hidden.
 const AT_MOST: Duration = Duration::from_secs(10);
 /// The page has to paint once it is shown, and the splash covers that.
 const LINGER: Duration = Duration::from_millis(300);
@@ -32,24 +32,63 @@ pub fn cover(window: &WebviewWindow, look: Look) {
         return;
     }
     *folderai_core::lock(&WAITING) = Some(window.label().to_owned());
-    let page = window.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(AT_MOST);
-        reveal(&page);
-    });
+    wait_for(window);
     let page = window.clone();
     let made = window.run_on_main_thread(move || {
         // The page may have been quicker.
         if !covers(page.label()) {
             return;
         }
-        match imp::Splash::new(&page, &look) {
+        let center = match (page.outer_position(), page.outer_size()) {
+            (Ok(p), Ok(s)) => Some((p.x + s.width as i32 / 2, p.y + s.height as i32 / 2)),
+            _ => None,
+        };
+        match imp::Splash::new(center, &look) {
             Ok(splash) => imp::SPLASH.with(|s| *s.borrow_mut() = Some(splash)),
             Err(_) => drop(reveal(&page)),
         }
     });
     if made.is_err() {
         reveal(window);
+    }
+}
+
+/// Shows the splash around this point before the window it covers is made,
+/// as making its WebView2 is what takes longest. Whether it will cover it:
+/// the window must then be given to `wait_for` once it is made, or to
+/// `cancel` if it could not be.
+pub fn cover_first(app: &AppHandle, label: &str, look: Look, center: (i32, i32)) -> bool {
+    if !imp::SUPPORTED {
+        return false;
+    }
+    *folderai_core::lock(&WAITING) = Some(label.to_owned());
+    let label = label.to_owned();
+    // Without a splash the window still shows once its page is ready.
+    app.run_on_main_thread(move || {
+        if covers(&label) {
+            if let Ok(splash) = imp::Splash::new(Some(center), &look) {
+                imp::SPLASH.with(|s| *s.borrow_mut() = Some(splash));
+            }
+        }
+    })
+    .is_ok()
+}
+
+/// A page that never reports back is shown anyway; it can still say why.
+pub fn wait_for(window: &WebviewWindow) {
+    let page = window.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(AT_MOST);
+        reveal(&page);
+    });
+}
+
+/// Takes away a splash whose window could not be made.
+pub fn cancel(app: &AppHandle, label: &str) {
+    let mut waiting = folderai_core::lock(&WAITING);
+    if waiting.as_deref() == Some(label) {
+        *waiting = None;
+        let _ = app.run_on_main_thread(|| drop(imp::SPLASH.with(|s| s.borrow_mut().take())));
     }
 }
 
@@ -206,7 +245,8 @@ mod imp {
     }
 
     impl Splash {
-        pub fn new(page: &WebviewWindow, look: &Look) -> Result<Self> {
+        /// Centered on this point, if known.
+        pub fn new(center: Option<(i32, i32)>, look: &Look) -> Result<Self> {
             unsafe extern "system" fn procedure(
                 window: HWND,
                 message: u32,
@@ -230,13 +270,7 @@ mod imp {
             let px = |css: f64| (css * look.scale).round() as i32;
             let (width, height) = (px(BOX.0), px(BOX.1));
             // Over the middle of where the page will be.
-            let at = match (page.outer_position(), page.outer_size()) {
-                (Ok(p), Ok(s)) => POINT {
-                    x: p.x + (s.width as i32 - width) / 2,
-                    y: p.y + (s.height as i32 - height) / 2,
-                },
-                _ => POINT::default(),
-            };
+            let at = center.map_or_else(POINT::default, |(x, y)| POINT { x: x - width / 2, y: y - height / 2 });
             let colors = if look.dark {
                 Colors {
                     surface: (0x20, 0x20, 0x20),
@@ -554,7 +588,7 @@ mod imp {
     pub struct Splash;
 
     impl Splash {
-        pub fn new(_page: &WebviewWindow, _look: &Look) -> tauri::Result<Self> {
+        pub fn new(_center: Option<(i32, i32)>, _look: &Look) -> tauri::Result<Self> {
             Ok(Self)
         }
     }

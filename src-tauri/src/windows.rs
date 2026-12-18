@@ -717,13 +717,57 @@ fn open(
 /// the same background as the others. It is hidden under the splash until its
 /// page is ready.
 pub fn open_main(app: &AppHandle) -> tauri::Result<()> {
-    let window = build(app, &app.config().app.windows[0].label, false)?;
-    splash::cover(&window, look(app, &window));
+    let label = app.config().app.windows[0].label.clone();
+    // Where the user just asked for the app.
+    let place = pointer_monitor(app);
+    let first = place.is_some_and(|(work, scale)| {
+        let center = (work.x + work.width / 2, work.y + work.height / 2);
+        splash::cover_first(app, &label, look_at(app, scale), center)
+    });
+    let window = match build(app, &label, false) {
+        Ok(window) => window,
+        Err(e) => {
+            splash::cancel(app, &label);
+            return Err(e);
+        }
+    };
+    match place.filter(|_| first) {
+        Some((work, _)) => {
+            let _ = center_in(&window, work);
+            splash::wait_for(&window);
+        }
+        None => splash::cover(&window, look(app, &window)),
+    }
+    Ok(())
+}
+
+/// The usable part of the monitor under the pointer, and its scale.
+fn pointer_monitor(app: &AppHandle) -> Option<(Area, f64)> {
+    let at = app.cursor_position().ok()?;
+    let monitor = app.monitor_from_point(at.x, at.y).ok().flatten().or_else(|| app.primary_monitor().ok().flatten())?;
+    let work = monitor.work_area();
+    Some((Area::new(work.position, work.size), monitor.scale_factor()))
+}
+
+/// Moving to a monitor of another scale resizes the window, so it is
+/// centered again at its new size.
+fn center_in(window: &WebviewWindow, work: Area) -> tauri::Result<()> {
+    for _ in 0..2 {
+        let size = window.outer_size()?;
+        let at = PhysicalPosition::new(work.x + (work.width - size.width as i32) / 2, work.y + (work.height - size.height as i32) / 2);
+        if window.outer_position()? == at {
+            break;
+        }
+        window.set_position(at)?;
+    }
     Ok(())
 }
 
 fn look(app: &AppHandle, window: &WebviewWindow) -> splash::Look {
-    let scale = window.scale_factor().unwrap_or(1.0);
+    look_at(app, window.scale_factor().unwrap_or(1.0))
+}
+
+fn look_at(app: &AppHandle, scale: f64) -> splash::Look {
     let korean = match app.try_state::<Shared>().map(|s| lock(&s.settings).language.clone()) {
         Some(Language::Ko) => true,
         Some(Language::En) => false,

@@ -29,6 +29,9 @@ const SETTLE: Duration = Duration::from_millis(500);
 const MOST: Duration = Duration::from_secs(3);
 /// A changed index is saved at most this often.
 const SAVE_EVERY: Duration = Duration::from_secs(5 * 60);
+/// After the app starts, how long drives with a saved copy wait before they
+/// are read again, so that starting up has the disk and processors.
+const QUIET_START: Duration = Duration::from_secs(20);
 /// Held while a drive is read in full.
 static READING: Mutex<()> = Mutex::new(());
 /// More changed items than this at once are read again from the root.
@@ -76,6 +79,8 @@ pub struct Index {
     off: Mutex<Vec<PathBuf>>,
     exclude: Mutex<Exclude>,
     enabled: AtomicBool,
+    /// Until when drives wait before they are read again.
+    quiet: Option<Instant>,
 }
 
 /// What the index leaves out.
@@ -176,20 +181,21 @@ impl Drop for Index {
 }
 
 impl Index {
-    /// Nothing is read until enabled. `dir` holds the saved copies.
+    /// Nothing is read until enabled. `dir` holds the saved copies, which are
+    /// searched at once but read again only once the app has had time to start.
     pub fn new(dir: PathBuf) -> Arc<Index> {
-        Self::with(dir, None)
+        Self::with(dir, None, Some(Instant::now() + QUIET_START))
     }
 
     /// Indexes the given folders instead of the fixed drives. Each must be on
     /// a fixed local drive, where changes can be followed.
     pub fn for_roots(dir: PathBuf, roots: Vec<PathBuf>) -> Arc<Index> {
-        Self::with(dir, Some(roots))
+        Self::with(dir, Some(roots), None)
     }
 
-    fn with(dir: PathBuf, roots: Option<Vec<PathBuf>>) -> Arc<Index> {
+    fn with(dir: PathBuf, roots: Option<Vec<PathBuf>>, quiet: Option<Instant>) -> Arc<Index> {
         let (drives, off, exclude) = (Mutex::default(), Mutex::default(), Mutex::default());
-        Arc::new(Self { dir, roots, drives, off, exclude, enabled: AtomicBool::new(false) })
+        Arc::new(Self { dir, roots, drives, off, exclude, enabled: AtomicBool::new(false), quiet })
     }
 
     /// Takes effect at the next `set_enabled(true)`, which reads drives
@@ -231,7 +237,7 @@ impl Index {
         for root in wanted {
             if !drives.iter().any(|d| d.root == root) {
                 let rules = exclude.below(&root);
-                drives.extend(Drive::start(root, &self.dir, rules));
+                drives.extend(Drive::start(root, &self.dir, rules, self.quiet));
             }
         }
     }
@@ -483,11 +489,12 @@ struct Drive {
     wake: Condvar,
     watcher: OnceLock<TreeWatcher>,
     exclude: Exclude,
+    quiet: Option<Instant>,
 }
 
 impl Drive {
     /// `None` where changes cannot be followed.
-    fn start(root: PathBuf, dir: &Path, exclude: Exclude) -> Option<Arc<Self>> {
+    fn start(root: PathBuf, dir: &Path, exclude: Exclude, quiet: Option<Instant>) -> Option<Arc<Self>> {
         let text = root.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase();
         let key: String = Sha256::digest(text.as_bytes())[..12].iter().map(|b| format!("{b:02x}")).collect();
         let drive = Arc::new(Self {
@@ -502,6 +509,7 @@ impl Drive {
             wake: Condvar::new(),
             watcher: OnceLock::new(),
             exclude,
+            quiet,
         });
         let sink: Weak<Self> = Arc::downgrade(&drive);
         let watcher = TreeWatcher::new(&drive.root, move |change| {
@@ -599,6 +607,8 @@ impl Drive {
     }
 
     fn follow(&self) {
+        // Saved copies are read and written while the app starts, which must not wait for them.
+        sys::background();
         platform::no_disk_prompts();
         let saved = std::fs::File::open(&self.file).ok();
         if let Some(mut t) = saved.and_then(|f| Table::decode_from(std::io::BufReader::with_capacity(1 << 16, f))) {
@@ -606,6 +616,13 @@ impl Drive {
                 // The drive as asked for, which may be spelled differently.
                 t.root.clone_from(&self.root);
                 self.replace(Some(t));
+            }
+        }
+        if self.read().is_some() {
+            self.set_state(DriveState::Building);
+            if let Some(left) = self.quiet.and_then(|until| until.checked_duration_since(Instant::now())) {
+                let c = lock(&self.changes);
+                drop(self.wake.wait_timeout_while(c, left, |_| !self.stopped()));
             }
         }
         loop {
@@ -616,30 +633,31 @@ impl Drive {
             // reading builds one, a drive at a time.
             let one = lock(&READING);
             let refreshed = self.read().as_ref().map(|t| refresh(t, &self.exclude, &self.stop));
-            let read = match refreshed {
+            let changed = match refreshed {
                 Some(Some(ops)) => {
+                    let any = !ops.is_empty();
                     self.take(ops);
-                    true
+                    Some(any)
                 }
-                Some(None) => false,
-                None => match build(Table::new(self.root.clone()), &self.exclude, &self.stop, &self.progress) {
-                    Some(table) => {
-                        self.replace(Some(table));
-                        true
-                    }
-                    None => false,
-                },
+                Some(None) => None,
+                None => build(Table::new(self.root.clone()), &self.exclude, &self.stop, &self.progress).map(|table| {
+                    self.replace(Some(table));
+                    true
+                }),
             };
             drop(one);
-            if !read {
+            let Some(changed) = changed else {
                 if !self.stopped() {
                     self.replace(None);
                     self.set_state(DriveState::Failed);
                 }
                 return;
-            }
+            };
             self.set_state(DriveState::Ready);
-            self.save();
+            // The saved copy is still the drive as it is.
+            if changed {
+                self.save();
+            }
             let (mut saved, mut unsaved) = (Instant::now(), false);
             loop {
                 match self.next() {
