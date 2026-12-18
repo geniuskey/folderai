@@ -332,7 +332,7 @@ const en: Record<Key, string> = {
   sizeAlertsHelp: "On the day of a record, tells when a drive has lost the larger of 10 GB and 5% of its size since a week before, or fell under 10% free. At most once a week for each drive.",
   spaceAlertTitle: "{0} lost {1} of free space this week", spaceAlertCause: "Most of it grew in {0}.", spaceAlertFree: "{0} free of {1}",
   spaceAlertAnalyze: "Analyze", spaceAlertDismiss: "Dismiss",
-  indexExcludeHelp: "One per line: a full path such as D:\\Backup, or a folder name such as node_modules that counts wherever it is. The folder itself stays; only what is inside is left out. Searching inside one reads the disk.",
+  indexExcludeHelp: "One per line: a full path such as D:\\Backup, or a folder name such as node_modules that counts wherever it is. The folder itself stays; only what is inside is left out. Searching inside one reads the disk. Folders that development tools make are left out by default: delete a line to index one.",
   searchSyntax: "a|b finds either, !a leaves out, <a|b> c groups. Also regex:, case:, ww: (whole word), path: (full path), parent:, depth:, len:, startwith:, endwith:, attrib:, dm:today, dc:lastweek, size:huge and more. A word with \\ is looked for in the full path.",
   searchContentsHelp: "Only reads text files (UTF-8, UTF-16) of up to 8 MB that are on this computer. This can make searches slower.",
   replacePrompt: "Replace current request",

@@ -11,6 +11,27 @@ use std::{fs, path::Path};
 /// but can't be read, such as one an antivirus holds for a moment.
 pub(crate) const READ_WAITS: [u64; 3] = [50, 150, 300];
 
+/// Folders whose contents the index leaves out unless the user takes them
+/// off the list: system folders, and what tools make or download, which
+/// can be most of a drive. New names go at the end, so that settings saved
+/// before get them once.
+const INDEX_EXCLUDE: [&str; 12] = [
+    "$Recycle.Bin",
+    "System Volume Information",
+    "node_modules",
+    ".pnpm-store",
+    ".git",
+    "venv",
+    ".venv",
+    "site-packages",
+    "__pycache__",
+    "target",
+    ".gradle",
+    ".cache",
+];
+/// How many of them settings that do not say had: the first versions'.
+const INDEX_EXCLUDE_BEFORE: usize = 2;
+
 /// Reads one of the app's files, trying again after each of `waits` in
 /// milliseconds. A missing file gives defaults, and so does a damaged one,
 /// which is kept as `.bad` beside any kept before. `None` when the file is
@@ -34,6 +55,14 @@ pub(crate) fn read_kept<T: DeserializeOwned + Default>(file: &Path, waits: &[u64
             Err(_) => std::thread::sleep(Duration::from_millis(*waits.next()?)),
         }
     }
+}
+
+fn index_exclude_before() -> usize {
+    INDEX_EXCLUDE_BEFORE
+}
+
+fn all_index_excludes<S: serde::Serializer>(_: &usize, s: S) -> std::result::Result<S::Ok, S::Error> {
+    s.serialize_u64(INDEX_EXCLUDE.len() as u64)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -193,6 +222,10 @@ pub struct Settings {
     /// Folders whose contents the index leaves out: full paths, or names
     /// that count wherever they are.
     pub index_exclude: Vec<String>,
+    /// How many of `INDEX_EXCLUDE` have been put in `index_exclude`, so that
+    /// a name the user took out stays out. All of them, once saved.
+    #[serde(default = "index_exclude_before", serialize_with = "all_index_excludes")]
+    pub index_exclude_known: usize,
     /// Records once a day how big the biggest folders on each indexed drive
     /// are, to tell later what grew.
     pub size_records: bool,
@@ -252,7 +285,8 @@ impl Default for Settings {
             search_contents: false,
             search_index: true,
             index_skip_drives: Vec::new(),
-            index_exclude: ["$Recycle.Bin", "System Volume Information"].map(String::from).to_vec(),
+            index_exclude: INDEX_EXCLUDE.map(String::from).to_vec(),
+            index_exclude_known: INDEX_EXCLUDE.len(),
             size_records: true,
             size_alerts: true,
             rule_alerts: true,
@@ -280,7 +314,18 @@ impl Settings {
     /// `None` when they are there but can't be read: the defaults that take
     /// their place must not be written over them then.
     pub fn load(file: &Path) -> Option<Self> {
-        read_kept(file, &READ_WAITS)
+        read_kept(file, &READ_WAITS).map(Self::upgraded)
+    }
+
+    /// Adds the folders left out by default since these settings were saved.
+    fn upgraded(mut self) -> Self {
+        for name in INDEX_EXCLUDE.iter().skip(self.index_exclude_known) {
+            if !self.index_exclude.iter().any(|x| x.trim().eq_ignore_ascii_case(name)) {
+                self.index_exclude.push((*name).into());
+            }
+        }
+        self.index_exclude_known = INDEX_EXCLUDE.len();
+        self
     }
 
     pub fn save(&self, file: &Path) -> Result<()> {
@@ -352,7 +397,7 @@ mod tests {
             "singleClick": false, "fullPathTitle": false, "expandToFolder": false,
             "driveLetters": true, "hideEmptyDrives": true, "colorSpecial": false,
             "tooltips": true, "iconsOnly": false, "statusBar": true, "motion": "system", "gitStatus": true, "typeToSearch": false, "spaceQuickLook": true, "confirmTrash": false,
-            "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": ["$Recycle.Bin", "System Volume Information"], "sizeRecords": true, "sizeAlerts": true, "ruleAlerts": true, "tray": true, "autostart": false, "autostartAsked": false, "winE": false, "hotkey": "Alt+Space", "autoUpdate": true, "favorites": ["D:/Work"], "network": [],
+            "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": INDEX_EXCLUDE, "indexExcludeKnown": INDEX_EXCLUDE.len(), "sizeRecords": true, "sizeAlerts": true, "ruleAlerts": true, "tray": true, "autostart": false, "autostartAsked": false, "winE": false, "hotkey": "Alt+Space", "autoUpdate": true, "favorites": ["D:/Work"], "network": [],
             "preview": { "types": {}, "sniffText": true },
             "mcp": { "enabled": false, "allowChanges": false, "sendContents": false },
         });
@@ -365,6 +410,25 @@ mod tests {
         fs::write(&file, r#"{"start":"computer","tooltips":false}"#).unwrap();
         let s = Settings::load(&file).unwrap();
         assert_eq!((s.start, s.tooltips, s.status_bar), (Start::Computer, false, true));
+    }
+
+    #[test]
+    fn folders_left_out_by_default_come_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        fs::write(&file, r#"{"indexExclude":["$Recycle.Bin","System Volume Information","D:\\Backup","Node_Modules"]}"#).unwrap();
+        let mut s = Settings::load(&file).unwrap();
+        let mut expected: Vec<String> = ["$Recycle.Bin", "System Volume Information", "D:\\Backup", "Node_Modules"].map(String::from).to_vec();
+        expected.extend(INDEX_EXCLUDE[INDEX_EXCLUDE_BEFORE..].iter().filter(|n| **n != "node_modules").map(|n| n.to_string()));
+        assert_eq!(s.index_exclude, expected);
+        // What the user takes out stays out, even when what they send leaves the count out.
+        s.index_exclude.retain(|x| x != "target");
+        let mut sent = serde_json::to_value(&s).unwrap();
+        sent.as_object_mut().unwrap().remove("indexExcludeKnown");
+        serde_json::from_value::<Settings>(sent).unwrap().save(&file).unwrap();
+        let again = Settings::load(&file).unwrap();
+        assert!(!again.index_exclude.iter().any(|x| x == "target"));
+        assert_eq!(again.index_exclude.len(), expected.len() - 1);
     }
 
     #[test]

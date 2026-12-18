@@ -330,7 +330,7 @@ export default {
   sizeAlertsHelp: "기록한 날, 일주일 전보다 여유 공간이 10GB와 드라이브의 5% 중 큰 값 이상 줄었거나 10% 아래로 떨어지면 알립니다. 드라이브마다 일주일에 한 번까지 알립니다.",
   spaceAlertTitle: "{0} 여유 공간이 이번 주 {1} 줄었습니다", spaceAlertCause: "대부분 {0}에서 늘었습니다.", spaceAlertFree: "남은 공간 {0} / {1}",
   spaceAlertAnalyze: "분석", spaceAlertDismiss: "닫기",
-  indexExcludeHelp: "한 줄에 하나씩, D:\\Backup 같은 전체 경로나 어디에 있든 해당하는 node_modules 같은 폴더 이름을 씁니다. 폴더 이름은 남고 안의 항목만 빠집니다. 그 안에서 검색하면 디스크를 직접 읽습니다.",
+  indexExcludeHelp: "한 줄에 하나씩, D:\\Backup 같은 전체 경로나 어디에 있든 해당하는 node_modules 같은 폴더 이름을 씁니다. 폴더 이름은 남고 안의 항목만 빠집니다. 그 안에서 검색하면 디스크를 직접 읽습니다. 개발 도구가 만드는 폴더는 기본으로 빠져 있으니, 색인하려면 그 줄을 지우세요.",
   searchSyntax: "a|b는 둘 중 하나, !a는 제외, <a|b> c는 묶음입니다. regex:, case:, ww:(단어 전체), path:(전체 경로), parent:, depth:, len:, startwith:, endwith:, attrib:, dm:today, dc:lastweek, size:huge 등을 쓸 수 있습니다. \\가 들어간 단어는 전체 경로에서 찾습니다.",
   searchContentsHelp: "이 컴퓨터에 있는 8MB 이하의 텍스트 파일(UTF-8, UTF-16)만 읽습니다. 검색이 느려질 수 있습니다.",
   replacePrompt: "작성 중인 요청 바꾸기",

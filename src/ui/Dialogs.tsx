@@ -479,7 +479,11 @@ const PAGES = {
   search: {
     saved: {
       searchSubfolders: true, searchContents: false, searchIndex: true, indexSkipDrives: [],
-      indexExclude: ["$Recycle.Bin", "System Volume Information"], sizeRecords: true, sizeAlerts: true,
+      indexExclude: [
+        "$Recycle.Bin", "System Volume Information", "node_modules", ".pnpm-store", ".git", "venv", ".venv",
+        "site-packages", "__pycache__", "target", ".gradle", ".cache",
+      ],
+      sizeRecords: true, sizeAlerts: true,
     },
     view: {},
   },
