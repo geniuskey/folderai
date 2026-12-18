@@ -101,6 +101,24 @@ fn a_shallow_refresh_keeps_folder_totals_and_a_deep_one_does_not() {
     assert_eq!(s.refresh(&root, true), Refresh::Stopped);
 }
 
+/// Gives `to` the creation time of `from`, as a folder made in the same clock
+/// tick, or copied with its times, has.
+fn same_birth(from: &Path, to: &Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
+        let born = fs::metadata(from).unwrap().created().unwrap();
+        let dir = fs::OpenOptions::new()
+            .access_mode(0x100) // FILE_WRITE_ATTRIBUTES
+            .custom_flags(0x0200_0000) // backup semantics
+            .open(to)
+            .unwrap();
+        dir.set_times(fs::FileTimes::new().set_created(born)).unwrap();
+    }
+    #[cfg(not(windows))]
+    let _ = (from, to);
+}
+
 /// A folder that takes the name of another is read in full, even though its
 /// contents raise no changes of their own.
 #[test]
@@ -115,6 +133,7 @@ fn a_folder_moved_in_under_a_known_name_is_read_in_full() {
 
     write(&root.join("staged/new.bin"), 5_000);
     write(&root.join("staged/inner/n.bin"), 20);
+    same_birth(&root.join("a"), &root.join("staged"));
     fs::rename(root.join("a"), root.join("a_old")).unwrap();
     fs::rename(root.join("staged"), root.join("a")).unwrap();
     scan_live::apply(&s, false, vec![root.clone()]);
@@ -125,6 +144,7 @@ fn a_folder_moved_in_under_a_known_name_is_read_in_full() {
     // Gone, then replaced by a folder from outside.
     fs::remove_dir_all(root.join("a_old")).unwrap();
     write(&tmp.path().join("outside/x.bin"), 70);
+    same_birth(&root.join("a"), &tmp.path().join("outside"));
     fs::rename(tmp.path().join("outside"), root.join("a_old")).unwrap();
     scan_live::apply(&s, false, vec![root.clone()]);
     assert_eq!(flat(&s.export(0)), flat(&scan(&root).export(0)));

@@ -974,7 +974,7 @@ mod sys {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::path::Path;
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, FILETIME, HANDLE};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, FILETIME, HANDLE};
     use windows::Win32::Storage::FileSystem::*;
 
     const DIRECTORY: u32 = 0x10;
@@ -983,6 +983,9 @@ mod sys {
     const NAME_SURROGATE: u32 = 0x2000_0000;
     /// From 1601, where Windows counts from, to 1970, in 100 ns steps.
     const EPOCH: i64 = 116_444_736_000_000_000;
+    const DOT: u16 = b'.' as u16;
+
+    type Listed = std::io::Result<Option<std::io::Error>>;
 
     fn io(e: &windows::core::Error) -> std::io::Error {
         match e.code().0 as u32 {
@@ -997,11 +1000,59 @@ mod sys {
 
     /// Lists `path` into `batch`, calling `each` after every item until it
     /// returns false. `Ok(Some)` when listing failed part way.
-    pub(super) fn list(
-        path: &Path,
-        batch: &mut Batch,
-        each: &mut dyn FnMut(&mut Batch) -> bool,
-    ) -> std::io::Result<Option<std::io::Error>> {
+    pub(super) fn list(path: &Path, batch: &mut Batch, each: &mut dyn FnMut(&mut Batch) -> bool) -> Listed {
+        with_ids(path, batch, each).unwrap_or_else(|| by_find(path, batch, each))
+    }
+
+    /// Also gives each item's file id, which, unlike its creation time, no
+    /// folder made in the same clock tick or copied with its times shares.
+    /// `None` where the file system has no such listing.
+    fn with_ids(path: &Path, batch: &mut Batch, each: &mut dyn FnMut(&mut Batch) -> bool) -> Option<Listed> {
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+        let access = FILE_LIST_DIRECTORY.0 | SYNCHRONIZE.0;
+        let dir = unsafe { CreateFileW(PCWSTR(wide.as_ptr()), access, share, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, None) };
+        let dir = dir.ok()?;
+        let mut buf = vec![0u64; 8192];
+        let (mut name, mut first) = (Vec::new(), true);
+        let ended = 'list: loop {
+            let size = size_of_val(buf.as_slice()) as u32;
+            if let Err(e) = unsafe { GetFileInformationByHandleEx(dir, FileIdExtdDirectoryInfo, buf.as_mut_ptr().cast(), size) } {
+                break if e.code() == ERROR_NO_MORE_FILES.to_hresult() {
+                    Some(Ok(None))
+                } else if first {
+                    None
+                } else {
+                    Some(Ok(Some(io(&e))))
+                };
+            }
+            first = false;
+            let mut at = buf.as_ptr().cast::<u8>();
+            loop {
+                let entry = at.cast::<FILE_ID_EXTD_DIR_INFO>();
+                let (d, wide) = unsafe {
+                    let len = (*entry).FileNameLength as usize / 2;
+                    (&*entry, std::slice::from_raw_parts((&raw const (*entry).FileName).cast::<u16>(), len))
+                };
+                let id = u128::from_le_bytes(d.FileId.Identifier);
+                let ident = (id ^ id >> 64) as u64 ^ (d.CreationTime as u64).rotate_left(32);
+                let size = d.EndOfFile as u64;
+                if push(batch, &mut name, wide, found(d.FileAttributes, d.ReparsePointTag, size, d.LastWriteTime, ident))
+                    && !each(batch)
+                {
+                    break 'list Some(Ok(None));
+                }
+                if d.NextEntryOffset == 0 {
+                    break;
+                }
+                at = unsafe { at.add(d.NextEntryOffset as usize) };
+            }
+        };
+        let _ = unsafe { CloseHandle(dir) };
+        ended
+    }
+
+    fn by_find(path: &Path, batch: &mut Batch, each: &mut dyn FnMut(&mut Batch) -> bool) -> Listed {
         let pattern: Vec<u16> = path.join("*").as_os_str().encode_wide().chain([0]).collect();
         let mut d = WIN32_FIND_DATAW::default();
         let first = unsafe {
@@ -1023,22 +1074,12 @@ mod sys {
         let mut name = Vec::new();
         let ended = loop {
             let wide = &d.cFileName[..d.cFileName.iter().position(|c| *c == 0).unwrap_or(d.cFileName.len())];
-            if wide != [b'.' as u16] && wide != [b'.' as u16, b'.' as u16] {
-                name.clear();
-                for c in char::decode_utf16(wide.iter().copied()) {
-                    match c {
-                        Ok(c) => name.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()),
-                        Err(_) => {
-                            name.clear();
-                            name.extend_from_slice(std::ffi::OsString::from_wide(wide).as_encoded_bytes());
-                            break;
-                        }
-                    }
-                }
-                batch.push(&name, found(&d));
-                if !each(batch) {
-                    break None;
-                }
+            let size = u64::from(d.nFileSizeHigh) << 32 | u64::from(d.nFileSizeLow);
+            let written = ticks(d.ftLastWriteTime) as i64;
+            // Creation time, which a rename keeps.
+            let found = found(d.dwFileAttributes, d.dwReserved0, size, written, ticks(d.ftCreationTime));
+            if push(batch, &mut name, wide, found) && !each(batch) {
+                break None;
             }
             if let Err(e) = unsafe { FindNextFileW(handle, &mut d) } {
                 break (e.code() != ERROR_NO_MORE_FILES.to_hresult()).then(|| io(&e));
@@ -1048,10 +1089,29 @@ mod sys {
         Ok(ended)
     }
 
+    /// Adds an item named in UTF-16, unless it is `.` or `..`.
+    fn push(batch: &mut Batch, name: &mut Vec<u8>, wide: &[u16], found: Found) -> bool {
+        if wide == [DOT] || wide == [DOT, DOT] {
+            return false;
+        }
+        name.clear();
+        for c in char::decode_utf16(wide.iter().copied()) {
+            match c {
+                Ok(c) => name.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()),
+                Err(_) => {
+                    name.clear();
+                    name.extend_from_slice(std::ffi::OsString::from_wide(wide).as_encoded_bytes());
+                    break;
+                }
+            }
+        }
+        batch.push(name, found);
+        true
+    }
+
     /// As `std::fs::Metadata` would read the same listing.
-    fn found(d: &WIN32_FIND_DATAW) -> Found {
-        let a = d.dwFileAttributes;
-        let kind = if a & REPARSE_POINT != 0 && d.dwReserved0 & NAME_SURROGATE != 0 {
+    fn found(a: u32, tag: u32, size: u64, written: i64, ident: u64) -> Found {
+        let kind = if a & REPARSE_POINT != 0 && tag & NAME_SURROGATE != 0 {
             Kind::Link
         } else if a & DIRECTORY != 0 {
             Kind::Dir
@@ -1063,16 +1123,14 @@ mod sys {
             Kind::Dir if crate::platform::recalls(a) => Some(Issue::Cloud),
             _ => None,
         };
-        // Sizes count what a file holds, wherever it is kept.
-        let size = if kind == Kind::File { u64::from(d.nFileSizeHigh) << 32 | u64::from(d.nFileSizeLow) } else { 0 };
         Found {
             name: (0, 0),
             kind,
             online: kind == Kind::File && !crate::platform::present(a),
-            size,
-            modified: (ticks(d.ftLastWriteTime) as i64 - EPOCH) / 10_000,
-            // Creation time, which a rename keeps.
-            ident: ticks(d.ftCreationTime),
+            // Sizes count what a file holds, wherever it is kept.
+            size: if kind == Kind::File { size } else { 0 },
+            modified: (written - EPOCH) / 10_000,
+            ident,
             issue,
         }
     }

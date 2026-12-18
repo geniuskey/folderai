@@ -311,7 +311,8 @@ fn restoring_brings_permissions_back() {
         let list = |name, about_link: &[&str]| {
             let out = Command::new("icacls").arg(at(name)).args(about_link).output().unwrap();
             assert!(out.status.success());
-            String::from_utf8_lossy(&out.stdout).into_owned()
+            // Without the summary, which icacls sometimes gives in English.
+            String::from_utf8_lossy(&out.stdout).split("\n\n").next().unwrap().to_owned()
         };
         let items = ["inherited", "own", "protected", "dir", r"dir\sub", r"dir\sub\x"].map(|name| list(name, &[]));
         let links = ["link", r"dir\link"].map(|name| list(name, &["/L"]));

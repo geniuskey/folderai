@@ -1821,10 +1821,17 @@ mod imp {
         .ok()
     }
 
+    /// One at a time: threads that ask together, as for the first icons the
+    /// app shows, are told by the shell to come back later, or given a blank
+    /// page instead.
     fn icon_pixels(item: &IShellItemImageFactory, size: u32) -> Result<Pixels> {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let size = SIZE { cx: size as i32, cy: size as i32 };
-        // Without ICONONLY, making a thumbnail would read the file.
-        let bitmap = unsafe { item.GetImage(size, SIIGBF_ICONONLY) }.map_err(|e| Error::new(Code::Io, e.to_string()))?;
+        let bitmap = {
+            let _one = crate::lock(&ONE);
+            // Without ICONONLY, making a thumbnail would read the file.
+            unsafe { item.GetImage(size, SIIGBF_ICONONLY) }.map_err(|e| Error::new(Code::Io, e.to_string()))?
+        };
         let pixels = unsafe { read_bitmap(bitmap) };
         let _ = unsafe { DeleteObject(bitmap.into()) };
         let mut pixels = pixels.ok_or_else(|| Error::from(Code::Io))?;
