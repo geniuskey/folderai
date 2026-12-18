@@ -204,6 +204,9 @@ pub struct Settings {
     pub icons_only: bool,
     pub status_bar: bool,
     pub motion: Motion,
+    /// WebView2 draws with the graphics card. Off, it draws with the
+    /// processor and needs about 100 MB less; taken in when the app starts.
+    pub hardware_acceleration: bool,
     /// Shows what Git says about the items of a working tree, and its branch.
     pub git_status: bool,
     pub type_to_search: bool,
@@ -277,6 +280,7 @@ impl Default for Settings {
             icons_only: false,
             status_bar: true,
             motion: Motion::System,
+            hardware_acceleration: true,
             git_status: true,
             type_to_search: false,
             space_quick_look: true,
@@ -396,7 +400,7 @@ mod tests {
             "language": "ko", "showHidden": true, "showSystem": false, "start": "home",
             "singleClick": false, "fullPathTitle": false, "expandToFolder": false,
             "driveLetters": true, "hideEmptyDrives": true, "colorSpecial": false,
-            "tooltips": true, "iconsOnly": false, "statusBar": true, "motion": "system", "gitStatus": true, "typeToSearch": false, "spaceQuickLook": true, "confirmTrash": false,
+            "tooltips": true, "iconsOnly": false, "statusBar": true, "motion": "system", "hardwareAcceleration": true, "gitStatus": true, "typeToSearch": false, "spaceQuickLook": true, "confirmTrash": false,
             "searchSubfolders": true, "searchContents": false, "searchIndex": true, "indexSkipDrives": [], "indexExclude": INDEX_EXCLUDE, "indexExcludeKnown": INDEX_EXCLUDE.len(), "sizeRecords": true, "sizeAlerts": true, "ruleAlerts": true, "tray": true, "autostart": false, "autostartAsked": false, "winE": false, "hotkey": "Alt+Space", "autoUpdate": true, "favorites": ["D:/Work"], "network": [],
             "preview": { "types": {}, "sniffText": true },
             "mcp": { "enabled": false, "allowChanges": false, "sendContents": false },

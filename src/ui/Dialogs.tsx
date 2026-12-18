@@ -467,7 +467,7 @@ const PAGES = {
   view: {
     saved: {
       showHidden: false, showSystem: false, fullPathTitle: false, expandToFolder: false, driveLetters: true,
-      hideEmptyDrives: true, colorSpecial: false, tooltips: true, iconsOnly: false, statusBar: true, motion: "system", typeToSearch: false,
+      hideEmptyDrives: true, colorSpecial: false, tooltips: true, iconsOnly: false, statusBar: true, motion: "system", hardwareAcceleration: true, typeToSearch: false,
       spaceQuickLook: true, gitStatus: true,
     },
     view: {
@@ -765,6 +765,12 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
                 <option value="on">{t("motionOn")}</option>
                 <option value="off">{t("motionOff")}</option>
               </select>
+              {WINDOWS && (
+                <>
+                  {option("hardwareAcceleration")}
+                  <small>{t("hardwareAccelerationHelp")}</small>
+                </>
+              )}
             </SettingsCard>
             <SettingsCard title="toolbarGroups" icon="palette">
               {viewOption("twoLineToolbar", "twoLineToolbar")}

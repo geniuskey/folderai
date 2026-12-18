@@ -150,6 +150,7 @@ export type Settings = {
   statusBar: boolean;
   /** Whether the window animates what it does: as the system asks, or always or never. */
   motion: "system" | "on" | "off";
+  hardwareAcceleration: boolean;
   /** Shows what Git says about the items of a working tree, and its branch. */
   gitStatus: boolean;
   typeToSearch: boolean;

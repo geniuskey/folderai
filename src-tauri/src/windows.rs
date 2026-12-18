@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::utils::config::{Color, WindowConfig};
 use tauri::webview::WebviewBuilder;
@@ -817,14 +817,29 @@ fn build(app: &AppHandle, label: &str, visible: bool) -> tauri::Result<WebviewWi
     builder.build()
 }
 
+/// Whether pages draw without the graphics card, as the settings said when
+/// the app started: every page of one run must be made alike.
+static NO_GPU: OnceLock<bool> = OnceLock::new();
+
+pub fn draw_without_gpu(on: bool) {
+    let _ = NO_GPU.set(on);
+}
+
 fn config(app: &AppHandle, label: &str, visible: bool) -> WindowConfig {
     let background = if platform::is_dark() == Some(true) { Color(0x20, 0x20, 0x20, 0xff) } else { Color(0xe8, 0xe8, 0xe8, 0xff) };
+    let first = app.config().app.windows[0].clone();
+    let additional_browser_args = match (NO_GPU.get(), first.additional_browser_args) {
+        (Some(true), Some(args)) => Some(format!("{args} --disable-gpu")),
+        (Some(true), None) => Some("--disable-gpu".into()),
+        (_, args) => args,
+    };
     chrome(WindowConfig {
         label: label.into(),
         visible,
         create: true,
         background_color: Some(background),
-        ..app.config().app.windows[0].clone()
+        additional_browser_args,
+        ..first
     })
 }
 

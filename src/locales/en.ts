@@ -240,6 +240,8 @@ const en: Record<Key, string> = {
   clickItems: "When you click an item", doubleClick: "Single-click to select, double-click to open", singleClick: "Point to select, single-click to open",
   confirmTrash: "Ask before moving items to the Recycle Bin", groupFiles: "Files and folders", groupWindow: "Window",
   motion: "Animations", motionSystem: "As the system sets them", motionOn: "Always on", motionOff: "Off",
+  hardwareAcceleration: "Use hardware acceleration",
+  hardwareAccelerationHelp: "Off, the app needs about 100 MB less memory, but scrolling, animations and video previews may be less smooth. Takes effect when the app starts again.",
   expandToFolder: "Expand the navigation pane to the open folder", showSystem: "Also show protected operating system files",
   colorSpecial: "Show compressed or encrypted items in color", tooltips: "Show details when pointing at an item",
   iconsOnly: "Always show icons, never thumbnails",

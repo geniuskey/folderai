@@ -2310,6 +2310,7 @@ fn main() {
                 }
             }
             let mcp_on = settings.mcp.enabled;
+            windows::draw_without_gpu(!settings.hardware_acceleration);
             let hotkey = AtomicBool::new(tray::set_hotkey(app.handle(), &settings.hotkey));
             let at_login = std::env::args().any(|a| a == tray::BACKGROUND) || package::started_at_login();
             let hidden = tray::on(&settings) && at_login;
