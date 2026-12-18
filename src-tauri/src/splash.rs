@@ -88,7 +88,9 @@ pub fn cancel(app: &AppHandle, label: &str) {
     let mut waiting = folderai_core::lock(&WAITING);
     if waiting.as_deref() == Some(label) {
         *waiting = None;
-        let _ = app.run_on_main_thread(|| drop(imp::SPLASH.with(|s| s.borrow_mut().take())));
+        let _ = app.run_on_main_thread(|| {
+            imp::SPLASH.with(|s| s.borrow_mut().take());
+        });
     }
 }
 
