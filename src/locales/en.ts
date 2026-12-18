@@ -298,6 +298,8 @@ const en: Record<Key, string> = {
   syncConflicts: "{0} conflicts are skipped until you pick a side: the same time but different contents, or newer on the target side.",
   syncOnline: "{0} items only in the cloud were left out, as they are never read. Keep them on this device and compare again.",
   syncOnlyOnline: "All {0} items to sync are only in the cloud, so they were left out.", syncNothing: "Nothing to sync.",
+  syncLeftOut: "{0} items were left alone to keep to the name filter: folders that could not be read, or folders that a file would replace while they hold items the filter hides.",
+  syncPartial: "Filtered items only",
   syncSkip: "Skip", syncUseLeft: "Use left →", syncUseRight: "← Use right", syncConflict: "Conflict",
   job_compare: "Comparing folders", job_sync: "Syncing {0} items", jobCompared: "Compared {0} items", change_sync: "Sync",
   fullPathTitle: "Show the full path in tabs and the title", statusBar: "Status bar", driveLetters: "Drive letters", hideEmptyDrives: "Hide empty drives",

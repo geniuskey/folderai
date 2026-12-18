@@ -296,6 +296,8 @@ export default {
   syncConflicts: "충돌 {0}개는 쪽을 고르기 전에는 건너뜁니다. 시간이 같은데 내용이 다르거나, 대상 쪽이 더 새로운 항목입니다.",
   syncOnline: "클라우드에만 있는 항목 {0}개는 읽지 않으므로 뺐습니다. 이 장치에 항상 유지한 뒤 다시 비교하세요.",
   syncOnlyOnline: "동기화할 항목 {0}개가 모두 클라우드에만 있어 뺐습니다.", syncNothing: "동기화할 항목이 없습니다.",
+  syncLeftOut: "이름 필터를 지키기 위해 항목 {0}개는 그대로 두었습니다. 읽을 수 없는 폴더이거나, 필터가 숨긴 항목이 들어 있어 파일로 바꿀 수 없는 폴더입니다.",
+  syncPartial: "필터된 항목만",
   syncSkip: "건너뛰기", syncUseLeft: "왼쪽 것으로 →", syncUseRight: "← 오른쪽 것으로", syncConflict: "충돌",
   job_compare: "폴더 비교 중", job_sync: "항목 {0}개 동기화 중", jobCompared: "항목 {0}개 비교함", change_sync: "동기화",
   fullPathTitle: "탭과 제목에 전체 경로 표시", statusBar: "상태 표시줄", driveLetters: "드라이브 문자", hideEmptyDrives: "빈 드라이브 숨기기",

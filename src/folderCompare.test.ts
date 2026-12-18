@@ -8,12 +8,13 @@ import {
 } from "./folderCompare";
 
 const step = (path: string, action: SyncStep["action"], to: SyncStep["to"], sizes: SyncStep["sizes"], conflict = false): SyncStep =>
-  ({ path, folder: false, action, to, sizes, conflict });
+  ({ path, folder: false, action, to, sizes, conflict, partial: false });
 
 const plan: SyncPlan = {
   direction: "both",
   mirror: false,
   online: 0,
+  leftOut: [],
   steps: [
     step("new.txt", "copy", ["right"], [100, null]),
     step("theirs.txt", "copy", ["left"], [null, 7]),
@@ -367,12 +368,12 @@ describe("comparing the selected pair", () => {
   it("plans a sync only of the comparison it was asked for, with the scope worked out first", async () => {
     vi.stubGlobal("window", { setInterval, setTimeout });
     comparing.value = { id: 7, roots: ["/a", "/b"], options, job: null, summary: null, error: null, mirror: true, differencesOnly: false };
-    const plan = vi.spyOn(api, "planSync").mockResolvedValue({ token: 1, plan: { direction: "toRight", mirror: true, steps: [], online: 0 } });
+    const plan = vi.spyOn(api, "planSync").mockResolvedValue({ token: 1, plan: { direction: "toRight", mirror: true, steps: [], online: 0, leftOut: [] } });
     vi.spyOn(api, "discardPlan").mockResolvedValue(undefined);
     await askSync("toRight", [[0, 1]], 6);
     expect(plan).not.toHaveBeenCalled();
-    await askSync("toRight", async () => [[0, 2]], 7);
-    expect(plan).toHaveBeenCalledWith(7, "toRight", true, [[0, 2]]);
+    await askSync("toRight", async () => [[0, 2]], 7, "-node_modules");
+    expect(plan).toHaveBeenCalledWith(7, "toRight", true, [[0, 2]], "-node_modules");
     await askSync("toRight", async () => {
       comparing.value = { ...comparing.peek()!, id: 8 };
       return [[0, 3]];
@@ -500,6 +501,18 @@ describe("filtering and moving up the roots", () => {
     expect(pass("node_modules", true)).toBe(false);
     expect(nameFilter("file?.txt")!("file1.txt", false)).toBe(true);
     expect(nameFilter("a+b.txt")!("a+b.txt", false)).toBe(true);
+    // As the core reads the same text for a sync.
+    expect(nameFilter(" *.* ; * , -")).toBeNull();
+    expect(nameFilter("file?.txt")!("file10.txt", false)).toBe(false);
+    expect(nameFilter("a+b.txt")!("A+B.TXT", false)).toBe(true);
+    expect([nameFilter("*a*b")!("xaab", false), nameFilter("*a*b")!("xaabc", false)]).toEqual([true, false]);
+    expect(nameFilter("-*")!("x", true)).toBe(false);
+    expect([nameFilter("-*Σ")!("ΟΔΟΣ", false), nameFilter("-*ς")!("ΟΔΟΣ", false)]).toEqual([true, false]);
+    expect([nameFilter("µ.txt")!("µ.TXT", false), nameFilter("µ.txt")!("μ.txt", false)]).toEqual([true, false]);
+    expect([nameFilter("?.txt")!("😀.txt", false), nameFilter("??.txt")!("😀.txt", false)]).toEqual([true, false]);
+    const separated = nameFilter("a.txt\ufeffb.txt\u0085c.txt")!;
+    expect([separated("c.txt", false), separated("a.txt\ufeffb.txt", false)]).toEqual([true, false]);
+    expect(nameFilter("a?b")!("a\nb", false)).toBe(true);
   });
 
   it("goes up to the folder or archive that holds a root, and stops at the drive", () => {

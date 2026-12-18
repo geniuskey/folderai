@@ -453,8 +453,11 @@ export type SyncStep = {
   to: Side[];
   sizes: [number | null, number | null];
   conflict: boolean;
+  /** A folder that replaces a file with only what the name filter lets through. */
+  partial: boolean;
 };
-export type SyncPlan = { direction: SyncDirection; mirror: boolean; steps: SyncStep[]; online: number };
+/** `leftOut`: below the roots, what the name filter could not be held to and is left alone. */
+export type SyncPlan = { direction: SyncDirection; mirror: boolean; steps: SyncStep[]; online: number; leftOut: string[] };
 export type SyncPick = { step: number; to: Side };
 export type Preview = { id: number; kind: Change; recycles: PathKey[] };
 /** Something the assistant did during a request, in order. */
@@ -825,9 +828,9 @@ export const api = {
     invoke<number | null>("compare_bytes", { job, left, right, start, reverse }),
   compareRelease: (id: number) => invoke<void>("compare_release", { id }),
   compareRows: (id: number, folder: number) => invoke<CompareRows | null>("compare_rows", { id, folder }),
-  /** With `only`, just those items and what is below them. */
-  planSync: (id: number, direction: SyncDirection, mirror: boolean, only: [number, number][] | null = null) =>
-    invoke<{ token: number; plan: SyncPlan }>("plan_sync", { id, direction, mirror, only }),
+  /** With `only`, just those items and what is below them; with `names`, a name filter, only what it lets through. */
+  planSync: (id: number, direction: SyncDirection, mirror: boolean, only: [number, number][] | null = null, names: string | null = null) =>
+    invoke<{ token: number; plan: SyncPlan }>("plan_sync", { id, direction, mirror, only, names }),
   runSync: (token: number, picks: SyncPick[]) => invoke<Report>("run_sync", { token, picks }),
   /** With `from`, the trail has only the events after that many. */
   jobStatus: (job: number, from?: number) => invoke<Status | null>("job_status", { job, from }),

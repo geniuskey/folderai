@@ -1669,16 +1669,15 @@ async fn plan_sync(
     direction: Direction,
     mirror: bool,
     only: Option<Vec<[usize; 2]>>,
+    names: Option<String>,
 ) -> Result<Planned<SyncPlan>> {
     pool(app, move |app| {
         let comparison = app.comparison(id)?;
         if comparison.archives().iter().any(Option::is_some) {
             return Err(Code::Unsupported.into());
         }
-        let plan = match &only {
-            Some(only) => comparison.plan_only(direction, mirror, only),
-            None => comparison.plan(direction, mirror),
-        };
+        let names = names.as_deref().and_then(folder_sync::Names::parse);
+        let plan = comparison.plan_for(direction, mirror, only.as_deref(), names.as_ref());
         let token = app.id();
         lock(&app.syncs).insert(token, plan.clone());
         Ok(Planned { token, plan })

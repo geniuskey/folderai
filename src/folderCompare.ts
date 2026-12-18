@@ -327,22 +327,23 @@ type Scope = [number, number][] | null;
 
 /**
  * Shows what a sync would do, of everything or of the items at `only`, of comparison `of` when
- * given. Nothing runs until the user confirms it.
+ * given, and of what the name filter `names` lets through, also inside folders only on one side.
+ * Nothing runs until the user confirms it.
  */
-export const askSync = (direction: SyncDirection, only: Scope | (() => Promise<Scope>) = null, of?: number) =>
+export const askSync = (direction: SyncDirection, only: Scope | (() => Promise<Scope>) = null, of?: number, names: string | null = null) =>
   working(async () => {
     const now = comparing.peek();
     if (now?.id === null || now?.id === undefined || (of !== undefined && of !== now.id)) return;
     if (now.archives?.some(Boolean)) return notify(t("compareArchiveReadOnly"));
     const scope = typeof only === "function" ? await only() : only;
     if (comparing.peek()?.id !== now.id) return;
-    const { token, plan } = await api.planSync(now.id, direction, now.mirror && direction !== "both", scope);
+    const { token, plan } = await api.planSync(now.id, direction, now.mirror && direction !== "both", scope, names);
     if (plan.steps.length) {
       dialog.value = { type: "sync", token, plan };
       return;
     }
     void api.discardPlan(token);
-    notify(plan.online ? t("syncOnlyOnline", plan.online) : t("syncNothing"));
+    notify(plan.online ? t("syncOnlyOnline", plan.online) : plan.leftOut.length ? t("syncLeftOut", plan.leftOut.length) : t("syncNothing"));
   });
 
 export function confirmSync(token: number, picks: SyncPick[]) {
@@ -431,16 +432,20 @@ function shows(entry: CompareEntry, filter: LinedFilter) {
 /**
  * Names to show, as Beyond Compare's filters: patterns like `*.ts` split by
  * `;`, commas or spaces pick the files, and those starting with `-` leave out
- * files and folders. Nothing to filter by gives null.
+ * files and folders. Nothing to filter by gives null. The core reads the same text
+ * for a sync, so both sides are lowercased as it does, and `?` is one code point.
  */
 export function nameFilter(text: string): ((name: string, folder: boolean) => boolean) | null {
   const regex = (glob: string) =>
-    new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "i");
-  const parts = text.split(/[;,\s]+/).filter((p) => p && p !== "*.*" && p !== "*");
+    new RegExp(`^${glob.toLowerCase().replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "su");
+  const parts = text.split(/[;,\s\u0085]+/).filter((p) => p && p !== "*.*" && p !== "*");
   const out = parts.filter((p) => p.startsWith("-") && p.length > 1).map((p) => regex(p.slice(1)));
   const only = parts.filter((p) => !p.startsWith("-")).map(regex);
   if (!out.length && !only.length) return null;
-  return (name, folder) => !out.some((r) => r.test(name)) && (folder || !only.length || only.some((r) => r.test(name)));
+  return (name, folder) => {
+    const lower = name.toLowerCase();
+    return !out.some((r) => r.test(lower)) && (folder || !only.length || only.some((r) => r.test(lower)));
+  };
 }
 
 /** The folder or archive that holds `path`, as typed. */

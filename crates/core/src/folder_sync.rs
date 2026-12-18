@@ -9,12 +9,13 @@
 //! mirror removes go to the Recycle Bin), and contents that are only in the
 //! cloud are never read.
 
+use crate::agent;
 use crate::archive::formats::{self, Format, Raw, Sink};
 use crate::archive::entries::safe_parts;
 use crate::dupes::{hash, par_map};
 use crate::history::Change;
 use crate::listing::Shown;
-use crate::ops::{self, Report, Stamp};
+use crate::ops::{self, Below, Report, Stamp};
 use crate::progress::Progress;
 use crate::scan::{kind_of, modified_ms, Kind};
 use crate::{paths, platform, Code, Error, PathKey, Result};
@@ -767,29 +768,34 @@ impl Comparison {
     }
 
     pub fn plan(&self, direction: Direction, mirror: bool) -> SyncPlan {
-        self.plan_of(direction, mirror, None)
+        self.plan_for(direction, mirror, None, None)
     }
 
-    /// A plan for the items at `only`, given as [folder, pair], and all below them.
-    pub fn plan_only(&self, direction: Direction, mirror: bool, only: &[[usize; 2]]) -> SyncPlan {
-        self.plan_of(direction, mirror, Some(&only.iter().copied().collect()))
-    }
-
-    fn plan_of(&self, direction: Direction, mirror: bool, only: Option<&HashSet<[usize; 2]>>) -> SyncPlan {
-        // Folders come after their parents, so each knows whether one above it was picked.
+    /// A plan for the items at `only`, given as [folder, pair], and all below them, or for all.
+    /// With `names`, only for what they let through, also inside folders that are only on one side.
+    pub fn plan_for(&self, direction: Direction, mirror: bool, only: Option<&[[usize; 2]]>, names: Option<&Names>) -> SyncPlan {
+        let only: Option<HashSet<[usize; 2]>> = only.map(|only| only.iter().copied().collect());
+        let passes = |pair: &Pair| {
+            names.is_none_or(|names| {
+                let mut items = pair.items.iter().flatten();
+                let name = items.clone().next().map(|i| i.name.to_string_lossy()).unwrap_or_default();
+                names.pass(&name, items.any(|i| i.stamp.kind == Kind::Dir))
+            })
+        };
+        // Folders come after their parents, so each knows whether one above it was picked or left out.
         let mut picked_above = vec![only.is_none(); self.folders.len()];
-        if let Some(only) = only {
-            for (f, folder) in self.folders.iter().enumerate() {
-                if let Some((parent, pair)) = folder.parent {
-                    picked_above[f] = picked_above[parent] || only.contains(&[parent, pair]);
-                }
+        let mut shown = vec![true; self.folders.len()];
+        for (f, folder) in self.folders.iter().enumerate() {
+            if let Some((parent, pair)) = folder.parent {
+                picked_above[f] = picked_above[parent] || only.as_ref().is_some_and(|only| only.contains(&[parent, pair]));
+                shown[f] = shown[parent] && passes(&self.folders[parent].pairs[pair]);
             }
         }
         let mirror = mirror && direction != Direction::Both;
-        let mut plan = SyncPlan { direction, mirror, steps: vec![], online: 0 };
+        let mut plan = SyncPlan { direction, mirror, steps: vec![], online: 0, left_out: vec![] };
         for (f, folder) in self.folders.iter().enumerate() {
             for (p, pair) in folder.pairs.iter().enumerate() {
-                if !picked_above[f] && !only.is_some_and(|only| only.contains(&[f, p])) {
+                if !shown[f] || !passes(pair) || (!picked_above[f] && !only.as_ref().is_some_and(|only| only.contains(&[f, p]))) {
                     continue;
                 }
                 use {Action::*, Direction::*, Side::*, State::*};
@@ -818,28 +824,221 @@ impl Comparison {
                 let named = |side: Side| pair.items[side.i()].as_ref().map_or(&name, |i| &i.name);
                 let source = pair.items.iter().flatten().find(|i| i.stamp.kind == Kind::Dir);
                 let paths = Side::BOTH.map(|side| folder.paths[side.i()].join(named(side)));
+                let path = folder.rel.join(named(Left));
+                let shown_path = |rel: &Path| {
+                    if rel.as_os_str().is_empty() { path.to_string_lossy().into_owned() } else { path.join(rel).to_string_lossy().into_owned() }
+                };
+                let mut sizes = pair.items.clone().map(|i| i.map(|i| i.size));
+                let (mut parts, mut whole) = (None, None);
+                if let (Some(names), Some(_)) = (names, source) {
+                    // The side of the folder: what is copied, or what goes to the Recycle Bin.
+                    let side = match action {
+                        Copy => to[0].other(),
+                        Remove => to[0],
+                        Replace if pair.items[0].as_ref().is_some_and(|i| i.stamp.kind == Kind::Dir) => Left,
+                        Replace => Right,
+                    };
+                    let (mut found, mut unread) = (vec![], vec![]);
+                    let taken = take(&paths[side.i()], Path::new(""), names, &mut found, &mut unread);
+                    if taken.whole {
+                        whole = Some((side, taken.below));
+                    } else {
+                        if action == Replace && to.contains(&side) {
+                            // A file does not take the place of a folder that holds what the names leave out.
+                            to.retain(|t| *t != side);
+                            plan.left_out.push(shown_path(Path::new("")));
+                        }
+                        if to.is_empty() {
+                            continue;
+                        }
+                        plan.left_out.extend(unread.iter().map(|rel| shown_path(rel)));
+                        if action == Replace {
+                            sizes[side.i()] = Some(taken.size);
+                            parts = Some(found.into_iter().map(|part| (part.rel, part.stamp)).collect());
+                        } else {
+                            // Only what the names let through, item by item, into folders made as needed.
+                            let base = (action == Copy).then(|| folder.paths[to[0].i()].clone());
+                            for part in found {
+                                let (mut sizes, mut stamps) = ([None, None], [None, None]);
+                                sizes[side.i()] = Some(part.size);
+                                stamps[side.i()] = Some(part.stamp);
+                                plan.steps.push(Step {
+                                    path: shown_path(&part.rel),
+                                    folder: part.folder,
+                                    action,
+                                    to: to.clone(),
+                                    sizes,
+                                    conflict,
+                                    partial: false,
+                                    paths: paths.clone().map(|p| p.join(&part.rel)),
+                                    stamps,
+                                    base: base.clone(),
+                                    parts: None,
+                                });
+                            }
+                            continue;
+                        }
+                    }
+                }
                 let mut stamps = pair.items.clone().map(|i| i.map(|i| i.stamp));
+                // With names, a folder taken whole is held to just what they let through, so
+                // that nothing they leave out comes in meanwhile.
+                if let Some((side, below)) = whole {
+                    stamps[side.i()] = stamps[side.i()].map(|s| Stamp { below: Some(below), ..s });
+                }
                 // A folder that goes to the Recycle Bin is held to all it has now.
                 for side in &to {
-                    if stamps[side.i()].is_some_and(|s| s.kind == Kind::Dir) {
+                    if stamps[side.i()].is_some_and(|s| s.kind == Kind::Dir && s.below.is_none()) {
                         stamps[side.i()] = ops::stamp_all(&paths[side.i()]).ok().filter(|s| s.kind == Kind::Dir);
                     }
                 }
                 plan.steps.push(Step {
-                    path: folder.rel.join(named(Left)).to_string_lossy().into_owned(),
+                    path: shown_path(Path::new("")),
                     folder: source.is_some(),
                     action,
                     to,
-                    sizes: pair.items.clone().map(|i| i.map(|i| i.size)),
+                    sizes,
                     conflict,
+                    partial: parts.is_some(),
                     paths,
                     stamps,
+                    base: None,
+                    parts,
                 });
             }
         }
+        plan.left_out.sort_by_cached_key(|p| p.to_lowercase());
+        plan.left_out.dedup();
         plan.steps.sort_by_cached_key(|s| s.path.to_lowercase());
         plan
     }
+}
+
+/// Names a sync takes, as the results tab filters them: patterns such as `*.ts`
+/// split by `;`, commas or spaces take only those files, and those that start
+/// with `-` leave out files and folders, with all that is in them. Each pattern
+/// is a whole name with `*` and `?`, in any case.
+#[derive(Debug)]
+pub struct Names {
+    out: Vec<Vec<char>>,
+    only: Vec<Vec<char>>,
+}
+
+impl Names {
+    /// None when there is nothing to filter by.
+    pub fn parse(text: &str) -> Option<Self> {
+        let glob = |p: &str| p.to_lowercase().chars().collect::<Vec<_>>();
+        let (mut out, mut only) = (vec![], vec![]);
+        // As the results tab splits it: JavaScript's `\s`, which has U+FEFF, and U+0085.
+        let parts = text.split(|c: char| matches!(c, ';' | ',' | '\u{feff}') || c.is_whitespace());
+        for part in parts.filter(|p| !matches!(*p, "" | "*" | "*.*")) {
+            match part.strip_prefix('-') {
+                Some("") => {}
+                Some(rest) => out.push(glob(rest)),
+                None => only.push(glob(part)),
+            }
+        }
+        (!out.is_empty() || !only.is_empty()).then_some(Self { out, only })
+    }
+
+    pub fn pass(&self, name: &str, folder: bool) -> bool {
+        let name: Vec<char> = name.to_lowercase().chars().collect();
+        !self.out.iter().any(|g| glob_matches(g, &name)) && (folder || self.only.is_empty() || self.only.iter().any(|g| glob_matches(g, &name)))
+    }
+}
+
+fn glob_matches(glob: &[char], name: &[char]) -> bool {
+    let (mut g, mut n, mut star) = (0, 0, None);
+    while n < name.len() {
+        match glob.get(g) {
+            Some('*') => {
+                star = Some((g, n));
+                g += 1;
+            }
+            Some(&c) if c == '?' || c == name[n] => {
+                g += 1;
+                n += 1;
+            }
+            _ => match star {
+                Some((s, at)) => {
+                    star = Some((s, at + 1));
+                    (g, n) = (s + 1, at + 1);
+                }
+                None => return false,
+            },
+        }
+    }
+    glob[g..].iter().all(|&c| c == '*')
+}
+
+/// An item below a folder only on one side that a sync takes by itself.
+struct Part {
+    rel: PathBuf,
+    folder: bool,
+    /// Of all files below a folder.
+    size: u64,
+    stamp: Stamp,
+}
+
+/// What `take` found below a folder.
+struct Taken {
+    /// The names left out nothing.
+    whole: bool,
+    /// Of the files taken.
+    size: u64,
+    /// All that the folder holds, read in the same pass as what was judged.
+    below: Below,
+}
+
+/// Adds the items below `dir` that `names` let through to `parts`, a folder as
+/// a whole where they leave out nothing below it, and the folders that could not
+/// be read to `unread`. A folder taken whole is held to just what was judged.
+fn take(dir: &Path, rel: &Path, names: &Names, parts: &mut Vec<Part>, unread: &mut Vec<PathBuf>) -> Taken {
+    let mut taken = Taken { whole: true, size: 0, below: Below::default() };
+    // What cannot be read could hold what the names leave out, so it is left alone.
+    let Ok(entries) = fs::read_dir(paths::io(dir)) else {
+        unread.push(rel.to_path_buf());
+        return Taken { whole: false, ..taken };
+    };
+    for entry in entries {
+        let Ok(entry) = entry else {
+            unread.push(rel.to_path_buf());
+            taken.whole = false;
+            continue;
+        };
+        // It went away meanwhile.
+        let Ok(meta) = entry.metadata() else { continue };
+        taken.below.add(&meta);
+        let name = entry.file_name();
+        if ops::is_own_temp(&name) {
+            continue;
+        }
+        let kind = kind_of(meta.file_type());
+        let mut stamp = Stamp { kind, size: if kind == Kind::File { meta.len() } else { 0 }, modified: modified_ms(&meta), below: None };
+        let folder = kind == Kind::Dir;
+        if !names.pass(&name.to_string_lossy(), folder) {
+            taken.whole = false;
+            continue;
+        }
+        let rel = rel.join(&name);
+        if !folder {
+            taken.size += stamp.size;
+            parts.push(Part { rel, folder, size: stamp.size, stamp });
+            continue;
+        }
+        let at = parts.len();
+        let inside = take(&dir.join(&name), &rel, names, parts, unread);
+        taken.size += inside.size;
+        taken.below.absorb(inside.below);
+        if inside.whole {
+            parts.truncate(at);
+            stamp.below = Some(inside.below);
+            parts.push(Part { rel, folder, size: inside.size, stamp });
+        } else {
+            taken.whole = false;
+        }
+    }
+    taken
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -874,10 +1073,19 @@ pub struct Step {
     pub sizes: [Option<u64>; 2],
     /// Both changed, or the target is newer, so it is only done if picked.
     pub conflict: bool,
+    /// A folder that replaces a file with only what the name filter lets through.
+    pub partial: bool,
     #[serde(skip)]
     paths: [PathBuf; 2],
     #[serde(skip)]
     stamps: [Option<Stamp>; 2],
+    /// For an item from inside a folder only on one side: the folder on the target
+    /// side that holds that, below which the copy makes the folders it needs.
+    #[serde(skip)]
+    base: Option<PathBuf>,
+    /// Of a partial folder, the items below it to copy, each as it was seen.
+    #[serde(skip)]
+    parts: Option<Vec<(PathBuf, Stamp)>>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -888,6 +1096,10 @@ pub struct SyncPlan {
     pub steps: Vec<Step>,
     /// Items left out because they are only in the cloud.
     pub online: usize,
+    /// Below the compared folders, what the name filter could not be held to and
+    /// is left alone: folders that could not be read, and folders a file would
+    /// replace while they hold what the filter leaves out.
+    pub left_out: Vec<String>,
 }
 
 /// A step the user kept, and the side it changes.
@@ -920,10 +1132,21 @@ pub fn run(plan: &SyncPlan, picks: &[Pick], progress: &Progress) -> Report {
         progress.working_on(target);
         let done = match (step.action, step.stamps[to.other().i()], step.stamps[to.i()]) {
             (Action::Remove, _, Some(seen)) => remove(target, seen, &mut report),
-            (Action::Copy, Some(seen), None) => ops::copy_new(source, target.clone(), seen, &mut report, progress),
-            (Action::Replace, Some(source_seen), Some(target_seen)) => {
-                ops::copy_over(source, target, (source_seen, target_seen), &mut report, progress)
+            (Action::Copy, Some(seen), None) => {
+                let made = report.chains.len();
+                let parent = target.parent().zip(step.base.as_deref());
+                let copied = parent
+                    .map_or(Ok(()), |(parent, base)| agent::make_dir(parent, base, &mut report))
+                    .and_then(|()| ops::copy_new(source, target.clone(), seen, &mut report, progress));
+                if copied.is_err() {
+                    agent::unmake(&mut report, made);
+                }
+                copied
             }
+            (Action::Replace, Some(source_seen), Some(target_seen)) => match &step.parts {
+                Some(parts) => ops::copy_parts_over(source, parts, target, (source_seen, target_seen), &mut report, progress),
+                None => ops::copy_over(source, target, (source_seen, target_seen), &mut report, progress),
+            },
             _ => Err(Code::Expired.into()),
         };
         match done {
@@ -1138,9 +1361,9 @@ mod tests {
         assert_eq!(sub.entries[0].state, State::LeftNewer);
         assert!(c.rows(99).is_none());
 
-        let picked = c.plan_only(Direction::ToRight, false, &[rows.entries[2].at, rows.entries[1].at]);
+        let picked = c.plan_for(Direction::ToRight, false, Some(&[rows.entries[2].at, rows.entries[1].at]), None);
         assert_eq!(steps(&picked).iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["only", "sub/deep.txt"]);
-        assert_eq!(steps(&c.plan_only(Direction::ToRight, false, &[])), []);
+        assert_eq!(steps(&c.plan_for(Direction::ToRight, false, Some(&[]), None)), []);
     }
 
     fn zip_of(path: &Path, files: &[(&str, &str)]) {
@@ -1322,5 +1545,228 @@ mod tests {
         assert_eq!(undone.failures.len(), 0);
         assert_eq!(fs::read_to_string(r.join("a/newer.txt")).unwrap(), "old");
         assert_eq!(fs::read_to_string(r.join("theirs.txt")).unwrap(), "t");
+    }
+
+    #[test]
+    fn names_filter_as_the_results_tab_does() {
+        assert!(Names::parse("").is_none());
+        assert!(Names::parse(" *.* ; * , -").is_none());
+        let names = Names::parse("*.ts; *.MD -node_modules, -*.test.ts").unwrap();
+        // The same as the results tab, which lowercases both sides alike.
+        assert!(Names::parse("-*Σ").unwrap().pass("ΟΔΟΣ", false));
+        assert!(!Names::parse("-*ς").unwrap().pass("ΟΔΟΣ", false));
+        assert!(Names::parse("µ.txt").unwrap().pass("µ.TXT", false) && !Names::parse("µ.txt").unwrap().pass("μ.txt", false));
+        assert!(Names::parse("?.txt").unwrap().pass("😀.txt", false) && !Names::parse("??.txt").unwrap().pass("😀.txt", false));
+        assert!(Names::parse("a.txt\u{feff}b.txt\u{85}c.txt").unwrap().pass("c.txt", false));
+        assert!(!Names::parse("a.txt\u{feff}b.txt\u{85}c.txt").unwrap().pass("a.txt\u{feff}b.txt", false));
+        assert!(Names::parse("a?b").unwrap().pass("a\nb", false));
+        let files = ["a.ts", "README.md", "a.test.ts", "b.js"].map(|n| names.pass(n, false));
+        assert_eq!(files, [true, true, false, false]);
+        assert!(names.pass("src", true) && !names.pass("Node_Modules", true));
+        assert!(Names::parse("file?.txt").unwrap().pass("file1.txt", false));
+        assert!(!Names::parse("file?.txt").unwrap().pass("file10.txt", false));
+        assert!(Names::parse("a+b.txt").unwrap().pass("A+B.TXT", false));
+        assert!(Names::parse("*a*b").unwrap().pass("xaab", false));
+        assert!(!Names::parse("*a*b").unwrap().pass("xaabc", false));
+        assert!(!Names::parse("-*").unwrap().pass("x", true));
+    }
+
+    fn named(c: &Comparison, direction: Direction, mirror: bool, names: &str) -> SyncPlan {
+        c.plan_for(direction, mirror, None, Names::parse(names).as_ref())
+    }
+
+    #[test]
+    fn without_names_or_with_names_that_hide_nothing_a_folder_is_one_step() {
+        let (_tmp, l, r) = sample();
+        write(&l.join("app/src/a.ts"), "a", T0);
+        write(&r.join("gone/x.txt"), "x", T0);
+        let c = compared(&l, &r, Options::default());
+        for (direction, mirror) in [(Direction::ToRight, true), (Direction::Both, false), (Direction::ToLeft, true)] {
+            let plan = c.plan(direction, mirror);
+            let sizes = |p: &SyncPlan| p.steps.iter().map(|s| s.sizes).collect::<Vec<_>>();
+            for unfiltered in [c.plan_for(direction, mirror, None, None), named(&c, direction, mirror, "*.* ;")] {
+                assert_eq!((steps(&unfiltered), sizes(&unfiltered)), (steps(&plan), sizes(&plan)));
+            }
+        }
+        let plan = named(&c, Direction::ToRight, true, "-node_modules");
+        assert_eq!(steps(&plan).iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["a/newer.txt", "app", "clash.txt", "gone", "mine.txt", "older.txt", "theirs.txt"]);
+    }
+
+    #[test]
+    fn a_folder_on_one_side_is_copied_without_what_the_names_leave_out() {
+        let (_tmp, l, r) = two();
+        write(&l.join("app/readme.md"), "read", T0);
+        write(&l.join("app/src/a.ts"), "aa", T0);
+        write(&l.join("app/node_modules/x/y.js"), "y", T0);
+        write(&l.join("app/src/deep/node_modules/z.js"), "z", T0);
+        write(&l.join("app/src/deep/b.ts"), "bbb", T0);
+        write(&l.join("node_modules/top.js"), "t", T0);
+        let c = compared(&l, &r, Options::default());
+        assert_eq!(steps(&c.plan(Direction::ToRight, false)).len(), 2);
+        let plan = named(&c, Direction::ToRight, false, "-node_modules");
+        let s = |p: &str| (p.to_owned(), Action::Copy, vec![Side::Right], false);
+        assert_eq!(steps(&plan), [s("app/readme.md"), s("app/src/a.ts"), s("app/src/deep/b.ts")]);
+        assert_eq!(plan.steps.iter().map(|s| s.sizes).collect::<Vec<_>>(), [[Some(4), None], [Some(2), None], [Some(3), None]]);
+        let all: Vec<Pick> = (0..plan.steps.len()).map(|step| Pick { step, to: Side::Right }).collect();
+        let report = run(&plan, &all, &Progress::default());
+        assert_eq!((report.done, report.failures.len()), (3, 0), "{report:?}");
+        assert_eq!(fs::read_to_string(r.join("app/src/deep/b.ts")).unwrap(), "bbb");
+        assert!(r.join("app/readme.md").exists() && r.join("app/src/a.ts").exists());
+        assert!(!r.join("app/node_modules").exists() && !r.join("app/src/deep/node_modules").exists() && !r.join("node_modules").exists());
+
+        // A folder taken whole is held to what it had, so nothing left out comes along.
+        fs::remove_dir_all(r.join("app")).unwrap();
+        fs::remove_dir_all(l.join("app/node_modules")).unwrap();
+        fs::remove_dir_all(l.join("app/src/deep/node_modules")).unwrap();
+        write(&l.join("app/src/x.txt"), "x", T0);
+        let c = compared(&l, &r, Options::default());
+        let plan = named(&c, Direction::ToRight, false, "-node_modules");
+        assert_eq!(steps(&plan), [s("app")]);
+        write(&l.join("app/src/node_modules/late.js"), "late", T0);
+        let report = run(&plan, &[Pick { step: 0, to: Side::Right }], &Progress::default());
+        assert_eq!(report.failures[0].error.code, Code::Changed);
+        assert!(!r.join("app").exists());
+    }
+
+    #[test]
+    fn only_patterns_take_matching_files_and_walk_every_folder() {
+        let (_tmp, l, r) = two();
+        write(&l.join("docs/a.txt"), "a", T0);
+        write(&l.join("docs/b.png"), "png", T0);
+        write(&l.join("docs/deep/c.txt"), "cc", T0);
+        write(&l.join("docs/pics/d.png"), "d", T0);
+        write(&l.join("top.png"), "p", T0);
+        let c = compared(&l, &r, Options::default());
+        let plan = named(&c, Direction::ToRight, false, "*.txt");
+        let s = |p: &str| (p.to_owned(), Action::Copy, vec![Side::Right], false);
+        assert_eq!(steps(&plan), [s("docs/a.txt"), s("docs/deep")]);
+        assert!(plan.steps[1].folder);
+        assert_eq!(plan.steps[1].sizes, [Some(2), None]);
+        // Held to what was judged, read in the same pass, which is what a later look finds.
+        assert!(ops::stamp_all(&l.join("docs/deep")).unwrap().is_still(&plan.steps[1].stamps[0].unwrap()));
+        let report = run(&plan, &[Pick { step: 1, to: Side::Right }, Pick { step: 0, to: Side::Right }], &Progress::default());
+        assert_eq!((report.done, report.failures.len()), (2, 0), "{report:?}");
+        assert_eq!(fs::read_to_string(r.join("docs/deep/c.txt")).unwrap(), "cc");
+        assert!(r.join("docs/a.txt").exists() && !r.join("docs/b.png").exists() && !r.join("docs/pics").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_mirror_keeps_what_the_names_leave_out_and_the_folders_it_is_in() {
+        use crate::history::{reverse, History, Kind as Done};
+        let (_tmp, l, r) = two();
+        write(&r.join("old/a.txt"), "a", T0);
+        write(&r.join("old/node_modules/m.js"), "m", T0);
+        write(&r.join("old/sub/b.txt"), "bb", T0);
+        write(&r.join("old/keep/node_modules/k.js"), "k", T0);
+        write(&r.join("old/moved/c.txt"), "c", T0);
+        let c = compared(&l, &r, Options::default());
+        let plan = named(&c, Direction::ToRight, true, "-node_modules");
+        let s = |p: &str| (p.to_owned(), Action::Remove, vec![Side::Right], false);
+        assert_eq!(steps(&plan), [s("old/a.txt"), s("old/moved"), s("old/sub")]);
+        assert_eq!(plan.steps[2].sizes, [None, Some(2)]);
+        write(&r.join("old/moved/new.txt"), "new", T0);
+        let all: Vec<Pick> = (0..plan.steps.len()).map(|step| Pick { step, to: Side::Right }).collect();
+        let mut report = run(&plan, &all, &Progress::default());
+        assert_eq!((report.done, report.failures.len()), (2, 1), "{report:?}");
+        assert_eq!(report.failures[0].error.code, Code::Changed);
+        assert!(!r.join("old/a.txt").exists() && !r.join("old/sub").exists());
+        assert!(r.join("old/node_modules/m.js").exists() && r.join("old/keep/node_modules/k.js").exists());
+        assert!(r.join("old/moved/c.txt").exists());
+        let mut history = History::default();
+        history.record(1, Done::Sync, &mut report);
+        let preview = history.preview(false).unwrap();
+        let (undone, _) = reverse(history.take(preview.id, false).unwrap(), &Progress::default());
+        assert_eq!(undone.failures.len(), 0);
+        assert_eq!(fs::read_to_string(r.join("old/sub/b.txt")).unwrap(), "bb");
+        assert_eq!(fs::read_to_string(r.join("old/a.txt")).unwrap(), "a");
+    }
+
+    #[test]
+    fn a_file_does_not_replace_a_folder_holding_what_the_names_leave_out() {
+        let (_tmp, l, r) = two();
+        write(&l.join("y"), "file", T0);
+        write(&r.join("y/b.txt"), "b", T0);
+        write(&r.join("y/node_modules/m.js"), "m", T0);
+        write(&l.join("z"), "file", T0);
+        write(&r.join("z/c.txt"), "c", T0);
+        let c = compared(&l, &r, Options::default());
+        let plan = named(&c, Direction::ToRight, false, "-node_modules");
+        assert_eq!(steps(&plan), [("z".into(), Action::Replace, vec![Side::Right], true)]);
+        assert_eq!(plan.left_out, ["y"]);
+        let both = named(&c, Direction::Both, false, "-node_modules");
+        assert_eq!(steps(&both), [
+            ("y".into(), Action::Replace, vec![Side::Left], true),
+            ("z".into(), Action::Replace, vec![Side::Right, Side::Left], true),
+        ]);
+        assert!(both.steps[0].partial && !both.steps[1].partial);
+        assert_eq!(both.steps[0].sizes, [Some(4), Some(1)]);
+        assert_eq!(both.left_out, ["y"]);
+        assert!(c.plan(Direction::Both, false).left_out.is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_replaces_a_file_with_only_what_the_names_let_through_and_undo_brings_the_file_back() {
+        use crate::history::{reverse, History, Kind as Done};
+        let (_tmp, l, r) = two();
+        write(&l.join("x/a.txt"), "a", T0);
+        write(&l.join("x/node_modules/m.js"), "m", T0);
+        write(&l.join("x/src/node_modules/n.js"), "n", T0);
+        write(&l.join("x/src/s.txt"), "s", T0);
+        write(&r.join("x"), "file", T0);
+        let plan = named(&compared(&l, &r, Options::default()), Direction::ToRight, false, "-node_modules");
+        assert_eq!(steps(&plan), [("x".into(), Action::Replace, vec![Side::Right], true)]);
+        assert!(plan.steps[0].partial);
+        let mut report = run(&plan, &[Pick { step: 0, to: Side::Right }], &Progress::default());
+        assert_eq!((report.done, report.failures.len()), (1, 0), "{report:?}");
+        assert_eq!(fs::read_to_string(r.join("x/src/s.txt")).unwrap(), "s");
+        assert!(r.join("x/a.txt").exists() && !r.join("x/node_modules").exists() && !r.join("x/src/node_modules").exists());
+        let mut history = History::default();
+        history.record(1, Done::Sync, &mut report);
+        let preview = history.preview(false).unwrap();
+        let (undone, _) = reverse(history.take(preview.id, false).unwrap(), &Progress::default());
+        assert_eq!(undone.failures.len(), 0);
+        assert_eq!(fs::read_to_string(r.join("x")).unwrap(), "file");
+
+        // A part that changed meanwhile stops it.
+        let plan = named(&compared(&l, &r, Options::default()), Direction::ToRight, false, "-node_modules");
+        write(&l.join("x/src/s.txt"), "changed", T0);
+        let report = run(&plan, &[Pick { step: 0, to: Side::Right }], &Progress::default());
+        assert_eq!(report.failures[0].error.code, Code::Changed);
+        assert_eq!(fs::read_to_string(r.join("x")).unwrap(), "file");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn undoing_a_filtered_copy_takes_away_the_copies_and_the_folders_it_made_and_redo_brings_them_back() {
+        use crate::history::{reverse, History, Kind as Done};
+        let (_tmp, l, r) = two();
+        write(&l.join("app/src/deep/a.ts"), "a", T0);
+        write(&l.join("app/src/b.ts"), "b", T0);
+        write(&l.join("app/src/deep/node_modules/m.js"), "m", T0);
+        write(&r.join("app2/kept.txt"), "k", T0);
+        let plan = named(&compared(&l, &r, Options::default()), Direction::ToRight, false, "-node_modules");
+        assert_eq!(steps(&plan).iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["app/src/b.ts", "app/src/deep/a.ts"]);
+        let all: Vec<Pick> = (0..plan.steps.len()).map(|step| Pick { step, to: Side::Right }).collect();
+        let mut report = run(&plan, &all, &Progress::default());
+        assert_eq!((report.done, report.failures.len()), (2, 0), "{report:?}");
+        let mut history = History::default();
+        history.record(1, Done::Sync, &mut report);
+        let mut ids = 1..;
+        for redo in [false, true] {
+            let preview = history.preview(redo).unwrap();
+            let (done, outcome) = reverse(history.take(preview.id, redo).unwrap(), &Progress::default());
+            assert_eq!(done.failures.len(), 0, "{done:?}");
+            history.put(redo, outcome, || ids.next().unwrap() + 10);
+            if redo {
+                assert_eq!(fs::read_to_string(r.join("app/src/deep/a.ts")).unwrap(), "a");
+                assert_eq!(fs::read_to_string(r.join("app/src/b.ts")).unwrap(), "b");
+            } else {
+                assert!(!r.join("app").exists());
+                assert!(r.join("app2/kept.txt").exists());
+            }
+        }
+        assert!(!r.join("app/src/deep/node_modules").exists());
     }
 }

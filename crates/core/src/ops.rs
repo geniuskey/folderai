@@ -85,14 +85,30 @@ pub(crate) fn stamp_all(path: &Path) -> Result<Stamp> {
 fn add_below(dir: &Path, below: &mut Below) {
     let Ok(entries) = fs::read_dir(paths::io(dir)) else { return };
     for (entry, meta) in entries.flatten().filter_map(|e| e.metadata().ok().map(|m| (e, m))) {
-        below.items += 1;
+        below.add(&meta);
+        if kind_of(meta.file_type()) == Kind::Dir {
+            add_below(&dir.join(entry.file_name()), below);
+        }
+    }
+}
+
+impl Below {
+    /// Counts an item as its folder's entry gives it, without what is below it.
+    pub(crate) fn add(&mut self, meta: &fs::Metadata) {
+        self.items += 1;
         match kind_of(meta.file_type()) {
-            Kind::Dir => add_below(&dir.join(entry.file_name()), below),
+            Kind::Dir => {}
             kind => {
-                below.bytes += if kind == Kind::File { meta.len() } else { 0 };
-                below.times = below.times.wrapping_add(modified_ms(&meta));
+                self.bytes += if kind == Kind::File { meta.len() } else { 0 };
+                self.times = self.times.wrapping_add(modified_ms(meta));
             }
         }
+    }
+
+    pub(crate) fn absorb(&mut self, other: Self) {
+        self.items += other.items;
+        self.bytes += other.bytes;
+        self.times = self.times.wrapping_add(other.times);
     }
 }
 
@@ -703,10 +719,11 @@ pub(crate) fn move_to(source: &Path, target: PathBuf, report: &mut Report, progr
 }
 
 /// Copies an item to a name that must still be free, unless it changed since
-/// the user saw it as `seen`.
+/// the user saw it as `seen`, a folder with all it held if that was read.
 pub(crate) fn copy_new(source: &Path, target: PathBuf, seen: Stamp, report: &mut Report, progress: &Progress) -> Result<Option<PathBuf>> {
     let item = PlanItem { target: Some((target, None)), ..plan_item(source)? };
-    if !item.stamp.is_still(&seen) {
+    let now = if seen.below.is_some() { stamp_all(source)? } else { item.stamp };
+    if !now.is_still(&seen) {
         return Err(Error::new(Code::Changed, source.display().to_string()));
     }
     paste_one(&item, Mode::Copy, Original::Keep, OnConflict::Skip, report, progress)
@@ -728,9 +745,50 @@ pub(crate) fn copy_over(
     if !now.is_still(&source_seen) {
         return Err(Error::new(Code::Changed, source.display().to_string()));
     }
+    put_over(target, target_seen, report, progress, |temp, report| copy_tree(source, temp, report, progress, &mut None))
+}
+
+/// Like `copy_over` for a folder, with only the items at `parts` below it, each
+/// as the user saw it, and the folders they are in.
+pub(crate) fn copy_parts_over(
+    source: &Path,
+    parts: &[(PathBuf, Stamp)],
+    target: &Path,
+    (source_seen, target_seen): (Stamp, Stamp),
+    report: &mut Report,
+    progress: &Progress,
+) -> Result<Option<PathBuf>> {
+    let seen = parts.iter().map(|(rel, seen)| (source.join(rel), *seen));
+    for (path, seen) in [(source.to_path_buf(), source_seen)].into_iter().chain(seen) {
+        let now = if seen.below.is_some() { stamp_all(&path)? } else { stamp(&path)? };
+        if !now.is_still(&seen) {
+            return Err(Error::new(Code::Changed, path.display().to_string()));
+        }
+    }
+    put_over(target, target_seen, report, progress, |temp, report| {
+        fs::create_dir(paths::io(temp))?;
+        for (rel, _) in parts {
+            let to = temp.join(rel);
+            if let Some(parent) = to.parent() {
+                fs::create_dir_all(paths::io(parent))?;
+            }
+            copy_tree(&source.join(rel), &to, report, progress, &mut None)?;
+        }
+        Ok(())
+    })
+}
+
+/// Fills a temporary item beside `target` and puts it in the place of that.
+fn put_over(
+    target: &Path,
+    target_seen: Stamp,
+    report: &mut Report,
+    progress: &Progress,
+    fill: impl FnOnce(&Path, &mut Report) -> Result<()>,
+) -> Result<Option<PathBuf>> {
     let temp = temp_name(target);
     let before = report.failures.len();
-    if let Err(e) = copy_tree(source, &temp, report, progress, &mut None) {
+    if let Err(e) = fill(&temp, report) {
         discard_temp(&temp);
         return Err(e);
     }

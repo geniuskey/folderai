@@ -279,7 +279,7 @@ export function FolderResults({ tab }: Props) {
     const packed = now?.archives?.some(Boolean);
     return <button class="compare-tool" disabled={!ready || !idle || packed}
       title={packed ? t("compareArchiveReadOnly") : t(short ?? `sync${direction === "both" ? "Both" : direction === "toRight" ? "ToRight" : "ToLeft"}`)}
-      onClick={() => void askSync(direction, scope(), id)}><Glyph name={glyph} /><span>{t(short ?? `syncShort_${direction}`)}</span></button>;
+      onClick={() => void askSync(direction, scope(), id, pass && names)}><Glyph name={glyph} /><span>{t(short ?? `syncShort_${direction}`)}</span></button>;
   };
   const s = now?.summary;
   const counts: [string, number, string][] = s ? [

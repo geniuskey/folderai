@@ -1418,6 +1418,7 @@ export function SyncDialog({ token, plan }: { token: number; plan: SyncPlan }) {
       <p class="muted">{t("syncSafety")}</p>
       {conflicts > 0 && <p>{t("syncConflicts", number(conflicts))}</p>}
       {plan.online > 0 && <p class="muted">{t("syncOnline", number(plan.online))}</p>}
+      {plan.leftOut.length > 0 && <p class="muted" title={plan.leftOut.join("\n")}>{t("syncLeftOut", number(plan.leftOut.length))}</p>}
       <p class="sync-all">
         <button class="link" onClick={() => all(true)}>{t("selectAll")}</button>
         <button class="link" onClick={() => all(false)}>{t("selectNone")}</button>
@@ -1442,6 +1443,7 @@ export function SyncDialog({ token, plan }: { token: number; plan: SyncPlan }) {
               <span class="arrow" aria-hidden="true">{ARROW[to ?? step.to[0]]}</span>
               <span class="path" title={step.path}>{step.path}{step.folder ? "\\" : ""}</span>
               <span class="badge">{t(step.conflict ? "syncConflict" : `syncAction_${step.action}`)}</span>
+              {step.partial && <span class="badge">{t("syncPartial")}</span>}
               <span class="muted">{size === null ? "" : bytes(size)}</span>
             </li>
           );
