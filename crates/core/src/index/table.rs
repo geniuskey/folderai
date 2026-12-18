@@ -3,8 +3,9 @@
 //! Each column is one array indexed by item id, and every name is kept once,
 //! as written, in one shared buffer; its lowercase form is worked out when
 //! asked for. Sizes take four bytes, with the rare larger ones kept aside,
-//! and times four. A parent always has a lower id than what is inside it,
-//! and is kept once for each run of items added to it one after another.
+//! and times four; a folder's size holds what tells it apart instead. A
+//! parent always has a lower id than what is inside it, and is kept once for
+//! each run of items added to it one after another.
 //! Removed items stay as tombstones until the table is compacted.
 
 use crate::scan::Kind;
@@ -26,7 +27,8 @@ const SHALLOW: u8 = 8;
 const LOWER: u8 = 16;
 
 const MAGIC: &[u8; 4] = b"FAIX";
-const VERSION: u8 = 1;
+/// Version 1 had no file ids, which then read as unknown.
+const VERSION: u8 = 2;
 
 /// An item as read from the disk.
 #[derive(Clone, Debug)]
@@ -39,6 +41,10 @@ pub(super) struct Found {
     pub attributes: u32,
     /// For folders: whether what is inside is indexed too.
     pub descend: bool,
+    /// For folders whose contents are indexed: `id_digest` of the file id,
+    /// which no folder made in the same clock tick or copied with its times
+    /// shares. 0 when unknown.
+    pub id: u32,
 }
 
 /// What is inside a folder as first read: one run of ids.
@@ -117,6 +123,17 @@ pub(super) fn kept_time(ms: i64, exact: bool) -> i64 {
         Some(s) => i64::from(s) * 1000,
         None => ms,
     }
+}
+
+/// The bits of a folder's size that hold the milliseconds of when it was
+/// made; those above hold its file id's digest.
+const MS_BITS: u32 = 10;
+const MS: u32 = (1 << MS_BITS) - 1;
+
+/// A digest of a file id that fits beside a folder's milliseconds; 0 only
+/// for none.
+pub(super) fn id_digest(id: u64) -> u32 {
+    if id == 0 { 0 } else { ((id.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (32 + MS_BITS)) as u32).max(1) }
 }
 
 /// Sizes from this one up are kept in `big`.
@@ -205,6 +222,7 @@ impl Table {
             created: NO_TIME,
             attributes: 0,
             descend: true,
+            id: 0,
         };
         t.push(ROOT, &root);
         t
@@ -344,11 +362,12 @@ impl Table {
     }
 
     /// A folder has no size of its own, so its place holds the milliseconds
-    /// of when it was made, which tell apart folders made in the same second.
+    /// of when it was made, which tell apart folders made in the same second,
+    /// and its file id's digest, which tells apart those made at once.
     fn set_size(&mut self, id: u32, found: &Found) {
         if found.kind == Kind::Dir {
             let ms = if self.created.in_secs(id) { found.created.rem_euclid(1000) as u32 } else { 0 };
-            self.size[id as usize] = ms;
+            self.size[id as usize] = ms | kept_id(found) << MS_BITS;
             self.big.remove(&id);
             return;
         }
@@ -456,7 +475,12 @@ impl Table {
 
     pub fn created(&self, id: u32) -> i64 {
         let t = self.created.get(id);
-        if self.kind(id) == Kind::Dir && self.created.in_secs(id) { t + i64::from(self.size[id as usize]) } else { t }
+        if self.kind(id) == Kind::Dir && self.created.in_secs(id) { t + i64::from(self.size[id as usize] & MS) } else { t }
+    }
+
+    /// `Found::id` of a folder.
+    pub fn file_id(&self, id: u32) -> u32 {
+        if self.is_whole_dir(id) { self.size[id as usize] >> MS_BITS } else { 0 }
     }
 
     pub fn attributes(&self, id: u32) -> u32 {
@@ -565,6 +589,7 @@ impl Table {
             && self.modified(id) == kept_time(found.modified, false)
             && self.created(id) == kept_time(found.created, self.kind(id) == Kind::Dir)
             && self.attributes(id) == found.attributes
+            && self.file_id(id) == kept_id(found)
     }
 
     /// Takes in what was read again for an item that is still there.
@@ -635,6 +660,7 @@ impl Table {
             created: self.created(id),
             attributes: self.attributes(id),
             descend: self.flags[id as usize] & SHALLOW == 0,
+            id: self.file_id(id),
         }
     }
 
@@ -667,8 +693,10 @@ impl Table {
             put_text(&mut out, self.name(old));
             out.push(self.flags[i] & !(DEAD | LOWER));
             put(&mut out, u64::from(self.attributes(i as u32)));
-            if self.kind(old) == Kind::File {
-                put(&mut out, self.size(old));
+            match self.kind(old) {
+                Kind::File => put(&mut out, self.size(old)),
+                Kind::Dir => put(&mut out, u64::from(self.file_id(old))),
+                Kind::Link => {}
             }
             put_i64(&mut out, self.modified(old));
             put_i64(&mut out, self.created(old));
@@ -681,7 +709,8 @@ impl Table {
         zip.finish().map_err(failed)
     }
 
-    /// Reads what `encode` wrote; `None` for anything damaged or older.
+    /// Reads what `encode`, or an earlier version, wrote; `None` for anything
+    /// damaged.
     #[cfg(test)]
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         Self::decode_from(std::io::Cursor::new(bytes))
@@ -693,7 +722,11 @@ impl Table {
         let part = zip.by_name("index").ok()?;
         let size = part.size();
         let mut r = Reader { from: BufReader::with_capacity(1 << 16, part), text: Vec::new() };
-        if r.take(4)? != MAGIC || r.take(1)?[0] != VERSION {
+        if r.take(4)? != MAGIC {
+            return None;
+        }
+        let version = r.take(1)?[0];
+        if !(1..=VERSION).contains(&version) {
             return None;
         }
         let mut t = Table::new(PathBuf::from(r.text()?));
@@ -715,13 +748,22 @@ impl Table {
             }
             let attributes = u32::try_from(r.u64()?).ok()?;
             let size = if kind == Kind::File { r.u64()? } else { 0 };
+            let id = match kind {
+                Kind::Dir if version > 1 => u32::try_from(r.u64()?).ok().filter(|id| id >> (32 - MS_BITS) == 0)?,
+                _ => 0,
+            };
             let (modified, created) = (r.i64()?, r.i64()?);
             let descend = flags & SHALLOW == 0;
-            t.push(parent, &Found { name, kind, size, modified, created, attributes, descend });
+            t.push(parent, &Found { name, kind, size, modified, created, attributes, descend, id });
         }
         t.shrink();
         r.at_end().then_some(t)
     }
+}
+
+/// The file id as the table keeps it.
+fn kept_id(found: &Found) -> u32 {
+    if found.kind == Kind::Dir && found.descend { found.id } else { 0 }
 }
 
 /// A quick hash, good enough to find repeated names.
@@ -842,7 +884,7 @@ mod tests {
     use super::*;
 
     fn item(name: &str, kind: Kind) -> Found {
-        Found { name: name.into(), kind, size: 7, modified: 1, created: -2, attributes: 0x20, descend: true }
+        Found { name: name.into(), kind, size: 7, modified: 1, created: -2, attributes: 0x20, descend: true, id: 0 }
     }
 
     fn sample() -> (Table, [u32; 4]) {
@@ -991,6 +1033,52 @@ mod tests {
             assert_eq!(t.attributes(id), 0x1000 + i as u32);
             assert_eq!(back.attributes(back.locate(&Path::new("/r").join(format!("m{i}"))).unwrap()), 0x1000 + i as u32);
         }
+    }
+
+    #[test]
+    fn folders_keep_their_file_id_beside_when_they_were_made() {
+        let made = 1_700_000_000_123;
+        let dir = Found { created: made, id: id_digest(42), ..item("d", Kind::Dir) };
+        let mut t = Table::new(PathBuf::from("/r"));
+        let d = t.push(ROOT, &dir);
+        assert_eq!((t.created(d), t.file_id(d), t.size(d)), (made, id_digest(42), 0));
+        assert!(id_digest(42) != id_digest(43) && t.holds(d, &dir));
+        assert!(!t.holds(d, &Found { id: id_digest(43), ..dir.clone() }));
+        // Only folders whose contents are indexed keep one.
+        let cloud = t.push(ROOT, &Found { name: "c".into(), descend: false, ..dir.clone() });
+        let file = t.push(ROOT, &Found { id: 5, ..item("f", Kind::File) });
+        assert_eq!((t.file_id(cloud), t.file_id(file)), (0, 0));
+        for back in [t.compacted(), Table::decode(&t.encode().unwrap()).unwrap()] {
+            let b = back.locate(Path::new("/r/d")).unwrap();
+            assert_eq!((back.created(b), back.file_id(b)), (made, id_digest(42)));
+        }
+        assert!(id_digest(0) == 0 && id_digest(1) != 0 && id_digest(u64::MAX) >> (32 - MS_BITS) == 0);
+    }
+
+    #[test]
+    fn copies_from_before_file_ids_are_read_without_them() {
+        let mut out = MAGIC.to_vec();
+        out.push(1);
+        put_text(&mut out, "/r");
+        put(&mut out, 2);
+        // A folder, then a file inside it.
+        for (name, kind) in [("d", Kind::Dir), ("f", Kind::File)] {
+            put(&mut out, 1);
+            put_text(&mut out, name);
+            out.push(kind_code(kind));
+            put(&mut out, 0x20);
+            if kind == Kind::File {
+                put(&mut out, 7);
+            }
+            put_i64(&mut out, 1_000);
+            put_i64(&mut out, 2_000);
+        }
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file("index", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(&out).unwrap();
+        let back = Table::decode(&zip.finish().unwrap().into_inner()).unwrap();
+        let (d, f) = (back.locate(Path::new("/r/d")).unwrap(), back.locate(Path::new("/r/d/f")).unwrap());
+        assert_eq!((back.file_id(d), back.created(d), back.size(f)), (0, 2_000, 7));
     }
 
     #[test]

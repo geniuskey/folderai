@@ -969,7 +969,7 @@ pub struct Entry {
 /// Reading a folder. Windows gives everything needed with the listing, so
 /// no item is opened and nothing is downloaded.
 #[cfg(windows)]
-mod sys {
+pub(crate) mod sys {
     use super::{Batch, Found, Issue, Kind};
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::path::Path;
@@ -984,6 +984,7 @@ mod sys {
     /// From 1601, where Windows counts from, to 1970, in 100 ns steps.
     const EPOCH: i64 = 116_444_736_000_000_000;
     const DOT: u16 = b'.' as u16;
+    const SEP: u16 = b'\\' as u16;
 
     type Listed = std::io::Result<Option<std::io::Error>>;
 
@@ -1001,20 +1002,33 @@ mod sys {
     /// Lists `path` into `batch`, calling `each` after every item until it
     /// returns false. `Ok(Some)` when listing failed part way.
     pub(super) fn list(path: &Path, batch: &mut Batch, each: &mut dyn FnMut(&mut Batch) -> bool) -> Listed {
-        with_ids(path, batch, each).unwrap_or_else(|| by_find(path, batch, each))
+        let mut name = Vec::new();
+        let listed = with_ids(path, &mut |d, wide| {
+            let ident = file_id(d.FileId) ^ (d.CreationTime as u64).rotate_left(32);
+            let found = found(d.FileAttributes, d.ReparsePointTag, d.EndOfFile as u64, d.LastWriteTime, ident);
+            !push(batch, &mut name, wide, found) || each(batch)
+        });
+        listed.unwrap_or_else(|| by_find(path, batch, each))
     }
 
-    /// Also gives each item's file id, which, unlike its creation time, no
-    /// folder made in the same clock tick or copied with its times shares.
-    /// `None` where the file system has no such listing.
-    fn with_ids(path: &Path, batch: &mut Batch, each: &mut dyn FnMut(&mut Batch) -> bool) -> Option<Listed> {
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    /// Lists `path` with each item's file id, which, unlike its creation
+    /// time, no folder made in the same clock tick or copied with its times
+    /// shares, calling `each` with every item and its name, `.` and `..` too,
+    /// until it returns false. `None` where the file system has no such listing.
+    pub(crate) fn with_ids(path: &Path, each: &mut dyn FnMut(&FILE_ID_EXTD_DIR_INFO, &[u16]) -> bool) -> Option<Listed> {
+        // Opened as a folder, which the trailing separator says; without it
+        // opening takes several times as long.
+        let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        if wide.last() != Some(&SEP) {
+            wide.push(SEP);
+        }
+        wide.push(0);
         let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
         let access = FILE_LIST_DIRECTORY.0 | SYNCHRONIZE.0;
         let dir = unsafe { CreateFileW(PCWSTR(wide.as_ptr()), access, share, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, None) };
         let dir = dir.ok()?;
         let mut buf = vec![0u64; 8192];
-        let (mut name, mut first) = (Vec::new(), true);
+        let mut first = true;
         let ended = 'list: loop {
             let size = size_of_val(buf.as_slice()) as u32;
             if let Err(e) = unsafe { GetFileInformationByHandleEx(dir, FileIdExtdDirectoryInfo, buf.as_mut_ptr().cast(), size) } {
@@ -1034,12 +1048,7 @@ mod sys {
                     let len = (*entry).FileNameLength as usize / 2;
                     (&*entry, std::slice::from_raw_parts((&raw const (*entry).FileName).cast::<u16>(), len))
                 };
-                let id = u128::from_le_bytes(d.FileId.Identifier);
-                let ident = (id ^ id >> 64) as u64 ^ (d.CreationTime as u64).rotate_left(32);
-                let size = d.EndOfFile as u64;
-                if push(batch, &mut name, wide, found(d.FileAttributes, d.ReparsePointTag, size, d.LastWriteTime, ident))
-                    && !each(batch)
-                {
+                if !each(d, wide) {
                     break 'list Some(Ok(None));
                 }
                 if d.NextEntryOffset == 0 {
@@ -1050,6 +1059,12 @@ mod sys {
         };
         let _ = unsafe { CloseHandle(dir) };
         ended
+    }
+
+    /// The file id folded into 64 bits.
+    pub(crate) fn file_id(id: FILE_ID_128) -> u64 {
+        let id = u128::from_le_bytes(id.Identifier);
+        (id ^ id >> 64) as u64
     }
 
     fn by_find(path: &Path, batch: &mut Batch, each: &mut dyn FnMut(&mut Batch) -> bool) -> Listed {

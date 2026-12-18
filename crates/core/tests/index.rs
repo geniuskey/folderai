@@ -58,6 +58,19 @@ fn names(index: &Index, roots: &[&Path], subfolders: bool, part: &str, base: &Pa
     out
 }
 
+/// Gives `to` the creation time of `from`, as a folder made in the same clock
+/// tick, or copied with its times, has.
+fn same_birth(from: &Path, to: &Path) {
+    use std::os::windows::fs::FileTimesExt;
+    let born = fs::metadata(from).unwrap().created().unwrap();
+    let dir = fs::OpenOptions::new()
+        .access_mode(0x100) // FILE_WRITE_ATTRIBUTES
+        .custom_flags(0x0200_0000) // backup semantics
+        .open(to)
+        .unwrap();
+    dir.set_times(fs::FileTimes::new().set_created(born)).unwrap();
+}
+
 fn eventually(what: &str, check: impl Fn() -> bool) {
     let end = Instant::now() + LONG;
     while !check() {
@@ -199,6 +212,8 @@ fn a_folder_replaced_by_another_of_the_same_name_shows_the_new_contents() {
     let all = || names(&index, &[root], true, "", root);
 
     // Swapped by renames, and deleted then replaced by one moved in, all at once.
+    same_birth(&root.join("a"), &root.join("a_new"));
+    same_birth(&root.join("b"), &outside.path().join("b"));
     fs::rename(root.join("a"), root.join("a_old")).unwrap();
     fs::rename(root.join("a_new"), root.join("a")).unwrap();
     fs::remove_dir_all(root.join("b")).unwrap();

@@ -945,15 +945,18 @@ impl Planner<'_> {
 }
 
 /// Whether the item read again is the one in the table, so that only what
-/// is known about it changes. A folder created at another time has taken
-/// the place of the indexed one, by a rename or a move, and holds other
-/// things; Windows carries creation times over to files that replace
-/// others, but not to folders.
+/// is known about it changes. A folder created at another time, or with
+/// another file id, has taken the place of the indexed one, by a rename or
+/// a move, and holds other things; Windows carries creation times over to
+/// files that replace others, but not to folders. Two folders made in the
+/// same clock tick, or one copied with its times, differ only by file id.
 fn same(t: &Table, id: u32, f: &Found) -> bool {
     let (was, now) = (t.created(id), kept_time(f.created, f.kind == Kind::Dir));
+    let (was_id, now_id) = (t.file_id(id), f.id);
     t.kind(id) == f.kind
         && t.is_whole_dir(id) == descends(f)
-        && (!descends(f) || was == now || was == NO_TIME || now == NO_TIME)
+        && (!descends(f)
+            || (was == now || was == NO_TIME || now == NO_TIME) && (was_id == now_id || was_id == 0 || now_id == 0))
 }
 
 fn descends(f: &Found) -> bool {
@@ -1071,12 +1074,16 @@ fn crawl(start: Vec<(u32, PathBuf)>, stop: &AtomicBool, quiet: bool, visit: impl
 }
 
 /// Reading the disk. Windows gives everything needed with the listing, so
-/// no item is opened and nothing is downloaded.
+/// only a folder looked up on its own is opened, for its file id, and
+/// nothing is downloaded.
 #[cfg(windows)]
 mod sys {
-    use super::table::{Found, NO_TIME};
+    use super::table::{id_digest, Found, NO_TIME};
+    use crate::scan::sys::{file_id, with_ids};
     use crate::scan::Kind;
     use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
     use std::path::{Path, PathBuf};
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, FILETIME, HANDLE};
@@ -1125,51 +1132,96 @@ mod sys {
         Ok(Some(()))
     }
 
-    fn ms(t: FILETIME) -> i64 {
-        let ticks = (u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime)) as i64;
+    fn ms(ticks: i64) -> i64 {
         if ticks == 0 { NO_TIME } else { (ticks - 116_444_736_000_000_000).div_euclid(10_000) }
+    }
+
+    fn ticks(t: FILETIME) -> i64 {
+        (u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime)) as i64
     }
 
     /// `None` for `.` and `..`, names that are not valid Unicode, and this
     /// process's own unfinished copies.
-    fn found(d: &WIN32_FIND_DATAW) -> Option<Found> {
-        let len = d.cFileName.iter().position(|c| *c == 0).unwrap_or(d.cFileName.len());
-        let name = String::from_utf16(&d.cFileName[..len]).ok()?;
+    fn found(d: &FILE_ID_EXTD_DIR_INFO, wide: &[u16]) -> Option<Found> {
+        let name = String::from_utf16(wide).ok()?;
         if name == "." || name == ".." || crate::ops::is_own_temp(name.as_ref()) {
             return None;
         }
-        let a = d.dwFileAttributes;
-        let kind = if a & REPARSE_POINT != 0 && d.dwReserved0 & NAME_SURROGATE != 0 {
+        let a = d.FileAttributes;
+        let kind = if a & REPARSE_POINT != 0 && d.ReparsePointTag & NAME_SURROGATE != 0 {
             Kind::Link
         } else if a & DIRECTORY != 0 {
             Kind::Dir
         } else {
             Kind::File
         };
+        let descend = a & RECALL == 0;
         Some(Found {
             name,
             kind,
-            size: u64::from(d.nFileSizeHigh) << 32 | u64::from(d.nFileSizeLow),
-            modified: ms(d.ftLastWriteTime),
-            created: ms(d.ftCreationTime),
+            size: d.EndOfFile as u64,
+            modified: ms(d.LastWriteTime),
+            created: ms(d.CreationTime),
             attributes: a,
-            descend: a & RECALL == 0,
+            descend,
+            id: if kind == Kind::Dir && descend { id_digest(file_id(d.FileId)) } else { 0 },
         })
     }
 
+    /// As `found`, without a file id.
+    fn found_by_find(d: &WIN32_FIND_DATAW) -> Option<Found> {
+        let len = d.cFileName.iter().position(|c| *c == 0).unwrap_or(d.cFileName.len());
+        let info = FILE_ID_EXTD_DIR_INFO {
+            CreationTime: ticks(d.ftCreationTime),
+            LastWriteTime: ticks(d.ftLastWriteTime),
+            EndOfFile: (u64::from(d.nFileSizeHigh) << 32 | u64::from(d.nFileSizeLow)) as i64,
+            FileAttributes: d.dwFileAttributes,
+            ReparsePointTag: d.dwReserved0,
+            ..Default::default()
+        };
+        found(&info, &d.cFileName[..len])
+    }
+
     pub fn read_dir(path: &Path) -> Option<Vec<Found>> {
+        let path = crate::paths::io(path);
         let mut out = Vec::new();
-        find(&crate::paths::io(path).join("*"), |d| out.extend(found(d))).ok()?;
+        if with_ids(&path, &mut |d, wide| {
+            out.extend(found(d, wide));
+            true
+        })
+        .is_none()
+        {
+            find(&path.join("*"), |d| out.extend(found_by_find(d))).ok()?;
+        }
         Some(out)
     }
 
     /// `Ok(None)` when the item is not there.
     pub fn stat(path: &Path) -> std::io::Result<Option<Found>> {
+        let path = crate::paths::io(path);
         let mut out = None;
-        find(&crate::paths::io(path), |d| out = found(d))?;
+        find(&path, |d| out = found_by_find(d))?;
         // A short 8.3 name also matches; only the item itself counts.
         let name = path.file_name().and_then(|n| n.to_str()).map(crate::search::lower);
-        Ok(out.filter(|f| Some(crate::search::lower(&f.name)) == name))
+        let mut out = out.filter(|f| Some(crate::search::lower(&f.name)) == name);
+        if let Some(f) = out.as_mut().filter(|f| f.kind == Kind::Dir && f.descend) {
+            f.id = id_digest(folder_id(&path));
+        }
+        Ok(out)
+    }
+
+    /// The file id of the folder at `path`, as its parent's listing gives it;
+    /// 0 when it cannot be read.
+    fn folder_id(path: &Path) -> u64 {
+        let flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL;
+        let Ok(dir) = std::fs::OpenOptions::new().access_mode(FILE_READ_ATTRIBUTES.0).custom_flags(flags.0).open(path)
+        else {
+            return 0;
+        };
+        let mut info = FILE_ID_INFO::default();
+        let size = size_of_val(&info) as u32;
+        let read = unsafe { GetFileInformationByHandleEx(HANDLE(dir.as_raw_handle()), FileIdInfo, (&raw mut info).cast(), size) };
+        read.map_or(0, |()| file_id(info.FileId))
     }
 
     /// Roots of the local hard drives, without substituted or network ones.
@@ -1203,8 +1255,9 @@ mod sys {
 
 #[cfg(not(windows))]
 mod sys {
-    use super::table::{Found, NO_TIME};
+    use super::table::{id_digest, Found, NO_TIME};
     use crate::scan::{kind_of, modified_ms, Kind};
+    use std::os::unix::fs::MetadataExt;
     use std::path::{Path, PathBuf};
 
     fn found(name: &std::ffi::OsStr, meta: &std::fs::Metadata) -> Option<Found> {
@@ -1222,6 +1275,7 @@ mod sys {
             created: created.map_or(NO_TIME, |d| d.as_millis() as i64),
             attributes,
             descend: true,
+            id: if kind == Kind::Dir { id_digest(meta.ino()) } else { 0 },
             name,
         })
     }
@@ -1249,6 +1303,33 @@ mod sys {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_made_at_the_same_time_are_told_apart_by_file_id() {
+        use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::create_dir(&a).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        let born = std::fs::metadata(&a).unwrap().created().unwrap();
+        let open = std::fs::OpenOptions::new().access_mode(0x100).custom_flags(0x0200_0000).open(&b).unwrap();
+        open.set_times(std::fs::FileTimes::new().set_created(born)).unwrap();
+        drop(open);
+
+        let listed = sys::read_dir(dir.path()).unwrap();
+        let by = |n: &str| listed.iter().find(|f| f.name == n).unwrap().clone();
+        let (a_found, b_found) = (by("a"), by("b"));
+        assert_eq!(a_found.created, b_found.created);
+        assert!(a_found.id != 0 && a_found.id != b_found.id);
+        assert_eq!(sys::stat(&a).unwrap().unwrap().id, a_found.id);
+
+        let mut t = Table::new(dir.path().to_path_buf());
+        let id = t.push(ROOT, &a_found);
+        let moved_in = Found { name: "a".into(), ..b_found };
+        assert!(same(&t, id, &a_found) && !same(&t, id, &moved_in));
+        // Where either has none, the creation time decides, as it did before.
+        assert!(same(&t, id, &Found { id: 0, ..moved_in }));
+    }
 
     #[test]
     #[ignore = "writes 70,000 files"]
