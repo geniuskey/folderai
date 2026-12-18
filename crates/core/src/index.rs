@@ -1024,8 +1024,9 @@ fn build(table: Table, ex: &Exclude, stop: &AtomicBool, progress: &AtomicU64) ->
         found.iter().zip(ids).filter(|(f, _)| descends(f)).map(|(f, id)| (id, path.join(&f.name))).collect()
     };
     let start = take_in(ROOT, &root, first);
-    // Nothing can be found until the first reading ends, so it goes at full speed.
-    crawl(start, stop, false, |dir, path| take_in(dir, path, sys::read_dir(path).unwrap_or_default()));
+    // In the background like any other reading: it takes no longer on an idle
+    // computer, and does not slow down what the user, or a test, does meanwhile.
+    crawl(start, stop, true, |dir, path| take_in(dir, path, sys::read_dir(path).unwrap_or_default()));
     progress.store(0, Ordering::Relaxed);
     if stop.load(Ordering::Relaxed) {
         return None;
