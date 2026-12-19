@@ -483,7 +483,7 @@ saveRecipe: "Save organizing request", savedRecipes: "Saved organizing requests"
   updateProxyHelp: "If a company proxy keeps the app from downloading it, get the installer in your browser and run it. You can also copy a connection report for your IT department.",
   updateDiagnose: "Copy connection report", updateDiagnosing: "Checking the connection…",
   updateDiagnosisCopied: "Copied the proxy settings and the GitHub connection results to the clipboard.",
-  updateHelp: "The installer is downloaded from GitHub Releases, its size and SHA-256 are checked, and FolderAI restarts after it is installed.",
+  updateHelp: "The installer is downloaded from GitHub Releases, its size and signature are checked, and FolderAI restarts after it is installed.",
   newMenu: "New", shortcut: "Shortcut", newItemName: "New {0}", newText: "Text Document", newMarkdown: "Markdown Document", seeMore: "See more", options: "Options",
   undo: "Undo", redo: "Redo", sortBy: "Sort by", groupBy: "Group by", groupNone: "(None)",
   created: "Date created", accessed: "Date accessed", attributes: "Attributes", linkTarget: "Target",

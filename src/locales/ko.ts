@@ -478,7 +478,7 @@ saveRecipe: "정리 요청 저장", savedRecipes: "저장한 정리 요청", sav
   updateProxyHelp: "회사 프록시 등으로 앱이 직접 받지 못하면 브라우저에서 설치 파일을 받아 실행하세요. 연결 진단 정보를 복사해 IT 부서에 전달할 수도 있습니다.",
   updateDiagnose: "연결 진단 정보 복사", updateDiagnosing: "진단하는 중…",
   updateDiagnosisCopied: "프록시 설정과 GitHub 연결 결과를 클립보드에 복사했습니다.",
-  updateHelp: "GitHub 릴리스에서 설치 파일을 받아 크기와 SHA-256을 확인한 뒤 설치하고 FolderAI를 다시 시작합니다.",
+  updateHelp: "GitHub 릴리스에서 설치 파일을 받아 크기와 서명을 확인한 뒤 설치하고 FolderAI를 다시 시작합니다.",
   newMenu: "새로 만들기", shortcut: "바로 가기", newItemName: "새 {0}", newText: "텍스트 문서", newMarkdown: "Markdown 문서", seeMore: "더 보기", options: "옵션",
   undo: "실행 취소", redo: "다시 실행", sortBy: "정렬 기준", groupBy: "분류 방법", groupNone: "(없음)",
   created: "만든 날짜", accessed: "액세스한 날짜", attributes: "특성", linkTarget: "대상",

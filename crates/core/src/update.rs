@@ -145,26 +145,30 @@ fn newer(release: &Value, current: &str, installer: Option<&str>) -> Result<Opti
 }
 
 /// The response to a request that has been sent: its status, where it
-/// redirects to, and its body.
+/// redirects to, its length if the server says, and its body.
 struct Response {
     status: u16,
     location: Option<String>,
+    length: Option<u64>,
     body: Box<dyn Read + Send>,
 }
 
+fn status_error(status: u16) -> Error {
+    match status {
+        407 => failed("HTTP 407: the proxy server asks for a sign-in"),
+        _ => failed(format!("HTTP {status}")),
+    }
+}
+
 /// Follows redirects itself, so that each one is checked against the allowed hosts.
-fn get(url: &str, accept: &str, stall: Duration) -> Result<Box<dyn Read + Send>> {
+fn get(url: &str, accept: &str, stall: Duration) -> Result<Response> {
     let mut url = allowed(url)?;
     for _ in 0..5 {
-        let Response { status, location, body } = net::open(url.as_str(), accept, stall)?;
-        if !(300..400).contains(&status) {
-            return match status {
-                200 => Ok(body),
-                407 => Err(failed("HTTP 407: the proxy server asks for a sign-in")),
-                _ => Err(failed(format!("HTTP {status}"))),
-            };
+        let response = net::open(url.as_str(), accept, stall)?;
+        if !(300..400).contains(&response.status) {
+            return if response.status == 200 { Ok(response) } else { Err(status_error(response.status)) };
         }
-        let next = url.join(&location.ok_or_else(|| failed(format!("HTTP {status}")))?).map_err(failed)?;
+        let next = url.join(&response.location.ok_or_else(|| status_error(response.status))?).map_err(failed)?;
         url = allowed(next.as_str())?;
     }
     Err(failed("too many redirects"))
@@ -361,7 +365,8 @@ mod net {
         let Sent { body, .. } = send(url, accept, stall).map_err(|u| failed(describe(&u.error)))?;
         let status = status(&body).ok_or_else(|| failed("no HTTP status"))?;
         let location = query(&body.request, HTTP_QUERY_LOCATION);
-        Ok(Response { status, location, body: Box::new(body) })
+        let length = query(&body.request, HTTP_QUERY_CONTENT_LENGTH).and_then(|l| l.trim().parse().ok());
+        Ok(Response { status, location, length, body: Box::new(body) })
     }
 
     /// What a request to `url` comes to, in a line or a few.
@@ -448,9 +453,10 @@ mod net {
             .into();
         let response = http.get(url).header("Accept", accept).call().map_err(failed)?;
         let status = response.status().as_u16();
-        let location = response.headers().get("location").and_then(|l| l.to_str().ok()).map(str::to_owned);
+        let header = |name: &str| response.headers().get(name).and_then(|l| l.to_str().ok()).map(str::to_owned);
+        let (location, length) = (header("location"), header("content-length").and_then(|l| l.trim().parse().ok()));
         let body = Box::new(response.into_body().into_with_config().limit(u64::MAX).reader());
-        Ok(Response { status, location, body })
+        Ok(Response { status, location, length, body })
     }
 
     pub(super) fn probe(url: &str) -> String {
@@ -483,14 +489,15 @@ pub fn open_page(page: &str) -> Result<()> {
     crate::platform::open_url(&page_url(page))
 }
 
-/// The latest release, if it is newer than `current`.
+/// The latest release, if it is newer than `current`. Without a sign-in,
+/// GitHub's API answers 60 requests an hour from one address, which the
+/// users of a company behind one gateway soon use up; then the release is
+/// read from github.com's pages instead.
 pub fn check(current: &str) -> Result<Option<Update>> {
-    let mut text = String::new();
-    get(LATEST, "application/vnd.github+json", Duration::from_secs(20))?
-        .take(4 << 20)
-        .read_to_string(&mut text)
-        .map_err(failed)?;
-    let release: Value = serde_json::from_str(&text).map_err(failed)?;
+    let release = match latest_release() {
+        Ok(release) => release,
+        Err(api) => return check_site(current).map_err(|site| failed(format!("{}; {}", api.detail, site.detail))),
+    };
     match newer(&release, current, INSTALLER) {
         // The macOS packages are added to a release some minutes after it is
         // made, by another workflow; meanwhile its page is offered.
@@ -499,14 +506,52 @@ pub fn check(current: &str) -> Result<Option<Update>> {
     }
 }
 
+fn latest_release() -> Result<Value> {
+    let mut text = String::new();
+    get(LATEST, "application/vnd.github+json", Duration::from_secs(20))?
+        .body
+        .take(4 << 20)
+        .read_to_string(&mut text)
+        .map_err(failed)?;
+    serde_json::from_str(&text).map_err(failed)
+}
+
+/// The latest release as github.com shows it, without its notes, size and
+/// digest: `releases/latest` redirects to its tag, and its installers are
+/// named as the release workflows name them. The installer's signature is
+/// still checked, and its size is the one the download reports.
+fn check_site(current: &str) -> Result<Option<Update>> {
+    let response = net::open(&format!("{RELEASES}/latest"), "text/html", Duration::from_secs(20))?;
+    let location = response.location.filter(|_| (300..400).contains(&response.status));
+    let location = location.ok_or_else(|| status_error(response.status))?;
+    let page = release_url(Url::parse(RELEASES).map_err(failed)?.join(&location).map_err(failed)?.as_str(), "tag/")?;
+    let tag = page.as_str()[RELEASES.len() + "/tag/".len()..].to_owned();
+    if version(&tag).is_none() {
+        return Err(failed(format!("not a release: {page}")));
+    }
+    if !newer_version(&tag, current) {
+        return Ok(None);
+    }
+    let version = tag.trim_start_matches(['v', 'V']).to_owned();
+    let pointed = Update { version, notes: String::new(), page: page.into(), url: String::new(), name: String::new(), size: 0, sha256: None };
+    let Some(kind) = INSTALLER else { return Ok(Some(pointed)) };
+    let name = format!("FolderAI{kind}");
+    let url = release_url(&format!("{RELEASES}/download/{tag}/{name}"), "download/")?.to_string();
+    match fetch_text(&format!("{url}.sig")).and_then(|text| signature(&text)) {
+        Ok(_) => Ok(Some(Update { url, name, ..pointed })),
+        Err(_) if kind == MAC_APP => Ok(Some(pointed)),
+        Err(e) => Err(failed(format!("{tag} has no signed installer: {}", e.detail))),
+    }
+}
+
 /// Downloads the installer of a release newer than `current` into `dir`, and
-/// checks its size, digest and signature.
+/// checks its size, its digest when GitHub's API gave one, and its signature.
 pub fn download(update: &Update, current: &str, dir: &Path, progress: &Progress) -> Result<PathBuf> {
-    if !installer_name(&update.name) || update.size == 0 || update.size > MAX_INSTALLER {
+    if !installer_name(&update.name) || update.size > MAX_INSTALLER {
         return Err(failed("unexpected installer"));
     }
-    if !update.sha256.as_deref().is_some_and(sha256_hex) {
-        return Err(failed("no SHA-256 digest"));
+    if update.sha256.as_deref().is_some_and(|d| !sha256_hex(d)) {
+        return Err(failed("not a SHA-256 digest"));
     }
     if !newer_version(&update.version, current) {
         return Err(failed(format!("{} is not newer than {current}", update.version)));
@@ -519,7 +564,6 @@ pub fn download(update: &Update, current: &str, dir: &Path, progress: &Progress)
     let file = dir.join(&update.name);
     let part = dir.join(format!("{}.part", update.name));
     progress.start(1);
-    progress.expect(update.size);
     progress.working_on(&file);
     let result = fetch(update, verifier, &part, progress).and_then(|()| Ok(fs::rename(&part, &file)?));
     if result.is_err() {
@@ -533,7 +577,7 @@ pub fn download(update: &Update, current: &str, dir: &Path, progress: &Progress)
 /// A small file, such as a signature.
 fn fetch_text(url: &str) -> Result<String> {
     let mut text = String::new();
-    get(url, "application/octet-stream", Duration::from_secs(20))?.take(4096).read_to_string(&mut text).map_err(failed)?;
+    get(url, "application/octet-stream", Duration::from_secs(20))?.body.take(4096).read_to_string(&mut text).map_err(failed)?;
     Ok(text)
 }
 
@@ -553,7 +597,16 @@ fn verifier<'a>(keys: &'a [PublicKey], signature: &'a Signature) -> Result<Strea
 }
 
 fn fetch(update: &Update, mut verifier: StreamVerifier, part: &Path, progress: &Progress) -> Result<()> {
-    let mut reader = get(&update.url, "application/octet-stream", Duration::from_secs(60))?.take(update.size + 1);
+    let response = get(&update.url, "application/octet-stream", Duration::from_secs(60))?;
+    let size = match (update.size, response.length) {
+        (0, length) => length.filter(|&n| n > 0).ok_or_else(|| failed("the installer's size is unknown"))?,
+        (size, _) => size,
+    };
+    if size > MAX_INSTALLER {
+        return Err(failed("unexpected installer"));
+    }
+    progress.expect(size);
+    let mut reader = response.body.take(size + 1);
     let mut out = fs::File::create(part)?;
     let mut hash = Sha256::new();
     let (mut buf, mut total) = (vec![0; 64 * 1024], 0u64);
@@ -570,11 +623,11 @@ fn fetch(update: &Update, mut verifier: StreamVerifier, part: &Path, progress: &
         progress.copied(n as u64);
     }
     out.sync_all()?;
-    if total != update.size {
-        return Err(failed(format!("size {total}, expected {}", update.size)));
+    if total != size {
+        return Err(failed(format!("size {total}, expected {size}")));
     }
     let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    if update.sha256.as_deref() != Some(digest.as_str()) {
+    if update.sha256.as_deref().is_some_and(|d| d != digest) {
         return Err(failed("digest mismatch"));
     }
     verifier.finalize().map_err(|_| failed("signature mismatch"))
@@ -817,7 +870,7 @@ mod tests {
         let mut update = good.clone();
         update.name = "..\\evil_x64-setup.exe".into();
         assert_eq!(refused(&update), Code::Update);
-        for sha256 in [None, Some("abcd".into()), Some("AB".repeat(32)), Some("g".repeat(64))] {
+        for sha256 in [Some("abcd".into()), Some("AB".repeat(32)), Some("g".repeat(64))] {
             update = Update { sha256, ..good.clone() };
             assert_eq!(refused(&update), Code::Update);
         }
