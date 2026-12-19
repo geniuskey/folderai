@@ -467,7 +467,7 @@ const PAGES = {
   view: {
     saved: {
       showHidden: false, showSystem: false, fullPathTitle: false, expandToFolder: false, driveLetters: true,
-      hideEmptyDrives: true, colorSpecial: false, tooltips: true, iconsOnly: false, statusBar: true, motion: "system", hardwareAcceleration: true, typeToSearch: false,
+      hideEmptyDrives: true, colorSpecial: false, tooltips: true, iconsOnly: false, statusBar: true, motion: "system", hardwareAcceleration: false, typeToSearch: false,
       spaceQuickLook: true, gitStatus: true,
     },
     view: {
