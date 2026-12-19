@@ -215,6 +215,8 @@ export type Comparing = {
   /** The folders it compared, left first. */
   roots: readonly [PathKey, PathKey] | null;
   summary: CompareSummary | null;
+  /** Counts on as the contents are read and states change. */
+  revision?: number;
   options: CompareOptions;
   differencesOnly: boolean;
   /** A sync in one direction also sends what is only on the target side to the Recycle Bin. */

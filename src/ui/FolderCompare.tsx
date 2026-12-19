@@ -7,7 +7,7 @@ import type { Comparing } from "../store";
 import { Glyph } from "./Icon";
 import type { GlyphName } from "./Icon";
 
-const SHORT: Record<CompareMark, string> = { here: "+", newer: "▲", older: "▼", same: "=", differs: "≠", inside: "•", skipped: "–" };
+const SHORT: Record<CompareMark, string> = { here: "+", newer: "▲", older: "▼", same: "=", differs: "≠", inside: "•", skipped: "–", pending: "?" };
 
 /** How a row compares with the other pane, after its name. */
 export function CompareBadge({ mark }: { mark: CompareMark }) {
@@ -25,7 +25,7 @@ function Counts({ now }: { now: Comparing }) {
   const parts: [string, number, string][] = [
     [t("compare_differs"), s.differs, "differs"], [t("compareLeftNewer"), s.leftNewer, "newer"], [t("compareRightNewer"), s.rightNewer, "newer"],
     [t("compareLeftOnly"), s.leftOnly, "orphan"], [t("compareRightOnly"), s.rightOnly, "orphan"],
-    [t("compare_same"), s.same, "same"], [t("compare_skipped"), s.skipped, "skipped"],
+    [t("compare_same"), s.same, "same"], [t("compare_skipped"), s.skipped, "skipped"], [t("compare_pending"), s.pending, "pending"],
   ];
   const shown = parts.filter(([, n], i) => n > 0 || i === 5);
   return (
@@ -50,7 +50,9 @@ export function CompareBar() {
   const nested = now.error?.code === "intoItself" || now.error?.code === "notADirectory";
   return (
     <div id="compare-bar" class="compare-bar" role="toolbar" aria-label={t("compareFolders")}>
-      {now.job !== null ? (
+      {now.job !== null && now.summary?.pending ? (
+        <span class="muted grow">{t("compareReading", number(now.summary.pending))}</span>
+      ) : now.job !== null ? (
         <span class="muted grow">{t("comparing")}</span>
       ) : now.error ? (
         <span class="warning grow">{nested ? t("compareChoose") : errorText(now.error.code)}</span>

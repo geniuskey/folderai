@@ -7,7 +7,7 @@ import { t } from "./i18n";
 import { selectedRows } from "./selectedRows";
 import { showSplit } from "./split";
 import {
-  activeId, asError, busy, closeComparison, compareViews, comparing, comparisons, dialog, fail, finish, getTab, inFolder, navigate, notify, openComparison, panes, patchComparison, reload, selectTab, tabs, track, working,
+  activeId, asError, askTrash, busy, closeComparison, compareViews, comparing, comparisons, dialog, fail, finish, foldersChanged, getTab, inFolder, navigate, notify, openComparison, panes, patchComparison, reload, selectTab, tabs, track, working,
 } from "./store";
 import type { Comparing, Tab } from "./store";
 
@@ -16,16 +16,18 @@ const OPTIONS = "compareOptions";
 function savedOptions(by: CompareOptions["by"]): CompareOptions {
   try {
     // A previously saved quick comparison must never override a content scan.
-    return { by, ignoreHour: JSON.parse(localStorage.getItem(OPTIONS) ?? "{}")?.ignoreHour === true };
+    const saved = JSON.parse(localStorage.getItem(OPTIONS) ?? "{}");
+    return { by, ignoreHour: saved?.ignoreHour === true, text: saved?.text === true, names: typeof saved?.names === "string" ? saved.names : "" };
   } catch {
-    return { by, ignoreHour: false };
+    return { by, ignoreHour: false, text: false, names: "" };
   }
 }
 
 const samePath = (a: PathKey, b: PathKey) => a.toLowerCase() === b.toLowerCase();
 
-/** How a row compares, by its name. */
-export const markOf = (view: CompareView | undefined, name: string): CompareMark | null => view?.items[name.toLowerCase()] ?? null;
+/** How a row compares, by its name: in any case and however its accents and Hangul are composed, unless its folder holds several such names. */
+export const markOf = (view: CompareView | undefined, name: string): CompareMark | null =>
+  view?.items["\0" + name] ?? view?.items[name.normalize("NFC").toLowerCase()] ?? null;
 
 /** What each step does until the user changes it: a conflict is left alone. */
 export const firstChoices = (plan: SyncPlan): (Side | null)[] => plan.steps.map((s) => (s.conflict ? null : s.to[0]));
@@ -63,17 +65,29 @@ function relist(ids: readonly number[] = panes.peek() ?? []) {
   for (const id of ids) void reload(id);
 }
 
-/** Refresh the original roots after saving, even when browsing a subfolder. */
-async function compare(original?: Comparing["roots"]) {
+/** How often the counts are asked for while the contents are read. */
+const FOLLOW_MS = 400;
+
+/**
+ * Compares in two steps: names, sizes and times, which show at once, and then the contents,
+ * which show as they are read. The comparison before of the same roots stays on screen until
+ * the new one is there, and hands over the files it read that are still as they were: only
+ * `fresh` reads them all again. `original` are the roots to refresh after saving, even when
+ * browsing a subfolder; `show` opens the results once there are any.
+ */
+async function compare(original?: Comparing["roots"], { fresh = false, show = false } = {}) {
   const now = comparing.peek();
   const ids = now?.detached ? null : panes.peek();
   if (!now || (!ids && !now.detached)) return;
   const [left, right] = ids?.map(getTab) ?? [];
-  release(now);
-  compareViews.value = new Map();
   // An archive has no pane to compare again: it is compared where it was.
   const roots = original ?? (now.detached ? now.roots
     : left && right && inFolder(left) && inFolder(right) ? [left.path, right.path] as const : null);
+  const before = now.id !== null && roots && now.roots?.[0] === roots[0] && now.roots[1] === roots[1] ? now.id : null;
+  if (before === null) {
+    release(now);
+    compareViews.value = new Map();
+  }
   if (!roots) {
     comparing.value = { ...now, id: null, summary: null, error: { code: "notADirectory", detail: "" } };
     return;
@@ -81,31 +95,59 @@ async function compare(original?: Comparing["roots"]) {
   const job = await api.agentStart();
   if (!comparing.peek() || (!now.detached && panes.peek() !== ids)) return;
   // The roots stay, so that a comparison stopped or failed can be done again from its tab.
-  comparing.value = { ...now, id: null, roots, summary: null, job, error: null };
+  comparing.value = { ...now, id: before, roots, summary: before === null ? null : now.summary, job, error: null };
   const started = Date.now();
-  try {
-    const { id, summary, archives } = await track(job, "compare", () => api.compareFolders(job, roots[0], roots[1], now.options));
-    if (comparing.peek()?.job !== job) return void api.compareRelease(id);
-    batch(() => {
-      update({ id, summary, roots, archives, job: null, took: Date.now() - started });
-      const shown = comparisons.peek().find((x) => x.folders);
-      if (now.detached) showResults();
-      else if (shown) patchComparison(shown.id, resultsOf(id, roots));
-    });
-    if (comparing.peek()?.differencesOnly && !now.detached) relist();
-  } catch (e) {
-    const error = asError(e);
-    if (comparing.peek()?.job !== job) return;
-    update({ job: null, error: error.code === "cancelled" ? null : error });
-    // Without the split view there is nowhere else to tell. A stopped one keeps its tab, to compare again.
-    if (now.detached && error.code !== "cancelled") {
-      stopCompare();
-      fail(e);
+  const mine = () => comparing.peek()?.job === job;
+  await track(job, "compare", async () => {
+    let id: number;
+    try {
+      const listed = await api.compareFolders(job, roots[0], roots[1], now.options, fresh ? null : before);
+      id = listed.id;
+      if (!mine()) return void api.compareRelease(id);
+      if (before !== null) void api.compareRelease(before);
+      batch(() => {
+        update({ id, summary: listed.summary, revision: listed.revision, roots, archives: listed.archives });
+        const shown = comparisons.peek().find((x) => x.folders);
+        if (now.detached || show) showResults();
+        else if (shown) patchComparison(shown.id, resultsOf(id, roots));
+      });
+      if (comparing.peek()?.differencesOnly && !now.detached) relist();
+      if (!listed.summary.pending) return update({ job: null, took: Date.now() - started });
+    } catch (e) {
+      const error = asError(e);
+      if (!mine()) return;
+      // The comparison before, if it is still shown, stands.
+      update({ job: null, error: error.code === "cancelled" ? null : error });
+      // Without the split view there is nowhere else to tell. A stopped one keeps its tab, to compare again.
+      if (now.detached && error.code !== "cancelled") {
+        stopCompare();
+        fail(e);
+      }
+      return;
     }
-  }
+    const follow = async () => {
+      const status = await api.compareStatus(id, Number.MAX_SAFE_INTEGER).catch(() => null);
+      const live = comparing.peek();
+      if (status && live?.id === id && live.revision !== status.revision) update({ summary: status.summary, revision: status.revision });
+    };
+    const timer = setInterval(() => void follow(), FOLLOW_MS);
+    try {
+      await api.compareContents(job, id);
+    } catch (e) {
+      // Stopped, what was read stays, and the rest shows as not read.
+      if (mine() && asError(e).code !== "cancelled") update({ error: asError(e) });
+    } finally {
+      clearInterval(timer);
+    }
+    await follow();
+    if (!mine() || comparing.peek()?.id !== id) return;
+    update({ job: null, took: Date.now() - started });
+    if (comparing.peek()?.differencesOnly && !now.detached) relist();
+  });
 }
 
-export const compareNow = () => working(compare);
+/** Reads every file again, as the user asks for by hand. */
+export const compareNow = () => working(() => compare(undefined, { fresh: true }));
 
 const asCompared = (path: PathKey): ComparedFile => ({ path, name: path.split(/[\\/]/).filter(Boolean).at(-1) ?? path, ext: "", modified: null });
 const resultsOf = (id: number, roots: readonly [PathKey, PathKey]) =>
@@ -156,19 +198,20 @@ export async function changeRoots(left: string, right: string) {
   await working(() => compare(roots));
 }
 
-export async function refreshResults(options?: Partial<CompareOptions>) {
+/** Compares the same roots again, with other options if given; `fresh` also reads again what was read. */
+export async function refreshResults(options?: Partial<CompareOptions>, fresh = false) {
   const now = comparing.peek();
   if (!now?.roots) return;
   if (options) saveOptions({ ...now.options, ...options });
-  await working(() => compare(now.roots));
+  await working(() => compare(now.roots, { fresh }));
 }
 
-async function startCompare(by: CompareOptions["by"] = "content", detached?: readonly [PathKey, PathKey]) {
+async function startCompare(by: CompareOptions["by"] = "content", detached?: readonly [PathKey, PathKey], show = false) {
   comparing.value = {
     id: null, roots: null, summary: null, options: savedOptions(by), differencesOnly: false, mirror: false, job: null, error: null,
     detached: !!detached,
   };
-  await working(() => compare(detached));
+  await working(() => compare(detached, { show }));
 }
 
 /** A ZIP, 7z or RAR file, which compares like a folder but is never synced. */
@@ -202,7 +245,7 @@ export function toggleCompare() {
 function saveOptions(options: CompareOptions) {
   update({ options });
   try {
-    localStorage.setItem(OPTIONS, JSON.stringify({ ignoreHour: options.ignoreHour }));
+    localStorage.setItem(OPTIONS, JSON.stringify({ ignoreHour: options.ignoreHour, text: options.text, names: options.names }));
   } catch {
     // The current comparison can still use these options.
   }
@@ -210,7 +253,7 @@ function saveOptions(options: CompareOptions) {
 
 export function setCompareOptions(options: CompareOptions) {
   saveOptions(options);
-  void compareNow();
+  void working(compare);
 }
 
 export function setDifferencesOnly(on: boolean) {
@@ -264,8 +307,7 @@ export async function comparePaths(left: PathKey, right: PathKey, by: CompareOpt
   }));
   const roots = splitFolders();
   if (panes.peek() !== ids || roots?.[0] !== left || roots[1] !== right) return;
-  await startCompare(by);
-  showResults();
+  await startCompare(by, undefined, true);
 }
 
 function selection(tab: Tab) {
@@ -327,17 +369,17 @@ type Scope = [number, number][] | null;
 
 /**
  * Shows what a sync would do, of everything or of the items at `only`, of comparison `of` when
- * given, and of what the name filter `names` lets through, also inside folders only on one side.
- * Nothing runs until the user confirms it.
+ * given. It keeps to the names the comparison was made with, also inside folders only on one
+ * side. Nothing runs until the user confirms it.
  */
-export const askSync = (direction: SyncDirection, only: Scope | (() => Promise<Scope>) = null, of?: number, names: string | null = null) =>
+export const askSync = (direction: SyncDirection, only: Scope | (() => Promise<Scope>) = null, of?: number) =>
   working(async () => {
     const now = comparing.peek();
     if (now?.id === null || now?.id === undefined || (of !== undefined && of !== now.id)) return;
     if (now.archives?.some(Boolean)) return notify(t("compareArchiveReadOnly"));
     const scope = typeof only === "function" ? await only() : only;
     if (comparing.peek()?.id !== now.id) return;
-    const { token, plan } = await api.planSync(now.id, direction, now.mirror && direction !== "both", scope, names);
+    const { token, plan } = await api.planSync(now.id, direction, now.mirror && direction !== "both", scope);
     if (plan.steps.length) {
       dialog.value = { type: "sync", token, plan };
       return;
@@ -345,6 +387,21 @@ export const askSync = (direction: SyncDirection, only: Scope | (() => Promise<S
     void api.discardPlan(token);
     notify(plan.online ? t("syncOnlyOnline", plan.online) : plan.leftOut.length ? t("syncLeftOut", plan.leftOut.length) : t("syncNothing"));
   });
+
+/** Sends items of the comparison to the Recycle Bin, as from a folder, and compares again once that is over. */
+export async function trashCompared(paths: PathKey[]) {
+  const before = foldersChanged.peek();
+  await askTrash(activeId.peek(), paths);
+  // Where it asks first, it only runs once the dialog is answered.
+  const stop = effect(() => {
+    if (dialog.value || busy.value) return;
+    queueMicrotask(() => {
+      if (dialog.peek() || busy.peek()) return;
+      stop();
+      if (foldersChanged.peek() !== before) void refreshResults();
+    });
+  });
+}
 
 export function confirmSync(token: number, picks: SyncPick[]) {
   dialog.value = null;
@@ -361,7 +418,7 @@ export function confirmSync(token: number, picks: SyncPick[]) {
  * same folder on its side.
  */
 export function followCompare() {
-  const seen = new Map<number, string>();
+  const seen = new Map<number, { of: string; where: string }>();
   const shown = async (id: number, path: PathKey, compared: number, follow: boolean) => {
     const view = await api.compareView(compared, path).catch(() => null);
     const tab = getTab(id);
@@ -394,10 +451,11 @@ export function followCompare() {
     for (const id of ids) {
       const tab = all.find((x) => x.id === id);
       if (!tab) continue;
-      const key = `${now.id}:${tab.path}:${tab.query}`;
+      // The marks are read again as the contents are, without that counting as a move.
+      const [of, where] = [`${now.id}:${now.revision}`, `${now.id}:${tab.path}:${tab.query}`];
       const before = seen.get(id);
-      if (before === key) continue;
-      seen.set(id, key);
+      if (before?.of === of && before.where === where) continue;
+      seen.set(id, { of, where });
       if (tab.query) {
         const next = new Map(compareViews.peek());
         next.delete(id);
@@ -405,13 +463,13 @@ export function followCompare() {
         continue;
       }
       // Only a move of its own takes the other pane along, not a new comparison.
-      void shown(id, tab.path, now.id, before?.startsWith(`${now.id}:`) ?? false);
+      void shown(id, tab.path, now.id, !!before?.where.startsWith(`${now.id}:`) && before.where !== where);
     }
   });
 }
 
 export type LinedFilter = "all" | "differences" | "same" | "orphans";
-/** A row of the lined-up folders: `key` is its path below the roots in lower case. */
+/** A row of the lined-up folders: `key` is the keys of the rows that lead to it and its own, joined with `/`. */
 export type Lined = { entry: CompareEntry; depth: number; key: string; open: boolean; paths: [PathKey | null, PathKey | null] };
 
 export const entryName = (entry: CompareEntry) => (entry.items[0] ?? entry.items[1])!.name;
@@ -428,26 +486,6 @@ function shows(entry: CompareEntry, filter: LinedFilter) {
   }
 }
 
-/** Both folders as one list: folders first, each open one followed by what is in it, and the folders still to load. */
-/**
- * Names to show, as Beyond Compare's filters: patterns like `*.ts` split by
- * `;`, commas or spaces pick the files, and those starting with `-` leave out
- * files and folders. Nothing to filter by gives null. The core reads the same text
- * for a sync, so both sides are lowercased as it does, and `?` is one code point.
- */
-export function nameFilter(text: string): ((name: string, folder: boolean) => boolean) | null {
-  const regex = (glob: string) =>
-    new RegExp(`^${glob.toLowerCase().replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "su");
-  const parts = text.split(/[;,\s\u0085]+/).filter((p) => p && p !== "*.*" && p !== "*");
-  const out = parts.filter((p) => p.startsWith("-") && p.length > 1).map((p) => regex(p.slice(1)));
-  const only = parts.filter((p) => !p.startsWith("-")).map(regex);
-  if (!out.length && !only.length) return null;
-  return (name, folder) => {
-    const lower = name.toLowerCase();
-    return !out.some((r) => r.test(lower)) && (folder || !only.length || only.some((r) => r.test(lower)));
-  };
-}
-
 /** The folder or archive that holds `path`, as typed. */
 export const parentPath = (path: string) => {
   const trimmed = path.replace(/[\\/]+$/, "");
@@ -455,19 +493,17 @@ export const parentPath = (path: string) => {
   return at <= 0 ? path : trimmed.slice(0, at) + (/^[a-z]:$/i.test(trimmed.slice(0, at)) ? "\\" : "");
 };
 
-export function lineUp(
-  rows: ReadonlyMap<number, CompareRows>, open: ReadonlySet<string>, filter: LinedFilter,
-  pass: ((name: string, folder: boolean) => boolean) | null = null,
-) {
+/** Both folders as one list: folders first, each open one followed by what is in it, and the folders still to load. */
+export function lineUp(rows: ReadonlyMap<number, CompareRows>, open: ReadonlySet<string>, filter: LinedFilter) {
   const lines: Lined[] = [];
   const missing: number[] = [];
   const walk = (folder: number, depth: number, prefix: string) => {
     const listed = rows.get(folder);
     if (!listed) return void missing.push(folder);
-    const entries = listed.entries.filter((e) => shows(e, filter) && (!pass || pass(entryName(e), isFolder(e))))
+    const entries = listed.entries.filter((e) => shows(e, filter))
       .sort((a, b) => Number(isFolder(b)) - Number(isFolder(a)) || collator.compare(entryName(a), entryName(b)));
     for (const entry of entries) {
-      const key = prefix + entryName(entry).toLowerCase();
+      const key = prefix + entry.key;
       const opened = entry.sub !== null && open.has(key);
       const paths = entry.items.map((item, i) => item && join(listed.paths[i], item.name)) as Lined["paths"];
       lines.push({ entry, depth, key, open: opened, paths });
@@ -479,13 +515,12 @@ export function lineUp(
 }
 
 /**
- * What a sync takes while filters hide rows: each item below the roots, or below the
- * rows `picked`, that the filters and the search `query` let through, and nothing
- * they hide, even inside a picked folder. Folders are walked only where they differ inside.
+ * What a sync takes while a view filter or a search hides rows: each item below the roots, or
+ * below the rows `picked`, that they let through, and nothing they hide, even inside a picked
+ * folder. Folders are walked only where they differ inside.
  */
 export async function shownScope(
-  load: (folder: number) => Promise<CompareRows | null>, filter: LinedFilter,
-  pass: ((name: string, folder: boolean) => boolean) | null, query: string, picked: ReadonlySet<string> | null,
+  load: (folder: number) => Promise<CompareRows | null>, filter: LinedFilter, query: string, picked: ReadonlySet<string> | null,
 ): Promise<[number, number][]> {
   const text = query.toLowerCase().replace(/\\/g, "/");
   const only: [number, number][] = [];
@@ -493,8 +528,7 @@ export async function shownScope(
     const listed = await load(folder);
     if (!listed) return;
     await Promise.all(listed.entries.map(async (entry) => {
-      if (pass && !pass(entryName(entry), isFolder(entry))) return;
-      const key = prefix + entryName(entry).toLowerCase();
+      const key = prefix + entry.key;
       const within = taken || !picked || picked.has(key);
       if (entry.sub !== null && entry.state !== "skipped") {
         if (entry.state === "inside") await walk(entry.sub, key + "/", within);

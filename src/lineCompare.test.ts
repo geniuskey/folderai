@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { blockEdits, counterpart, differenceReport, editEndings, lineRange, type Change, type Column } from "./lineCompare";
-import { exact, filteredChanges } from "./compareRules";
+import { compareTexts, exact, filteredChanges, filters, inlineMarks, skipOf } from "./compareRules";
 import { lineEnding } from "./textEditing";
 
 /** Apply the same LF edits Monaco receives, with offsets in the original file. */
@@ -95,4 +95,26 @@ it("finds the line beside each line, across changes and gaps", () => {
   expect([1, 2, 3, 4, 5, 6].map(n => counterpart(changes, 0, n))).toEqual([1, 2, 4, 5, null, 6]);
   expect([1, 2, 3, 4, 5, 6].map(n => counterpart(changes, 1, n))).toEqual([1, 2, null, 3, 4, 6]);
   expect(counterpart([], 1, 7)).toBe(7);
+});
+
+it("leaves out the lines a pattern picks, such as comments, and keeps them where they are", () => {
+  const rules = { ...exact, skip: String.raw`^\s*(//|#)` };
+  const texts: [string, string] = ["a\n// old note\nb\nc", "a\nb\n# other\nC"];
+  expect(filteredChanges(texts, rules)).toEqual([change(4, 4, 4, 4)]);
+  expect(filteredChanges(texts, { ...rules, ignoreCase: true })).toEqual([]);
+  expect(filteredChanges(texts, exact)).toHaveLength(2);
+  // What is not a pattern leaves out nothing, and does not count as a rule.
+  expect([skipOf({ ...exact, skip: "(" }), skipOf({ ...exact, skip: " " })]).toEqual([null, null]);
+  expect([filters({ ...exact, skip: "(" }), filters(rules), filters({ ...exact, spaces: "trim" })]).toEqual([false, true, false]);
+});
+
+it("marks what differs within changed lines by the same rules as the lines", () => {
+  const lines: [string[], string[]] = [["const a = 1;", "keep", "x  y"], ["const b = 1;", "keep", "x y!", "more"]];
+  const changes = [change(1, 1, 1, 1), change(3, 3, 3, 4)];
+  expect(inlineMarks(lines, changes, exact)).toEqual([[0, 1, 7, 8], [1, 1, 7, 8], [0, 3, 3, 4], [1, 3, 4, 5]]);
+  // Spaces that the rules ignore are not marked, and only the first lines of a change have one beside them.
+  expect(inlineMarks(lines, changes, { ...exact, spaces: "all" })).toEqual([[0, 1, 7, 8], [1, 1, 7, 8], [1, 3, 4, 5]]);
+  expect(inlineMarks([["Abc"], ["aBC"]], [change(1, 1, 1, 1)], { ...exact, ignoreCase: true })).toEqual([]);
+  expect(inlineMarks(lines, changes, exact, 1)).toHaveLength(2);
+  expect(compareTexts(["A\nb", "a\nc"], { ...exact, ignoreCase: true })).toEqual({ changes: [change(2, 2, 2, 2)], marks: [[0, 2, 1, 2], [1, 2, 1, 2]] });
 });

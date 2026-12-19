@@ -672,7 +672,7 @@ async fn list_open(
                 let mut listing = Listing::open(&path.0, shown, sort, desc, app.scan_if(scan).as_deref())?;
                 // Only what differs from the folder it is compared with.
                 if let Some(view) = differences.and_then(|id| app.comparison(id).ok()?.view(&path.0)) {
-                    listing.hide(|name| view.items.get(name) == Some(&folder_sync::Mark::Same));
+                    listing.hide(|name| view.mark(name) == Some(folder_sync::Mark::Same));
                 }
                 listing
             }
@@ -1591,6 +1591,8 @@ async fn history_run(app: State<'_, Shared>, id: u64, redo: bool) -> Result<Repo
 struct Compared {
     id: u64,
     summary: folder_sync::Summary,
+    /// To ask `compare_status` what changed since.
+    revision: u64,
     /// The archive each side is in, which a sync never changes.
     archives: [Option<PathKey>; 2],
 }
@@ -1610,7 +1612,9 @@ async fn compare_roots(app: State<'_, Shared>, left: String, right: String) -> R
     .await
 }
 
-/// Compares two folders as job `job`, which can be followed and cancelled.
+/// Compares the names, sizes and times of two folders as job `job`, which can be
+/// followed and cancelled. Files to be read are left for `compare_contents`,
+/// but for those that comparison `before` read as they still are.
 #[tauri::command]
 async fn compare_folders(
     app: State<'_, Shared>,
@@ -1619,16 +1623,36 @@ async fn compare_folders(
     left: PathKey,
     right: PathKey,
     options: folder_sync::Options,
+    before: Option<u64>,
 ) -> Result<Compared> {
     pool(app, move |app| {
         let shown = lock(&app.settings).shown();
-        let comparison = app.job(job, |progress| folder_sync::compare(&left.0, &right.0, options, shown, progress))?;
-        let compared = Compared { id: app.id(), summary: comparison.summary.clone(), archives: comparison.archives() };
+        let before = before.and_then(|id| app.comparison(id).ok());
+        let comparison =
+            app.job(job, |progress| folder_sync::compare(&left.0, &right.0, options, shown, before.as_deref(), progress))?;
+        let status = comparison.status(u64::MAX);
+        let compared = Compared { id: app.id(), summary: status.summary, revision: status.revision, archives: comparison.archives() };
         lock(&app.comparisons).insert(compared.id, Arc::new(comparison));
         app.own(compared.id, &window);
         Ok(compared)
     })
     .await
+}
+
+/// Reads the files a comparison left to be read, as job `job`. What it finds shows in `compare_status` meanwhile.
+#[tauri::command]
+async fn compare_contents(app: State<'_, Shared>, job: u64, id: u64) -> Result<()> {
+    pool(app, move |app| {
+        let comparison = app.comparison(id)?;
+        app.job(job, |progress| comparison.read_contents(progress))
+    })
+    .await
+}
+
+/// The counts of a comparison, and the folders with a state that changed after revision `since`.
+#[tauri::command]
+async fn compare_status(app: State<'_, Shared>, id: u64, since: u64) -> Result<folder_sync::Status> {
+    pool(app, move |app| Ok(app.comparison(id)?.status(since))).await
 }
 
 /// What the comparison says about the items of a folder on either side.
@@ -1654,6 +1678,11 @@ async fn compare_bytes(app: State<'_, Shared>, job: u64, left: PathKey, right: P
 }
 
 #[tauri::command]
+async fn compare_alignment(app: State<'_, Shared>, job: u64, left: PathKey, right: PathKey) -> Result<folder_sync::Alignment> {
+    pool(app, move |app| app.job(job, |progress| folder_sync::byte_alignment(&left.0, &right.0, progress))).await
+}
+
+#[tauri::command]
 async fn compare_release(app: State<'_, Shared>, id: u64) -> Result<()> {
     pool(app, move |app| {
         app.close(id);
@@ -1669,15 +1698,13 @@ async fn plan_sync(
     direction: Direction,
     mirror: bool,
     only: Option<Vec<[usize; 2]>>,
-    names: Option<String>,
 ) -> Result<Planned<SyncPlan>> {
     pool(app, move |app| {
         let comparison = app.comparison(id)?;
         if comparison.archives().iter().any(Option::is_some) {
             return Err(Code::Unsupported.into());
         }
-        let names = names.as_deref().and_then(folder_sync::Names::parse);
-        let plan = comparison.plan_for(direction, mirror, only.as_deref(), names.as_ref());
+        let plan = comparison.plan_for(direction, mirror, only.as_deref(), comparison.names());
         let token = app.id();
         lock(&app.syncs).insert(token, plan.clone());
         Ok(Planned { token, plan })
@@ -2500,10 +2527,13 @@ fn main() {
             plan_paste,
             compare_roots,
             compare_folders,
+            compare_contents,
+            compare_status,
             compare_view,
             compare_results,
             compare_rows,
             compare_bytes,
+            compare_alignment,
             compare_release,
             plan_sync,
             run_sync,

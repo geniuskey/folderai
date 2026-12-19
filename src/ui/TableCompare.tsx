@@ -2,7 +2,7 @@ import { useMemo, useState } from "preact/hooks";
 import { columnName, parseDelimited, widthOf } from "../csvGrid";
 import { number } from "../format";
 import { t } from "../i18n";
-import { alignRecords } from "../tableCompare";
+import { alignRecords, columnsByName, reorder } from "../tableCompare";
 import type { ComparedFile } from "../api";
 
 const PAGE = 80;
@@ -14,7 +14,10 @@ export function TableCompare({ files, texts }: { files: ComparedFile[]; texts: s
   const [only, setOnly] = useState(true);
   const [offset, setOffset] = useState(0);
   const [first, setFirst] = useState(0);
-  const [left, right] = useMemo(() => texts.map((text, i) => parseDelimited(text, files[i].ext === "tsv" ? "\t" : ",")), [files, texts]);
+  const [named, setNamed] = useState(true);
+  const [left, read] = useMemo(() => texts.map((text, i) => parseDelimited(text, files[i].ext === "tsv" ? "\t" : ",")), [files, texts]);
+  const order = useMemo(() => columnsByName(left, read), [left, read]);
+  const right = useMemo(() => (order && named ? reorder(read, order) : read), [read, order, named]);
   const width = useMemo(() => Math.max(widthOf(left), widthOf(right)), [left, right]);
   const pairs = useMemo(() => alignRecords(left, right, column), [left, right, column]);
   const changes = useMemo(() => pairs.filter(p => p.different), [pairs]);
@@ -32,6 +35,7 @@ export function TableCompare({ files, texts }: { files: ComparedFile[]; texts: s
         </select>
       </label>
       <label><input type="checkbox" checked={only} onChange={() => { setOnly(!only); setOffset(0); }} />{t("differencesOnly")}</label>
+      {order && <label title={t("compareColumnsHelp")}><input type="checkbox" checked={named} onChange={() => setNamed(!named)} />{t("compareColumns")}</label>}
       <strong role="status">{t("compareRows", number(changes.length), number(pairs.length))}</strong>
       <span class="grow" />
       {width > COLUMNS && <>

@@ -182,7 +182,7 @@ struct Sample {
 }
 
 /// Opens a file only if it is still the regular, local file that was scanned.
-fn open(path: &Path, size: u64) -> std::io::Result<File> {
+pub(crate) fn open(path: &Path, size: u64) -> std::io::Result<File> {
     let changed = || std::io::Error::other("changed");
     let meta = std::fs::symlink_metadata(paths::io(path))?;
     if !meta.is_file() || !platform::is_present(&meta) || meta.len() != size {

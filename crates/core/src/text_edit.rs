@@ -119,6 +119,12 @@ fn read(path: &Path) -> Result<(Vec<u8>, fs::Permissions)> {
     Ok((bytes, meta.permissions()))
 }
 
+/// The text of a file in whatever encoding it is, to compare it by; nothing for what is not text.
+pub(crate) fn text_of(path: &Path) -> Result<Option<String>> {
+    let (bytes, _) = read(path)?;
+    Ok(decode(&bytes).map(|(text, _)| text))
+}
+
 fn revision(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()

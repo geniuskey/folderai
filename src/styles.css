@@ -1277,7 +1277,7 @@ dialog .body .diag-item p { margin: 4px 0 0; }
 .compare-count.newer, .compare-mark.newer, .compare-mark.inside { color: var(--accent); }
 .compare-mark.older { color: var(--warn-ink); }
 .compare-count.differs, .compare-mark.differs { color: var(--danger); }
-.compare-count.same, .compare-count.skipped, .compare-mark.same, .compare-mark.skipped { color: var(--muted); }
+.compare-count.same, .compare-count.skipped, .compare-mark.same, .compare-mark.skipped, .compare-mark.pending { color: var(--muted); }
 #toggle-compare[aria-pressed="true"] { color: var(--accent); }
 dialog.sync-preview { width: min(780px, 94vw); }
 .sync-totals { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-bottom: 10px; }
@@ -1397,7 +1397,10 @@ dialog.comparison { width: 95vw; height: 90vh; max-height: 94vh; }
 .file-comparison > .fr-work { flex-shrink: 1; }
 .fr-list { flex: 1; min-height: 0; overflow: auto; outline: none; font-size: 13px; }
 .fr-list > p { padding: 12px; }
-.fr-row { min-height: 24px; cursor: default; }
+/* Every row is as high as `ROW` in CompareResults.tsx, which draws only those in view. */
+.fr-rows { position: relative; }
+.fr-row { height: 24px; cursor: default; }
+.fr-search.unapplied { border-color: var(--accent); }
 .fr-row:hover { background: var(--row-hover); }
 .fr-row[aria-selected="true"] { background: var(--select); }
 .fr-list:focus-visible .fr-row[data-cursor] { outline: 1px dotted var(--accent); outline-offset: -1px; }
@@ -1413,7 +1416,8 @@ dialog.comparison { width: 95vw; height: 90vh; max-height: 94vh; }
 /* Beyond Compare's colours: red differs, newer red and older grey, purple only on one side. */
 .fr-side.differs, .fr-side.newer, .fr-center:is(.differs, .inside, .leftNewer, .rightNewer) { color: var(--danger); }
 .fr-side.newer .fr-date { font-weight: 700; }
-.fr-side.older, .fr-side.skipped { color: var(--muted); }
+.fr-side.older, .fr-side.skipped, .fr-side.pending, .fr-counts .pending { color: var(--muted); }
+.fr-side.pending .text { font-style: italic; }
 .fr-side.orphan, .fr-center:is(.leftOnly, .rightOnly), .fr-counts .orphan, .compare-statusbar .orphan { color: #8a3fd1; }
 .fr-row:is(.leftOnly, .rightOnly) .fr-side.orphan { background: color-mix(in srgb, #8a3fd1 7%, transparent); }
 .fr-row:is(.differs, .leftNewer, .rightNewer) .fr-side:not(.fr-none) { background: color-mix(in srgb, var(--danger) 6%, transparent); }
@@ -1469,9 +1473,15 @@ dialog.comparison { width: 95vw; height: 90vh; max-height: 94vh; }
 .compare-copy.to-left::before { content: "⇦"; }
 .compare-copy:hover::before { color: var(--accent); text-shadow: none; }
 .compare-frame { position: absolute; z-index: 5; box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--accent) 70%, transparent); pointer-events: none; }
-.compare-filtered .monaco-editor :is(.line-insert, .line-delete, .char-insert, .char-delete) { background: transparent; }
+.compare-filtered .monaco-editor :is(.line-insert, .line-delete, .char-insert, .char-delete, .gutter-insert, .gutter-delete) { background: transparent; }
 .compare-filtered .compare-remove { background: color-mix(in srgb, var(--danger) 19%, transparent); }
 .compare-filtered .compare-insert { background: color-mix(in srgb, var(--good) 19%, transparent); }
+.compare-filtered .compare-char-remove { background: color-mix(in srgb, var(--danger) 34%, transparent); }
+.compare-filtered .compare-char-insert { background: color-mix(in srgb, var(--good) 34%, transparent); }
+.compare-skip { width: 150px; height: 24px; font: 12px "Cascadia Mono", Consolas, Menlo, monospace; }
+.compare-skip[aria-invalid="true"] { border-color: var(--danger); }
+.compare-encoding { height: 20px; max-width: 150px; padding: 0 2px; border-color: transparent; background: none; font: inherit; color: inherit; }
+.compare-encoding:hover:not(:disabled) { border-color: var(--line); }
 .hex-comparison {
   overflow: auto; flex: 1; min-height: 120px; background: var(--surface); user-select: text;
   font: 12px/1.8 "Cascadia Mono", Consolas, Menlo, monospace; border: 1px solid var(--line); border-radius: 5px;
@@ -1480,9 +1490,9 @@ dialog.comparison { width: 95vw; height: 90vh; max-height: 94vh; }
 .hex-comparison > div:nth-child(even) { background: var(--raised); }
 .hex-comparison > div > div { display: flex; flex: 1; gap: 1ch; padding-inline: 1ch; border-right: 1px solid var(--edge); }
 .hex-comparison code { white-space: pre; font: inherit; }
-.hex-comparison > div > div > span { color: var(--muted); }
+.hex-comparison > div > div > span { color: var(--muted); white-space: pre; }
 .hex-comparison code:first-of-type { width: 48ch; }
-.hex-comparison code span { display: inline-block; width: 3ch; text-align: center; }
+.hex-comparison code:first-of-type span { display: inline-block; width: 3ch; text-align: center; }
 .hex-diff { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); font-weight: bold; }
 .hex-current { box-shadow: inset 0 0 0 1px var(--accent); }
 .compare-work { display: flex; flex: 1; min-height: 150px; }

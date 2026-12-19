@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { diffChars } from "diff";
-import { api, type ComparedFile, type EditableText } from "../api";
-import { exact, type Rules } from "../compareRules";
+import { api, type ComparedFile, type EditableText, type TextEncoding } from "../api";
+import { exact, filters as filtering, skipOf, type Rules } from "../compareRules";
 import { refreshResults, showResults } from "../folderCompare";
 import { bytes, dateTime, number } from "../format";
 import { errorText, t } from "../i18n";
@@ -16,6 +16,7 @@ import { editorEncodingName, endingOf } from "../textEditing";
 import { Glyph } from "./Icon";
 import { openAt } from "./Menu";
 import type { Item } from "./commands";
+import { EncodingOptions } from "./EncodingPicker";
 import { findByte, HexCompare } from "./HexCompare";
 import { TableCompare } from "./TableCompare";
 import { Pictures } from "./Pictures";
@@ -25,6 +26,26 @@ type Files = [ComparedFile, ComparedFile];
 type Session = ReturnType<typeof import("./TextEditorEngine").createComparison>;
 type Props = { tab: ComparisonTab };
 const columns = [0, 1] as const;
+/** Lines that are only a comment in most languages, as a pattern of lines to leave out. */
+const COMMENTS = String.raw`^\s*(//|#|--|;|/\*|\*)`;
+
+/** How a text comparison compares and shows, kept from one comparison to the next. */
+type View = { rules: Rules; fold: boolean; symbols: boolean; wrap: boolean; list: boolean; moves: boolean };
+const VIEW = "fileCompareView";
+function savedView(): View {
+  const view: View = { rules: exact, fold: false, symbols: false, wrap: true, list: false, moves: false };
+  try {
+    const saved = JSON.parse(localStorage.getItem(VIEW) ?? "{}");
+    for (const key of ["fold", "symbols", "wrap", "list", "moves"] as const) if (typeof saved?.[key] === "boolean") view[key] = saved[key];
+    const rules = saved?.rules;
+    if (["exact", "trim", "all"].includes(rules?.spaces) && typeof rules.skip === "string") {
+      view.rules = { spaces: rules.spaces, ignoreCase: rules.ignoreCase === true, blanks: rules.blanks === true, skip: rules.skip };
+    }
+  } catch {
+    // It starts as a first comparison does.
+  }
+  return view;
+}
 const pathOf = (file: ComparedFile) => file.path.startsWith("\0") ? file.name : file.path;
 
 function Names({ files }: { files: Files }) {
@@ -68,7 +89,10 @@ export function FileCompare({ tab }: Props) {
 
 function CompareContent({ tab, reload }: Props & { reload: () => void }) {
   const { files } = tab;
-  const [documents, setDocuments] = useState<[EditableText, EditableText]>();
+  const [documents, setDocuments] = useState<{ pair: [EditableText, EditableText]; load: number }>();
+  // The encoding to read each file in where the user chose one, by its path: the sides can swap.
+  const [asked, setAsked] = useState<Record<string, TextEncoding>>({});
+  const read = useRef(asked);
   const [error, setError] = useState("");
   const kinds = files.map(f => previewKind(f.ext, settings.value?.preview));
   const images = kinds.every(kind => kind === "image");
@@ -77,16 +101,23 @@ function CompareContent({ tab, reload }: Props & { reload: () => void }) {
   useEffect(() => {
     if (binary) return;
     let alive = true;
-    void Promise.all([api.openTextEditor(files[0].path), api.openTextEditor(files[1].path)]).then(pair => {
-      if (alive) setDocuments(pair);
+    void Promise.all([api.openTextEditor(files[0].path, asked[files[0].path]), api.openTextEditor(files[1].path, asked[files[1].path])]).then(pair => {
+      if (!alive) return;
+      read.current = asked;
+      setDocuments(old => ({ pair, load: (old?.load ?? 0) + 1 }));
     }).catch(e => {
       if (!alive) return;
       const code = asError(e).code;
-      if (code === "unsupported" || code === "tooLarge") setBinary(true);
+      // A file that is not text in the encoding asked for stays as it was read.
+      if (asked !== read.current && code === "unsupported") {
+        const chosen = files.map(f => asked[f.path]).find((encoding, i) => encoding && encoding !== read.current[files[i].path]);
+        notify(chosen ? t("textEditorCannotDecode", editorEncodingName(chosen)) : errorText(code));
+        setAsked(read.current);
+      } else if (code === "unsupported" || code === "tooLarge") setBinary(true);
       else setError(errorText(code));
     });
     return () => { alive = false; };
-  }, [binary]);
+  }, [binary, asked]);
 
   const actions = <>
     <button title={`${t("compareAgain")} (F5)`} class="compare-tool" disabled={tab.dirty || tab.saving} onClick={reload}>
@@ -96,7 +127,8 @@ function CompareContent({ tab, reload }: Props & { reload: () => void }) {
       <Glyph name="list" /><span>{t("compareResults")}</span>
     </button>}
   </>;
-  if (documents) return <TextCompare tab={tab} initial={documents} actions={actions} />;
+  if (documents) return <TextCompare key={documents.load} tab={tab} initial={documents.pair} actions={actions}
+    reopen={(path, encoding) => setAsked({ ...asked, [path]: encoding })} />;
   return <>
     <div class="comparison-tools"><strong>{t("compareFiles")}</strong>{actions}</div>
     <Names files={files} />
@@ -158,19 +190,31 @@ function LineDetail({ lines }: { lines: [string | null, string | null] }) {
   </div>;
 }
 
-function TextCompare({ tab, initial, actions }: Props & { initial: [EditableText, EditableText]; actions: preact.ComponentChildren }) {
+function TextCompare({ tab, initial, actions, reopen }: Props & {
+  initial: [EditableText, EditableText]; actions: preact.ComponentChildren; reopen: (path: string, encoding: TextEncoding) => void;
+}) {
   const { id, files, saving, discard } = tab;
   const host = useRef<HTMLDivElement>(null);
   const [session, setSession] = useState<Session>();
   const [saved, setSaved] = useState(initial);
   const [dirty, setDirty] = useState([false, false]);
-  const [rules, setRules] = useState<Rules>(exact);
-  const [fold, setFold] = useState(false);
-  const [symbols, setSymbols] = useState(false);
-  const [wrap, setWrap] = useState(true);
+  const [start] = useState(savedView);
+  const [rules, setRules] = useState(start.rules);
+  const [fold, setFold] = useState(start.fold);
+  const [symbols, setSymbols] = useState(start.symbols);
+  const [wrap, setWrap] = useState(start.wrap);
   const [alternate, setAlternate] = useState<"hex" | string[]>();
-  const [list, setList] = useState(false);
-  const [moves, setMoves] = useState(false);
+  const [list, setList] = useState(start.list);
+  const [moves, setMoves] = useState(start.moves);
+  const [skip, setSkip] = useState(rules.skip);
+  useEffect(() => setSkip(rules.skip), [rules.skip]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(VIEW, JSON.stringify({ rules, fold, symbols, wrap, list, moves } satisfies View));
+    } catch {
+      // This comparison still uses them.
+    }
+  }, [rules, fold, symbols, wrap, list, moves]);
   const [changes, setChanges] = useState<Change[]>();
   const [limited, setLimited] = useState(false);
   const [filter, setFilter] = useState<Filter>("compareAll");
@@ -187,11 +231,27 @@ function TextCompare({ tab, initial, actions }: Props & { initial: [EditableText
   const count = visible.length;
   const at = Math.min(index, Math.max(0, count - 1));
   const change = visible[at];
-  const go = (step: number) => {
-    if (!count) return;
-    const next = (at + step + count) % count;
+  const show = (next: number) => {
     setIndex(next);
     session?.highlight(visible[next], true);
+  };
+  /** The next or previous difference from where the cursor is, around the ends: not from the one last shown, which may be far away by now. */
+  const go = (step: 1 | -1) => {
+    if (!count) return;
+    let from = at;
+    if (caret) {
+      const line = caret.line - 1;
+      const last = (session?.lines(caret.side) ?? 1) - 1;
+      // A difference with no lines on this side is at the line its gap is drawn before.
+      const holds = (c: Change) => {
+        const [first, end] = lineRange(c, caret.side);
+        return first < end ? first <= line && line < end : line === Math.min(first, last);
+      };
+      const here = holds(visible[at]) ? at : visible.findIndex(holds);
+      const before = visible.filter(c => lineRange(c, caret.side)[1] <= line).length;
+      from = here >= 0 ? here : step > 0 ? before - 1 : before;
+    }
+    show((from + step + count) % count);
   };
 
   useEffect(() => {
@@ -305,7 +365,7 @@ function TextCompare({ tab, initial, actions }: Props & { initial: [EditableText
 
   const status = limited ? t("compareLimit") : !changes ? t("loading") : count ? t("comparePosition", number(at + 1), number(count))
     : changes.length ? t("noResults") : tab.dirty ? t("compareEquivalent") : saved[0].revision === saved[1].revision ? t("compareIdentical")
-    : rules.ignoreCase || rules.blanks || rules.spaces !== "exact" ? t("compareEquivalent") : t("compareSameText");
+    : rules.spaces !== "exact" || filtering(rules) ? t("compareEquivalent") : t("compareSameText");
   const menu = (e: MouseEvent, items: Item[]) => {
     const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
     openAt(box.left, box.bottom + 2, items, undefined, e.currentTarget as HTMLElement);
@@ -316,6 +376,7 @@ function TextCompare({ tab, initial, actions }: Props & { initial: [EditableText
     spaces("exact", "compareSpaces"), spaces("trim", "compareTrim"), spaces("all", "compareNoSpaces"),
     { label: t("compareCase"), checked: rules.ignoreCase, line: true, run: () => setRules({ ...rules, ignoreCase: !rules.ignoreCase }) },
     { label: t("compareBlank"), checked: rules.blanks, run: () => setRules({ ...rules, blanks: !rules.blanks }) },
+    { label: t("compareComments"), checked: rules.skip === COMMENTS, run: () => setRules({ ...rules, skip: rules.skip === COMMENTS ? "" : COMMENTS }) },
   ];
   const viewItems = (): Item[] => [
     { label: t("wrapLines"), checked: wrap, run: () => setWrap(!wrap) },
@@ -323,7 +384,7 @@ function TextCompare({ tab, initial, actions }: Props & { initial: [EditableText
     { label: t("compareMoves"), checked: moves, run: () => setMoves(!moves) },
     { label: t("compareList"), checked: list, line: true, run: () => setList(!list) },
   ];
-  const ruled = rules.ignoreCase || rules.blanks || rules.spaces !== "exact";
+  const ruled = rules.spaces !== "exact" || filtering(rules);
   const newer = files[0].modified && files[1].modified && files[0].modified !== files[1].modified
     ? (files[0].modified > files[1].modified ? 0 : 1) : -1;
   const tool = (glyph: Parameters<typeof Glyph>[0]["name"], label: string, run: () => void, disabled = false, title = label) =>
@@ -357,6 +418,13 @@ function TextCompare({ tab, initial, actions }: Props & { initial: [EditableText
         <button class="compare-tool" aria-pressed={ruled} aria-haspopup="menu" onClick={e => menu(e, ruleItems())}>
           <Glyph name="settings" /><span>{t("compareRules")} ▾</span>
         </button>
+        <input class="compare-skip" value={skip} spellcheck={false} aria-label={t("compareSkip")} placeholder={t("compareSkip")} title={t("compareSkipHelp")}
+          aria-invalid={!!skip.trim() && !skipOf({ ...rules, skip })} onInput={e => setSkip(e.currentTarget.value)}
+          onChange={e => setRules({ ...rules, skip: e.currentTarget.value.trim() })}
+          onKeyDown={e => {
+            if (e.key === "Enter") e.currentTarget.blur();
+            else if (e.key === "Escape" && skip !== rules.skip) { e.stopPropagation(); setSkip(rules.skip); }
+          }} />
         <button class="compare-tool" aria-haspopup="menu" onClick={e => menu(e, viewItems())}>
           <Glyph name="details" /><span>{t("view")} ▾</span>
         </button>
@@ -392,7 +460,10 @@ function TextCompare({ tab, initial, actions }: Props & { initial: [EditableText
           <div class="compare-info">
             {files[i].modified ? <span class={newer === i ? "newer" : ""}>{dateTime(files[i].modified)}</span> : null}
             {files[i].bytes !== undefined && <span title={bytes(files[i].bytes!)}>{t("compareBytes", number(files[i].bytes!))}</span>}
-            <span>{editorEncodingName(saved[i].encoding)}</span>
+            <select class="compare-encoding" aria-label={t("previewEncoding")} title={t("compareEncodingPick")} value={saved[i].encoding}
+              disabled={tab.dirty || locked} onChange={e => reopen(files[i].path, e.currentTarget.value as TextEncoding)}>
+              <EncodingOptions current={saved[i].encoding} />
+            </select>
             {endings[i] && <span>{endings[i] === "mixed" ? t("previewEndingMixed") : endings[i]}</span>}
             <span>{number(session?.lines(i) ?? 0)} {t("textLines")}</span>
             <span class="grow" />
@@ -403,7 +474,7 @@ function TextCompare({ tab, initial, actions }: Props & { initial: [EditableText
       </div>
       <div class="compare-work">
         <div class="text-editor-host" ref={host} />
-        {list && session && <ChangeList session={session} changes={visible} at={at} jump={n => go(n - at)} />}
+        {list && session && <ChangeList session={session} changes={visible} at={at} jump={show} />}
       </div>
       {session && detail && <LineDetail lines={detail} />}
       <div class="compare-statusbar" role="status">

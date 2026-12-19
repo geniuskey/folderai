@@ -13,7 +13,7 @@ import {
   columnValues, compactJson, CONVERSIONS, endingOf, invertCase, lineEnding, removeDuplicates, sentenceCase, SORTS, tabsToSpaces, whereFrom, withEnding,
 } from "../textEditing";
 import CompareWorker from "../compare.worker?worker";
-import type { Rules } from "../compareRules";
+import { filters, type Mark, type Rules } from "../compareRules";
 import { blockEdits, editEndings, lineRange, type Change, type Column as Side } from "../lineCompare";
 import type { Column, Conversion } from "../textEditing";
 
@@ -760,6 +760,8 @@ export function createComparison(host: HTMLElement, fontSize: number, files: Com
     view.onDidContentSizeChange(redraw);
   });
   const important = views.map(view => view.createDecorationsCollection());
+  // Under rules of its own the editor's marks within lines are hidden, as they follow other rules: these take their place.
+  const within = views.map(view => view.createDecorationsCollection());
   // An arrow beside each difference copies it to the other side, as Beyond Compare's do.
   const arrows = views.map(view => view.createDecorationsCollection());
   let locked = false;
@@ -775,12 +777,16 @@ export function createComparison(host: HTMLElement, fontSize: number, files: Com
       glyphMarginHoverMessage: { value: t(i ? "compareCopyLeft" : "compareCopyRight") },
     },
   }))));
-  const update = (list?: Change[], limited = false) => {
+  const update = (list?: Change[], limited = false, inline: Mark[] = []) => {
     available = list;
     events.update(list, limited);
     drawArrows();
     sides.forEach(i => {
       marks[i].clear();
+      within[i].set(rules ? inline.filter(([side]) => side === i).map(([, line, from, to]) => ({
+        range: new monaco.Range(line, from, line, to),
+        options: { inlineClassName: i ? "compare-char-insert" : "compare-char-remove" },
+      })) : []);
       important[i].set(rules && list ? list.flatMap(c => {
         const [a, b] = lineRange(c, i);
         return a === b ? [] : [{
@@ -804,7 +810,7 @@ export function createComparison(host: HTMLElement, fontSize: number, files: Com
       task.onmessage = e => {
         if (worker !== task) return;
         stop();
-        update(e.data, !e.data);
+        update(e.data?.changes, !e.data, e.data?.marks);
       };
       task.onerror = () => {
         if (worker !== task) return;
@@ -856,7 +862,7 @@ export function createComparison(host: HTMLElement, fontSize: number, files: Com
   };
   return {
     configure(next: Rules) {
-      rules = next.ignoreCase || next.blanks || next.spaces === "all" ? next : undefined;
+      rules = filters(next) ? next : undefined;
       diff.setModel(null);
       recompute();
       diff.updateOptions({
@@ -918,7 +924,10 @@ export function createComparison(host: HTMLElement, fontSize: number, files: Com
         }]);
         framed[i] = [start, end];
         drawFrame(i);
-        if (reveal) views[i].revealLineInCenterIfOutsideViewport(first);
+        if (!reveal) return;
+        // The cursor goes along, so that the next difference is the one after this.
+        views[i].setPosition({ lineNumber: first, column: 1 });
+        views[i].revealLineInCenterIfOutsideViewport(first);
       });
     },
     dispose() {

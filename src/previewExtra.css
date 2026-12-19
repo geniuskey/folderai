@@ -62,3 +62,5 @@
 .view-pair.blend > div > div { background: white; }
 .view-pair.blend > div > div:nth-child(2) { mix-blend-mode: difference; }
 .view-actions button[aria-pressed=true] { color: var(--accent); background: var(--select); }
+.view-pair.pixels canvas { display: block; image-rendering: pixelated; }
+.pixel-tolerance { display: flex; align-items: center; gap: 6px; }

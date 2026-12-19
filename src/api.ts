@@ -424,27 +424,40 @@ export type PastePlan = {
 export type TrashPlan = { items: PlanItem[]; rejected: Failure[] };
 export type Change = Action | "rename" | "create" | "trash" | "organize" | "rule" | "compress" | "extract" | "edit" | "sync";
 export type History = { undo: Change | null; redo: Change | null };
-/** Folders compared side by side: by size and time, or also by contents. */
-export type CompareOptions = { by: "time" | "content"; ignoreHour: boolean };
+/**
+ * Folders compared side by side: by size and time, or also by contents. With `text`, text that
+ * reads the same whatever its line endings and encoding is the same; `names` is the filter of
+ * what to compare, such as `*.ts -node_modules`.
+ */
+export type CompareOptions = { by: "time" | "content"; ignoreHour: boolean; text: boolean; names: string };
+/** `pending` counts the files whose contents are still to be read. */
 export type CompareSummary = {
-  leftOnly: number; rightOnly: number; leftNewer: number; rightNewer: number; differs: number; same: number; skipped: number;
+  leftOnly: number; rightOnly: number; leftNewer: number; rightNewer: number; differs: number; same: number; skipped: number; pending: number;
 };
 export type Side = "left" | "right";
 /** How an item compares, from the side that shows it. `here` is not on the other side. */
-export type CompareMark = "here" | "newer" | "older" | "same" | "differs" | "inside" | "skipped";
+export type CompareMark = "here" | "newer" | "older" | "same" | "differs" | "inside" | "skipped" | "pending";
 /** `bytes` when the opener knew the size. */
 export type ComparedFile = Pick<Row, "path" | "name" | "ext" | "modified"> & { bytes?: number };
 export type CompareState = keyof CompareSummary | "inside";
 /** For a folder, `size` is all files below it, and only for one that is on one side. */
 export type CompareItem = { name: string; folder: boolean; size: number | null; modified: number | null; online: boolean };
-/** `sub` is the folder to list below a pair of folders; `at` names it to sync only some items. */
-export type CompareEntry = { items: [CompareItem | null, CompareItem | null]; state: CompareState; sub: number | null; at: [number, number] };
+/** `key` tells it from the other rows of its folder; `sub` is the folder to list below a pair of folders; `at` names it to sync only some items. */
+export type CompareEntry = {
+  key: string; items: [CompareItem | null, CompareItem | null]; state: CompareState; sub: number | null; at: [number, number];
+};
 export type CompareRows = { paths: [PathKey, PathKey]; entries: CompareEntry[] };
 export type ResultItem = Pick<Row, "path" | "kind" | "modified"> & { relative: string; size: number; online: boolean };
 export type CompareResults = {
   total: number;
-  rows: { state: keyof CompareSummary; sides: [ResultItem | null, ResultItem | null] }[];
+  rows: { key: string; state: keyof CompareSummary; at: [number, number]; sides: [ResultItem | null, ResultItem | null] }[];
 };
+/** `changed` are the folders, as `compareRows` numbers them, with a state that changed after the revision asked about. */
+/** A stretch of two files beside each other: `len` bytes of each from `at`. Where they differ either side may be shorter. */
+export type ByteRun = { at: [number, number]; len: [number, number]; same: boolean };
+/** `differing` counts the places where a byte differs or only one file has one. */
+export type ByteAlignment = { runs: ByteRun[]; sizes: [number, number]; differing: number };
+export type CompareStatus = { summary: CompareSummary; revision: number; changed: number[] };
 export type CompareView = { side: Side; items: Record<string, CompareMark>; other: PathKey; missing: number };
 export type SyncDirection = "toRight" | "toLeft" | "both";
 export type SyncAction = "copy" | "replace" | "remove";
@@ -819,19 +832,28 @@ export const api = {
   discardPlan: (token: number) => invoke<void>("discard_plan", { token }),
   /** `job` comes from `agentStart`, and can be followed and cancelled like any other. */
   compareRoots: (left: string, right: string) => invoke<[PathKey, PathKey]>("compare_roots", { left, right }),
-  compareFolders: (job: number, left: PathKey, right: PathKey, options: CompareOptions) =>
-    invoke<{ id: number; summary: CompareSummary; archives: [PathKey | null, PathKey | null] }>("compare_folders", { job, left, right, options }),
+  /**
+   * Names, sizes and times only: files left `pending` are read by `compareContents`, but for
+   * those that comparison `before` of the same folders read as they still are.
+   */
+  compareFolders: (job: number, left: PathKey, right: PathKey, options: CompareOptions, before: number | null = null) =>
+    invoke<{ id: number; summary: CompareSummary; revision: number; archives: [PathKey | null, PathKey | null] }>(
+      "compare_folders", { job, left, right, options, before }),
+  compareContents: (job: number, id: number) => invoke<void>("compare_contents", { job, id }),
+  compareStatus: (id: number, since: number) => invoke<CompareStatus>("compare_status", { id, since }),
   /** Null for a folder that is not on both sides of the comparison. */
   compareView: (id: number, path: PathKey) => invoke<CompareView | null>("compare_view", { id, path }),
-  compareResults: (id: number, filter: { state: keyof CompareSummary | null; differences: boolean; query: string; offset: number }) =>
+  compareResults: (id: number, filter: { state: keyof CompareSummary | null; differences: boolean; orphans: boolean; query: string; offset: number }) =>
     invoke<CompareResults>("compare_results", { id, filter }),
   compareBytes: (job: number, left: PathKey, right: PathKey, start = 0, reverse = false) =>
     invoke<number | null>("compare_bytes", { job, left, right, start, reverse }),
+  /** Two files side by side for a byte view, what follows bytes put in or taken out beside what it was. */
+  compareAlignment: (job: number, left: PathKey, right: PathKey) => invoke<ByteAlignment>("compare_alignment", { job, left, right }),
   compareRelease: (id: number) => invoke<void>("compare_release", { id }),
   compareRows: (id: number, folder: number) => invoke<CompareRows | null>("compare_rows", { id, folder }),
-  /** With `only`, just those items and what is below them; with `names`, a name filter, only what it lets through. */
-  planSync: (id: number, direction: SyncDirection, mirror: boolean, only: [number, number][] | null = null, names: string | null = null) =>
-    invoke<{ token: number; plan: SyncPlan }>("plan_sync", { id, direction, mirror, only, names }),
+  /** With `only`, just those items and what is below them. It keeps to the names the comparison was made with. */
+  planSync: (id: number, direction: SyncDirection, mirror: boolean, only: [number, number][] | null = null) =>
+    invoke<{ token: number; plan: SyncPlan }>("plan_sync", { id, direction, mirror, only }),
   runSync: (token: number, picks: SyncPick[]) => invoke<Report>("run_sync", { token, picks }),
   /** With `from`, the trail has only the events after that many. */
   jobStatus: (job: number, from?: number) => invoke<Status | null>("job_status", { job, from }),

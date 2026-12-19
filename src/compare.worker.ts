@@ -1,5 +1,5 @@
-import { filteredChanges, type Rules } from "./compareRules";
+import { compareTexts, type Rules } from "./compareRules";
 
 self.onmessage = ({ data }: MessageEvent<{ texts: [string, string]; rules: Rules }>) => {
-  self.postMessage(filteredChanges(data.texts, data.rules));
+  self.postMessage(compareTexts(data.texts, data.rules));
 };

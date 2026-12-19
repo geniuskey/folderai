@@ -334,10 +334,10 @@ impl Listing {
         groups
     }
 
-    /// Leaves out the items whose lowercase name `hidden` picks, such as those
-    /// a folder comparison found the same.
-    pub fn hide(&mut self, hidden: impl Fn(&str) -> bool) {
-        self.entries.retain(|e| !hidden(&e.name.to_string_lossy().to_lowercase()));
+    /// Leaves out the items whose name `hidden` picks, such as those a folder
+    /// comparison found the same.
+    pub fn hide(&mut self, hidden: impl Fn(&OsStr) -> bool) {
+        self.entries.retain(|e| !hidden(&e.name));
     }
 
     pub fn len(&self) -> usize {
