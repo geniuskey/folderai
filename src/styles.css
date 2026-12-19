@@ -1478,6 +1478,32 @@ dialog.comparison { width: 95vw; height: 90vh; max-height: 94vh; }
 .compare-filtered .compare-insert { background: color-mix(in srgb, var(--good) 19%, transparent); }
 .compare-filtered .compare-char-remove { background: color-mix(in srgb, var(--danger) 34%, transparent); }
 .compare-filtered .compare-char-insert { background: color-mix(in srgb, var(--good) 34%, transparent); }
+.compare-heads.merge-heads { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.compare-heads.merge-result-head { grid-template-columns: minmax(0, 1fr); flex: none; }
+.merge-role { flex: none; padding: 0 6px; border-radius: 3px; font-size: 11px; line-height: 18px; color: var(--muted); background: var(--raised); }
+.merge-head.left .merge-role { color: #1d6fd6; background: color-mix(in srgb, #3b82f6 16%, transparent); }
+.merge-head.right .merge-role { color: #8a3fd1; background: color-mix(in srgb, #a855f7 16%, transparent); }
+.merge-head .compare-path strong { margin-left: 6px; font-size: 12px; }
+.merge-result-head .merge-role { margin-right: 6px; }
+.merge-state { flex: none; padding: 0 6px; border-radius: 3px; font-size: 11px; line-height: 18px; color: var(--muted); }
+.merge-state.conflict { color: var(--danger); font-weight: 600; }
+.merge-work { flex-direction: column; gap: 6px; min-height: 240px; }
+.merge-sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; flex: 1 1 0; min-height: 0; }
+.merge-sources > div, .merge-result { min-width: 0; min-height: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 4px; }
+.merge-result { flex: 1 1 0; }
+.merge-only { display: flex; align-items: center; gap: 5px; padding-inline: 6px; font-size: 12px; }
+.merge-take[aria-pressed=true] { color: var(--accent); background: var(--select); }
+.merge-line.left, .merge-gap.left { background: color-mix(in srgb, #3b82f6 15%, transparent); }
+.merge-line.right, .merge-gap.right { background: color-mix(in srgb, #a855f7 15%, transparent); }
+.merge-line.both, .merge-gap.both { background: color-mix(in srgb, var(--good) 17%, transparent); }
+.merge-line.conflict, .merge-gap.conflict { background: color-mix(in srgb, var(--danger) 19%, transparent); }
+.merge-line.base { background: color-mix(in srgb, var(--muted) 15%, transparent); }
+.merge-line.edited { background: color-mix(in srgb, #e0a000 18%, transparent); }
+.merge-gap { background-image: repeating-linear-gradient(-45deg, transparent 0 4px, var(--hover) 4px 6px); }
+.merge-none { box-shadow: inset 0 2px 0 var(--muted); }
+.merge-none.left { box-shadow: inset 0 2px 0 #3b82f6; }
+.merge-none.right { box-shadow: inset 0 2px 0 #a855f7; }
+.merge-none.both { box-shadow: inset 0 2px 0 var(--good); }
 .compare-skip { width: 150px; height: 24px; font: 12px "Cascadia Mono", Consolas, Menlo, monospace; }
 .compare-skip[aria-invalid="true"] { border-color: var(--danger); }
 .compare-encoding { height: 20px; max-width: 150px; padding: 0 2px; border-color: transparent; background: none; font: inherit; color: inherit; }

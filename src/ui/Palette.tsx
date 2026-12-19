@@ -26,7 +26,7 @@ import { promptMemo, promptNewTag, showMemos, showTag, tagList, toggleTag } from
 import { openClipHistory, openWithAt } from "./Menu";
 import { switchPane } from "../split";
 import { comparing, panes } from "../store";
-import { askSync, chooseFolders, compareContents, toggleCompare } from "../folderCompare";
+import { askSync, chooseFolders, chooseMerge, compareContents, toggleCompare } from "../folderCompare";
 import { shortcut } from "../os";
 import { fileManager, MAC, WINDOWS } from "../os";
 
@@ -157,6 +157,7 @@ function commands(tab: Tab): Entry[] {
     command("switchPane", "splitView", "F6", switchPane, { disabled: !panes.peek() }),
     command("compareContents", "compare", "Ctrl+Shift+D", () => compareContents(tab), { disabled: busy.peek() }),
     command("compareFolders", "folder", "", () => chooseFolders(tab), { disabled: busy.peek() }),
+    command("mergeFiles", "compare", "", () => chooseMerge(tab), { disabled: busy.peek() }),
     command("compareSplit", "compare", "Ctrl+Shift+\\", toggleCompare, { checked: comparing.peek() !== null }),
     command("syncToRight", "forward", "", () => askSync("toRight"), { disabled: !syncable }),
     command("syncToLeft", "back", "", () => askSync("toLeft"), { disabled: !syncable }),

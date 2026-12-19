@@ -327,6 +327,29 @@ async function selectedPair(tab: Tab) {
   return rows;
 }
 
+/**
+ * Asks for the three files of a merge. Three files that are selected fill it in: the oldest as
+ * the version the other two came from, which is a guess the user can change. Two are the sides.
+ */
+export async function chooseMerge(tab?: Tab, sides?: [string, string]) {
+  if (dialog.peek()) return;
+  let [left, base, right] = [sides?.[0] ?? "", "", sides?.[1] ?? ""];
+  if (!sides && tab) {
+    try {
+      const rows = (await selectedPair(tab))?.filter(row => row.kind === "file" && !row.path.startsWith("\0")) ?? [];
+      if (dialog.peek()) return;
+      if (rows.length === 3) {
+        const oldest = rows.reduce((a, b) => ((b.modified ?? Infinity) < (a.modified ?? Infinity) ? b : a));
+        [left, right] = rows.filter(row => row !== oldest).map(row => row.path);
+        base = oldest.path;
+      } else if (rows.length === 2) [left, right] = rows.map(row => row.path);
+    } catch (e) {
+      return fail(e);
+    }
+  }
+  dialog.value = { type: "mergeFiles", left, base, right };
+}
+
 export async function chooseFolders(tab?: Tab) {
   if (dialog.peek() || busy.peek()) return;
   const path = (x?: Tab) => x && inFolder(x) && !x.path.startsWith("\0") ? x.path : "";

@@ -236,12 +236,17 @@ impl Packed {
     }
 
     /// Bytes of the files below a folder that `names` let through, and whether any cannot be read.
-    fn measure(&self, dir: &Path, names: Option<&Names>) -> (u64, bool) {
+    fn measure(&self, dir: &Path, rel: &Path, names: Option<&Names>) -> (u64, bool) {
         let prefix = self.key(dir).map(|k| k + "/").unwrap_or_default();
         let passes = |below: &str| {
             names.is_none_or(|names| {
                 let parts: Vec<&str> = below.split('/').collect();
-                parts.iter().enumerate().all(|(i, part)| names.pass(part, i + 1 < parts.len()))
+                let mut within = rel.to_path_buf();
+                parts.iter().enumerate().all(|(i, part)| {
+                    let passed = names.pass_in(&within, part, i + 1 < parts.len());
+                    within.push(part);
+                    passed
+                })
             })
         };
         self.files.iter().filter(|(path, _)| path.strip_prefix(&prefix).is_some_and(passes)).fold((0, false), |(size, online), (_, &i)| {
@@ -729,20 +734,20 @@ fn read_items(dir: &Path, shown: Shown) -> Result<Vec<Item>> {
     Ok(items)
 }
 
-fn passes(names: Option<&Names>, item: &Item) -> bool {
-    names.is_none_or(|names| names.pass(&item.name.to_string_lossy(), item.stamp.kind == Kind::Dir))
+fn passes(names: Option<&Names>, within: &Path, item: &Item) -> bool {
+    names.is_none_or(|names| names.pass_in(within, &item.name.to_string_lossy(), item.stamp.kind == Kind::Dir))
 }
 
 /// Bytes below a folder that `names` let through, and whether any of it is only in the cloud.
-fn measure(dir: &Path, shown: Shown, names: Option<&Names>, progress: &Progress) -> Result<(u64, bool)> {
+fn measure(dir: &Path, rel: &Path, shown: Shown, names: Option<&Names>, progress: &Progress) -> Result<(u64, bool)> {
     let (mut size, mut online) = (0, false);
-    for item in read_items(dir, shown)?.into_iter().filter(|item| passes(names, item)) {
+    for item in read_items(dir, shown)?.into_iter().filter(|item| passes(names, rel, item)) {
         progress.check()?;
         online |= item.online;
         match item.stamp.kind {
             Kind::File => size += item.size,
             Kind::Dir if !item.online => {
-                let (s, o) = measure(&dir.join(&item.name), shown, names, progress)?;
+                let (s, o) = measure(&dir.join(&item.name), &rel.join(&item.name), shown, names, progress)?;
                 size += s;
                 online |= o;
             }
@@ -824,12 +829,12 @@ pub fn compare(
     let text = options.text && packed.iter().all(Option::is_none);
     let before = before.filter(|b| b.roots == roots && b.options.by == By::Content && options.by == By::Content);
     let earlier = before.map(|b| (b.read(), b.options.text == options.text));
-    let list = |side: Side, dir: &Path| -> Result<Vec<Item>> {
+    let list = |side: Side, dir: &Path, rel: &Path| -> Result<Vec<Item>> {
         let mut items = match &packed[side.i()] {
             Some(packed) => packed.items(dir)?,
             None => read_items(dir, shown)?,
         };
-        items.retain(|item| passes(names, item));
+        items.retain(|item| passes(names, rel, item));
         Ok(items)
     };
     let mut folders = vec![Folder { paths: roots.clone(), rel: PathBuf::new(), key: String::new(), pairs: vec![], parent: None, revision: 0 }];
@@ -839,9 +844,9 @@ pub fn compare(
     while !level.is_empty() {
         progress.check()?;
         let listed = par_map(&level, progress, |&f: &usize| -> Result<[Vec<Item>; 2]> {
-            let dirs = &folders[f].paths;
+            let (dirs, rel) = (&folders[f].paths, &folders[f].rel);
             progress.working_on(&dirs[0]);
-            Ok([list(Side::Left, &dirs[0])?, list(Side::Right, &dirs[1])?])
+            Ok([list(Side::Left, &dirs[0], rel)?, list(Side::Right, &dirs[1], rel)?])
         });
         let mut next = vec![];
         // Folders only on one side, to measure: the folder, the pair and the side.
@@ -914,9 +919,10 @@ pub fn compare(
         let measured = par_map(&alone, progress, |&(f, p, side): &(usize, usize, Side)| {
             let item = folders[f].pairs[p].items[side.i()].as_ref()?;
             let dir = folders[f].paths[side.i()].join(&item.name);
+            let rel = folders[f].rel.join(&item.name);
             match &packed[side.i()] {
-                Some(packed) => Some(packed.measure(&dir, names)),
-                None => measure(&dir, shown, names, progress).ok(),
+                Some(packed) => Some(packed.measure(&dir, &rel, names)),
+                None => measure(&dir, &rel, shown, names, progress).ok(),
             }
         });
         progress.check()?;
@@ -1232,11 +1238,11 @@ impl Comparison {
     /// With `names`, only for what they let through, also inside folders that are only on one side.
     pub fn plan_for(&self, direction: Direction, mirror: bool, only: Option<&[[usize; 2]]>, names: Option<&Names>) -> SyncPlan {
         let only: Option<HashSet<[usize; 2]>> = only.map(|only| only.iter().copied().collect());
-        let passes = |pair: &Pair| {
+        let passes = |folder: &Folder, pair: &Pair| {
             names.is_none_or(|names| {
                 let mut items = pair.items.iter().flatten();
                 let name = items.clone().next().map(|i| i.name.to_string_lossy()).unwrap_or_default();
-                names.pass(&name, items.any(|i| i.stamp.kind == Kind::Dir))
+                names.pass_in(&folder.rel, &name, items.any(|i| i.stamp.kind == Kind::Dir))
             })
         };
         // Folders come after their parents, so each knows whether one above it was picked or left out.
@@ -1247,14 +1253,14 @@ impl Comparison {
         for (f, folder) in folders.iter().enumerate() {
             if let Some((parent, pair)) = folder.parent {
                 picked_above[f] = picked_above[parent] || only.as_ref().is_some_and(|only| only.contains(&[parent, pair]));
-                shown[f] = shown[parent] && passes(&folders[parent].pairs[pair]);
+                shown[f] = shown[parent] && passes(&folders[parent], &folders[parent].pairs[pair]);
             }
         }
         let mirror = mirror && direction != Direction::Both;
         let mut plan = SyncPlan { direction, mirror, steps: vec![], online: 0, left_out: vec![] };
         for (f, folder) in folders.iter().enumerate() {
             for (p, pair) in folder.pairs.iter().enumerate() {
-                if !shown[f] || !passes(pair) || (!picked_above[f] && !only.as_ref().is_some_and(|only| only.contains(&[f, p]))) {
+                if !shown[f] || !passes(folder, pair) || (!picked_above[f] && !only.as_ref().is_some_and(|only| only.contains(&[f, p]))) {
                     continue;
                 }
                 use {Action::*, Direction::*, Side::*, State::*};
@@ -1298,7 +1304,8 @@ impl Comparison {
                         Replace => Right,
                     };
                     let (mut found, mut unread) = (vec![], vec![]);
-                    let taken = take(&paths[side.i()], Path::new(""), names, &mut found, &mut unread);
+                    let within = folder.rel.join(paths[side.i()].file_name().unwrap_or_default());
+                    let taken = take(&paths[side.i()], &within, Path::new(""), names, &mut found, &mut unread);
                     if taken.whole {
                         whole = Some((side, taken.below));
                     } else {
@@ -1377,37 +1384,66 @@ impl Comparison {
 /// `;`, commas or spaces take only those files, and those that start with `-`
 /// leave out files and folders, with all that is in them, or only folders
 /// where they end with a slash, as `-build/`. Each pattern is a whole name
-/// with `*` and `?`, in any case.
+/// with `*` and `?`, in any case. One with a slash in it, as `src/*.ts` or
+/// `-docs\old`, is a path from the folders compared instead, in which `*`
+/// also goes through folders.
 #[derive(Debug)]
 pub struct Names {
-    /// Each with whether it leaves out only folders.
-    out: Vec<(Vec<char>, bool)>,
-    only: Vec<Vec<char>>,
+    out: Vec<Pattern>,
+    only: Vec<Pattern>,
+}
+
+#[derive(Debug)]
+struct Pattern {
+    glob: Vec<char>,
+    /// It is of the path from the folders compared, and not of the name alone.
+    path: bool,
+    /// It leaves out only folders.
+    folders: bool,
 }
 
 impl Names {
     /// None when there is nothing to filter by.
     pub fn parse(text: &str) -> Option<Self> {
-        let glob = |p: &str| p.to_lowercase().chars().collect::<Vec<_>>();
+        let pattern = |p: &str, folders: bool| {
+            let path = p.contains(['/', '\\']);
+            let p = p.replace('\\', "/");
+            let glob = p.trim_start_matches("./").trim_start_matches('/').to_lowercase().chars().collect();
+            Pattern { glob, path, folders }
+        };
         let (mut out, mut only) = (vec![], vec![]);
         let parts = text.split(|c: char| matches!(c, ';' | ',' | '\u{feff}') || c.is_whitespace());
         for part in parts.filter(|p| !matches!(*p, "" | "*" | "*.*")) {
             let name = part.trim_end_matches(['/', '\\']);
             match name.strip_prefix('-') {
                 Some("") => {}
-                Some(rest) => out.push((glob(rest), name.len() < part.len())),
+                Some(rest) => out.push(pattern(rest, name.len() < part.len())),
                 // Folders are all walked for the files to take: there is none to take alone.
                 None if name.len() < part.len() => {}
-                None => only.push(glob(name)),
+                None => only.push(pattern(name, false)),
             }
         }
         (!out.is_empty() || !only.is_empty()).then_some(Self { out, only })
     }
 
+    /// Whether an item right in the folders compared passes.
     pub fn pass(&self, name: &str, folder: bool) -> bool {
+        self.pass_in(Path::new(""), name, folder)
+    }
+
+    /// Whether the item of this name passes, in the folder at `within` from the folders compared.
+    pub fn pass_in(&self, within: &Path, name: &str, folder: bool) -> bool {
         let name: Vec<char> = name.to_lowercase().chars().collect();
-        !self.out.iter().any(|(g, folders)| (folder || !folders) && glob_matches(g, &name))
-            && (folder || self.only.is_empty() || self.only.iter().any(|g| glob_matches(g, &name)))
+        let path: Vec<char> = match self.out.iter().chain(&self.only).any(|p| p.path) {
+            true => {
+                let mut parts: Vec<String> = within.iter().map(|part| part.to_string_lossy().to_lowercase()).collect();
+                parts.push(name.iter().collect());
+                parts.join("/").chars().collect()
+            }
+            false => Vec::new(),
+        };
+        let matches = |p: &Pattern| glob_matches(&p.glob, if p.path { &path } else { &name });
+        !self.out.iter().any(|p| (folder || !p.folders) && matches(p)) && (folder || self.only.is_empty() || self.only.iter().any(matches))
     }
 }
 
@@ -1457,7 +1493,9 @@ struct Taken {
 /// Adds the items below `dir` that `names` let through to `parts`, a folder as
 /// a whole where they leave out nothing below it, and the folders that could not
 /// be read to `unread`. A folder taken whole is held to just what was judged.
-fn take(dir: &Path, rel: &Path, names: &Names, parts: &mut Vec<Part>, unread: &mut Vec<PathBuf>) -> Taken {
+/// `within` is where the folder first asked for is, from the folders compared,
+/// and `rel` where `dir` is below it.
+fn take(dir: &Path, within: &Path, rel: &Path, names: &Names, parts: &mut Vec<Part>, unread: &mut Vec<PathBuf>) -> Taken {
     let mut taken = Taken { whole: true, size: 0, below: Below::default() };
     // What cannot be read could hold what the names leave out, so it is left alone.
     let Ok(entries) = fs::read_dir(paths::io(dir)) else {
@@ -1480,7 +1518,7 @@ fn take(dir: &Path, rel: &Path, names: &Names, parts: &mut Vec<Part>, unread: &m
         let kind = kind_of(meta.file_type());
         let mut stamp = Stamp { kind, size: if kind == Kind::File { meta.len() } else { 0 }, modified: modified_ms(&meta), below: None };
         let folder = kind == Kind::Dir;
-        if !names.pass(&name.to_string_lossy(), folder) {
+        if !names.pass_in(&within.join(rel), &name.to_string_lossy(), folder) {
             taken.whole = false;
             continue;
         }
@@ -1491,7 +1529,7 @@ fn take(dir: &Path, rel: &Path, names: &Names, parts: &mut Vec<Part>, unread: &m
             continue;
         }
         let at = parts.len();
-        let inside = take(&dir.join(&name), &rel, names, parts, unread);
+        let inside = take(&dir.join(&name), within, &rel, names, parts, unread);
         taken.size += inside.size;
         taken.below.absorb(inside.below);
         if inside.whole {
@@ -2106,6 +2144,12 @@ mod tests {
         assert!(Names::parse("*a*b").unwrap().pass("xaab", false));
         assert!(!Names::parse("*a*b").unwrap().pass("xaabc", false));
         assert!(!Names::parse("-*").unwrap().pass("x", true));
+        // A pattern with a slash is of the path from the folders compared, in either slash and any case.
+        let paths = Names::parse(r"src/*.ts -docs\old -*/tmp/ -./out").unwrap();
+        let at = |within: &str, name: &str, folder: bool| paths.pass_in(Path::new(within), name, folder);
+        assert!(at("src", "a.ts", false) && at("SRC/deep", "b.TS", false) && !at("", "a.ts", false) && !at("lib", "a.ts", false));
+        assert!(at("", "src", true) && at("", "docs", true) && !at("docs", "Old", true) && !at("docs", "old", false) && at("more/docs", "old", true));
+        assert!(!at("a", "tmp", true) && at("src/a", "tmp.ts", false) && at("", "tmp", true) && !at("", "out", true) && at("src", "out", true));
     }
 
     fn named(c: &Comparison, direction: Direction, mirror: bool, names: &str) -> SyncPlan {
@@ -2436,6 +2480,34 @@ mod tests {
         // A sync of it keeps to the same names.
         let plan = c.plan_for(Direction::ToRight, false, None, c.names());
         assert_eq!(steps(&plan).iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["build", "new/b.ts"]);
+    }
+
+    #[test]
+    fn names_with_a_slash_are_paths_from_the_folders_compared() {
+        let (_tmp, l, r) = two();
+        write(&l.join("src/a.ts"), "a", T0);
+        write(&r.join("src/a.ts"), "b", T0);
+        write(&l.join("src/gen/out.ts"), "1", T0);
+        write(&r.join("src/gen/out.ts"), "22", T0);
+        write(&l.join("lib/gen/keep.ts"), "1", T0);
+        write(&l.join("new/gen/x.ts"), "12", T0);
+        write(&l.join("new/src/gen/y.ts"), "123", T0);
+        let options = Options { names: r"-src\gen -new/gen/".into(), ..Options::default() };
+        let c = compared(&l, &r, options);
+        assert_eq!(states(&c, 0), [("lib", State::LeftOnly), ("new", State::LeftOnly), ("src", State::Inside)].map(|(k, s)| (k.to_owned(), s)));
+        assert!(c.view(&l.join("src/gen")).is_none());
+        let s = c.summary();
+        assert_eq!((s.differs, s.left_only), (1, 2));
+        // Only the folder at that path is left out, also inside a folder that is only on one side.
+        assert_eq!(c.rows(0).unwrap().entries[1].items[0].as_ref().unwrap().size, Some(3));
+        let plan = c.plan_for(Direction::ToRight, false, None, c.names());
+        assert_eq!(steps(&plan).iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["lib", "new/src", "src/a.ts"]);
+
+        let only = compared(&l, &r, Options { names: "src/*.ts".into(), ..Options::default() });
+        // Both files under `src` are compared; the folders only on the left are still there, with nothing in them that counts.
+        let s = only.summary();
+        assert_eq!((s.differs, s.left_only), (2, 2));
+        assert_eq!(only.rows(0).unwrap().entries[0].items[0].as_ref().unwrap().size, Some(0));
     }
 
     #[test]

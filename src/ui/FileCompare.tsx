@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/ho
 import { diffChars } from "diff";
 import { api, type ComparedFile, type EditableText, type TextEncoding } from "../api";
 import { exact, filters as filtering, skipOf, type Rules } from "../compareRules";
-import { refreshResults, showResults } from "../folderCompare";
+import { chooseMerge, refreshResults, showResults } from "../folderCompare";
 import { bytes, dateTime, number } from "../format";
 import { errorText, t } from "../i18n";
 import { layout } from "../layout";
@@ -26,6 +26,8 @@ type Files = [ComparedFile, ComparedFile];
 type Session = ReturnType<typeof import("./TextEditorEngine").createComparison>;
 type Props = { tab: ComparisonTab };
 const columns = [0, 1] as const;
+/** Documents whose text is taken out to compare, as the core reads them. */
+const DOCUMENTS = new Set(["docx", "docm", "dotx", "pptx", "pptm", "ppsx", "xlsx", "xlsm", "hwpx", "odt", "ods", "odp"]);
 /** Lines that are only a comment in most languages, as a pattern of lines to leave out. */
 const COMMENTS = String.raw`^\s*(//|#|--|;|/\*|\*)`;
 
@@ -98,8 +100,25 @@ function CompareContent({ tab, reload }: Props & { reload: () => void }) {
   const images = kinds.every(kind => kind === "image");
   const [binary, setBinary] = useState(() => kinds.some(kind =>
     !["text", "auto", "markdown", "json", "html", "none"].includes(kind)));
+  // Two documents are compared by the text in them, which is not theirs to edit, until the user asks for their bytes.
+  const written = files.every(f => DOCUMENTS.has(f.ext));
+  const [extracted, setExtracted] = useState(written);
   useEffect(() => {
-    if (binary) return;
+    if (!extracted) return;
+    let alive = true;
+    void Promise.all(files.map(f => api.documentText(f.path))).then(texts => {
+      if (!alive) return;
+      const pair = texts.map((text): EditableText => ({ text, encoding: "utf8", revision: "" })) as [EditableText, EditableText];
+      setDocuments(old => ({ pair, load: (old?.load ?? 0) + 1 }));
+    }).catch(e => {
+      if (!alive) return;
+      notify(errorText(asError(e).code));
+      setExtracted(false);
+    });
+    return () => { alive = false; };
+  }, [extracted]);
+  useEffect(() => {
+    if (binary || extracted) return;
     let alive = true;
     void Promise.all([api.openTextEditor(files[0].path, asked[files[0].path]), api.openTextEditor(files[1].path, asked[files[1].path])]).then(pair => {
       if (!alive) return;
@@ -117,9 +136,12 @@ function CompareContent({ tab, reload }: Props & { reload: () => void }) {
       else setError(errorText(code));
     });
     return () => { alive = false; };
-  }, [binary, asked]);
+  }, [binary, asked, extracted]);
 
   const actions = <>
+    {extracted && <button class="compare-tool" onClick={() => { setDocuments(undefined); setExtracted(false); }}>
+      <Glyph name="textFile" /><span>HEX</span>
+    </button>}
     <button title={`${t("compareAgain")} (F5)`} class="compare-tool" disabled={tab.dirty || tab.saving} onClick={reload}>
       <Glyph name="refresh" /><span>{t("compareAgainShort")}</span>
     </button>
@@ -127,10 +149,14 @@ function CompareContent({ tab, reload }: Props & { reload: () => void }) {
       <Glyph name="list" /><span>{t("compareResults")}</span>
     </button>}
   </>;
-  if (documents) return <TextCompare key={documents.load} tab={tab} initial={documents.pair} actions={actions}
+  if (documents) return <TextCompare key={documents.load} tab={tab} initial={documents.pair} actions={actions} extracted={extracted}
     reopen={(path, encoding) => setAsked({ ...asked, [path]: encoding })} />;
   return <>
-    <div class="comparison-tools"><strong>{t("compareFiles")}</strong>{actions}</div>
+    <div class="comparison-tools"><strong>{t("compareFiles")}</strong>{actions}
+      {written && !extracted && <button class="compare-tool" onClick={() => setExtracted(true)}>
+        <Glyph name="details" /><span>{t("compareDocumentText")}</span>
+      </button>}
+    </div>
     <Names files={files} />
     {error ? <p role="alert">{error}</p> : binary ? <ByteCompare files={files} images={images} /> : <p>{t("loading")}</p>}
   </>;
@@ -190,8 +216,10 @@ function LineDetail({ lines }: { lines: [string | null, string | null] }) {
   </div>;
 }
 
-function TextCompare({ tab, initial, actions, reopen }: Props & {
+function TextCompare({ tab, initial, actions, reopen, extracted }: Props & {
   initial: [EditableText, EditableText]; actions: preact.ComponentChildren; reopen: (path: string, encoding: TextEncoding) => void;
+  /** The texts were taken out of documents: they are compared, and neither edited nor saved. */
+  extracted: boolean;
 }) {
   const { id, files, saving, discard } = tab;
   const host = useRef<HTMLDivElement>(null);
@@ -224,7 +252,7 @@ function TextCompare({ tab, initial, actions, reopen }: Props & {
   const [caret, setCaret] = useState<{ side: Column; line: number; column: number } | null>(null);
   const current = useRef<Change[]>([]);
   const reveal = useRef(true);
-  const locked = saving || !!discard;
+  const locked = saving || !!discard || extracted;
   const endings = useMemo(() => saved.map(d => endingOf(d.text)), [saved]);
   const visible = useMemo(() => changes?.filter(c => filter === "compareAll" || category(c) === filter) ?? [], [changes, filter]);
   const counts = useMemo(() => filters.map(f => f === "compareAll" ? changes?.length : changes?.filter(c => category(c) === f).length), [changes]);
@@ -428,9 +456,11 @@ function TextCompare({ tab, initial, actions, reopen }: Props & {
         <button class="compare-tool" aria-haspopup="menu" onClick={e => menu(e, viewItems())}>
           <Glyph name="details" /><span>{t("view")} ▾</span>
         </button>
-        {tool("textFile", "HEX", () => setAlternate("hex"), tab.dirty || locked)}
+        {!extracted && tool("textFile", "HEX", () => setAlternate("hex"), tab.dirty || locked)}
         {files.every(f => f.ext === "csv" || f.ext === "tsv") &&
           tool("details", t("compareTable"), () => session && setAlternate(columns.map(session.text)), !session || locked)}
+        {!extracted && files.every(f => !f.path.startsWith("\0")) &&
+          tool("compare", t("mergeThree"), () => void chooseMerge(undefined, [files[0].path, files[1].path]), tab.dirty || locked)}
         <span class="grow" />
         {tool("copy", t("compareReport"), () => {
           if (session) void navigator.clipboard.writeText(differenceReport(files.map(pathOf), visible, session.line))
@@ -460,10 +490,11 @@ function TextCompare({ tab, initial, actions, reopen }: Props & {
           <div class="compare-info">
             {files[i].modified ? <span class={newer === i ? "newer" : ""}>{dateTime(files[i].modified)}</span> : null}
             {files[i].bytes !== undefined && <span title={bytes(files[i].bytes!)}>{t("compareBytes", number(files[i].bytes!))}</span>}
-            <select class="compare-encoding" aria-label={t("previewEncoding")} title={t("compareEncodingPick")} value={saved[i].encoding}
-              disabled={tab.dirty || locked} onChange={e => reopen(files[i].path, e.currentTarget.value as TextEncoding)}>
-              <EncodingOptions current={saved[i].encoding} />
-            </select>
+            {extracted ? <span>{t("compareExtracted")}</span>
+              : <select class="compare-encoding" aria-label={t("previewEncoding")} title={t("compareEncodingPick")} value={saved[i].encoding}
+                disabled={tab.dirty || locked} onChange={e => reopen(files[i].path, e.currentTarget.value as TextEncoding)}>
+                <EncodingOptions current={saved[i].encoding} />
+              </select>}
             {endings[i] && <span>{endings[i] === "mixed" ? t("previewEndingMixed") : endings[i]}</span>}
             <span>{number(session?.lines(i) ?? 0)} {t("textLines")}</span>
             <span class="grow" />

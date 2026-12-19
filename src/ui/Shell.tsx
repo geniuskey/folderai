@@ -25,7 +25,7 @@ import type { GlyphName } from "./Icon";
 import { JobPanel } from "./JobPanel";
 import { dropDown, dropDownLater, Menu, openAt, openClipHistory, openSort, openView } from "./Menu";
 import type { Item } from "./commands";
-import { Analysis, AppFavorites, Assistant, Diagnosis, Dialogs, FileCompare, FolderResults, Palette, PreviewPane, SettingsPane } from "./lazy";
+import { Analysis, AppFavorites, Assistant, Diagnosis, Dialogs, FileCompare, FileMerge, FolderResults, Palette, PreviewPane, SettingsPane } from "./lazy";
 import { QuickLook } from "./QuickLook";
 import { FileWorkflows } from "./FileWorkflows";
 import { ImageConversion } from "./ImageConversion";
@@ -113,8 +113,8 @@ export function Shell() {
           <FolderResults tab={x} />
         </section>
         : <section class="comparison file-comparison" key={x.id}
-          role="tabpanel" aria-label={t("compareFiles")} hidden={x !== comparison}>
-          <FileCompare tab={x} />
+          role="tabpanel" aria-label={t(x.merge ? "mergeFiles" : "compareFiles")} hidden={x !== comparison}>
+          {x.merge ? <FileMerge tab={x} /> : <FileCompare tab={x} />}
         </section>)}
       {!comparison && <>
         <Toolbar tab={tab} />

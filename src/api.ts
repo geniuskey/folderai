@@ -680,6 +680,8 @@ export const api = {
   }>("resume_copy", { job, sources, destination, verify }),
   /** In `encoding` if given, which fails as unsupported unless it reads the file without loss. */
   openTextEditor: (path: PathKey, encoding?: TextEncoding) => invoke<EditableText>("open_text_editor", { path, encoding }),
+  /** The text of an Office, Hangul or OpenDocument file, a paragraph or a sheet's row to a line. */
+  documentText: (path: PathKey) => invoke<string>("document_text", { path }),
   saveTextEditor: (path: PathKey, revision: string, text: string, encoding: TextEncoding) =>
     invoke<string>("save_text_editor", { path, revision, text, encoding }),
   /** Nothing if the bytes are not an image that the core can read the header of. */

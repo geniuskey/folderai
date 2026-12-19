@@ -16,6 +16,7 @@ import CompareWorker from "../compare.worker?worker";
 import { filters, type Mark, type Rules } from "../compareRules";
 import { blockEdits, editEndings, lineRange, type Change, type Column as Side } from "../lineCompare";
 import type { Column, Conversion } from "../textEditing";
+import { adjust, chosen, initial, lineEdit, stateOf, type Choice, type Chunk, type Sources, type Span, type State } from "../threeWay";
 
 self.MonacoEnvironment = {
   getWorker(_id, language) {
@@ -937,6 +938,189 @@ export function createComparison(host: HTMLElement, fontSize: number, files: Com
       diff.setModel(null);
       diff.dispose();
       docs.forEach(doc => doc.model.dispose());
+    },
+  };
+}
+
+type MergeEvents = {
+  /** What each stretch that is not the same in all three versions holds in the result now. */
+  update: (states: State[]) => void;
+  edit: (dirty: boolean) => void;
+  /** The cursor went into the stretch at this place among those that changed. */
+  pick: (index: number) => void;
+};
+const versions = ["left", "base", "right"] as const;
+
+/**
+ * Three versions of a text side by side, with gaps so that every stretch is level in all
+ * three, and under them the result of merging them, which can be edited. `hosts` are for
+ * the left, the base, the right and the result; `changed` are the stretches that are not the
+ * same in all three, in order.
+ */
+export function createMerge(hosts: HTMLElement[], fontSize: number, files: ComparedFile[], sources: Sources, chunks: Chunk[],
+  names: [string, string], events: MergeEvents) {
+  const dark = matchMedia("(prefers-color-scheme: dark)");
+  const theme = () => appTheme(dark.matches);
+  theme();
+  dark.addEventListener("change", theme);
+  const options: monaco.editor.IStandaloneEditorConstructionOptions = {
+    automaticLayout: true, fontSize, fontFamily: "Cascadia Mono, Consolas, Menlo, monospace", lineNumbersMinChars: 3,
+    scrollBeyondLastLine: false, minimap: { enabled: false }, folding: false, renderControlCharacters: true,
+    wordWrap: "off", renderValidationDecorations: "off", glyphMargin: false,
+  };
+  const document = (file: ComparedFile, lines: string[]) => {
+    const model = monaco.editor.createModel(lines.join("\n"), languageOf(file, lines.slice(0, 200).join("\n"))?.id ?? "plaintext");
+    model.setEOL(monaco.editor.EndOfLineSequence.LF);
+    return model;
+  };
+  const models = versions.map((version, i) => document(files[i], sources[version]));
+  const views = models.map((model, i) => monaco.editor.create(hosts[i], { ...options, model, readOnly: true, domReadOnly: true }));
+  const changed = chunks.filter(chunk => chunk.kind !== "same");
+
+  // Where each stretch that changed is in the result, which starts as every stretch's own lines one after the other.
+  let spans: Span[] = [];
+  const start: string[] = [];
+  for (const chunk of chunks) {
+    const lines = initial(chunk, sources, names);
+    if (chunk.kind !== "same") spans.push([start.length, start.length + lines.length]);
+    start.push(...lines);
+  }
+  const result = document(files[0], start);
+  const output = monaco.editor.create(hosts[3], { ...options, model: result });
+
+  const tone = (chunk: Chunk, state?: State) =>
+    state === undefined || (chunk.kind === "both" && state === "left") ? chunk.kind : state;
+  views.forEach((view, i) => {
+    const version = versions[i];
+    view.changeViewZones(zones => {
+      for (const chunk of changed) {
+        const lines = versions.map(v => chunk[v][1] - chunk[v][0]);
+        const missing = Math.max(...lines) - lines[i];
+        if (!missing) continue;
+        const gap = window.document.createElement("div");
+        gap.className = `merge-gap ${chunk.kind}`;
+        zones.addZone({ afterLineNumber: chunk[version][1], heightInLines: missing, domNode: gap });
+      }
+    });
+    // A change one side made shows on that side and against the base; what both touched, on all three.
+    view.createDecorationsCollection(changed.flatMap(chunk => {
+      const [from, to] = chunk[version];
+      const shown = chunk.kind === "both" || chunk.kind === "conflict" || version === "base" || version === chunk.kind;
+      return shown && to > from ? [{ range: new monaco.Range(from + 1, 1, to, 1), options: { isWholeLine: true, className: `merge-line ${chunk.kind}` } }] : [];
+    }));
+  });
+  let syncing = false;
+  views.forEach((view, i) => view.onDidScrollChange(e => {
+    if (syncing) return;
+    syncing = true;
+    views.forEach((other, k) => { if (k !== i) other.setScrollPosition({ scrollTop: e.scrollTop, scrollLeft: e.scrollLeft }); });
+    syncing = false;
+  }));
+
+  const marks = output.createDecorationsCollection();
+  const current = [...views, output].map(view => view.createDecorationsCollection());
+  let saved = result.getAlternativeVersionId();
+  let scheduled = 0;
+  const refresh = () => {
+    scheduled = 0;
+    const lines = result.getLinesContent();
+    const states = changed.map((chunk, j) => stateOf(chunk, lines.slice(...spans[j]), sources, names));
+    marks.set(changed.flatMap((chunk, j) => {
+      const [from, to] = spans[j];
+      const kind = tone(chunk, states[j]);
+      if (to > from) return [{ range: new monaco.Range(from + 1, 1, to, 1), options: { isWholeLine: true, className: `merge-line ${kind}` } }];
+      // Nothing of it is in the result: a line across where it would be.
+      return from < lines.length ? [{ range: new monaco.Range(from + 1, 1, from + 1, 1), options: { isWholeLine: true, className: `merge-none ${kind}` } }] : [];
+    }));
+    events.update(states);
+    events.edit(result.getAlternativeVersionId() !== saved);
+  };
+  // The spans as they were at each state the result has been in, so that undo and redo bring them back as they were.
+  const history = new Map<number, Span[]>([[result.getAlternativeVersionId(), spans]]);
+  let applying: Span[] | undefined;
+  result.onDidChangeContent(e => {
+    const version = result.getAlternativeVersionId();
+    const known = history.get(version);
+    if (applying) spans = applying;
+    else if (known) spans = known;
+    else {
+      const below = [...e.changes].sort((a, b) => b.range.startLineNumber - a.range.startLineNumber || b.range.startColumn - a.range.startColumn);
+      for (const change of below) spans = adjust(spans, lineEdit(change));
+    }
+    history.set(version, spans);
+    if (history.size > 500) history.delete(history.keys().next().value!);
+    scheduled ||= requestAnimationFrame(refresh);
+  });
+  const within = ([from, to]: Span, line: number) => (from < to ? from <= line && line < to : line === from);
+  views.forEach((view, i) => view.onDidChangeCursorPosition(e => {
+    const j = changed.findIndex(chunk => within(chunk[versions[i]], e.position.lineNumber - 1));
+    if (j >= 0) events.pick(j);
+  }));
+  output.onDidChangeCursorPosition(e => {
+    if (applying || e.reason === monaco.editor.CursorChangeReason.ContentFlush) return;
+    const j = spans.findIndex(span => span[0] < span[1] && within(span, e.position.lineNumber - 1));
+    if (j >= 0) events.pick(j);
+  });
+  refresh();
+
+  return {
+    /** The stretches that changed, in order. */
+    changed,
+    /** Puts one version of a stretch, or both sides one after the other, into the result in place of what is there. */
+    take(index: number, choice: Choice) {
+      const chunk = changed[index];
+      if (!chunk) return;
+      const lines = chosen(chunk, sources, choice);
+      const [from, to] = spans[index];
+      const count = result.getLineCount();
+      const end = (line: number) => result.getLineMaxColumn(line);
+      let range: monaco.Range;
+      let text = lines.join("\n");
+      if (to > from && lines.length) range = new monaco.Range(from + 1, 1, to, end(to));
+      else if (lines.length && from < count) [range, text] = [new monaco.Range(from + 1, 1, from + 1, 1), text + "\n"];
+      else if (lines.length) [range, text] = [new monaco.Range(count, end(count), count, end(count)), "\n" + text];
+      else if (to === from) return;
+      else if (to < count) range = new monaco.Range(from + 1, 1, to + 1, 1);
+      else if (from > 0) range = new monaco.Range(from, end(from), to, end(to));
+      else range = new monaco.Range(1, 1, to, end(to));
+      const delta = lines.length - (to - from);
+      applying = spans.map((span, k): Span => (k === index ? [from, from + lines.length] : k > index ? [span[0] + delta, span[1] + delta] : span));
+      output.pushUndoStop();
+      output.executeEdits("merge", [{ range, text }]);
+      output.pushUndoStop();
+      applying = undefined;
+    },
+    /** Shows a stretch in all four, and marks it as the one at hand. */
+    show(index: number, reveal: boolean) {
+      const chunk = changed[index];
+      const lined = (from: number, to: number, last: number) => {
+        const first = Math.min(from + 1, last);
+        return { range: new monaco.Range(first, 1, Math.max(first, to), 1), options: { isWholeLine: true, linesDecorationsClassName: "compare-current" } };
+      };
+      versions.forEach((version, i) => current[i].set(chunk ? [lined(...chunk[version], models[i].getLineCount())] : []));
+      current[3].set(chunk ? [lined(...spans[index], result.getLineCount())] : []);
+      if (!chunk || !reveal) return;
+      views[1].revealLineInCenterIfOutsideViewport(Math.min(chunk.base[0] + 1, models[1].getLineCount()));
+      output.revealLineInCenterIfOutsideViewport(Math.min(spans[index][0] + 1, result.getLineCount()));
+    },
+    text: () => result.getValue(),
+    remember() {
+      output.pushUndoStop();
+      saved = result.getAlternativeVersionId();
+      events.edit(false);
+    },
+    lock: (readOnly: boolean) => output.updateOptions({ readOnly }),
+    /** Runs one of the result's own commands, such as `undo`. */
+    run: (id: "undo" | "redo") => output.trigger("folderai", id, null),
+    find() {
+      output.focus();
+      output.trigger("folderai", "actions.find", null);
+    },
+    dispose() {
+      if (scheduled) cancelAnimationFrame(scheduled);
+      dark.removeEventListener("change", theme);
+      [...views, output].forEach(view => view.dispose());
+      [...models, result].forEach(model => model.dispose());
     },
   };
 }

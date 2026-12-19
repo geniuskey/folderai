@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { diffLines } from "diff";
 import { api, type Row, type TextPreview } from "../api";
-import { comparePair } from "../folderCompare";
+import { chooseMerge, comparePair } from "../folderCompare";
 import { bytes, dateTime, number, sizeCell } from "../format";
 import { t } from "../i18n";
 import { isArchive, previewKind, previewSource, TEXT_LIMIT } from "../preview";
@@ -48,6 +48,8 @@ export default function SelectionPreview({ tab }: { tab: Tab }) {
     <div class="view-actions"><strong>{t("selectedCount", number(selected.size))}</strong>
       {rows.length === 2 && rows[0].kind === rows[1].kind && rows[0].kind !== "link" &&
         <button class="standard" onClick={() => void comparePair(rows[0], rows[1])}>{t("compareSelected")}</button>}
+      {rows.length === 3 && rows.every(row => row.kind === "file" && !row.path.startsWith("\0")) &&
+        <button class="standard" onClick={() => void chooseMerge(tab)}>{t("mergeThree")}</button>}
       {selected.size > LIMIT && <span>{t("viewLimitRows", number(LIMIT))}</span>}
       {known && <span>{t("viewSize")} · {bytes(total)}</span>}</div>
     {images && rows.length === 2 ? <Pictures rows={rows} /> :

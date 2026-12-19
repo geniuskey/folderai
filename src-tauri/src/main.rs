@@ -635,6 +635,11 @@ async fn open_text_editor(
 }
 
 #[tauri::command]
+async fn document_text(app: State<'_, Shared>, path: PathKey) -> Result<String> {
+    pool(app, move |_| folderai_core::semantic::document_text(&path.0)).await
+}
+
+#[tauri::command]
 async fn save_text_editor(
     app: State<'_, Shared>,
     path: PathKey,
@@ -2438,6 +2443,7 @@ fn main() {
             resume_copy,
             open_text_editor,
             save_text_editor,
+            document_text,
             image_info,
             list_open,
             list_page,

@@ -152,6 +152,120 @@ fn document(path: &Path, ext: &str) -> Option<String> {
     Some(text)
 }
 
+/// The elements of this name in a piece of XML that are not inside one another: what each has for attributes and within.
+fn elements<'a>(xml: &'a str, name: &str) -> Vec<(&'a str, &'a str)> {
+    let (open, close) = (format!("<{name}"), format!("</{name}>"));
+    let mut found = Vec::new();
+    let mut rest = xml;
+    while let Some(at) = rest.find(&open) {
+        let after = &rest[at + open.len()..];
+        // `<c` is also how `<col` starts.
+        if !after.starts_with([' ', '>', '/']) {
+            rest = after;
+            continue;
+        }
+        let Some(end) = after.find('>') else { break };
+        let (attributes, within) = (&after[..end], &after[end + 1..]);
+        if attributes.ends_with('/') {
+            found.push((attributes, ""));
+            rest = within;
+            continue;
+        }
+        let Some(stop) = within.find(&close) else { break };
+        found.push((attributes, &within[..stop]));
+        rest = &within[stop + close.len()..];
+    }
+    found
+}
+
+fn attribute<'a>(attributes: &'a str, name: &str) -> Option<&'a str> {
+    let at = attributes.find(&format!(" {name}=\""))? + name.len() + 3;
+    attributes[at..].split('"').next()
+}
+
+/// One part of a document, as long as all that is read of it stays within `left`.
+fn part(zip: &mut zip::ZipArchive<fs::File>, name: &str, left: &mut u64) -> Result<String> {
+    let mut xml = Vec::new();
+    zip.by_name(name).map_err(|_| Code::Unsupported)?.take(*left + 1).read_to_end(&mut xml)?;
+    *left = left.checked_sub(xml.len() as u64).ok_or(Code::TooLarge)?;
+    Ok(String::from_utf8_lossy(&xml).into_owned())
+}
+
+/// Every sheet of a workbook under its name, a row to a line with a tab
+/// between its cells, each in its column: text as it reads, numbers and the
+/// results of formulas as they are stored.
+fn workbook(zip: &mut zip::ZipArchive<fs::File>, left: &mut u64) -> Result<String> {
+    let names: Vec<String> = zip.file_names().flatten().map(|n| n.into_owned()).collect();
+    let flat = |text: String| text.trim().replace(['\n', '\t'], " ");
+    let strings: Vec<String> = match names.iter().any(|n| n == "xl/sharedStrings.xml") {
+        true => elements(&part(zip, "xl/sharedStrings.xml", left)?, "si").into_iter().map(|(_, si)| flat(markup(si))).collect(),
+        false => Vec::new(),
+    };
+    let titles: Vec<String> = match names.iter().any(|n| n == "xl/workbook.xml") {
+        true => elements(&part(zip, "xl/workbook.xml", left)?, "sheet").into_iter().filter_map(|(a, _)| attribute(a, "name").map(unescape)).collect(),
+        false => Vec::new(),
+    };
+    let mut sheets: Vec<&String> = names.iter().filter(|n| n.starts_with("xl/worksheets/sheet") && n.ends_with(".xml")).collect();
+    sheets.sort_by(|a, b| natural(a, b));
+    let mut text = String::new();
+    for (i, sheet) in sheets.iter().enumerate() {
+        let title = if titles.len() == sheets.len() { titles[i].as_str() } else { sheet.rsplit('/').next().unwrap_or(sheet).trim_end_matches(".xml") };
+        text.push_str(&format!("[{title}]\n"));
+        let xml = part(zip, sheet, left)?;
+        for (_, row) in elements(&xml, "row") {
+            let mut column = 0;
+            let mut line = String::new();
+            for (attributes, cell) in elements(row, "c") {
+                // `r` is the cell's place, as `AB12`: the letters count columns from A.
+                let at = attribute(attributes, "r").map(|r| r.bytes().take_while(u8::is_ascii_alphabetic).fold(0, |n, b| n * 26 + (b.to_ascii_uppercase() - b'A') as usize + 1));
+                let at = at.filter(|n| *n > 0).map_or(column, |n| n - 1).max(column);
+                line.extend(std::iter::repeat_n('\t', at - column));
+                let stored = elements(cell, "v").first().map(|(_, v)| unescape(v));
+                let value = match attribute(attributes, "t") {
+                    Some("s") => stored.and_then(|v| strings.get(v.trim().parse::<usize>().ok()?).cloned()),
+                    Some("inlineStr") => elements(cell, "is").first().map(|(_, is)| markup(is)),
+                    _ => stored,
+                };
+                line.push_str(&flat(value.unwrap_or_default()));
+                line.push('\t');
+                column = at + 1;
+            }
+            text.push_str(line.trim_end_matches('\t'));
+            text.push('\n');
+        }
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+/// The whole text of an Office, Hangul or OpenDocument file, a paragraph, a
+/// slide's line or a sheet's row to a line, for comparing two of them as
+/// text. Not how it looks: fonts, pictures and layout are not in it.
+pub fn document_text(path: &Path) -> Result<String> {
+    let ext = extension(path);
+    if !DOCUMENTS.contains(&ext.as_str()) {
+        return Err(Code::Unsupported.into());
+    }
+    let mut zip = zip::ZipArchive::new(platform::open_present(path)?).map_err(|_| Code::Unsupported)?;
+    let mut left = MAX_FILE;
+    let text = if matches!(ext.as_str(), "xlsx" | "xlsm") {
+        workbook(&mut zip, &mut left)?
+    } else {
+        let mut names: Vec<String> = zip.file_names().flatten().filter(|n| holds_text(&ext, n)).map(|n| n.into_owned()).collect();
+        names.sort_by(|a, b| natural(a, b));
+        let mut text = String::new();
+        for name in names {
+            text.push_str(&markup(&part(&mut zip, &name, &mut left)?));
+            text.push('\n');
+        }
+        text
+    };
+    if text.len() > crate::text_edit::LIMIT {
+        return Err(Code::TooLarge.into());
+    }
+    Ok(text.lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim_end().to_owned())
+}
+
 /// The text between the tags of XML or HTML, with a line break after each
 /// paragraph, row or line, and without scripts and styles.
 fn markup(xml: &str) -> String {
@@ -775,6 +889,33 @@ mod tests {
         assert_eq!(read(&at("g.bin.txt")), None);
         assert_eq!(read(&at("h.pdf")), None);
         assert!(reads("DOCX") && reads("md") && !reads("pdf") && !reads("exe"));
+    }
+
+    #[test]
+    fn documents_give_all_their_text_to_compare() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = |name: &str| tmp.path().join(name);
+        zip(&at("a.docx"), &[("word/document.xml", "<w:body><w:p><w:r><w:t>첫 문단</w:t></w:r></w:p><w:p><w:r><w:t>a &amp; b</w:t><w:tab/><w:t>c</w:t></w:r></w:p></w:body>")]);
+        assert_eq!(document_text(&at("a.docx")).unwrap(), "첫 문단\na & b c");
+        zip(&at("b.pptx"), &[("ppt/slides/slide10.xml", "<a:p><a:t>ten</a:t></a:p>"), ("ppt/slides/slide2.xml", "<a:p><a:t>two</a:t></a:p>")]);
+        assert_eq!(document_text(&at("b.pptx")).unwrap(), "two\n\nten");
+        zip(
+            &at("c.xlsx"),
+            &[
+                ("xl/workbook.xml", r#"<workbook><sheets><sheet name="예산 &amp; 결산" sheetId="1"/><sheet name="Notes" sheetId="2"/></sheets></workbook>"#),
+                ("xl/sharedStrings.xml", "<sst><si><t>name</t></si><si><r><t>to</t></r><r><t>tal</t></r></si></sst>"),
+                (
+                    "xl/worksheets/sheet1.xml",
+                    r#"<worksheet><cols><col min="1"/></cols><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="s"><v>1</v></c></row><row r="2"><c r="B2"><v>12.5</v></c><c r="C2"><f>SUM(B2)</f><v>12.5</v></c><c r="D2" t="inlineStr"><is><t>in &lt;line&gt;</t></is></c><c r="E2"/></row></sheetData></worksheet>"#,
+                ),
+                ("xl/worksheets/sheet2.xml", r#"<worksheet><sheetData><row r="1"><c r="A1" t="b"><v>1</v></c></row></sheetData></worksheet>"#),
+            ],
+        );
+        assert_eq!(document_text(&at("c.xlsx")).unwrap(), "[예산 & 결산]\nname\t\ttotal\n\t12.5\t12.5\tin <line>\n\n[Notes]\n1");
+        fs::write(at("d.docx"), "not a zip").unwrap();
+        fs::write(at("e.txt"), "text").unwrap();
+        assert_eq!(document_text(&at("d.docx")).unwrap_err().code, Code::Unsupported);
+        assert_eq!(document_text(&at("e.txt")).unwrap_err().code, Code::Unsupported);
     }
 
     #[test]

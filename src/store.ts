@@ -144,6 +144,7 @@ export type Dialog =
   | { type: "networkLocation" }
   | { type: "batchRename"; tab: number; items: Source[] }
   | { type: "compareFolders"; left: string; right: string }
+  | { type: "mergeFiles"; left: string; base: string; right: string }
   | { type: "sync"; token: number; plan: SyncPlan };
 
 export const tabs = signal<Tab[]>([]);
@@ -157,6 +158,8 @@ export type ComparisonTab = {
   files: [ComparedFile, ComparedFile];
   /** The folder comparison it shows, instead of two files. */
   folders?: { id: number; roots: readonly [PathKey, PathKey] };
+  /** A merge of the two files, each a version of `base`: the result is saved in place of `into`. */
+  merge?: { base: ComparedFile; into: "left" | "base" | "right" };
   dirty: boolean;
   saving: boolean;
   discard: false | "tab" | "window";
@@ -174,10 +177,10 @@ export function selectTab(id: number) {
   });
 }
 
-export function openComparison(files: ComparisonTab["files"], folders?: ComparisonTab["folders"]) {
+export function openComparison(files: ComparisonTab["files"], folders?: ComparisonTab["folders"], merge?: ComparisonTab["merge"]) {
   const id = nextComparison--;
   batch(() => {
-    comparisons.value = [...comparisons.peek(), { id, files, folders, dirty: false, saving: false, discard: false }];
+    comparisons.value = [...comparisons.peek(), { id, files, folders, merge, dirty: false, saving: false, discard: false }];
     selectTab(id);
   });
 }
