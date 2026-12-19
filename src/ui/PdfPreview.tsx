@@ -3,7 +3,7 @@ import { getDocument, GlobalWorkerOptions, PDFDataRangeTransport } from "pdfjs-d
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url&no-inline";
 import { api } from "../api";
-import type { Row } from "../api";
+import type { PathKey, Row } from "../api";
 import { t } from "../i18n";
 import { useFind, AiTools } from "./PreviewTools";
 import { previewSource } from "../preview";
@@ -22,6 +22,65 @@ class PdfResources {
     const response = await fetch(url);
     if (!response.ok) throw new Error(filename);
     return new Uint8Array(await response.arrayBuffer());
+  }
+}
+
+/** A PDF read a range at a time, as pdf.js asks for them. `live` is false once it is no longer wanted. */
+function openPdf(path: PathKey, length: number, live: () => boolean, failed: () => void) {
+  class Ranges extends PDFDataRangeTransport {
+    override requestDataRange(begin: number, end: number) {
+      const read = async () => {
+        const rangeSize = 4 * 1024 * 1024;
+        if (end - begin <= rangeSize) {
+          const data = await api.pdfRange(path, begin, end);
+          if (live()) this.onDataRange(begin, new Uint8Array(data));
+          return;
+        }
+        const data = new Uint8Array(end - begin);
+        for (let at = begin; live() && at < end; at += rangeSize) {
+          data.set(new Uint8Array(await api.pdfRange(path, at, Math.min(at + rangeSize, end))), at - begin);
+        }
+        if (live()) this.onDataRange(begin, data);
+      };
+      void read().catch(failed);
+    }
+  }
+  return getDocument({
+    range: new Ranges(length, null, true), rangeChunkSize: 65536, disableStream: true, disableAutoFetch: true,
+    BinaryDataFactory: PdfResources, useWorkerFetch: false, enableXfa: false,
+  });
+}
+
+/** Characters of text that two PDFs are compared by at most, as the editor's limit. */
+const TEXT_LIMIT = 16 << 20;
+
+/**
+ * The text of every page, one after another, to compare two PDFs by. In the order the text was
+ * drawn, which for columns and tables is not always the order it reads in. A PDF that asks for a
+ * password is not opened.
+ */
+export async function pdfText(path: PathKey) {
+  const length = await api.previewLength(path);
+  let live = true;
+  let failure: unknown;
+  const task = openPdf(path, length, () => live, () => { failure = { code: "io", detail: path }; void task.destroy(); });
+  task.onPassword = () => {
+    failure = { code: "encrypted", detail: path };
+    void task.destroy();
+  };
+  try {
+    const file = await task.promise;
+    let text = "";
+    for (let i = 1; i <= file.numPages; i++) {
+      text += (await pageText(file, i)).text + "\n";
+      if (text.length > TEXT_LIMIT) throw { code: "tooLarge", detail: path };
+    }
+    return { text: text.split("\n").map(line => line.trimEnd()).join("\n").trimEnd(), pages: file.numPages };
+  } catch (e) {
+    throw failure ?? e;
+  } finally {
+    live = false;
+    void task.destroy().catch(() => {});
   }
 }
 
@@ -149,28 +208,7 @@ export default function PdfPreview({ row, version, tab }: { row: Row; version: s
     const failed = () => { if (live) setBroken(true); };
     void api.previewLength(row.path).then(async (length) => {
       if (!live) return;
-      class Ranges extends PDFDataRangeTransport {
-        override requestDataRange(begin: number, end: number) {
-          const read = async () => {
-            const rangeSize = 4 * 1024 * 1024;
-            if (end - begin <= rangeSize) {
-              const data = await api.pdfRange(row.path, begin, end);
-              if (live) this.onDataRange(begin, new Uint8Array(data));
-              return;
-            }
-            const data = new Uint8Array(end - begin);
-            for (let at = begin; live && at < end; at += rangeSize) {
-              data.set(new Uint8Array(await api.pdfRange(row.path, at, Math.min(at + rangeSize, end))), at - begin);
-            }
-            if (live) this.onDataRange(begin, data);
-          };
-          void read().catch(failed);
-        }
-      }
-      const task = getDocument({
-        range: new Ranges(length, null, true), rangeChunkSize: 65536, disableStream: true, disableAutoFetch: true,
-        BinaryDataFactory: PdfResources, useWorkerFetch: false, enableXfa: false,
-      });
+      const task = openPdf(row.path, length, () => live, failed);
       destroy = () => task.destroy();
       task.onPassword = (resume: (value: string) => void) => {
         if (!live) return;

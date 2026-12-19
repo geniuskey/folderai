@@ -6,7 +6,7 @@ import { normalize } from "../highlight";
 import { errorText, t } from "../i18n";
 import { layout } from "../layout";
 import { shortcut } from "../os";
-import { asError, closeComparison, comparisonId, dialog, notify, patchComparison, saveText, type ComparisonTab } from "../store";
+import { asError, closeComparison, comparisonId, createText, dialog, notify, patchComparison, saveText, type ComparisonTab } from "../store";
 import { editorEncodingName, lineEnding, withEnding } from "../textEditing";
 import type { Choice, Chunk, Sources, State } from "../threeWay";
 import { Glyph } from "./Icon";
@@ -19,7 +19,7 @@ type Session = ReturnType<typeof import("./TextEditorEngine").createMerge>;
 const versions = ["left", "base", "right"] as const;
 const LABEL = { left: "mergeLeft", base: "mergeBase", right: "mergeRight" } as const;
 
-/** Two files and the version both came from, merged into one text that is saved in place of one of the three. */
+/** Two files and the version both came from, merged into one text that is saved in place of one of the three, or as a new file. */
 export function FileMerge({ tab }: Props) {
   const [generation, setGeneration] = useState(0);
   const reload = () => {
@@ -62,7 +62,7 @@ function MergeContent({ tab, reload }: Props & { reload: () => void }) {
     }).catch(e => {
       if (!alive) return;
       const code = asError(e).code;
-      setError(code === "unsupported" || code === "tooLarge" ? t("mergeTextOnly") : errorText(code));
+      setError(code === "tooLarge" ? t("mergeTooLarge") : code === "unsupported" ? t("mergeTextOnly") : errorText(code));
     });
     return () => { alive = false; worker.terminate(); };
   }, []);
@@ -77,7 +77,11 @@ function MergeWork({ tab, files, documents, sources, chunks, reload }: Props & {
   files: ComparedFile[]; documents: Documents; sources: Sources; chunks: Chunk[]; reload: () => void;
 }) {
   const { id, saving, discard } = tab;
-  const into = versions.indexOf(tab.merge!.into);
+  const into = versions.indexOf(tab.merge!.into as typeof versions[number]);
+  // A new file takes the left's encoding and line ends.
+  const model = documents[Math.max(0, into)];
+  const target = into >= 0 ? files[into].path : tab.merge!.output!;
+  const targetName = target.split(/[\\/]/).at(-1)!;
   const hosts = versions.map(() => useRef<HTMLDivElement>(null));
   const result = useRef<HTMLDivElement>(null);
   const [session, setSession] = useState<Session>();
@@ -139,12 +143,24 @@ function MergeWork({ tab, files, documents, sources, chunks, reload }: Props & {
     setAsking(false);
     setError("");
     patchComparison(id, { saving: true });
-    const { encoding, text: before } = documents[into];
+    const { encoding, text: before } = model;
     try {
       const text = withEnding(session.text(), lineEnding(before, lineEnding(documents[0].text, "\n")));
-      setRevision(await saveText(files[into].path, revision ?? documents[into].revision, text, encoding));
+      const merge = tab.merge!;
+      let name = targetName;
+      if (into >= 0) setRevision(await saveText(files[into].path, revision ?? documents[into].revision, text, encoding));
+      else if (revision ?? merge.written) {
+        const written = await saveText(target, (revision ?? merge.written)!, text, encoding);
+        setRevision(written);
+        patchComparison(id, { merge: { ...merge, written } });
+      } else {
+        const made = await createText(target, text, encoding);
+        name = made.path.split(/[\\/]/).at(-1)!;
+        setRevision(made.revision);
+        patchComparison(id, { merge: { ...merge, output: made.path, written: made.revision } });
+      }
       session.remember();
-      notify(t("mergeSaved", files[into].name));
+      notify(t("mergeSaved", name));
     } catch (e) {
       const code = asError(e).code;
       setError(code === "unsupported" ? t("textEditorCannotEncode", editorEncodingName(encoding)) : errorText(code));
@@ -231,7 +247,8 @@ function MergeWork({ tab, files, documents, sources, chunks, reload }: Props & {
         <div>
           <div class="compare-path">
             <b class="merge-role">{t("mergeResult")}</b>
-            <strong class="path" title={files[into].path}>{dirty && "● "}{files[into].path}</strong>
+            <strong class="path" title={target}>{dirty && "● "}{target}</strong>
+            {into < 0 && <span class="muted">{tab.merge!.written ? t("mergeTarget") : t("mergeNewFile")}</span>}
             {here && states[at] && <span class={`merge-state ${states[at]}`}>{t(`mergeState_${states[at]}`)}</span>}
             <button class="icon" title={t("textFind")} aria-label={t("textFind")} onClick={() => session?.find()}><Glyph name="search" /></button>
             <button class="icon" disabled={locked} title={t("undo")} aria-label={t("undo")} onClick={() => session?.run("undo")}><Glyph name="undo" /></button>

@@ -655,6 +655,29 @@ async fn save_text_editor(
     .await
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CreatedText {
+    path: PathKey,
+    revision: String,
+}
+
+/// A new file that holds the text, under a numbered name if `path` is taken.
+#[tauri::command]
+async fn create_text_file(
+    app: State<'_, Shared>,
+    path: PathKey,
+    text: String,
+    encoding: folderai_core::text_edit::Encoding,
+) -> Result<CreatedText> {
+    pool(app, move |app| {
+        let (made, revision, report) = folderai_core::text_edit::create(&path.0, &text, encoding)?;
+        app.recorded(history::Kind::Create, report);
+        Ok(CreatedText { path: PathKey(made), revision })
+    })
+    .await
+}
+
 /// Each argument is one the page names.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
@@ -2443,6 +2466,7 @@ fn main() {
             resume_copy,
             open_text_editor,
             save_text_editor,
+            create_text_file,
             document_text,
             image_info,
             list_open,

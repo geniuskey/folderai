@@ -1545,3 +1545,5 @@ dialog.comparison { width: 95vw; height: 90vh; max-height: 94vh; }
 .compare-table td div { padding: 3px 9px; min-height: 24px; max-width: 310px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .compare-table :is(td.changed, td:first-child) div:first-child { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
 .compare-table :is(td.changed, td:first-child) div:last-child { color: var(--good); background: color-mix(in srgb, var(--good) 10%, transparent); }
+.compare-table td div.table-copy { display: flex; gap: 2px; padding: 0; min-height: 0; }
+.compare-table .table-copy button { padding: 0 6px; font-weight: 600; }

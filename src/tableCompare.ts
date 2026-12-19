@@ -84,3 +84,58 @@ export function alignRecords(left: Rows, right: Rows, column: number): RecordPai
   right.forEach((_, i) => { if (!used.has(i)) pairs.push({ right: i, different: true }); });
   return pairs;
 }
+
+/** 0 for the left table, 1 for the right. */
+export type Side = 0 | 1;
+
+/**
+ * For each column of `side`, the column of the other table that has the same name, by the
+ * order `columnsByName` gives: so that a row taken from the other table lands in this one's
+ * columns. `width` is the number of columns each table's first row names.
+ */
+export function columnMap(order: readonly number[], width: [number, number], side: Side): (number | undefined)[] {
+  const map: (number | undefined)[] = Array.from({ length: width[side] }, () => undefined);
+  order.slice(0, width[0]).forEach((j, i) => {
+    if (j < 0) return;
+    if (side) map[j] = i;
+    else map[i] = j;
+  });
+  return map;
+}
+
+/** A row of the other table in this one's columns. Cells of columns the other has not keep what `own` had there. */
+export function rowFor(from: readonly string[], own: readonly string[] | undefined, map: readonly (number | undefined)[]): string[] {
+  return Array.from({ length: Math.max(map.length, own?.length ?? 0) }, (_, i) =>
+    (map[i] === undefined ? own?.[i] : from[map[i]!]) ?? "");
+}
+
+/**
+ * The rows of `side` once the picked pairs take what the other side has there: its row, as
+ * `cells` gives it in this side's columns, or no row where it has none. A row this side had not
+ * goes in after this side's row of the pair before it. The rows not picked are the same rows,
+ * so that they are written as they were read.
+ */
+export function takeRows(rows: Rows, pairs: readonly RecordPair[], picked: ReadonlySet<RecordPair>, side: Side,
+  cells: (pair: RecordPair) => readonly string[]): Rows {
+  const replaced = new Map<number, readonly string[]>();
+  const dropped = new Set<number>();
+  const after = new Map<number, (readonly string[])[]>();
+  let last = -1;
+  for (const pair of pairs) {
+    const mine = side ? pair.right : pair.left;
+    const theirs = side ? pair.left : pair.right;
+    if (picked.has(pair)) {
+      if (mine === undefined) {
+        if (theirs !== undefined) after.set(last, [...after.get(last) ?? [], cells(pair)]);
+      } else if (theirs === undefined) dropped.add(mine);
+      else replaced.set(mine, cells(pair));
+    }
+    if (mine !== undefined) last = mine;
+  }
+  const out: (readonly string[])[] = [...after.get(-1) ?? []];
+  rows.forEach((row, i) => {
+    if (!dropped.has(i)) out.push(replaced.get(i) ?? row);
+    out.push(...after.get(i) ?? []);
+  });
+  return out;
+}

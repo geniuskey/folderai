@@ -7,7 +7,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 pub const LIMIT: usize = 16 << 20;
@@ -270,6 +270,28 @@ pub fn save(path: &Path, expected: &str, text: &str, encoding: Encoding) -> Resu
     Ok((revision(&bytes), report))
 }
 
+/// Writes the text to a new file at `path`, or beside it under a numbered
+/// name if that one is taken: nothing is replaced. The file made, and the
+/// revision to save it again by.
+pub fn create(path: &Path, text: &str, encoding: Encoding) -> Result<(PathBuf, String, Report)> {
+    if text.len() > LIMIT * 2 {
+        return Err(Code::TooLarge.into());
+    }
+    let bytes = encode(text, encoding)?;
+    if bytes.len() > LIMIT {
+        return Err(Code::TooLarge.into());
+    }
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name().and_then(|name| name.to_str())) else {
+        return Err(Code::InvalidPath.into());
+    };
+    if !fs::metadata(paths::io(parent))?.is_dir() {
+        return Err(Code::NotFound.into());
+    }
+    let report = ops::create_file_with(parent, name, &bytes)?;
+    let made = report.created.first().map(|made| made.0.clone()).ok_or(Code::Io)?;
+    Ok((made, revision(&bytes), report))
+}
+
 fn overwrite(path: &Path, bytes: &[u8], original: &[u8], permissions: fs::Permissions) -> Result<()> {
     let parent = path.parent().ok_or(Code::InvalidPath)?;
     let mut temp = tempfile::Builder::new()
@@ -336,6 +358,21 @@ mod tests {
         let cp949 = Encoding::Legacy(EUC_KR);
         assert_eq!(encode("한글", cp949).unwrap(), b"\xc7\xd1\xb1\xdb");
         assert_eq!(encode("한글😀", cp949).unwrap_err().code, Code::Unsupported);
+    }
+
+    #[test]
+    fn a_new_document_never_replaces_a_file_and_saves_again_by_its_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("merged.txt");
+        fs::write(&path, "kept").unwrap();
+        let (made, revision, report) = create(&path, "합침\r\n", Encoding::Utf8Bom).unwrap();
+        assert_ne!(made, path);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "kept");
+        assert_eq!(fs::read(&made).unwrap(), encode("합침\r\n", Encoding::Utf8Bom).unwrap());
+        assert_eq!((open(&made, None).unwrap().revision, report.created.len()), (revision, 1));
+        assert_eq!(create(&dir.path().join("none").join("a.txt"), "", Encoding::Utf8).unwrap_err().code, Code::NotFound);
+        assert_eq!(create(&dir.path().join("b.txt"), "😀", Encoding::Legacy(EUC_KR)).unwrap_err().code, Code::Unsupported);
+        assert!(!dir.path().join("b.txt").exists());
     }
 
     #[test]

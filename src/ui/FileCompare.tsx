@@ -26,8 +26,15 @@ type Files = [ComparedFile, ComparedFile];
 type Session = ReturnType<typeof import("./TextEditorEngine").createComparison>;
 type Props = { tab: ComparisonTab };
 const columns = [0, 1] as const;
-/** Documents whose text is taken out to compare, as the core reads them. */
-const DOCUMENTS = new Set(["docx", "docm", "dotx", "pptx", "pptm", "ppsx", "xlsx", "xlsm", "hwpx", "odt", "ods", "odp"]);
+/** Documents whose text is taken out to compare: PDFs by pdf.js, the rest as the core reads them. */
+const DOCUMENTS = new Set(["docx", "docm", "dotx", "pptx", "pptm", "ppsx", "xlsx", "xlsm", "hwpx", "odt", "ods", "odp", "pdf"]);
+
+async function documentText(file: ComparedFile) {
+  if (file.ext !== "pdf") return api.documentText(file.path);
+  const { text, pages } = await (await import("./PdfPreview")).pdfText(file.path);
+  if (pages && !text.trim()) notify(t("comparePdfNoText", file.name));
+  return text;
+}
 /** Lines that are only a comment in most languages, as a pattern of lines to leave out. */
 const COMMENTS = String.raw`^\s*(//|#|--|;|/\*|\*)`;
 
@@ -106,7 +113,7 @@ function CompareContent({ tab, reload }: Props & { reload: () => void }) {
   useEffect(() => {
     if (!extracted) return;
     let alive = true;
-    void Promise.all(files.map(f => api.documentText(f.path))).then(texts => {
+    void Promise.all(files.map(documentText)).then(texts => {
       if (!alive) return;
       const pair = texts.map((text): EditableText => ({ text, encoding: "utf8", revision: "" })) as [EditableText, EditableText];
       setDocuments(old => ({ pair, load: (old?.load ?? 0) + 1 }));
@@ -232,6 +239,13 @@ function TextCompare({ tab, initial, actions, reopen, extracted }: Props & {
   const [symbols, setSymbols] = useState(start.symbols);
   const [wrap, setWrap] = useState(start.wrap);
   const [alternate, setAlternate] = useState<"hex" | string[]>();
+  // The sides that rows were copied to in the table, last last, for undo there.
+  const tableEdits = useRef<Column[]>([]);
+  const showTable = () => {
+    if (!session) return;
+    tableEdits.current = [];
+    setAlternate(columns.map(session.text));
+  };
   const [list, setList] = useState(start.list);
   const [moves, setMoves] = useState(start.moves);
   const [skip, setSkip] = useState(rules.skip);
@@ -351,7 +365,7 @@ function TextCompare({ tab, initial, actions, reopen, extracted }: Props & {
       const text = session.text(i);
       const next = await saveText(files[i].path, revision, text, encoding);
       const updated = { encoding, revision: next, text };
-      setSaved(i ? [saved[0], updated] : [updated, saved[1]]);
+      setSaved(old => i ? [old[0], updated] : [updated, old[1]]);
       session.remember(i);
       const info = await api.itemInfo(files[i].path).catch(() => null);
       const now = comparisons.peek().find(x => x.id === id)?.files;
@@ -375,9 +389,12 @@ function TextCompare({ tab, initial, actions, reopen, extracted }: Props & {
   };
   useLayoutEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      if (comparisonId.peek() !== id || dialog.peek() || alternate) return;
+      if (comparisonId.peek() !== id || dialog.peek()) return;
       const ctrl = e.ctrlKey || e.metaKey;
-      if (discard && e.key === "Escape") patchComparison(id, { discard: false });
+      if (alternate) {
+        if (alternate === "hex" || !ctrl || e.altKey || e.key.toLowerCase() !== "s") return;
+        void (async () => { for (const i of columns) if (dirty[i]) await save(i); })();
+      } else if (discard && e.key === "Escape") patchComparison(id, { discard: false });
       else if (ctrl && !e.altKey && e.key.toLowerCase() === "s") void save(focus);
       else if (!ctrl && !e.altKey && e.key === "F7") go(e.shiftKey ? -1 : 1);
       else if (ctrl && e.altKey && e.key === "ArrowLeft") merge(0);
@@ -422,10 +439,24 @@ function TextCompare({ tab, initial, actions, reopen, extracted }: Props & {
       <div class="comparison-tools">
         <button class="standard" onClick={() => setAlternate(undefined)}>{t("kind_text")}</button>
         <strong class="text">{files[0].name} (−) / {files[1].name} (+)</strong>
-        <span class="grow" />{actions}
+        <span class="grow" />
+        {alternate !== "hex" && session && <>
+          <button class="icon" disabled={locked || !tableEdits.current.length} title={t("undo")} aria-label={t("undo")} onClick={() => {
+            session.run(tableEdits.current.pop()!, "undo");
+            setAlternate(columns.map(session.text));
+          }}><Glyph name="undo" /></button>
+          {columns.map(i => dirty[i] && <button key={i} class="standard" disabled={locked} title={shortcut("Ctrl+S")}
+            onClick={() => void save(i)}>● {t(i ? "compareSaveRight" : "compareSaveLeft")}</button>)}
+        </>}
+        {actions}
       </div>
       <Names files={files} />
-      {alternate === "hex" ? <ByteCompare files={files} images={false} /> : <TableCompare texts={alternate} files={files} />}
+      {alternate === "hex" ? <ByteCompare files={files} images={false} /> : <TableCompare texts={alternate} files={files}
+        apply={locked || !session ? undefined : (side, text) => {
+          session.replace(side, text);
+          tableEdits.current.push(side);
+          setAlternate(columns.map(session.text));
+        }} />}
     </>}
     <div class={list ? "compare-text with-list" : "compare-text"} hidden={!!alternate}>
       <div class="compare-toolbar" role="toolbar" aria-label={t("compareFiles")}>
@@ -458,7 +489,7 @@ function TextCompare({ tab, initial, actions, reopen, extracted }: Props & {
         </button>
         {!extracted && tool("textFile", "HEX", () => setAlternate("hex"), tab.dirty || locked)}
         {files.every(f => f.ext === "csv" || f.ext === "tsv") &&
-          tool("details", t("compareTable"), () => session && setAlternate(columns.map(session.text)), !session || locked)}
+          tool("details", t("compareTable"), showTable, !session || locked)}
         {!extracted && files.every(f => !f.path.startsWith("\0")) &&
           tool("compare", t("mergeThree"), () => void chooseMerge(undefined, [files[0].path, files[1].path]), tab.dirty || locked)}
         <span class="grow" />

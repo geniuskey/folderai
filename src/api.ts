@@ -684,6 +684,9 @@ export const api = {
   documentText: (path: PathKey) => invoke<string>("document_text", { path }),
   saveTextEditor: (path: PathKey, revision: string, text: string, encoding: TextEncoding) =>
     invoke<string>("save_text_editor", { path, revision, text, encoding }),
+  /** A new file, numbered if the name is taken. */
+  createTextFile: (path: PathKey, text: string, encoding: TextEncoding) =>
+    invoke<{ path: PathKey; revision: string }>("create_text_file", { path, text, encoding }),
   /** Nothing if the bytes are not an image that the core can read the header of. */
   imageInfo: (path: PathKey) => invoke<ImageInfo | null>("image_info", { path }),
   imageBytes: (path: PathKey) => invoke<ArrayBuffer>("image_bytes", { path }),

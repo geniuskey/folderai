@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { parseDelimited } from "./csvGrid";
-import { alignRecords, columnsByName, reorder } from "./tableCompare";
+import { parseDelimited, serializeDelimited } from "./csvGrid";
+import { alignRecords, columnMap, columnsByName, reorder, rowFor, takeRows } from "./tableCompare";
 
 it("aligns reordered CSV and TSV records by key, including quoted newlines", () => {
   const a = parseDelimited('id,data\n1,"a\nb"\n2,two', ",");
@@ -41,4 +41,37 @@ it("puts columns beside those of the same name, whatever their order", () => {
   // The same order already, names that repeat or are empty, or none in common: by position.
   expect([columnsByName(left, left), columnsByName([["a", "a"]], [["a", "b"]]), columnsByName([["a", ""]], [["b", "a"]]), columnsByName([["a"]], [["b"]]), columnsByName([], left)])
     .toEqual([null, null, null, null, null]);
+});
+
+it("takes rows from the other table, and writes those it did not take as they were read", () => {
+  const left = parseDelimited('id,name\r\n1,"a"\r\n2,"b, c"\r\n3,x\r\n', ",");
+  const right = parseDelimited('id,name\r\n1,"a"\r\n2,changed\r\n4,"new"\r\n', ",");
+  const pairs = alignRecords(left, right, 0);
+  const cells = (pair: { left?: number; right?: number }) => right[pair.right!];
+  const all = takeRows(left, pairs, new Set(pairs.filter(p => p.different)), 0, cells);
+  expect(serializeDelimited(all, ",", "\r\n", true)).toBe('id,name\r\n1,"a"\r\n2,changed\r\n4,"new"\r\n');
+  // Only the changed row: the row only the right has is not put in, and the row only the left has stays.
+  const one = takeRows(left, pairs, new Set([pairs[2]]), 0, cells);
+  expect(serializeDelimited(one, ",", "\r\n", true)).toBe('id,name\r\n1,"a"\r\n2,changed\r\n3,x\r\n');
+});
+
+it("puts a row in after the row before it, and takes one out where the other table has none", () => {
+  const rows = (text: string) => text.split(" ").map(row => row.split(","));
+  const [left, right] = [rows("h a b c"), rows("h a new b")];
+  const pairs = alignRecords(left, right, -1);
+  const picked = new Set(pairs.filter(p => p.different));
+  expect(takeRows(left, pairs, picked, 0, p => right[p.right!])).toEqual(right);
+  expect(takeRows(right, pairs, picked, 1, p => left[p.left!])).toEqual(left);
+  const first = { right: 0, different: true };
+  expect(takeRows(rows("a"), [first, { left: 0, right: 1, different: false }], new Set([first]), 0, () => ["x"])).toEqual([["x"], ["a"]]);
+});
+
+it("lands a row in the columns of the same name, and keeps cells of columns the other table has not", () => {
+  const left = [["id", "name", "note"], ["1", "a", "kept"]];
+  const right = [["name", "id", "extra"], ["b", "1", "e"]];
+  const order = columnsByName(left, right)!;
+  const width: [number, number] = [left[0].length, right[0].length];
+  expect(rowFor(right[1], left[1], columnMap(order, width, 0))).toEqual(["1", "b", "kept"]);
+  expect(rowFor(left[1], right[1], columnMap(order, width, 1))).toEqual(["a", "1", "e"]);
+  expect(rowFor(left[1], undefined, columnMap(order, width, 1))).toEqual(["a", "1", ""]);
 });

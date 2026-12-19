@@ -901,6 +901,22 @@ export function createComparison(host: HTMLElement, fontSize: number, files: Com
       docs[i].reset();
       dirty();
     },
+    /** One edit that undo takes back: only the stretch between what the old and new text begin and end with alike. */
+    replace(i: Side, text: string) {
+      const model = docs[i].model;
+      const [before, after] = [model.getValue(), normalize(text)];
+      let start = 0;
+      while (start < before.length && start < after.length && before[start] === after[start]) start++;
+      let end = 0;
+      while (end < before.length - start && end < after.length - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
+      if (start === before.length && start === after.length) return;
+      // Not between the two halves of a character outside the BMP.
+      const low = (text: string, at: number) => /[\uDC00-\uDFFF]/.test(text[at] ?? "");
+      if (low(before, start)) start--;
+      if (end && low(before, before.length - end)) end--;
+      const from = model.getPositionAt(start), to = model.getPositionAt(before.length - end);
+      apply(i, [{ range: new monaco.Range(from.lineNumber, from.column, to.lineNumber, to.column), text: after.slice(start, after.length - end) }]);
+    },
     run(i: Side, id: string) {
       views[i].focus();
       views[i].trigger("folderai", id, null);

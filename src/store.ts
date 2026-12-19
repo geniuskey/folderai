@@ -158,8 +158,11 @@ export type ComparisonTab = {
   files: [ComparedFile, ComparedFile];
   /** The folder comparison it shows, instead of two files. */
   folders?: { id: number; roots: readonly [PathKey, PathKey] };
-  /** A merge of the two files, each a version of `base`: the result is saved in place of `into`. */
-  merge?: { base: ComparedFile; into: "left" | "base" | "right" };
+  /**
+   * A merge of the two files, each a version of `base`: the result is saved in place of `into`, or as a new file at
+   * `output`, which once made is saved again by `written`, its revision.
+   */
+  merge?: { base: ComparedFile; into: "left" | "base" | "right" | "new"; output?: PathKey; written?: string };
   dirty: boolean;
   saving: boolean;
   discard: false | "tab" | "window";
@@ -2864,6 +2867,14 @@ export async function saveText(path: PathKey, revision: string, text: string, en
   void emit("operated", thisWindow()).catch(fail);
   history.value = await api.historyAvailable().catch(() => history.peek());
   return next;
+}
+
+/** Writes a new text file, numbered if the name is taken; undo takes it away. */
+export async function createText(path: PathKey, text: string, encoding: TextEncoding) {
+  const made = await api.createTextFile(path, text, encoding);
+  void emit("operated", thisWindow()).catch(fail);
+  history.value = await api.historyAvailable().catch(() => history.peek());
+  return made;
 }
 
 /** Saves an image edited in the preview pane. False if it was not saved. */
