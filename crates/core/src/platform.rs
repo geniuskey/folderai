@@ -694,14 +694,30 @@ mod imp {
                 )
             };
             // Values above 32 mean success.
-            match code.0 as usize {
-                n if n > 32 => {
-                    // As Explorer does, so that it is listed among recent items.
-                    unsafe { SHAddToRecentDocs(SHARD_PATHW.0 as u32, Some(file.as_ptr().cast())) };
-                    Ok(())
+            let opened = match code.0 as usize {
+                n if n > 32 => Ok(()),
+                // Some associations have no command ShellExecute can find,
+                // such as a font viewer picked with "Open with" (31, no
+                // association). Explorer opens through the item's shortcut
+                // menu instead, whose default entry those still have.
+                n => {
+                    let mut info = SHELLEXECUTEINFOW {
+                        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+                        fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+                        lpFile: PCWSTR(file.as_ptr()),
+                        lpDirectory: PCWSTR(dir.as_ptr()),
+                        nShow: SW_SHOWNORMAL.0,
+                        ..Default::default()
+                    };
+                    unsafe { ShellExecuteExW(&mut info) }
+                        .map_err(|e| Error::new(Code::OpenFailed, format!("{shown} ({n}): {e}")))
                 }
-                n => Err(Error::new(Code::OpenFailed, format!("{shown} ({n})"))),
+            };
+            if opened.is_ok() {
+                // As Explorer does, so that it is listed among recent items.
+                unsafe { SHAddToRecentDocs(SHARD_PATHW.0 as u32, Some(file.as_ptr().cast())) };
             }
+            opened
         })
     }
 
