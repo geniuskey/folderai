@@ -66,7 +66,7 @@ fn apply(app: &App, rule: &Rule) -> Result<(Option<Done>, Option<i64>)> {
     let _alone = lock(&app.rules_running);
     let plan = dry_run(app, rule)?;
     if plan.steps.is_empty() {
-        return Ok((None, plan.due_ms));
+        return Ok((lock(&app.rules).record_failed(rule, plan.failures.len(), now_ms())?, plan.due_ms));
     }
     let (items, failed, entry) = if rule.act == Act::Tag {
         let paths: Vec<PathKey> = plan.steps.iter().map(|s| s.path.clone()).collect();
@@ -85,8 +85,9 @@ fn apply(app: &App, rule: &Rule) -> Result<(Option<Done>, Option<i64>)> {
         app.finished(report);
         (moved, failed, recorded.then_some(id))
     };
+    let failed = failed + plan.failures.len();
     if items.is_empty() {
-        return Ok((None, plan.due_ms));
+        return Ok((lock(&app.rules).record_failed(rule, failed, now_ms())?, plan.due_ms));
     }
     let tag = (rule.act == Act::Tag).then(|| rule.target.clone());
     let done = Done { id: 0, rule: rule.id, name: rule.name.clone(), act: rule.act, at_ms: now_ms(), items, tag, failed, history: entry, undone: false };
@@ -109,6 +110,9 @@ fn tell(handle: &AppHandle, app: &App, done: &[Done]) {
         return;
     }
     let files: usize = done.iter().map(|d| d.items.len()).sum();
+    if files == 0 {
+        return;
+    }
     let (title, body) = match (korean, done) {
         (true, [one]) => {
             let did = match one.act {

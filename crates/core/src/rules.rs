@@ -11,6 +11,7 @@
 //! file back and forth, and an undo is not undone at once.
 
 use crate::agent::{self, Entry};
+use crate::history::Change;
 use crate::listing::{created_ms, Shown};
 use crate::ops::{self, Failure, Report, Stamp};
 use crate::progress::Progress;
@@ -271,6 +272,11 @@ pub fn plan(
         let is_free = |p: &Path| Ok(fs::symlink_metadata(paths::io(p)).is_err() && !taken.contains(&key(p)));
         let free = is_free(&wanted)?;
         let target = if free { wanted } else { ops::numbered(&wanted, false, is_free)? };
+        // It could only be copied there, again and again.
+        if !platform::has_recycle_bin(&path) && !platform::same_volume(&path, &target) {
+            plan.failures.push(ops::failure(&path, Error::new(Code::RecycleUnavailable, path.display().to_string())));
+            continue;
+        }
         taken.insert(key(&target));
         plan.steps.push(Planned { path: PathKey(path), target: PathKey(target), renumbered: !free, stamp });
     }
@@ -329,9 +335,24 @@ fn run_step(step: &Planned, report: &mut Report, progress: &Progress) -> Result<
         agent::unmake(report, before.0);
         return Err(e);
     }
-    match report.failures.len() == before.1 {
-        true => Ok(target),
-        false => Err(report.failures.pop().map_or(Code::Io.into(), |f| f.error)),
+    if report.failures.len() == before.1 {
+        return Ok(target);
+    }
+    let error = report.failures.pop().map_or(Code::Io.into(), |f| f.error);
+    take_back(from, &target, report, before.0);
+    Err(error)
+}
+
+/// Removes the copy that a move to another volume made if the original could
+/// not be taken away, as the next run would make one more. The copy stays if it
+/// is all there is, or is no longer as it was made.
+fn take_back(from: &Path, target: &Path, report: &mut Report, before: usize) {
+    let is_file = |p: &Path| ops::stamp(p).is_ok_and(|s| s.kind == Kind::File);
+    let made = matches!(report.chains.last().map(Vec::as_slice), Some([Change::Added { path, stamp }])
+        if path == target && ops::stamp(target).is_ok_and(|now| now.is_still(stamp)));
+    if made && report.chains.len() > before && is_file(from) && fs::remove_file(paths::io(target)).is_ok() {
+        report.chains.pop();
+        agent::unmake(report, before);
     }
 }
 
@@ -462,6 +483,17 @@ impl RuleStore {
         self.data.log.drain(..over);
         self.save()?;
         Ok(done)
+    }
+
+    /// Keeps that a run could do nothing, unless that is the last thing known of
+    /// the rule: it runs again with each change in its folder.
+    pub fn record_failed(&mut self, rule: &Rule, failed: usize, now_ms: i64) -> Result<Option<Done>> {
+        let last = self.data.log.iter().rev().find(|d| d.rule == rule.id);
+        if failed == 0 || last.is_some_and(|d| d.items.is_empty() && d.failed == failed) {
+            return Ok(None);
+        }
+        let done = Done { id: 0, rule: rule.id, name: rule.name.clone(), act: rule.act, at_ms: now_ms, items: vec![], tag: None, failed, history: None, undone: false };
+        self.record(done).map(Some)
     }
 
     /// Marks a run as undone. The files it put back are left alone, or the
@@ -614,6 +646,50 @@ mod tests {
         assert!(planned(&rule, &store.placed()).steps.is_empty());
         // Without that, the new name would get the date again.
         assert_eq!(planned(&rule, &HashSet::new()).steps.len(), 1);
+    }
+
+    #[test]
+    fn a_copy_is_taken_back_if_the_original_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (from, dir) = (tmp.path().join("a.pdf"), tmp.path().join("new"));
+        let target = dir.join("a.pdf");
+        fs::write(&from, "x").unwrap();
+        // As a move to another volume leaves it when the original cannot be recycled.
+        let copied = || {
+            let mut report = Report::default();
+            agent::make_dir(&dir, tmp.path(), &mut report).unwrap();
+            ops::copy_new(&from, target.clone(), ops::stamp(&from).unwrap(), &mut report, &Progress::default()).unwrap();
+            assert!(target.exists() && report.chains.len() == 2);
+            report
+        };
+        let mut report = copied();
+        take_back(&from, &target, &mut report, 0);
+        assert!(from.exists() && !dir.exists() && report.chains.is_empty());
+
+        // Someone changed it already.
+        let mut report = copied();
+        fs::write(&target, "edited").unwrap();
+        take_back(&from, &target, &mut report, 0);
+        assert!(target.exists() && report.chains.len() == 2);
+        fs::remove_dir_all(&dir).unwrap();
+
+        // The only one left.
+        let mut report = copied();
+        fs::remove_file(&from).unwrap();
+        take_back(&from, &target, &mut report, 0);
+        assert!(target.exists() && report.chains.len() == 2);
+    }
+
+    #[test]
+    fn a_rule_that_keeps_failing_is_logged_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = RuleStore::load(&tmp.path().join("rules.json"));
+        let rule = store.put(rule(tmp.path(), "ext:pdf", Act::Move, "x")).unwrap();
+        assert!(store.record_failed(&rule, 0, 1).unwrap().is_none());
+        assert!(store.record_failed(&rule, 2, 1).unwrap().is_some());
+        assert!(store.record_failed(&rule, 2, 2).unwrap().is_none());
+        assert!(store.record_failed(&rule, 3, 3).unwrap().is_some());
+        assert_eq!(store.log().len(), 2);
     }
 
     #[test]
