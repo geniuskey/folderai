@@ -34,6 +34,9 @@ const thisPc: Place = { path: THIS_PC, display: "", name: "", parent: null, know
 /** What a tab shows: a folder, or a search in it. */
 export type Stop = { path: PathKey; query: string };
 
+/** A request that waits for the assistant, and the folder it is about. */
+export type Queued = { text: string; root: PathKey };
+
 export type Tab = Stop & {
   id: number;
   place: Place | null;
@@ -87,7 +90,7 @@ export type Tab = Stop & {
   /** The assistant at work, if it is. */
   agent: Agent | null;
   /** Requests sent while it works, which go to it one by one once it is done. */
-  queued: string[];
+  queued: Queued[];
   /** Dropped on the chat, as the only items to work on. */
   attached: Place[];
   /** The assistant may only work on the selected items, if there are any. */
@@ -1804,13 +1807,14 @@ async function followMove(path: PathKey, to: PathKey) {
 }
 
 async function followRename(from: PathKey, to: PathKey) {
-  const open = tabs.peek().flatMap((x) => [x, ...x.back, ...x.forward]).map((x) => x.path);
+  const open = tabs.peek().flatMap((x) => [x.path, ...[...x.back, ...x.forward].map((s) => s.path), ...x.queued.map((q) => q.root)]);
   const before = [...new Set(open)].filter((p) => p !== THIS_PC);
   const after = await api.rebase(before, from, to);
   const moved = new Map(before.map((p, i) => [p, after[i]]));
   const now = ({ path, query }: Stop): Stop => ({ path: moved.get(path) ?? path, query });
   await Promise.all(tabs.peek().map(async (x) => {
-    patch(x.id, { back: x.back.map(now), forward: x.forward.map(now) });
+    const queued = x.queued.map((q) => ({ ...q, root: moved.get(q.root) ?? q.root }));
+    patch(x.id, { back: x.back.map(now), forward: x.forward.map(now), queued });
     if (now(x).path !== x.path) await load(x.id, now(x));
   }));
 }
@@ -2727,7 +2731,7 @@ export async function askAgent(id: number, text: string) {
   if (chatCommand(id, user)) return;
   const tab = getTab(id);
   if (!tab || !user || !inFolder(tab) || tab.error) return;
-  if (tab.agent) return patch(id, { queued: [...tab.queued, user], prompt: "" });
+  if (tab.agent) return patch(id, { queued: [...tab.queued, { text: user, root: tab.path }], prompt: "" });
   const current = begin(id, "agent");
   const root = tab.path;
   const { open, old } = toCompact(tab.chat, tab.summary, root);
@@ -2810,14 +2814,25 @@ export async function askAgent(id: number, text: string) {
 
 const decisions = (trail: AgentEvent[]) => trail.filter((e) => e.type === "changes").length;
 
-/** Sends the next waiting request. After a failure they go back to where they were typed, as they would likely fail too. */
+/** What is typed to the assistant, after the requests that waited and now go back there. */
+const unsent = (tab: Tab) => [...tab.queued.map((q) => q.text), tab.prompt].filter((x) => x.trim()).join("\n");
+
+/**
+ * Sends the next waiting request. After a failure they go back to where they were typed, as they would likely fail too,
+ * and so they do once another folder is open than the one they were about.
+ */
 function sendQueued(id: number, failed: boolean) {
   const tab = getTab(id);
   if (!tab?.queued.length) return;
   const [next, ...rest] = tab.queued;
-  if (failed) return patch(id, { queued: [], prompt: tab.prompt || tab.queued.join("\n") });
+  const elsewhere = !inFolder(tab) || !!tab.error || next.root !== tab.path;
+  if (failed || elsewhere) {
+    patch(id, { queued: [], prompt: unsent(tab) });
+    if (!failed) notify(t("agentQueueReturned"));
+    return;
+  }
   patch(id, { queued: rest });
-  void askAgent(id, next);
+  void askAgent(id, next.text);
 }
 
 /** Makes exactly the suggested changes that are still ticked, or none of them, which ends the request. */
@@ -2851,7 +2866,7 @@ export function stopAgent(id: number) {
   if (tab.agent.job !== null) void api.jobCancel(tab.agent.job).catch(fail);
   const waiting = tab.chat.find((m) => !m.reply && !m.error);
   if (waiting) patchMessage(id, waiting.id, { error: { code: "cancelled", detail: "" } });
-  patch(id, { agent: null, queued: [], prompt: tab.prompt || tab.queued.join("\n") });
+  patch(id, { agent: null, queued: [], prompt: unsent(tab) });
 }
 
 export function clearChat(id: number) {

@@ -367,7 +367,7 @@ saveRecipe: "Save organizing request", savedRecipes: "Saved organizing requests"
   agentExample1: "Sort the files by type", agentExample2: "Give the files consistent names",
   agentExample3: "Suggest a new structure for this folder", agentExample4: "Move photos to folders by year and month",
   agentPrompt: "Describe what to organize", agentNoFolder: "Open a folder to ask for changes.", agentSend: "Send", agentQueue: "Send next",
-  agentQueued: "Requests to send once this is done",
+  agentQueued: "Requests to send once this is done", agentQueueReturned: "Another folder is open, so the waiting requests were not sent. They are back in the prompt.",
   agentAsk: "Ask before changes", agentAuto: "Apply changes automatically", agentModeHelp: "When changes are applied automatically, they are made without asking. Sending things to the Recycle Bin, or putting them where they run when you sign in, is always asked about first.",
   agentAutoOn: "Changes are now made without asking. Sending things to the Recycle Bin is still asked about.", agentAutoOff: "Changes are now asked about first.",
   agentDropHint: "Drop files or folders here to change just those.", agentDetach: "Remove {0}",

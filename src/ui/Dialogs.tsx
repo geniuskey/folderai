@@ -17,6 +17,7 @@ import type { Key } from "../i18n";
 import { DEFAULTS, layout, setLayout, TOOL_GROUP_NAMES } from "../layout";
 import type { Layout } from "../layout";
 import { claudeCodeCommand, claudeDesktopConfig } from "../mcp";
+import { mergeSettings } from "../settings";
 import { DEFAULT_TYPES, defaultsByKind, KINDS, parseExtensions, withType } from "../preview";
 import { isComplete, newRule, ruleName, shortPath } from "../rules";
 import { FileIcon, Glyph } from "./Icon";
@@ -539,7 +540,8 @@ function FolderViewCard() {
 export function SettingsPane({ page: first }: { page?: SettingsPage }) {
   const close = closeSettings;
   const [page, setPage] = useState<Page>(first ?? "general");
-  const [draft, setDraft] = useState<Settings>(settings.peek()!);
+  const [opened] = useState<Settings>(settings.peek()!);
+  const [draft, setDraft] = useState<Settings>(opened);
   const [view, setView] = useState<Partial<Layout>>({});
   const [models, setModels] = useState<string[]>([]);
   const [message, setMessage] = useState("");
@@ -632,11 +634,10 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
             id="save-settings"
             class="primary"
             onClick={() => {
-              // Favorites may have changed while this was open.
               const indexExclude = draft.indexExclude.map((x) => x.trim()).filter(Boolean);
               const semanticFolders = draft.ai.semanticFolders.map((x) => x.trim()).filter(Boolean);
               const ai = { ...draft.ai, semanticFolders };
-              void saveSettings({ ...draft, indexExclude, ai, favorites: settings.peek()!.favorites }).then(() => {
+              void saveSettings(mergeSettings(opened, { ...draft, indexExclude, ai }, settings.peek()!)).then(() => {
                 setLayout(view);
                 close();
               }, problem);
@@ -1136,7 +1137,7 @@ function RulesPage() {
   }, [asked]);
   const runNow = (rule: FolderRule) => act(async () => {
     const run = await api.rulesRun(rule.id);
-    setMessage(run ? `${run.name}: ${t(`ruleDid_${run.act}`, number(run.items.length))}` : t("ruleRanNothing"));
+    setMessage(run ? `${run.name}: ${t(`ruleDid_${run.act}`, number(run.items.length))}${run.failed ? ` · ${t("ruleFailed", number(run.failed))}` : ""}` : t("ruleRanNothing"));
   });
 
   return (

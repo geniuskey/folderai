@@ -450,7 +450,7 @@ function Prompt({ tab, on }: { tab: Tab; on: boolean }) {
       <Scope tab={tab} />
       {queued.length > 0 && (
         <div class="scope-line attached queued" role="group" aria-label={t("agentQueued")}>
-          {queued.map((text, i) => (
+          {queued.map(({ text }, i) => (
             <span key={i} class="scope-chip" title={text}>
               <span class="text">{text}</span>
               <button

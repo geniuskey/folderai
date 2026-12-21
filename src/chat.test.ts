@@ -18,6 +18,7 @@ const batch = (change: Partial<Batch>, ...steps: Step[]): Batch =>
 afterEach(() => {
   tabs.value = [];
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("when the chat is summed up", () => {
@@ -81,17 +82,34 @@ describe("a request to the assistant", () => {
     void askAgent(1, "first");
     void askAgent(1, "second");
     void askAgent(1, "third");
-    expect(tab().queued).toEqual(["second", "third"]);
+    const root = "C:\\a";
+    expect(tab().queued).toEqual([{ text: "second", root }, { text: "third", root }]);
     await vi.waitFor(() => expect(asked.length).toBe(1));
     asked[0]({ ...reply, text: "one" });
     await vi.waitFor(() => expect(asked.length).toBe(2));
-    expect(tab().queued).toEqual(["third"]);
+    expect(tab().queued).toEqual([{ text: "third", root }]);
     expect(tab().chat.map((m) => [m.user, m.reply?.text])).toEqual([["first", "one"], ["second", undefined]]);
     // The first exchange is part of what the second one starts from.
     expect(ask.mock.calls[1][5]).toEqual([{ user: "first", reply: "one", changes: [], applied: false }]);
     stopAgent(1);
     expect(tab()).toMatchObject({ agent: null, queued: [], prompt: "third" });
     expect(tab().chat[1].error?.code).toBe("cancelled");
+  });
+
+  it("is not sent about another folder than it was typed in", async () => {
+    vi.stubGlobal("window", globalThis);
+    for (const elsewhere of [{ path: "C:\\b" }, { query: "x" }]) {
+      const { asked, ask } = start();
+      ask.mockClear();
+      void askAgent(1, "first");
+      void askAgent(1, "delete the temp files");
+      await vi.waitFor(() => expect(asked.length).toBe(1));
+      tabs.value = [{ ...tab(), ...elsewhere, prompt: "typing" }];
+      asked[0](reply);
+      await vi.waitFor(() => expect(tab().agent).toBeNull());
+      expect(tab()).toMatchObject({ queued: [], prompt: "delete the temp files\ntyping" });
+      expect(ask).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("keeps only the latest exchanges, and asks only for events it has not seen", async () => {
