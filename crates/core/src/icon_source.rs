@@ -88,11 +88,13 @@ pub fn parse_autorun_inf(bytes: &[u8], ansi: Ansi) -> Option<(String, i32)> {
 /// A path an autorun.inf names: either a whole one, or one from the drive's
 /// root, as in `icons\a.ico`.
 pub fn on_drive(text: &str, root: &Path) -> Option<PathBuf> {
-    // `\\server\x` is a UNC path, not `server\x` on the drive.
-    if text.starts_with(r"\\") {
+    // `\\server\x` is a UNC path, not `server\x` on the drive, and an
+    // empty name is no file at all, not the drive's root.
+    let relative = text.strip_prefix('\\').unwrap_or(text);
+    if relative.is_empty() || relative.starts_with('\\') {
         return None;
     }
-    local_path(text).or_else(|| local_path(root.join(text.strip_prefix('\\').unwrap_or(text)).to_str()?))
+    local_path(text).or_else(|| local_path(root.join(relative).to_str()?))
 }
 
 /// Icon locations in a desktop.ini, most important first.
