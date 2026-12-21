@@ -66,11 +66,10 @@ const DOCUMENTS: &[&str] = &[
     "docx", "docm", "dotx", "pptx", "pptm", "ppsx", "xlsx", "xlsm", "hwpx", "odt", "ods", "odp",
 ];
 
-/// Whether files of this kind are read. PDF is not: its text needs a
-/// decoder this app does not have.
+/// Whether files of this kind are read.
 pub fn reads(ext: &str) -> bool {
     let ext = ext.to_ascii_lowercase();
-    [TEXTS, MARKUP, DOCUMENTS].iter().any(|kinds| kinds.contains(&ext.as_str()))
+    ext == "pdf" || [TEXTS, MARKUP, DOCUMENTS].iter().any(|kinds| kinds.contains(&ext.as_str()))
 }
 
 /// Whether the settings turn search by meaning on.
@@ -108,7 +107,9 @@ pub(crate) fn read(path: &Path) -> Option<String> {
     if !meta.is_file() || meta.len() > MAX_FILE || !platform::is_present(&meta) {
         return None;
     }
-    let text = if DOCUMENTS.contains(&ext.as_str()) {
+    let text = if ext == "pdf" {
+        pdf(path)?
+    } else if DOCUMENTS.contains(&ext.as_str()) {
         document(path, &ext)?
     } else {
         let mut bytes = Vec::new();
@@ -150,6 +151,55 @@ fn document(path: &Path, ext: &str) -> Option<String> {
         }
     }
     Some(text)
+}
+
+/// The text of a PDF's first pages, as far as it is used. A scan has none,
+/// and neither has a PDF that needs a password to open.
+fn pdf(path: &Path) -> Option<String> {
+    let mut bytes = Vec::new();
+    platform::open_present(path).ok()?.take(MAX_FILE).read_to_end(&mut bytes).ok()?;
+    // The decoder panics on some broken files, and one of them must not stop
+    // the files after it.
+    let text = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut doc = pdf_extract::Document::load_mem(&bytes).ok()?;
+        if doc.is_encrypted() && doc.decrypt("").is_err() {
+            return None;
+        }
+        let mut text = String::new();
+        for page in doc.get_pages().into_keys() {
+            // A page it cannot read is left out, and what it read of it kept.
+            let _ = pdf_extract::output_doc_page(&doc, &mut pdf_extract::PlainTextOutput::new(&mut text), page);
+            text.push('\n');
+            if text.len() > CHUNK * MAX_CHUNKS * 4 {
+                break;
+            }
+        }
+        Some(text)
+    }));
+    Some(syllables(&text.ok()??))
+}
+
+/// Some PDFs place each Hangul syllable of a heading apart, so that it reads
+/// "바 이 브 코 딩". Runs of three or more lone syllables are joined, which
+/// also joins the rare words of one syllable that really stand together.
+fn syllables(text: &str) -> String {
+    let lone = |word: &str| {
+        let mut chars = word.chars();
+        matches!((chars.next(), chars.next()), (Some(c), None) if ('\u{AC00}'..='\u{D7A3}').contains(&c))
+    };
+    let line = |line: &str| {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let mut out: Vec<String> = Vec::new();
+        let mut at = 0;
+        while at < words.len() {
+            let run = words[at..].iter().take_while(|w| lone(w)).count();
+            let take = if run >= 3 { run } else { 1 };
+            out.push(words[at..at + take].concat());
+            at += take;
+        }
+        out.join(" ")
+    };
+    text.lines().map(line).collect::<Vec<_>>().join("\n")
 }
 
 /// The elements of this name in a piece of XML that are not inside one another: what each has for attributes and within.
@@ -881,6 +931,7 @@ mod tests {
         fs::write(at("e.md"), "# 회의록\n\n예산   회의").unwrap();
         fs::write(at("g.bin.txt"), b"MZ\x90\0\x03\0\0\0").unwrap();
         fs::write(at("h.pdf"), "%PDF-1.7").unwrap();
+        fs::write(at("i.pdf"), pdf_of(&["Tax return 2025", "second page"])).unwrap();
         assert_eq!(read(&at("a.docx")).as_deref(), Some("세금 신고"));
         assert_eq!(read(&at("b.pptx")).as_deref(), Some("two\nten"));
         assert_eq!(read(&at("c.xlsx")).as_deref(), Some("budget\ntotal"));
@@ -888,7 +939,45 @@ mod tests {
         assert_eq!(read(&at("e.md")).as_deref(), Some("# 회의록\n예산 회의"));
         assert_eq!(read(&at("g.bin.txt")), None);
         assert_eq!(read(&at("h.pdf")), None);
-        assert!(reads("DOCX") && reads("md") && !reads("pdf") && !reads("exe"));
+        assert_eq!(read(&at("i.pdf")).as_deref(), Some("Tax return 2025\nsecond page"));
+        assert!(reads("DOCX") && reads("md") && reads("PDF") && !reads("exe"));
+    }
+
+    /// A PDF with one line of text in Helvetica on each page.
+    fn pdf_of(pages: &[&str]) -> Vec<u8> {
+        let kids: Vec<String> = (0..pages.len()).map(|i| format!("{} 0 R", 4 + 2 * i)).collect();
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), pages.len()),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        ];
+        for (i, text) in pages.iter().enumerate() {
+            objects.push(format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>",
+                5 + 2 * i
+            ));
+            let stream = format!("BT /F1 24 Tf 72 700 Td ({text}) Tj ET");
+            objects.push(format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()));
+        }
+        let mut out = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::new();
+        for (i, object) in objects.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend(format!("{} 0 obj\n{object}\nendobj\n", i + 1).bytes());
+        }
+        let xref = out.len();
+        out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).bytes());
+        for offset in offsets {
+            out.extend(format!("{offset:010} 00000 n \n").bytes());
+        }
+        out.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).bytes());
+        out
+    }
+
+    #[test]
+    fn lone_hangul_syllables_of_a_heading_are_joined() {
+        assert_eq!(syllables("바 이 브 코 딩 이란\n세금 신고 a b c"), "바이브코딩 이란\n세금 신고 a b c");
+        assert_eq!(syllables("두 개 파일"), "두 개 파일");
     }
 
     #[test]

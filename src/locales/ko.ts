@@ -142,7 +142,7 @@ export default {
   mcpCreated: "외부 에이전트가 새 폴더를 만들었습니다", mcpRecycled: "외부 에이전트가 {0}개 항목을 휴지통으로 보냈습니다",
   mcpTagged: "외부 에이전트가 {0}개 항목의 태그를 바꿨습니다", mcpUndo: "(Ctrl+Z로 되돌리기)",
   groupSemantic: "의미 검색", semanticEnable: "내용의 의미로 문서 찾기",
-  semanticHelp: "고른 폴더에 있는 문서의 내용을 위 서버의 임베딩 모델로 벡터로 바꿔 이 컴퓨터에 저장해 두고, ‘세금 관련 PDF’나 about:계약서처럼 무엇에 관한 파일인지로 찾습니다. 텍스트, Markdown, CSV, 코드, Word, PowerPoint, Excel, 한글(HWPX), OpenDocument 문서의 앞부분 약 1만 자를 1,000자씩 나누어 파일 이름과 함께 보냅니다. PDF, 클라우드에만 있는 파일, 64MB가 넘는 파일은 읽지 않고, 색인에서 뺀 폴더와 숨김 항목 설정을 따릅니다. 바뀐 파일만 다시 보내며, 검색할 때 10분이 지났으면 뒤에서 다시 확인합니다. AI 도우미도 이것으로 파일을 찾고, ‘파일 내용 일부를 AI에 보내기’를 켜면 맞는 부분도 함께 봅니다.",
+  semanticHelp: "고른 폴더에 있는 문서의 내용을 위 서버의 임베딩 모델로 벡터로 바꿔 이 컴퓨터에 저장해 두고, ‘세금 관련 PDF’나 about:계약서처럼 무엇에 관한 파일인지로 찾습니다. 텍스트, Markdown, CSV, 코드, PDF, Word, PowerPoint, Excel, 한글(HWPX), OpenDocument 문서의 앞부분 약 1만 자를 1,000자씩 나누어 파일 이름과 함께 보냅니다. 스캔한 PDF, 클라우드에만 있는 파일, 64MB가 넘는 파일은 읽지 않고, 색인에서 뺀 폴더와 숨김 항목 설정을 따릅니다. 바뀐 파일만 다시 보내며, 검색할 때 10분이 지났으면 뒤에서 다시 확인합니다. AI 도우미도 이것으로 파일을 찾고, ‘파일 내용 일부를 AI에 보내기’를 켜면 맞는 부분도 함께 봅니다.",
   embeddingModel: "임베딩 모델", embeddingModelNone: "고르지 않음",
   embeddingModelHelp: "같은 서버에 불러온 임베딩 모델을 고르세요(예: nomic-embed-text, bge-m3, Qwen3-Embedding). 모델을 바꾸면 처음부터 다시 만듭니다.",
   semanticFolders: "의미로 찾을 폴더", semanticFoldersHelp: "한 줄에 하나씩 전체 경로를 씁니다. 비워 두면 문서와 바탕 화면 폴더입니다.",
