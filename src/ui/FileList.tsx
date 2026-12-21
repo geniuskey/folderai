@@ -386,8 +386,9 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
       select(tab.id, i, "range");
     } else if (left && was) {
       onRelease = () => select(tab.id, i, toggle ? "toggle" : "one");
-      const again = !server && before.size === 1 && !toggle && !singleClick && document.activeElement === el
-        && target.matches(".name .text");
+      // The second press of a double click opens the item rather than renaming it.
+      const again = !server && before.size === 1 && !toggle && !singleClick && e.detail === 1
+        && document.activeElement === el && target.matches(".name .text");
       if (again) {
         onRelease = () => {
           renameTimer.current = window.setTimeout(() => {
@@ -793,6 +794,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
         style={place}
         {...(!server && row?.folder ? dropOn(row.path, row.name) : {})}
         onDblClick={(e) => {
+          clearTimeout(renameTimer.current);
           const target = e.target as HTMLElement;
           if (singleClick && target.closest(HANDLE)) return;
           if (row && !target.closest("input, .checkbox")) void openRow(tab.id, row, e);
