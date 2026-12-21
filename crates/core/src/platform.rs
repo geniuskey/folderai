@@ -1791,6 +1791,7 @@ mod imp {
     }
 
     /// The shell shows a drive with the icon named in these files, if any.
+    /// It would read them itself, and load what they name from anywhere.
     fn is_plain_local_drive(root: &Path) -> bool {
         let missing = |name: &str| {
             let found = std::fs::symlink_metadata(crate::paths::io(&root.join(name)));
@@ -1800,7 +1801,7 @@ mod imp {
     }
 
     pub fn icon(icon: &Icon, size: u32) -> Option<Pixels> {
-        let (path, attributes) = match icon {
+        let (path, attributes): (std::ffi::OsString, _) = match icon {
             Icon::File(ext) => (format!("{}.{ext}", stand_in()?).into(), Some(FILE_ATTRIBUTE_NORMAL)),
             Icon::Folder => (stand_in()?.into(), Some(FILE_ATTRIBUTE_DIRECTORY)),
             Icon::Pc => (THIS_PC.into(), None),
@@ -1813,12 +1814,75 @@ mod imp {
                 }).ok();
             }
             Icon::Path(key) if key.0.parent().is_some() => return item_icon(&key.0, size),
-            Icon::Path(key) if is_plain_local_drive(&key.0) => (key.0.clone().into_os_string(), None),
-            Icon::Path(_) => return None,
+            Icon::Path(key) => return drive_icon(&key.0, size),
             // Asked of `Overlays` in a helper process, and drawn with `overlay_icon`.
             Icon::Overlay(_) => return None,
         };
         shell_icon(Path::new(&path), attributes, size)
+    }
+
+    /// A drive's icon as Explorer shows it. Where the shell would read the
+    /// drive's own files, the icon they name is found here instead: the one
+    /// set for its letter in the registry, then its autorun.inf's. Failing
+    /// those, the usual icon of its kind of drive, never a folder's.
+    fn drive_icon(root: &Path, size: u32) -> Option<Pixels> {
+        // A UNC share's root is for its server to describe, if anyone.
+        source::local_path(root.to_str()?)?;
+        if is_plain_local_drive(root) {
+            if let Some(pixels) = shell_icon(root, None, size) {
+                return Some(pixels);
+            }
+        } else if let Some(pixels) = registry_drive_icon(root, size).or_else(|| autorun_icon(root, size)) {
+            return Some(pixels);
+        }
+        stock_drive_icon(root, size)
+    }
+
+    /// `DriveIcons\X\DefaultIcon`, which Explorer honors before autorun.inf.
+    fn registry_drive_icon(root: &Path, size: u32) -> Option<Pixels> {
+        let letter = root.to_str()?.chars().next().filter(char::is_ascii_alphabetic)?.to_ascii_uppercase();
+        let key = format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\DriveIcons\{letter}\DefaultIcon");
+        let key = wide(Path::new(&key));
+        let read = |root| {
+            let mut buf = [0u16; 1024];
+            let mut len = size_of_val(&buf) as u32;
+            let (types, data) = (RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, buf.as_mut_ptr().cast());
+            let found = unsafe {
+                RegGetValueW(root, PCWSTR(key.as_ptr()), PCWSTR::null(), types, None, Some(data), Some(&mut len))
+            };
+            let len = buf.iter().position(|c| *c == 0)?;
+            (found == ERROR_SUCCESS).then(|| String::from_utf16(&buf[..len]).ok())?
+        };
+        let text = read(HKEY_CURRENT_USER).or_else(|| read(HKEY_LOCAL_MACHINE))?;
+        first_icon(&[source::icon_location(&text)?], None, size)
+    }
+
+    fn autorun_icon(root: &Path, size: u32) -> Option<Pixels> {
+        let (text, index) = source::parse_autorun_inf(&read_local(&root.join("autorun.inf"))?, ansi)?;
+        let path = source::on_drive(&text, root).filter(|p| source::holds_icons(p) && is_local(p))?;
+        file_icon(&path, index, size)
+    }
+
+    /// The shell's own picture of a fixed, removable, optical or network drive.
+    fn stock_drive_icon(root: &Path, size: u32) -> Option<Pixels> {
+        const REMOVABLE: u32 = 2;
+        const REMOTE: u32 = 4;
+        const CDROM: u32 = 5;
+        const RAMDISK: u32 = 6;
+        let kind = unsafe { GetDriveTypeW(PCWSTR(wide(root).as_ptr())) };
+        let id = match kind {
+            REMOVABLE => SIID_DRIVEREMOVE,
+            REMOTE => SIID_DRIVENET,
+            CDROM => SIID_DRIVECD,
+            RAMDISK => SIID_DRIVERAM,
+            _ => SIID_DRIVEFIXED,
+        };
+        let mut info = SHSTOCKICONINFO { cbSize: size_of::<SHSTOCKICONINFO>() as u32, ..Default::default() };
+        unsafe { SHGetStockIconInfo(id, SHGSI_ICONLOCATION, &mut info) }.ok()?;
+        let len = info.szPath.iter().position(|c| *c == 0)?;
+        let path = PathBuf::from(std::ffi::OsString::from_wide(&info.szPath[..len]));
+        let path = source::local_path(path.to_str()?).filter(|p| source::holds_icons(p))?;
+        file_icon(&path, info.iIcon, size)
     }
 
     /// The icon the shell gives an item, which is taken to have these

@@ -52,13 +52,48 @@ fn utf16(bytes: &[u8]) -> Option<String> {
     String::from_utf16(&bytes.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>()).ok()
 }
 
+fn ini_text(bytes: &[u8], ansi: Ansi) -> Option<String> {
+    match bytes {
+        [0xff, 0xfe, rest @ ..] => utf16(rest),
+        [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8(rest.to_vec()).ok(),
+        _ => ansi(bytes),
+    }
+}
+
+/// `path,index`, as the registry, desktop.ini and autorun.inf name an icon.
+pub fn icon_location(text: &str) -> Option<(String, i32)> {
+    let text = text.trim().trim_matches('"');
+    Some(match text.rsplit_once(',') {
+        Some((path, n)) => (path.trim().trim_matches('"').to_owned(), n.trim().parse().ok()?),
+        None => (text.to_owned(), 0),
+    })
+}
+
+/// The icon a drive's autorun.inf names for it, as `icon=` in `[autorun]`.
+pub fn parse_autorun_inf(bytes: &[u8], ansi: Ansi) -> Option<(String, i32)> {
+    let mut in_section = false;
+    for line in ini_text(bytes, ansi)?.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_section = line.eq_ignore_ascii_case("[autorun]");
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=').filter(|_| in_section) else { continue };
+        if key.trim().eq_ignore_ascii_case("icon") {
+            return icon_location(value).filter(|(path, _)| !path.is_empty());
+        }
+    }
+    None
+}
+
+/// A path an autorun.inf names: either a whole one, or one from the drive's
+/// root, as in `icons\a.ico`.
+pub fn on_drive(text: &str, root: &Path) -> Option<PathBuf> {
+    local_path(text).or_else(|| local_path(root.join(text.trim_start_matches('\\')).to_str()?))
+}
+
 /// Icon locations in a desktop.ini, most important first.
 pub fn parse_desktop_ini(bytes: &[u8], ansi: Ansi) -> Option<Vec<(String, i32)>> {
-    let text = match bytes {
-        [0xff, 0xfe, rest @ ..] => utf16(rest)?,
-        [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8(rest.to_vec()).ok()?,
-        _ => ansi(bytes)?,
-    };
+    let text = ini_text(bytes, ansi)?;
     let (mut resource, mut file, mut index) = (vec![], vec![], 0);
     let mut in_section = false;
     for line in text.lines().map(str::trim) {
@@ -71,10 +106,7 @@ pub fn parse_desktop_ini(bytes: &[u8], ansi: Ansi) -> Option<Vec<(String, i32)>>
         match key.as_str() {
             // Such a folder is run by a shell extension.
             k if k.contains("clsid") => return None,
-            "iconresource" => resource.push(match value.rsplit_once(',') {
-                Some((path, n)) => (path.to_owned(), n.trim().parse().ok()?),
-                None => (value.to_owned(), 0),
-            }),
+            "iconresource" => resource.push(icon_location(value)?),
             "iconfile" => file.push(value.to_owned()),
             "iconindex" => index = value.parse().ok()?,
             _ => {}
@@ -376,6 +408,30 @@ mod tests {
         assert_eq!(parse("[.ShellClassInfo]\nIconResource=a.ico"), Some(vec![("a.ico".into(), 0)]));
         for bad in ["CLSID={0}", "clsid2 = {0}", "UICLSID={0}", "IconResource=a.ico,x"] {
             assert_eq!(parse(&format!("[.ShellClassInfo]\nIconFile=a.ico\n{bad}")), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn autorun_inf_icons_are_found() {
+        let parse = |text: &str| parse_autorun_inf(text.as_bytes(), ansi);
+        let text = "[Other]\r\nicon=no.ico\r\n[AutoRun]\r\n;icon=comment.ico\r\nlabel=Backup\r\n ICON = \"drive.ico\" \r\n";
+        assert_eq!(parse(text), Some(("drive.ico".into(), 0)));
+        assert_eq!(parse("[autorun]\nicon=icons\\a.dll,-5"), Some((r"icons\a.dll".into(), -5)));
+        assert_eq!(parse("[autorun]\nicon=C:\\a,b.exe, 2"), Some((r"C:\a,b.exe".into(), 2)));
+        for bad in ["", "[autorun]\nlabel=x", "[autorun]\nicon=", "[autorun]\nicon=a.dll,x", "[other]\nicon=a.ico"] {
+            assert_eq!(parse(bad), None, "{bad}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn autorun_paths_stay_on_plain_drives() {
+        let root = Path::new(r"E:\");
+        assert_eq!(on_drive("a.ico", root), Some(r"E:\a.ico".into()));
+        assert_eq!(on_drive(r"\icons\a.ico", root), Some(r"E:\icons\a.ico".into()));
+        assert_eq!(on_drive(r"C:\b.ico", root), Some(r"C:\b.ico".into()));
+        for bad in [r"..\a.ico", r"\\server\x\a.ico", "http://x/a.ico", "%TEMP%\\a.ico", ""] {
+            assert_eq!(on_drive(bad, root), None, "{bad}");
         }
     }
 
