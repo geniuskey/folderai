@@ -10,7 +10,7 @@ use crate::progress::Progress;
 use crate::{paths, platform, Code, Error, PathKey, Result};
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{self, BufWriter};
+use std::io::{self, BufWriter, Read};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use zip::result::ZipError;
@@ -29,8 +29,11 @@ fn invalid(path: &Path) -> Error {
 }
 
 /// Next to the first item, named after it. Items that can't be read are left
-/// out and reported.
+/// out and reported. An item inside another one, as search results can have, is
+/// in the archive with that one, and the archive is never inside any of them.
 pub fn compress(items: &[PathKey]) -> Result<Report> {
+    let inside = |a: &Path, b: &Path| paths::is_within(a, b) && !paths::is_within(b, a);
+    let items: Vec<&PathKey> = items.iter().filter(|item| !items.iter().any(|other| inside(&item.0, &other.0))).collect();
     let first = &items.first().ok_or(Code::InvalidPath)?.0;
     let parent = first.parent().ok_or_else(|| invalid(first))?;
     let stem = if fs::metadata(paths::io(first))?.is_dir() {
@@ -50,7 +53,7 @@ pub fn compress(items: &[PathKey]) -> Result<Report> {
         done: 1,
         ..Report::default()
     };
-    if let Err(e) = write_zip(file, items, &mut report) {
+    if let Err(e) = write_zip(file, &items, &mut report) {
         let _ = fs::remove_file(paths::io(&target));
         return Err(e);
     }
@@ -73,7 +76,7 @@ fn create_new<T>(path: &Path, create: impl Fn(&Path) -> io::Result<T>) -> Result
     }
 }
 
-fn write_zip(file: File, items: &[PathKey], report: &mut Report) -> Result<()> {
+fn write_zip(file: File, items: &[&PathKey], report: &mut Report) -> Result<()> {
     let mut zip = ZipWriter::new(BufWriter::new(file));
     for item in items {
         let name = item.0.file_name().ok_or_else(|| invalid(&item.0))?;
@@ -141,7 +144,8 @@ fn add(
     };
     zip.start_file(name, options)
         .map_err(|e| zip_error(path, e))?;
-    io::copy(&mut source, zip)?;
+    // No more than it had, or a file that grows meanwhile might never end.
+    io::copy(&mut source.by_ref().take(meta.len()), zip)?;
     Ok(())
 }
 
@@ -194,6 +198,24 @@ pub fn extract(archive: &Path, progress: &Progress) -> Result<Report> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_archive_never_holds_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("big/sub")).unwrap();
+        fs::write(root.join("big/sub/report.bin"), vec![7; 100_000]).unwrap();
+        fs::write(root.join("big.txt"), "x").unwrap();
+        let items = ["big/sub/report.bin", "big/sub", "big", "big.txt"].map(|p| PathKey(root.join(p)));
+        let report = compress(&items).unwrap();
+        assert!(report.failures.is_empty());
+        assert_eq!(report.created, [PathKey(root.join("big.zip"))]);
+        assert_eq!(fs::read_dir(root.join("big/sub")).unwrap().count(), 1);
+        let zip = zip::ZipArchive::new(File::open(root.join("big.zip")).unwrap()).unwrap();
+        let mut names: Vec<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
+        names.sort();
+        assert_eq!(names, ["big.txt", "big/", "big/sub/", "big/sub/report.bin"]);
+    }
 
     #[test]
     fn compress_then_extract_keeps_names_and_contents() {
