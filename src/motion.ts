@@ -356,6 +356,27 @@ function fold(el: HTMLElement, opening: boolean): Animation {
   return anim;
 }
 
+// ---- Turning from one file to the next in the preview
+
+/**
+ * The preview's contents come in from the side of the file they follow, as a
+ * page turned: from the right for a file further down the list, from the
+ * left for one further up, and in place when there is no telling.
+ */
+export function turnTo(pane: HTMLElement, parts: Element[], way: number) {
+  if (!animates() || !seen(pane.getBoundingClientRect())) return;
+  const dx = Math.sign(way) * 36;
+  const from = dx ? `translateX(${dx}px)` : "scale(0.98)";
+  // Kept within the pane while they slide, rather than over the list beside it.
+  pane.style.overflow = "clip";
+  const anims = parts.map((el, i) =>
+    el.animate([{ opacity: 0, transform: from }, { opacity: 1, transform: "none" }], {
+      duration: 260, delay: i * 30, easing: SETTLE, fill: "backwards",
+    }),
+  );
+  void Promise.allSettled(anims.map((a) => a.finished)).then(() => (pane.style.overflow = ""));
+}
+
 // ---- Items of a list moving, coming and going
 
 /** Slides an element from where it was drawn, `dx` and `dy` away, to where it is. */

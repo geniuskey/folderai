@@ -12,7 +12,7 @@ import { errorText, t } from "../i18n";
 import { layout, setLayout } from "../layout";
 import { DEFAULT_TYPES, isArchive, KINDS, pageSource, previewKind, previewSource, TEXT_LIMIT, withType } from "../preview";
 import type { Resolved } from "../preview";
-import { useArrival } from "../motion";
+import { turnTo, useArrival } from "../motion";
 import { asError, fail, notify, onDrives, openRow, saveSettings, settings } from "../store";
 import type { Tab } from "../store";
 import { togglePreview } from "./commands";
@@ -53,6 +53,19 @@ export function PreviewPane({ tab }: { tab: Tab }) {
   const wide = !!edit && layout.value.editorWide;
   const pane = useRef<HTMLElement>(null);
   useArrival(pane);
+  // The file shown before, to turn from it to the next.
+  const last = useRef<{ path: string; listing: number | null; index: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!shown) return;
+    const was = last.current;
+    last.current = { path: shown.path, listing: tab.listing, index: shown.index };
+    const el = pane.current;
+    if (!was || was.path === shown.path || !el) return;
+    const way = was.listing === tab.listing ? shown.index - was.index : 0;
+    const title = el.querySelector(":scope > header > strong");
+    const parts = [...el.children].filter((c) => c.tagName !== "HEADER" && !c.classList.contains("splitter"));
+    turnTo(el, title ? [title, ...parts] : parts, way);
+  }, [shown?.path]);
   return (
     <aside ref={pane} id="preview" class={wide ? "preview-pane wide" : "preview-pane"} aria-label={t("previewPane")}>
       <Splitter size="aside" left />
