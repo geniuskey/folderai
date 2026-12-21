@@ -5,7 +5,7 @@
 use crate::{launch, lock, paths, Code, PathKey, Result};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf, MAIN_SEPARATOR_STR};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,6 +16,8 @@ use std::time::{Duration, Instant, SystemTime};
 const MAX_ITEMS: usize = 100_000;
 /// Well past what `MAX_ITEMS` takes.
 const MAX_OUTPUT: usize = 32 << 20;
+/// More than any repository's configuration takes.
+const MAX_CONFIG: usize = 1 << 20;
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// The watcher only sees the folders on screen, so changes deeper down and to
 /// the branches are noticed after this long.
@@ -208,36 +210,124 @@ fn repository(dir: &Path) -> Option<(PathBuf, PathBuf)> {
     if dir.components().any(|c| c.as_os_str().eq_ignore_ascii_case(".git")) {
         return None;
     }
-    dir.ancestors().find_map(|folder| {
+    for folder in dir.ancestors() {
         let dot = folder.join(".git");
-        if std::fs::metadata(paths::io(&dot)).ok()?.is_dir() {
+        let Ok(meta) = std::fs::metadata(paths::io(&dot)) else { continue };
+        if meta.is_dir() {
             return Some((folder.into(), dot));
         }
         // A linked working tree or a submodule says where its Git folder is.
-        let text = std::fs::read_to_string(paths::io(&dot)).ok()?;
-        Some((folder.into(), folder.join(text.trim().strip_prefix("gitdir:")?.trim())))
+        let Ok(text) = std::fs::read_to_string(paths::io(&dot)) else { continue };
+        let Some(place) = text.trim().strip_prefix("gitdir:").map(str::trim) else { continue };
+        return (!leads_away(place, folder)).then(|| (folder.into(), beside(folder, place)));
+    }
+    None
+}
+
+/// Where `path` leads from `folder`. Without its `..`, which the paths that
+/// `paths::io` makes for Windows cannot have.
+fn beside(folder: &Path, path: &str) -> PathBuf {
+    let path = folder.join(path);
+    std::path::absolute(&path).unwrap_or(path)
+}
+
+/// The server that Windows would connect to for a path, if any. `?` and the
+/// like stand for other device paths.
+fn server(path: &str) -> Option<String> {
+    let path = path.replace('/', r"\");
+    let rest = match path.strip_prefix(r"\??\").or(path.strip_prefix(r"\\?\")) {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => return None,
+        Some(rest) => rest.get(..4).filter(|p| p.eq_ignore_ascii_case(r"UNC\")).map_or(rest, |_| &rest[4..]),
+        None => path.strip_prefix(r"\\")?,
+    };
+    Some(rest.trim_start_matches('\\').split('\\').next().unwrap_or_default().to_lowercase())
+}
+
+/// Whether a path found in a repository's files is on a server other than the
+/// one its folder is on. Windows signs in to a server just to look, so that a
+/// downloaded folder could collect the user's password hash.
+fn leads_away(path: &str, folder: &Path) -> bool {
+    cfg!(windows) && server(path).is_some_and(|s| server(&folder.to_string_lossy()) != Some(s))
+}
+
+/// The folder that a repository's working trees share, or `None` if it cannot
+/// be told or is on another server.
+fn common(git_dir: &Path, root: &Path) -> Option<PathBuf> {
+    match std::fs::read_to_string(paths::io(&git_dir.join("commondir"))) {
+        Ok(text) => (!leads_away(text.trim(), root)).then(|| beside(git_dir, text.trim())),
+        Err(e) if e.kind() == ErrorKind::NotFound => Some(git_dir.into()),
+        Err(_) => None,
+    }
+}
+
+/// Whether Git may look for objects on another server, or it cannot be told.
+fn borrows_from_away(objects: &Path, root: &Path, depth: usize) -> bool {
+    let bytes = match std::fs::read(paths::io(&objects.join("info").join("alternates"))) {
+        Ok(bytes) => bytes,
+        Err(e) => return e.kind() != ErrorKind::NotFound,
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let mut places = text.lines().filter(|l| !l.is_empty() && !l.starts_with('#'));
+    // A quoted place can be written in ways that only Git reads.
+    places.any(|l| depth == 0 || l.starts_with('"') || leads_away(l, root) || borrows_from_away(&beside(objects, l), root, depth - 1))
+}
+
+/// Whether a configuration names a working tree in a way that could be a
+/// server. Git goes there before it does anything else, even to list the
+/// configuration, so this looks at the text and takes only plain paths.
+fn moves_worktree(config: &str) -> bool {
+    let config = config.to_ascii_lowercase();
+    config.match_indices("worktree").any(|(at, key)| {
+        let value = config[at + key.len()..].trim_start().strip_prefix('=');
+        value.is_some_and(|v| !v.trim_start().starts_with(|c: char| c == '.' || c.is_ascii_alphanumeric()))
     })
+}
+
+/// Whether Git can be asked about a repository without going to a server
+/// that its files name.
+fn stays_here(root: &Path, git_dir: &Path) -> bool {
+    let Some(common) = common(git_dir, root) else { return false };
+    let moves = |dir: &Path| {
+        ["config", "config.worktree"].iter().any(|file| match std::fs::read(paths::io(&dir.join(file))) {
+            Ok(bytes) => moves_worktree(&String::from_utf8_lossy(&bytes)),
+            Err(e) => e.kind() != ErrorKind::NotFound,
+        })
+    };
+    !moves(git_dir) && !moves(&common) && !borrows_from_away(&common.join("objects"), root, 5)
 }
 
 /// Settings that keep a repository's own configuration from running
 /// programs, since anyone can put one in a folder that is then downloaded.
-/// `None` when it includes other files, which could do the same unseen.
-fn guards(git_dir: &Path) -> Option<Vec<String>> {
-    let common = std::fs::read_to_string(git_dir.join("commondir")).ok().map(|c| git_dir.join(c.trim()));
-    let mut set = vec!["core.fsmonitor=false".to_owned()];
-    for dir in std::iter::once(git_dir).chain(common.as_deref()) {
-        for file in ["config", "config.worktree"] {
-            let Ok(text) = std::fs::read_to_string(paths::io(&dir.join(file))) else { continue };
-            for line in text.lines().filter_map(|l| l.trim().strip_prefix('[')) {
-                let section = line.split(']').next().unwrap_or_default();
-                let kind: String = section.chars().take_while(char::is_ascii_alphanumeric).collect();
-                match kind.to_ascii_lowercase().as_str() {
-                    "include" | "includeif" => return None,
-                    "filter" => {
-                        let name = section[kind.len()..].trim().trim_start_matches('.').trim_matches('"');
-                        set.extend(["clean=", "process=", "required=false"].map(|v| format!("filter.{name}.{v}")));
-                    }
-                    _ => {}
+/// `list` is what Git itself reads there, as another reading of the files could
+/// miss something. `None` when it includes other files, which could do the same
+/// unseen, or has something that cannot be turned off.
+fn guards(list: &[u8], root: &Path) -> Option<Vec<String>> {
+    let mut set = vec!["core.fsmonitor=false".to_owned(), "safe.bareRepository=explicit".to_owned()];
+    let mut fields = list.split(|b| *b == 0);
+    while let (Some(scope), Some(item)) = (fields.next(), fields.next()) {
+        // The user's own settings may run what they like.
+        if matches!(scope, b"system" | b"global" | b"command") {
+            continue;
+        }
+        let mut parts = item.splitn(2, |b| *b == b'\n');
+        let key = std::str::from_utf8(parts.next()?).ok()?;
+        let value = String::from_utf8_lossy(parts.next().unwrap_or_default());
+        if key.starts_with("include.") || key.starts_with("includeif.") {
+            return None;
+        }
+        // The path can come after a prefix, such as `:(optional)`.
+        let names_path = matches!(key, "core.excludesfile" | "core.attributesfile") || key.starts_with("extensions.");
+        if names_path && value.char_indices().any(|(i, _)| leads_away(&value[i..], root)) {
+            return None;
+        }
+        if let Some((name, _)) = key.strip_prefix("filter.").and_then(|k| k.rsplit_once('.')) {
+            // `-c` would end the name there.
+            if name.contains('=') {
+                return None;
+            }
+            for setting in ["clean=", "process=", "required=false"].map(|v| format!("filter.{name}.{v}")) {
+                if !set.contains(&setting) {
+                    set.push(setting);
                 }
             }
         }
@@ -245,20 +335,18 @@ fn guards(git_dir: &Path) -> Option<Vec<String>> {
     Some(set)
 }
 
-/// Asks Git in `root`, so that it writes nothing and runs no hook or program
-/// the repository names. The output, and whether it was cut short.
-fn guarded_command(git: &Path, root: &Path, git_dir: &Path) -> Option<Command> {
+fn command(git: &Path, root: &Path) -> Command {
     let mut command = Command::new(git);
-    command.arg("--no-optional-locks");
-    for setting in guards(git_dir)? {
-        command.args(["-c", &setting]);
-    }
     command
+        .args(["--no-pager", "--no-optional-locks"])
         .current_dir(root)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
         .env("GIT_TERMINAL_PROMPT", "0")
+        // A partial clone would fetch what it lacks, with a program it names.
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "none")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -266,6 +354,25 @@ fn guarded_command(git: &Path, root: &Path, git_dir: &Path) -> Option<Command> {
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0);
+    }
+    command
+}
+
+/// Asks Git in `root`, so that it writes nothing and runs no hook or program
+/// the repository names. The output, and whether it was cut short.
+fn guarded_command(git: &Path, root: &Path, git_dir: &Path) -> Option<Command> {
+    if cfg!(windows) && !stays_here(root, git_dir) {
+        return None;
+    }
+    let mut list = command(git, root);
+    list.args(["-c", "safe.bareRepository=explicit", "config", "--list", "-z", "--show-scope", "--no-includes"]);
+    let (list, cut) = output(list, MAX_CONFIG)?;
+    if cut {
+        return None;
+    }
+    let mut command = command(git, root);
+    for setting in guards(&list, root)? {
+        command.args(["-c", &setting]);
     }
     Some(command)
 }
@@ -523,14 +630,136 @@ mod tests {
 
     #[test]
     fn a_repository_cannot_name_programs_to_run() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = "[core]\n\tfsmonitor = evil\n[filter \"lfs\"]\n\tclean = evil\n[filter.Old]\n";
-        fs::write(dir.path().join("config"), config).unwrap();
-        let set = guards(dir.path()).unwrap();
+        let root = Path::new("r");
+        let list = b"global\0filter.mine.clean\nok\0local\0filter.a]b.clean\nevil\0local\0filter.a]b.smudge\nevil\0worktree\0core.bare\0";
+        let set = guards(list, root).unwrap();
         assert!(set.contains(&"core.fsmonitor=false".into()));
-        assert!(set.contains(&"filter.lfs.clean=".into()) && set.contains(&"filter.Old.process=".into()));
-        fs::write(dir.path().join("config"), "[includeIf \"gitdir:x\"]\n\tpath = other\n").unwrap();
-        assert_eq!(guards(dir.path()), None);
+        assert!(set.contains(&"filter.a]b.clean=".into()) && set.contains(&"filter.a]b.process=".into()));
+        assert_eq!(set.len(), 5, "{set:?}");
+        assert!(guards(b"global\0include.path\nmine\0", root).is_some());
+        for list in ["local\0include.path\nx\0", "local\0includeif.gitdir:x.path\nx\0", "worktree\0filter.a=b.clean\nx\0"] {
+            assert_eq!(guards(list.as_bytes(), root), None, "{list:?}");
+        }
+        assert_eq!(guards(b"local\0filter.\xff.clean\nx\0", root), None);
+    }
+
+    #[test]
+    fn servers_are_told_from_local_paths() {
+        for path in [r"\\Evil\s\x", "//evil/s", r"/\evil\s", r"\\?\UNC\evil\s", "//?/unc/evil/s", r"\??\UNC\evil\s"] {
+            assert_eq!(server(path).as_deref(), Some("evil"), "{path}");
+        }
+        for path in [r"C:\a", r"\\?\C:\a", "../.git/modules/a", "/a/b", "a//b", ""] {
+            assert_eq!(server(path), None, "{path}");
+        }
+        assert!(!moves_worktree("[core]\n\tworktree = ../../../sub\n[extensions]\n\tworktreeConfig = true\n"));
+        assert!(!moves_worktree("[core]\n\tworkTree=C:/a\n"));
+        for value in ["//evil/s", r"\\\\evil\\s", "\"/\"/evil/s", "\\\n//evil/s", ":(optional)//evil/s"] {
+            assert!(moves_worktree(&format!("[a] [core] WorkTree = {value}\n")), "{value}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_repository_cannot_lead_to_another_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let away = r"\\folderai.invalid\s\x";
+        assert!(leads_away(away, root) && !leads_away(away, Path::new(r"\\FOLDERAI.invalid\s\y")));
+        fs::write(root.join(".git"), format!("gitdir: {away}\n")).unwrap();
+        assert_eq!(repository(root), None);
+        fs::write(root.join(".git"), "gitdir: ../outer/.git/modules/x\n").unwrap();
+        let outer = root.parent().unwrap().join("outer").join(".git").join("modules").join("x");
+        assert_eq!(repository(root), Some((root.into(), outer)));
+        fs::remove_file(root.join(".git")).unwrap();
+
+        let git_dir = root.join(".git");
+        fs::create_dir_all(git_dir.join("objects").join("info")).unwrap();
+        assert!(stays_here(root, &git_dir));
+        let linked = git_dir.join("worktrees").join("x");
+        fs::create_dir_all(&linked).unwrap();
+        fs::write(linked.join("commondir"), "../..\n").unwrap();
+        assert_eq!(common(&linked, root), Some(git_dir.clone()));
+        assert!(stays_here(root, &linked));
+        fs::write(git_dir.join("commondir"), away).unwrap();
+        assert!(!stays_here(root, &git_dir));
+        fs::remove_file(git_dir.join("commondir")).unwrap();
+        let alternates = git_dir.join("objects").join("info").join("alternates");
+        fs::write(&alternates, format!("# x\n{away}\n")).unwrap();
+        assert!(!stays_here(root, &git_dir));
+        fs::write(&alternates, "../../other\n").unwrap();
+        assert!(stays_here(root, &git_dir));
+        let list = |value: &str| format!("local\0core.excludesfile\n{value}\0").into_bytes();
+        assert_eq!(guards(&list(&format!(":(optional){away}")), root), None);
+        assert!(guards(&list("C:/ignore"), root).is_some());
+    }
+
+    fn git_in(git: &Path, root: &Path, args: &[&str]) -> String {
+        let out = Command::new(git).args(["-c", "user.name=t", "-c", "user.email=t@example.com"]).args(args).current_dir(root).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    /// Runs only where Git is installed. Each configuration is first shown to
+    /// run its program when Git is asked without the guards.
+    #[test]
+    fn a_downloaded_repository_runs_nothing() {
+        let Some(git) = launch::installed("git") else { return };
+        let evil = "clean = \"touch ran; cat\"\n";
+        let includes = "path = evil.inc\n";
+        let configs: [(&str, Vec<u8>); 7] = [
+            ("x", format!("[filter \"x\"]\n{evil}").into()),
+            ("x", format!("[core] [filter \"x\"]\n{evil}").into()),
+            ("x", format!("[core] [include]\n{includes}").into()),
+            ("a]b", format!("[filter \"a]b\"]\n{evil}").into()),
+            ("a=b", format!("[filter \"a=b\"]\n{evil}").into()),
+            ("x", [b"# \xff\n", format!("[filter \"x\"]\n{evil}").as_bytes()].concat()),
+            ("x", format!("\u{feff}[include]\n{includes}").into()),
+        ];
+        for (filter, config) in configs {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            git_in(&git, root, &["init", "-q"]);
+            fs::write(root.join("a.txt"), "one").unwrap();
+            fs::write(root.join(".gitattributes"), format!("a.txt filter={filter}\n")).unwrap();
+            git_in(&git, root, &["add", "."]);
+            let file = root.join(".git").join("config");
+            // A byte-order mark only counts at the start.
+            let config = [config, b"\n".to_vec(), fs::read(&file).unwrap()].concat();
+            fs::write(&file, &config).unwrap();
+            fs::write(root.join(".git").join("evil.inc"), format!("[filter \"x\"]\n{evil}")).unwrap();
+            let shown = String::from_utf8_lossy(&config).into_owned();
+            fs::write(root.join("a.txt"), "two").unwrap();
+            let repos = Repos::default();
+            let _ = repos.view(root);
+            let _ = repos.diff(&root.join("a.txt"));
+            assert!(!root.join("ran").exists(), "{shown}");
+            git_in(&git, root, &["--no-optional-locks", "status"]);
+            assert!(root.join("ran").exists(), "harmless without the guards: {shown}");
+        }
+    }
+
+    /// Runs only where Git is installed.
+    #[test]
+    fn a_partial_clone_fetches_nothing() {
+        let Some(git) = launch::installed("git") else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git_in(&git, root, &["init", "-q"]);
+        fs::write(root.join("a.txt"), "one").unwrap();
+        git_in(&git, root, &["add", "."]);
+        git_in(&git, root, &["-c", "commit.gpgsign=false", "commit", "-qm", "x"]);
+        let tree = git_in(&git, root, &["rev-parse", "HEAD^{tree}"]);
+        fs::remove_file(root.join(".git").join("objects").join(&tree[..2]).join(&tree[2..])).unwrap();
+        for (key, value) in [
+            ("core.repositoryformatversion", "1"),
+            ("extensions.partialClone", "origin"),
+            ("remote.origin.url", "ssh://folderai.invalid/x"),
+            ("remote.origin.promisor", "true"),
+            ("core.sshCommand", "touch ran; false"),
+        ] {
+            git_in(&git, root, &["config", key, value]);
+        }
+        let _ = Repos::default().view(root);
+        assert!(!root.join("ran").exists());
     }
 
     /// Runs only where Git is installed.
