@@ -30,7 +30,7 @@
 .view-tree { padding: 6px; font: 13px/1.6 Consolas, monospace; }
 .view-node .view-node { margin-left: 12px; padding-left: 6px; border-left: 1px solid var(--edge); }
 .view-node .link { white-space: normal; text-align: start; overflow-wrap: anywhere; padding: 2px; }
-.view-tree .icon { width: 22px; height: 22px; padding: 2px; vertical-align: middle; color: var(--muted); }
+.view-tree .icon { display: inline-grid; margin-left: 4px; width: 22px; height: 22px; padding: 2px; vertical-align: middle; color: var(--muted); }
 .view-tree .glyph { font-size: 12px; }
 .view-match { padding: 4px; }
 .view-match[aria-current=true] { background: var(--select); }
