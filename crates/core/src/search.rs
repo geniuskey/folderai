@@ -45,6 +45,9 @@ pub struct SearchSummary {
     pub denied: u64,
 }
 
+/// Which items may be found.
+pub type Allow = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
+
 /// Stops when dropped.
 pub struct Search {
     id: u64,
@@ -55,6 +58,8 @@ pub struct Search {
 struct Job {
     query: Query,
     options: Options,
+    /// Nothing else is found, looked into or counted.
+    allow: Option<Allow>,
     stopped: AtomicBool,
     state: Mutex<State>,
     wake: Condvar,
@@ -94,6 +99,19 @@ impl Search {
         text: &str,
         options: Options,
         index: Option<&Arc<Index>>,
+        items: impl FnMut(&Set) -> Vec<PathBuf>,
+    ) -> std::io::Result<Self> {
+        Self::start_within(id, roots, text, options, index, None, items)
+    }
+
+    /// As `start_with_sets`, but only finds what `allow` takes.
+    pub fn start_within(
+        id: u64,
+        roots: &[PathKey],
+        text: &str,
+        options: Options,
+        index: Option<&Arc<Index>>,
+        allow: Option<Allow>,
         mut items: impl FnMut(&Set) -> Vec<PathBuf>,
     ) -> std::io::Result<Self> {
         let query = Query::parse(text);
@@ -104,9 +122,9 @@ impl Search {
         let query = query.with_sets(&sets);
         if let Some(items) = query.required_set().and_then(|set| sets.get(set)) {
             let items = items.clone();
-            return Ok(Self::of_set(id, roots, query, options, items));
+            return Ok(Self::of_set(id, roots, query, options, allow, items));
         }
-        let search = Self::create(id, roots, query, options);
+        let search = Self::create(id, roots, query, options, allow);
         if let Some(index) = index {
             let mut state = lock(&search.job.state);
             if roots.len() > 1 {
@@ -139,7 +157,7 @@ impl Search {
         Ok(search)
     }
 
-    fn create(id: u64, roots: &[PathKey], query: Query, options: Options) -> Self {
+    fn create(id: u64, roots: &[PathKey], query: Query, options: Options, allow: Option<Allow>) -> Self {
         let mut queue = Vec::new();
         if !query.is_empty() {
             let covers = |a: &Path, b: &Path| paths::is_within(b, a) && (options.subfolders || paths::is_within(a, b));
@@ -152,15 +170,15 @@ impl Search {
             queue.reverse();
         }
         let state = Mutex::new(State { queue, ..State::default() });
-        let job = Job { query, options, stopped: AtomicBool::new(false), state, wake: Condvar::new() };
+        let job = Job { query, options, allow, stopped: AtomicBool::new(false), state, wake: Condvar::new() };
         Self { id, job: Arc::new(job), notes: HashMap::new() }
     }
 
     /// Finished from the start: those of `items` below the roots that match,
     /// numbered in their order. Items that cannot be read are left out.
-    fn of_set(id: u64, roots: &[PathKey], query: Query, options: Options, items: Vec<PathBuf>) -> Self {
+    fn of_set(id: u64, roots: &[PathKey], query: Query, options: Options, allow: Option<Allow>, items: Vec<PathBuf>) -> Self {
         let state = Mutex::new(State::default());
-        let job = Job { query, options, stopped: AtomicBool::new(false), state, wake: Condvar::new() };
+        let job = Job { query, options, allow, stopped: AtomicBool::new(false), state, wake: Condvar::new() };
         let inside = |path: &Path, PathKey(root): &PathKey| match options.subfolders {
             true => paths::is_within(path, root),
             false => path.parent().is_some_and(|p| paths::is_within(p, root) && paths::is_within(root, p)),
@@ -168,7 +186,7 @@ impl Search {
         let reads = job.query.reads_text(options.contents);
         let mut hits = Vec::new();
         for (order, path) in (1..).zip(items) {
-            if !roots.iter().any(|root| inside(&path, root)) {
+            if !roots.iter().any(|root| inside(&path, root)) || !job.allows(&path) {
                 continue;
             }
             let Ok(meta) = std::fs::symlink_metadata(paths::io(&path)) else { continue };
@@ -238,6 +256,10 @@ impl Job {
         self.stopped.load(Ordering::SeqCst)
     }
 
+    fn allows(&self, path: &Path) -> bool {
+        self.allow.as_ref().is_none_or(|allow| allow(path))
+    }
+
     fn stop(&self, state: &mut State) {
         self.stopped.store(true, Ordering::SeqCst);
         state.queue = Vec::new();
@@ -284,7 +306,7 @@ impl Job {
                 attributes: entry.attributes(),
                 path: &path,
             };
-            self.query.matches(&item, false, || None)
+            self.query.matches(&item, false, || None) && (self.allow.is_none() || self.allows(&entry.path()))
         };
         let (mut hits, truncated) = index.find(roots, self.options.subfolders, &self.stopped, MAX_HITS, visit);
         let mut state = lock(&self.state);
@@ -336,6 +358,9 @@ impl Job {
                 continue;
             }
             let path = folder.path.join(&name);
+            if !self.allows(&path) {
+                continue;
+            }
             let kind = match &meta {
                 Some(m) => kind_of(m.file_type()),
                 None => entry.file_type().map_or(Kind::File, kind_of),
@@ -652,6 +677,29 @@ mod tests {
     }
 
     #[test]
+    fn what_is_not_allowed_is_neither_found_nor_counted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (open, own) = (tmp.path().join("open"), tmp.path().join("own"));
+        for dir in [&open, &own.join("deep")] {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("settings.json"), "key").unwrap();
+        }
+        let search = |text: &str| {
+            let left_out = own.clone();
+            let allow: Allow = Arc::new(move |path| !paths::is_within(path, &left_out));
+            let items = |_: &Set| vec![open.join("settings.json"), own.join("deep").join("settings.json")];
+            let s = Search::start_within(1, &[key(tmp.path())], text, ALL, None, Some(allow), items).unwrap();
+            let found = finish(&s).found;
+            assert_eq!(rows(&s).len(), found);
+            found
+        };
+        assert_eq!(search("settings"), 1);
+        assert_eq!(search("deep|own"), 0);
+        assert_eq!(search("recent:"), 1);
+        assert_eq!(found(tmp.path(), "settings", ALL).len(), 2);
+    }
+
+    #[test]
     fn only_shown_items_in_the_chosen_folders_are_found() {
         let tmp = tempfile::tempdir().unwrap();
         let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
@@ -720,7 +768,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (old, new) = (tmp.path().join("old"), tmp.path().join("new"));
         fs::create_dir_all(new.join("sub")).unwrap();
-        let s = Search::create(1, &[key(&old)], Query::parse("x"), ALL);
+        let s = Search::create(1, &[key(&old)], Query::parse("x"), ALL, None);
         s.rebase(&old, &new);
         let (folder, seen) = s.job.next().unwrap();
         assert_eq!((&folder.path, seen), (&new, 1));
@@ -736,7 +784,7 @@ mod tests {
 
     #[test]
     fn the_number_of_hits_is_limited() {
-        let s = Search::create(1, &[key(&std::env::temp_dir())], Query::parse("x"), ALL);
+        let s = Search::create(1, &[key(&std::env::temp_dir())], Query::parse("x"), ALL, None);
         let hits = |n: usize| vec![Hit { path: "x".into(), kind: Kind::File, order: 0 }; n];
         s.job.add(&mut hits(MAX_HITS), &mut vec![], 0);
         assert!(s.summary().running && !s.summary().truncated);
@@ -769,7 +817,7 @@ mod tests {
         assert!(ended(job));
 
         // This one's threads would otherwise wait for more folders.
-        let s = Search::create(1, &[key(tmp.path())], Query::parse("x"), ALL);
+        let s = Search::create(1, &[key(tmp.path())], Query::parse("x"), ALL, None);
         assert!(s.job.next().is_some());
         let job = Arc::clone(&s.job);
         let waiting = std::thread::spawn(move || job.next().is_none());
@@ -782,7 +830,7 @@ mod tests {
     fn text_is_decoded_and_binary_files_are_skipped() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("x");
-        let s = Search::create(1, &[], Query::parse(""), ALL);
+        let s = Search::create(1, &[], Query::parse(""), ALL, None);
         let read = |bytes: &[u8]| {
             fs::write(&file, bytes).unwrap();
             s.job.read_text(&file).map(|t| t.len())

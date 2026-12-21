@@ -4,9 +4,13 @@
 //! index and caches. Here is what both ends share: the protocol, the tools,
 //! how their arguments are checked, and which paths an agent may reach.
 
+use crate::autostart::Autostart;
 use crate::index::Exclude;
 use crate::nlsearch::Day;
 use crate::paths;
+use crate::query::Query;
+use crate::search::Options;
+use crate::settings::Settings;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::path::{Component, Path, PathBuf};
@@ -90,7 +94,7 @@ pub const TOOLS: &[Tool] = &[
         about: "Finds files and folders by name with FolderAI's live index, in its Everything-style syntax: words must all \
                 be in the name; \"a phrase\"; *.pdf and ? wildcards; a|b either; !a not; ext:pdf;jpg; size:>100mb; \
                 dm:today, dm:lastweek, dm:2024; path:word; file: or folder:; tag:name; memo:text (in the user's note on it); recent:; about:subject (by meaning, \
-                if that is on); git:changed. Returns path, size, modified time and kind.",
+                if that is on); git:changed; content:word (in the text, only if the user lets agents read contents). Returns path, size, modified time and kind.",
         changes: false,
         args: &[
             arg("query", Type::Text(MAX_QUERY), true, "Search terms in FolderAI's syntax."),
@@ -569,6 +573,21 @@ pub fn time(ms: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
 }
 
+/// How to search for `query`. Unless the user lets agents read contents,
+/// nothing is searched for in them, as what is found would tell what they hold.
+pub fn search_options(settings: &Settings, query: &str) -> std::result::Result<Options, String> {
+    let options = Options::from(settings);
+    if settings.mcp.send_contents {
+        return Ok(options);
+    }
+    if Query::parse(query).reads_text(false) {
+        return Err("The user has not let agents read file contents, so content: does not work. They can allow it in \
+                    FolderAI: Settings > AI > External agents (MCP)."
+            .into());
+    }
+    Ok(Options { contents: false, ..options })
+}
+
 /// Where agents may look: the fixed local drives, without the drives and
 /// folders that the index leaves out, and never the app's own data, which
 /// holds the user's settings. Changes never put anything where it runs when
@@ -577,13 +596,12 @@ pub struct Reach {
     drives: Vec<PathBuf>,
     exclude: Exclude,
     own: Vec<PathBuf>,
-    autostart: Vec<PathBuf>,
+    autostart: Autostart,
 }
 
 impl Reach {
     pub fn new(drives: Vec<PathBuf>, exclude: Exclude, own: Vec<PathBuf>) -> Self {
-        let autostart = crate::platform::autostart_folders().into_iter().flat_map(|f| resolved(&f).into_iter().chain([f])).collect();
-        Self { drives, exclude, own, autostart }
+        Self { drives, exclude, own, autostart: Autostart::find() }
     }
 
     pub fn drives(&self) -> Vec<PathBuf> {
@@ -616,7 +634,7 @@ impl Reach {
                  that the user left out of FolderAI's index, or holds FolderAI's own data."
             )
         };
-        if !self.allows(&path) || resolved(&path).is_some_and(|real| !self.allows(&real)) {
+        if !self.allows(&path) || paths::resolved(&path).is_some_and(|real| !self.allows(&real)) {
             return Err(refused());
         }
         Ok(path)
@@ -628,7 +646,7 @@ impl Reach {
     pub fn item(&self, text: &str) -> std::result::Result<PathBuf, String> {
         let path = self.path(text)?;
         let holds = |p: &Path| self.own.iter().any(|o| paths::is_within(o, p));
-        if holds(&path) || resolved(&path).is_some_and(|real| holds(&real)) {
+        if holds(&path) || paths::resolved(&path).is_some_and(|real| holds(&real)) {
             return Err(format!("FolderAI does not let agents change {}: it holds FolderAI's own data.", text.trim()));
         }
         Ok(path)
@@ -637,9 +655,7 @@ impl Reach {
     /// Refuses putting an item at `target` if it, or what it holds, would
     /// run when someone signs in.
     pub fn place(&self, target: &Path) -> std::result::Result<(), String> {
-        let starts = |t: &Path| self.autostart.iter().any(|a| paths::is_within(t, a) || paths::is_within(a, t));
-        let real = target.parent().and_then(resolved).zip(target.file_name()).map(|(dir, name)| dir.join(name));
-        if starts(target) || real.is_some_and(|real| starts(&real)) {
+        if self.autostart.holds(target) {
             return Err(format!("FolderAI does not let agents put items where they run when someone signs in: {}", target.display()));
         }
         Ok(())
@@ -675,21 +691,6 @@ impl Reach {
         self.place(&parent.join(name))?;
         Ok(parent)
     }
-}
-
-/// `C:\a` for `\\?\C:\a`. Other verbatim paths, such as a network share's,
-/// stay as they are, which is on no drive.
-fn without_verbatim(path: PathBuf) -> PathBuf {
-    let text = path.to_string_lossy();
-    match text.strip_prefix(r"\\?\") {
-        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
-        _ => path,
-    }
-}
-
-/// The path with links followed and short names made long, if it exists.
-fn resolved(path: &Path) -> Option<PathBuf> {
-    std::fs::canonicalize(paths::io(path)).ok().map(without_verbatim)
 }
 
 #[cfg(test)]
@@ -804,6 +805,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn contents_are_only_searched_if_the_user_lets_agents_read_them() {
+        let mut settings = Settings { search_contents: true, ..Settings::default() };
+        assert!(!settings.mcp.send_contents);
+        assert!(!search_options(&settings, "secret").unwrap().contents);
+        for query in ["content:secret", "ext:json !<a|content:\"b c\">"] {
+            assert!(search_options(&settings, query).is_err(), "{query}");
+        }
+        settings.mcp.send_contents = true;
+        assert!(search_options(&settings, "content:secret").unwrap().contents);
+    }
+
     fn parse(name: &str, arguments: Value) -> std::result::Result<Call, String> {
         Call::parse(name, &arguments)
     }
@@ -916,7 +929,7 @@ mod tests {
     /// Temporary folders can be named in 8.3 form, which reaching them
     /// resolves, and real drives never are.
     fn real(path: &Path) -> PathBuf {
-        without_verbatim(std::fs::canonicalize(path).unwrap())
+        paths::resolved(path).unwrap()
     }
 
     #[test]
@@ -1014,7 +1027,7 @@ mod tests {
         std::fs::write(root.join("Downloads").join("notes.txt"), "x").unwrap();
         let mut reach = Reach::new(vec![root.clone()], Exclude::default(), vec![]);
         let startup = programs.join("Startup");
-        reach.autostart = vec![startup.clone()];
+        reach.autostart = Autostart::of(vec![startup.clone()]);
         let text = |p: &Path| p.display().to_string();
         let notes = text(&root.join("Downloads").join("notes.txt"));
         assert!(reach.moving(std::slice::from_ref(&notes), &text(&programs)).is_ok());

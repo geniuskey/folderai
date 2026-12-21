@@ -17,6 +17,7 @@ mod windows;
 use folderai_core::agent::{self, Draft, Turn};
 use folderai_core::history::Change;
 use folderai_core::archive;
+use folderai_core::autostart::Autostart;
 use folderai_core::cloud;
 use folderai_core::git::{self, Repos};
 use folderai_core::network;
@@ -43,7 +44,7 @@ use folderai_core::scan_cache::{SavedScan, ScanCache};
 use folderai_core::trend::{self, Recorder, TrendStore};
 use folderai_core::scan_diff::Comparison;
 use folderai_core::scan_live;
-use folderai_core::search::{Options, Search, SearchSummary};
+use folderai_core::search::{Allow, Options, Search, SearchSummary};
 use folderai_core::semantic::{self, Semantic, SemanticStatus};
 use folderai_core::settings::{Favorite, Settings};
 use folderai_core::shell_menu::Target as MenuTarget;
@@ -87,8 +88,7 @@ struct Pending {
 }
 
 /// Asks the user in the window about the assistant's changes, unless the
-/// settings let them run right away. Anything that would go to the Recycle
-/// Bin, including originals moved from another drive, always asks.
+/// settings let them run right away. Some always ask.
 struct Asking<'a> {
     app: &'a App,
     job: u64,
@@ -96,8 +96,7 @@ struct Asking<'a> {
 
 impl agent::Gate for Asking<'_> {
     fn decide(&self, draft: &Draft, progress: &Progress) -> Result<Option<Vec<usize>>> {
-        let removes = draft.recycles_sources || draft.steps.iter().any(|step| step.op == agent::Op::Trash);
-        if lock(&self.app.settings).ai.auto_apply && !removes {
+        if lock(&self.app.settings).ai.auto_apply && !draft.must_ask(&Autostart::find()) {
             return Ok(Some((0..draft.steps.len()).collect()));
         }
         let mut waiting = lock(&self.app.approvals);
@@ -1098,7 +1097,8 @@ async fn search_start(
     text: String,
 ) -> Result<SearchSummary> {
     pool(app, move |app| {
-        let search = start_search(app, &roots, &text)?;
+        let options = Options::from(&*lock(&app.settings));
+        let search = start_search(app, &roots, &text, options, None)?;
         let summary = search.summary();
         lock(&app.searches).insert(summary.search, Arc::new(search));
         app.own(summary.search, &window);
@@ -1109,9 +1109,9 @@ async fn search_start(
 
 /// Starts a search as the search box does, with the items of its tags,
 /// recent items, documents found by meaning and what Git says changed.
-fn start_search(app: &App, roots: &[PathKey], text: &str) -> Result<Search> {
+/// Only items that `allow` takes are found, if it is given.
+fn start_search(app: &App, roots: &[PathKey], text: &str, options: Options, allow: Option<Allow>) -> Result<Search> {
     let settings = lock(&app.settings).clone();
-    let options = Options::from(&settings);
     // Asked first, as asking the model server can fail.
     let (mut about, mut notes) = (HashMap::new(), HashMap::new());
     for set in Query::parse(text).sets() {
@@ -1135,7 +1135,7 @@ fn start_search(app: &App, roots: &[PathKey], text: &str) -> Result<Search> {
         Set::About(subject) => about.get(subject).cloned().unwrap_or_default(),
         Set::Changed => roots.iter().flat_map(|root| app.git.changed(&root.0)).collect(),
     };
-    Ok(Search::start_with_sets(app.id(), roots, text, options, Some(&app.index), items)?.with_notes(notes))
+    Ok(Search::start_within(app.id(), roots, text, options, Some(&app.index), allow, items)?.with_notes(notes))
 }
 
 #[tauri::command]
@@ -2237,11 +2237,6 @@ fn preview_response(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     response
 }
 
-/// What a page drawn in a preview may load: pictures, styles and fonts from
-/// beside it, never scripts, forms or anything from the web.
-const PAGE_POLICY: &str = "sandbox; default-src 'none'; img-src preview: http://preview.localhost data:; \
-    style-src preview: http://preview.localhost 'unsafe-inline'; font-src preview: http://preview.localhost data:";
-
 /// An HTML file, and what it loads from its folder, as `/page/<file>/<rest>`:
 /// `<file>` is the page's path key in hex, and `<rest>` is a path beside it,
 /// so that the page's relative links work as they would on a site.
@@ -2252,16 +2247,18 @@ fn page_response(path: &str) -> Response<Vec<u8>> {
             .step_by(2)
             .map(|i| hex.get(i..i + 2).and_then(|b| u8::from_str_radix(b, 16).ok()))
             .collect::<Option<Vec<u8>>>()?;
-        Some((PathKey::decode(&String::from_utf8(bytes).ok()?).ok()?, rest))
+        Some((hex, PathKey::decode(&String::from_utf8(bytes).ok()?).ok()?, rest))
     });
-    let Some((page, rest)) = page else {
+    let Some((hex, page, rest)) = page else {
         *response.status_mut() = StatusCode::BAD_REQUEST;
         return response;
     };
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(PAGE_POLICY));
+    if let Ok(policy) = HeaderValue::from_str(&file_preview::page_policy(hex)) {
+        headers.insert(header::CONTENT_SECURITY_POLICY, policy);
+    }
     match file_preview::page_resource(&page.0, rest) {
         Ok((bytes, content_type)) => {
             headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));

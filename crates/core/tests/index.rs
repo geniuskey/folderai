@@ -323,6 +323,16 @@ fn searches_below_an_indexed_folder_are_answered_from_it() {
     assert_eq!(found("<one|three> file:"), ["one.txt", "three.md"]);
     assert_eq!(found(r"deep\ case:TXT"), ["two.TXT"]);
     assert_eq!(found("folder: !other"), ["a", "b", "deep"]);
+
+    let all = found("*.txt").len();
+    let allow: folderai_core::search::Allow = std::sync::Arc::new(|path| !path.ends_with("top.txt"));
+    let s = Search::start_within(1, &[PathKey(root.clone())], "*.txt", options, Some(&index), Some(allow), |_| Vec::new()).unwrap();
+    let end = Instant::now() + LONG;
+    while s.summary().running {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(s.summary().found, all - 1);
 }
 
 #[test]

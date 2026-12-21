@@ -366,7 +366,7 @@ saveRecipe: "정리 요청 저장", savedRecipes: "저장한 정리 요청", sav
   agentExample3: "이 폴더에 맞는 새 폴더 구조를 제안해줘", agentExample4: "사진을 연도와 월별 폴더로 옮겨줘",
   agentPrompt: "어떻게 정리할지 입력하세요", agentNoFolder: "폴더를 열면 요청할 수 있습니다.", agentSend: "보내기", agentQueue: "이어서 보내기",
   agentQueued: "작업이 끝나면 보낼 요청",
-  agentAsk: "변경 전에 확인", agentAuto: "변경 자동 적용", agentModeHelp: "자동 적용을 켜면 묻지 않고 변경합니다. 휴지통으로 보내는 일은 항상 먼저 확인합니다.",
+  agentAsk: "변경 전에 확인", agentAuto: "변경 자동 적용", agentModeHelp: "자동 적용을 켜면 묻지 않고 변경합니다. 휴지통으로 보내거나 로그인할 때 실행되는 폴더로 옮기는 일은 항상 먼저 확인합니다.",
   agentAutoOn: "이제 변경을 묻지 않고 적용합니다. 휴지통으로 보내는 일은 계속 확인합니다.", agentAutoOff: "이제 변경하기 전에 확인합니다.",
   agentDropHint: "파일이나 폴더를 여기로 끌어 놓으면 그 항목만 변경합니다.", agentDetach: "{0} 제외",
   agentWholeFolder: "대상: 현재 폴더 전체", agentOnlySelected: "선택한 항목 {0}개만 변경",

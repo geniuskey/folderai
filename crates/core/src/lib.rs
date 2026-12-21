@@ -4,6 +4,7 @@
 pub mod actions;
 pub mod agent;
 pub mod archive;
+pub mod autostart;
 pub mod cleanup;
 pub mod cloud;
 pub mod complete;

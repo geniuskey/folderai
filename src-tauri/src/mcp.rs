@@ -13,6 +13,7 @@ use folderai_core::nlsearch::Day;
 use folderai_core::ops::{self, Mode, OnConflict, Report};
 use folderai_core::progress::Progress;
 use folderai_core::scan::{Kind, Scan, Status};
+use folderai_core::search::Allow;
 use folderai_core::settings::Settings;
 use folderai_core::{details, diagnose, index, lock, paths, preview, scan_live, semantic, trend, Error, PathKey};
 use serde::Serialize;
@@ -117,7 +118,7 @@ fn answer(handle: &AppHandle, ask: Ask) -> Answer {
             return Err("The user has not let agents change files. They can allow it in FolderAI: Settings > AI > External agents (MCP).".into());
         }
         let own = app.mcp.own.clone();
-        let reach = Reach::new(index::fixed_drives(), index_rules(&settings), own);
+        let reach = Arc::new(Reach::new(index::fixed_drives(), index_rules(&settings), own));
         run(&app, &settings, &reach, call)
     });
     let activity = Activity { at: now_ms(), tool: name, args: mcp::brief(&arguments), ok: result.is_ok(), error: result.as_ref().err().cloned() };
@@ -195,7 +196,7 @@ fn wait_for(wait: Duration, done: impl Fn() -> bool) -> bool {
     true
 }
 
-fn run(app: &App, settings: &Settings, reach: &Reach, call: Call) -> Answer {
+fn run(app: &App, settings: &Settings, reach: &Arc<Reach>, call: Call) -> Answer {
     match call {
         Call::Search { query, scope, sort, limit, offset } => {
             let roots = match scope {
@@ -203,7 +204,11 @@ fn run(app: &App, settings: &Settings, reach: &Reach, call: Call) -> Answer {
                 None => reach.drives(),
             };
             let roots: Vec<PathKey> = roots.into_iter().map(PathKey).collect();
-            let search = start_search(app, &roots, &query).map_err(said)?;
+            let options = mcp::search_options(settings, &query)?;
+            // Left out while searching, so that not even their number shows.
+            let within = Arc::clone(reach);
+            let allow: Allow = Arc::new(move |path| within.allows(path));
+            let search = start_search(app, &roots, &query, options, Some(allow)).map_err(said)?;
             let complete = wait_for(SEARCH_WAIT, || !search.summary().running) && !search.summary().truncated;
             search.cancel();
             let (by, desc) = match sort {

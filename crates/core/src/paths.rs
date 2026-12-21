@@ -211,6 +211,21 @@ pub fn is_within(path: &Path, base: &Path) -> bool {
     base.components().all(|b| p.next().is_some_and(|c| same_name(c.as_os_str(), b.as_os_str())))
 }
 
+/// `C:\a` for `\\?\C:\a`. Other verbatim paths, such as a network share's,
+/// stay as they are, which is on no drive.
+fn without_verbatim(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path,
+    }
+}
+
+/// The path with links followed and short names made long, if it exists.
+pub(crate) fn resolved(path: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(io(path)).ok().map(without_verbatim)
+}
+
 /// Where `path` is once `from` has become `to`.
 pub fn rebase(path: &Path, from: &Path, to: &Path) -> PathBuf {
     if !is_within(path, from) {

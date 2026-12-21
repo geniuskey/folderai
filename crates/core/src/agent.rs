@@ -10,6 +10,7 @@
 //! model is told what was done, and goes on. Nothing is ever replaced, and
 //! everything can be undone.
 
+use crate::autostart::Autostart;
 use crate::history::Change;
 use crate::listing::{natural, Shown};
 use crate::ops::{self, Failure, Report, Stamp};
@@ -192,6 +193,15 @@ pub struct Draft {
     pub steps: Vec<Step>,
     pub new_folders: Vec<String>,
     pub recycles_sources: bool,
+}
+
+impl Draft {
+    /// Whether the user is asked even when changes apply by themselves: when
+    /// something goes to the Recycle Bin, including originals moved from
+    /// another drive, or to where it would run at sign-in.
+    pub fn must_ask(&self, autostart: &Autostart) -> bool {
+        self.recycles_sources || self.steps.iter().any(|s| s.op == Op::Trash || autostart.holds(&s.target))
+    }
 }
 
 /// Changes that the user decided on while the request ran.
@@ -2751,6 +2761,24 @@ mod tests {
         let mut view = View::new(&req, &progress).unwrap();
         view.context().unwrap();
         view.draft(changes.as_array().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn some_changes_always_ask() {
+        let tmp = folder(&["Downloads/setup.exe", "old.txt", "Programs/Games/a.txt"]);
+        let root = tmp.path();
+        let autostart = Autostart::of(vec![root.join("Programs").join("Startup")]);
+        let asks = |changes: Value| {
+            let (draft, rejected) = drafted(root, &[], changes);
+            assert!(!draft.steps.is_empty() && rejected.is_empty(), "{draft:?} {rejected:?}");
+            draft.must_ask(&autostart)
+        };
+        let to = |item: &str, folder: &str| json!([{ "op": "move", "items": [item], "folder": folder, "name": "" }]);
+        assert!(asks(to("Downloads/setup.exe", "Programs/Startup")));
+        assert!(asks(to("Downloads/setup.exe", "Programs/Startup/new")));
+        assert!(asks(json!([{ "op": "trash", "items": ["old.txt"], "folder": "", "name": "" }])));
+        assert!(!asks(to("Downloads/setup.exe", "Programs/Games")));
+        assert!(!asks(to("Downloads/setup.exe", "Startup")));
     }
 
     /// Each as `from > to`, with `/` on all systems.

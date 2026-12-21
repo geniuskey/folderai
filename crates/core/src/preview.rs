@@ -244,6 +244,15 @@ fn page_type(ext: &str, head: &[u8]) -> Option<&'static str> {
 /// Pages and what they load are read whole, up to this size.
 const PAGE_LIMIT: u64 = 64 << 20;
 
+/// What a page drawn in a preview may load: pictures, styles and fonts from
+/// beside it, never scripts, forms or anything from the web.
+/// Anything else here could be any file, also one on a server that Windows
+/// would then sign in to. `file` is the page's part of the URL, in hex.
+pub fn page_policy(file: &str) -> String {
+    let beside = format!("preview://localhost/page/{file}/ http://preview.localhost/page/{file}/");
+    format!("sandbox; default-src 'none'; img-src {beside} data:; style-src {beside} 'unsafe-inline'; font-src {beside} data:")
+}
+
 /// A file that the page `page` reaches as `rest`, the URL path beside it, and
 /// its type. Only within the page's folder: `..` and absolute paths are refused.
 pub fn page_resource(page: &Path, rest: &str) -> Result<(Vec<u8>, &'static str)> {
@@ -450,5 +459,13 @@ mod tests {
         assert_eq!(Media::Video.content_type("webm", b""), "video/webm");
         assert_eq!(Media::Audio.content_type("flac", b""), "audio/flac");
         assert_eq!(Media::parse("text"), None);
+    }
+
+    #[test]
+    fn a_page_only_loads_what_is_beside_it() {
+        let policy = page_policy("433a5c61");
+        let mut sources = policy.split([' ', ';']).filter(|s| s.contains("preview"));
+        assert!(sources.clone().count() == 6 && sources.all(|s| s.ends_with("://localhost/page/433a5c61/") || s.ends_with("://preview.localhost/page/433a5c61/")), "{policy}");
+        assert!(policy.starts_with("sandbox; default-src 'none';"));
     }
 }
