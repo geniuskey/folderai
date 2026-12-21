@@ -91,6 +91,8 @@ type Spot = { top: number; left: number; index: number };
 type Drawn = { here: string; rowsFor: number | undefined; look: string; spots: Map<PathKey, Spot>; scrolled: { x: number; y: number } };
 /** How long a folder's items may take to come and still be shown coming, in milliseconds. */
 const ARRIVAL_WAIT = 800;
+/** A folder left sooner than this after it was come to is gone through in a hurry, and the next one shown at once. */
+const HURRIED = 250;
 /** Space between the edge of the list and its items, as in the stylesheet. */
 const MARGIN = { grid: { x: 0, y: 8 }, rows: { x: 8, y: 0 } };
 /** A row's padding and border, around its columns. */
@@ -221,6 +223,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
   useEffect(() => () => {
     clearTimeout(renameTimer.current);
     clearTimeout(hoverTimer.current);
+    clearTimeout(arrivalTimer.current);
   }, []);
 
   // A folder's items fade in as it is shown. They come a moment after its
@@ -233,24 +236,44 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
   const taken = useRef(new Map<PathKey, Leaving>());
   const went = useRef({ path: tab.path, query: tab.query });
   const arriving = useRef<{ way: Way; from: PathKey; since: number } | null>(null);
+  /** When the folder shown was last changed, and the fade it came in with. */
+  const lastMove = useRef(-Infinity);
+  const fading = useRef<Animation | null>(null);
+  const arrivalTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useLayoutEffect(() => {
+    const el = box.current!;
     const before = went.current;
     const now = performance.now();
+    // Until its items come, the list is kept out of sight rather than showing
+    // rows still to come that would vanish again as the items fade in.
+    const reveal = () => {
+      clearTimeout(arrivalTimer.current);
+      el.style.opacity = "";
+    };
     if (before.path !== tab.path || before.query !== tab.query) {
       arriving.current = null;
-      if (!tab.query && !before.query && animates()) {
+      fading.current?.cancel();
+      fading.current = null;
+      reveal();
+      const hurried = now - lastMove.current < HURRIED;
+      lastMove.current = now;
+      if (!tab.query && !before.query && !hurried && animates()) {
         arriving.current = { way: wayBetween(before.path, tab.path), from: before.path, since: now };
+        el.style.opacity = "0";
+        // Too late, it would only hold up what is already late.
+        arrivalTimer.current = setTimeout(() => {
+          arriving.current = null;
+          el.style.opacity = "";
+        }, ARRIVAL_WAIT);
       }
     }
     const come = arriving.current;
     if (come && (tab.error || (listing !== null && (total === 0 || loadedFor.current === listing)))) {
       arriving.current = null;
-      // Too late, it would only hold up what is already late.
-      if (now - come.since < ARRIVAL_WAIT) {
-        const left = come.way === "out" && rowAt(tab.cursor)?.path === come.from ? iconIn(document.getElementById(rowId(tab.cursor))) : null;
-        showFolder(box.current!);
-        shutFolder(left);
-      }
+      reveal();
+      const left = come.way === "out" && rowAt(tab.cursor)?.path === come.from ? iconIn(document.getElementById(rowId(tab.cursor))) : null;
+      fading.current = showFolder(el);
+      shutFolder(left);
     }
     went.current = { path: tab.path, query: tab.query };
   });

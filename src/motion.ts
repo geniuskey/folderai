@@ -115,9 +115,9 @@ export function shutFolder(icon: Element | null) {
 }
 
 /** The items of a folder just shown fade in, without moving or growing. */
-export function showFolder(list: HTMLElement) {
-  if (!animates() || !seen(list.getBoundingClientRect())) return;
-  list.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "ease-out" });
+export function showFolder(list: HTMLElement): Animation | null {
+  if (!animates() || !seen(list.getBoundingClientRect())) return null;
+  return list.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "ease-out" });
 }
 
 // ---- An item flying over to the preview
