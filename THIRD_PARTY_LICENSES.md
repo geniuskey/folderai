@@ -10,20 +10,20 @@ and Tauri's NSIS plugin (MIT or Apache-2.0). It uses the Microsoft Edge WebView2
 
 | Package | Version | License | Type | Source |
 |---|---|---|---|---|
-| @preact/signals | 2.11.4 | MIT | npm | https://github.com/preactjs/signals |
-| @preact/signals-core | 1.14.5 | MIT | npm | https://github.com/preactjs/signals |
+| @preact/signals | 2.12.0 | MIT | npm | https://github.com/preactjs/signals |
+| @preact/signals-core | 1.15.0 | MIT | npm | https://github.com/preactjs/signals |
 | @tauri-apps/api | 2.13.0 | Apache-2.0 OR MIT | npm | https://github.com/tauri-apps/tauri.git |
 | argparse | 3.0.4 | PSF-2.0 | npm | nodeca/argparse |
 | diff | 9.0.0 | BSD-3-Clause | npm | https://github.com/kpdecker/jsdiff.git |
 | entities | 8.1.0 | BSD-2-Clause | npm | https://github.com/fb55/entities.git |
-| highlight.js | 11.12.0 | BSD-3-Clause | npm | git://github.com/highlightjs/highlight.js.git |
-| linkify-it | 6.1.1 | MIT | npm | https://github.com/markdown-it/linkify-it.git |
-| markdown-it | 15.0.3 | MIT | npm | markdown-it/markdown-it |
+| highlight.js | 11.13.0 | BSD-3-Clause | npm | git://github.com/highlightjs/highlight.js.git |
+| linkify-it | 6.1.2 | MIT | npm | https://github.com/markdown-it/linkify-it.git |
+| markdown-it | 15.1.1 | MIT | npm | markdown-it/markdown-it |
 | mdurl | 2.1.0 | MIT | npm | https://github.com/markdown-it/mdurl.git |
 | monaco-editor | 0.52.2 | MIT | npm | https://github.com/microsoft/monaco-editor |
 | pdfjs-dist | 6.5.438 | Apache-2.0 | npm | https://github.com/mozilla/pdf.js.git |
 | postal-mime | 4.2.1 | MIT-0 | npm | https://github.com/postalsys/postal-mime.git |
-| preact | 11.2.0 | MIT | npm | https://github.com/preactjs/preact.git |
+| preact | 11.3.0 | MIT | npm | https://github.com/preactjs/preact.git |
 | punycode.js | 2.3.1 | MIT | npm | https://github.com/mathiasbynens/punycode.js.git |
 | temml | 0.14.1 | MIT | npm | https://github.com/ronkok/Temml.git |
 | uc.micro | 3.0.0 | MIT | npm | markdown-it/uc.micro |
@@ -164,7 +164,7 @@ and Tauri's NSIS plugin (MIT or Apache-2.0). It uses the Microsoft Edge WebView2
 | postscript | 0.14.1 | Apache-2.0/MIT | Rust | https://github.com/bodoni/postscript |
 | potential_utf | 0.1.6 | Unicode-3.0 | Rust | https://github.com/unicode-org/icu4x |
 | powerfmt | 0.2.1 | MIT OR Apache-2.0 | Rust | https://github.com/jhpratt/powerfmt |
-| ppmd-rust | 1.5.2 | CC0-1.0 OR MIT-0 | Rust | https://github.com/hasenbanck/ppmd-rust |
+| ppmd-rust | 1.6.0 | CC0-1.0 OR MIT-0 | Rust | https://github.com/hasenbanck/ppmd-rust |
 | quick-xml | 0.42.0 | MIT | Rust | https://github.com/tafia/quick-xml |
 | rand | 0.10.4 | MIT OR Apache-2.0 | Rust | https://github.com/rust-random/rand |
 | rand_core | 0.10.1 | MIT OR Apache-2.0 | Rust | https://github.com/rust-random/rand_core |
@@ -189,7 +189,7 @@ and Tauri's NSIS plugin (MIT or Apache-2.0). It uses the Microsoft Edge WebView2
 | serde_with | 3.25.0 | MIT OR Apache-2.0 | Rust | https://github.com/jonasbb/serde_with/ |
 | serde-untagged | 0.1.9 | MIT OR Apache-2.0 | Rust | https://github.com/dtolnay/serde-untagged |
 | serialize-to-javascript | 0.1.2 | MIT OR Apache-2.0 | Rust | https://github.com/chippers/serialize-to-javascript |
-| sevenz-rust2 | 0.27.0 | Apache-2.0 | Rust | https://github.com/hasenbanck/sevenz-rust |
+| sevenz-rust2 | 0.28.0 | Apache-2.0 | Rust | https://github.com/hasenbanck/sevenz-rust |
 | sha2 | 0.10.9 | MIT OR Apache-2.0 | Rust | https://github.com/RustCrypto/hashes |
 | sha2 | 0.11.2 | MIT OR Apache-2.0 | Rust | https://github.com/RustCrypto/hashes |
 | simd-adler32 | 0.3.10 | MIT | Rust | https://github.com/mcountryman/simd-adler32 |
@@ -299,7 +299,7 @@ These packages declare the license shown above but do not include its text in th
 
 ## License texts
 
-### @preact/signals 2.11.4, @preact/signals-core 1.14.5
+### @preact/signals 2.12.0, @preact/signals-core 1.15.0
 
 ~~~text
 The MIT License (MIT)
@@ -634,7 +634,7 @@ THIS IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRE
 EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ~~~
 
-### highlight.js 11.12.0
+### highlight.js 11.13.0
 
 ~~~text
 BSD 3-Clause License
@@ -668,7 +668,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ~~~
 
-### linkify-it 6.1.1
+### linkify-it 6.1.2
 
 ~~~text
 Copyright (c) 2015 Vitaly Puzrin.
@@ -695,7 +695,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 ~~~
 
-### markdown-it 15.0.3
+### markdown-it 15.1.1
 
 ~~~text
 Copyright (c) 2014 Vitaly Puzrin, Alex Kocharin.
@@ -2226,7 +2226,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~
 
-### preact 11.2.0
+### preact 11.3.0
 
 ~~~text
 The MIT License (MIT)
@@ -2554,7 +2554,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ~~~
 
-### aes 0.8.4, aes 0.9.4, ahash 0.8.17, base64 0.23.1, bitflags 2.13.2, block-buffer 0.10.4, block-buffer 0.12.1, block-padding 0.3.3, block-padding 0.4.2, bzip2 0.6.1, cbc 0.1.2, cbc 0.2.1, cff-parser 0.2.0, cfg-if 1.0.5, chacha20 0.10.2, cipher 0.4.4, cipher 0.5.2, const-oid 0.10.3, core_detect 1.0.0, cpubits 0.1.1, cpufeatures 0.2.17, cpufeatures 0.3.1, crossbeam-channel 0.5.17, crossbeam-utils 0.8.23, crypto-common 0.1.7, crypto-common 0.2.2, digest 0.10.7, digest 0.11.3, encoding_rs 0.8.44, encoding_rs_io 0.1.8, equivalent 1.0.3, euclid 0.20.14, fastrand 2.5.0, flate2 1.1.11, fnv 1.0.7, form_urlencoded 1.2.3, glob 0.3.4, global-hotkey 0.8.0, hashbrown 0.17.2, hashlink 0.12.3, httparse 1.10.1, hybrid-array 0.4.15, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.14.2, inout 0.1.4, inout 0.2.6, jpeg-encoder 0.7.1, keyboard-types 0.7.0, keyboard-types 0.8.3, lock_api 0.4.14, log 0.4.35, lzma-rust2 0.26.0, md-5 0.10.6, mime 0.3.18, muda 0.22.0, num-bigint 0.5.1, num-integer 0.1.47, num-traits 0.2.19, once_cell 1.21.4, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, png 0.18.1, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, rustls 0.23.46, scopeguard 1.2.0, serde_with 3.25.0, serialize-to-javascript 0.1.2, sevenz-rust2 0.27.0, sha2 0.10.9, sha2 0.11.2, siphasher 1.0.4, smallvec 1.16.6, socket2 0.6.5, stable_deref_trait 1.2.1, tempfile 3.27.0, tinyvec 1.13.3, tray-icon 0.27.0, ttf-parser 0.25.1, unicode-bidi 0.3.18, unicode-normalization 0.1.26, unicode-properties 0.1.5, unicode-segmentation 1.13.3, ureq 3.5.2, ureq-proto 0.7.1, url 2.5.9, utf_types 1.0.0, utf16_iter 1.1.0, utf8_iter 1.1.0, uuid 1.29.3, weezl 0.1.12, window-vibrancy 0.8.1, write16 1.0.0, wry 0.58.2, zeroize 1.9.2
+### aes 0.8.4, aes 0.9.4, ahash 0.8.17, base64 0.23.1, bitflags 2.13.2, block-buffer 0.10.4, block-buffer 0.12.1, block-padding 0.3.3, block-padding 0.4.2, bzip2 0.6.1, cbc 0.1.2, cbc 0.2.1, cff-parser 0.2.0, cfg-if 1.0.5, chacha20 0.10.2, cipher 0.4.4, cipher 0.5.2, const-oid 0.10.3, core_detect 1.0.0, cpubits 0.1.1, cpufeatures 0.2.17, cpufeatures 0.3.1, crossbeam-channel 0.5.17, crossbeam-utils 0.8.23, crypto-common 0.1.7, crypto-common 0.2.2, digest 0.10.7, digest 0.11.3, encoding_rs 0.8.44, encoding_rs_io 0.1.8, equivalent 1.0.3, euclid 0.20.14, fastrand 2.5.0, flate2 1.1.11, fnv 1.0.7, form_urlencoded 1.2.3, glob 0.3.4, global-hotkey 0.8.0, hashbrown 0.17.2, hashlink 0.12.3, httparse 1.10.1, hybrid-array 0.4.15, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.14.2, inout 0.1.4, inout 0.2.6, jpeg-encoder 0.7.1, keyboard-types 0.7.0, keyboard-types 0.8.3, lock_api 0.4.14, log 0.4.35, lzma-rust2 0.26.0, md-5 0.10.6, mime 0.3.18, muda 0.22.0, num-bigint 0.5.1, num-integer 0.1.47, num-traits 0.2.19, once_cell 1.21.4, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, png 0.18.1, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, rustls 0.23.46, scopeguard 1.2.0, serde_with 3.25.0, serialize-to-javascript 0.1.2, sevenz-rust2 0.28.0, sha2 0.10.9, sha2 0.11.2, siphasher 1.0.4, smallvec 1.16.6, socket2 0.6.5, stable_deref_trait 1.2.1, tempfile 3.27.0, tinyvec 1.13.3, tray-icon 0.27.0, ttf-parser 0.25.1, unicode-bidi 0.3.18, unicode-normalization 0.1.26, unicode-properties 0.1.5, unicode-segmentation 1.13.3, ureq 3.5.2, ureq-proto 0.7.1, url 2.5.9, utf_types 1.0.0, utf16_iter 1.1.0, utf8_iter 1.1.0, uuid 1.29.3, weezl 0.1.12, window-vibrancy 0.8.1, write16 1.0.0, wry 0.58.2, zeroize 1.9.2
 
 ~~~text
 Apache License
@@ -8954,7 +8954,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~
 
-### ppmd-rust 1.5.2
+### ppmd-rust 1.6.0
 
 ~~~text
 CC0 1.0 Universal
@@ -9078,7 +9078,7 @@ party to this document and has no duty or obligation with respect to
 this CC0 or use of the Work.
 ~~~
 
-### ppmd-rust 1.5.2
+### ppmd-rust 1.6.0
 
 ~~~text
 MIT No Attribution

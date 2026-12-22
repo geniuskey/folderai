@@ -15,24 +15,24 @@
     "msix": "node scripts/msix.mjs"
   },
   "dependencies": {
-    "@preact/signals": "^2.11.4",
+    "@preact/signals": "^2.12.0",
     "@tauri-apps/api": "^2.13.0",
     "diff": "^9.0.0",
-    "highlight.js": "^11.12.0",
-    "markdown-it": "^15.0.3",
+    "highlight.js": "^11.13.0",
+    "markdown-it": "^15.1.1",
     "monaco-editor": "0.52.2",
     "pdfjs-dist": "6.5.438",
     "postal-mime": "^4.2.1",
-    "preact": "^11.2.0",
+    "preact": "^11.3.0",
     "temml": "^0.14.1"
   },
   "devDependencies": {
     "@preact/preset-vite": "^2.10.6",
-    "@tauri-apps/cli": "^2.13.0",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/markdown-it": "^14.2.0",
-    "playwright-core": "^1.65.1",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2"
   },
   "packageManager": "pnpm@12.6.0"
