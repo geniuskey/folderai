@@ -1,0 +1,68 @@
+name: winget
+# Makes the winget manifests of a published release, and installs FolderAI with
+# them as winget would. The manifests are kept as an artifact, to be sent to
+# microsoft/winget-pkgs by hand.
+on:
+  push:
+    branches: [main]
+    paths: [scripts/winget.mjs, .github/workflows/winget.yml]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Released version, such as 0.5.13 (the current one if empty)
+        required: false
+permissions:
+  contents: read
+jobs:
+  manifests:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - id: make
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          $dir = node scripts/winget.mjs $env:VERSION
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "dir=$dir" >> $env:GITHUB_OUTPUT
+          Get-ChildItem $dir | ForEach-Object { "--- $($_.Name)"; Get-Content $_ -Encoding utf8 }
+      - name: Validate
+        shell: pwsh
+        env:
+          DIR: ${{ steps.make.outputs.dir }}
+        run: |
+          winget --version
+          winget validate --manifest $env:DIR --disable-interactivity
+          exit $LASTEXITCODE
+      - name: Install, compare with what Windows lists, and uninstall
+        shell: pwsh
+        env:
+          DIR: ${{ steps.make.outputs.dir }}
+        run: |
+          winget settings --enable LocalManifestFiles
+          winget install --manifest $env:DIR --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $app = Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FolderAI
+          $app | Format-List DisplayName, DisplayVersion, Publisher, InstallLocation
+          $version = Split-Path $env:DIR -Leaf
+          if ($app.DisplayName -ne 'FolderAI' -or $app.DisplayVersion -ne $version -or $app.Publisher -ne 'Euiyun') {
+            throw 'Windows lists the app differently from the manifests.'
+          }
+          $exe = Join-Path $app.InstallLocation.Trim('"') folderai.exe
+          if (-not (Test-Path $exe)) { throw "$exe is missing." }
+          winget uninstall --manifest $env:DIR --silent --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # The uninstaller goes on in a copy of itself.
+          foreach ($i in 1..30) { if (-not (Test-Path $exe)) { exit 0 }; Start-Sleep 1 }
+          throw "$exe is still there."
+      - uses: actions/upload-artifact@v7
+        with:
+          name: winget-manifests
+          path: target/winget/
+          if-no-files-found: error
+          retention-days: 14
