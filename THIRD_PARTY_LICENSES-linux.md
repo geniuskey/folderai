@@ -253,7 +253,7 @@ It uses WebKitGTK and GTK, which the system or the Flatpak runtime provides.
 | semver | 1.0.28 | MIT OR Apache-2.0 | Rust | https://github.com/dtolnay/semver |
 | serde | 1.0.229 | MIT OR Apache-2.0 | Rust | https://github.com/serde-rs/serde |
 | serde_core | 1.0.229 | MIT OR Apache-2.0 | Rust | https://github.com/serde-rs/serde |
-| serde_json | 1.0.154 | MIT OR Apache-2.0 | Rust | https://github.com/serde-rs/json |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | Rust | https://github.com/serde-rs/json |
 | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | Rust | https://github.com/toml-rs/toml |
 | serde_with | 3.25.0 | MIT OR Apache-2.0 | Rust | https://github.com/jonasbb/serde_with/ |
 | serde-untagged | 0.1.9 | MIT OR Apache-2.0 | Rust | https://github.com/dtolnay/serde-untagged |
@@ -422,7 +422,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~
 
-### @tauri-apps/api 2.13.0, pdfjs-dist 6.5.438, anyhow 1.0.105, constant_time_eq 0.6.2, erased-serde 0.4.11, fdeflate 0.3.7, field-offset 0.3.6, half 2.7.1, itoa 1.0.19, libc 0.2.191, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-conv 0.2.2, pin-project-lite 0.2.18, proc-macro2 1.0.107, quote 1.0.47, raw-window-handle 0.6.2, ryu 1.0.23, semver 1.0.28, serde 1.0.229, serde_core 1.0.229, serde_json 1.0.154, serde-untagged 0.1.9, simdutf8 0.1.5, syn 3.0.10, tauri 2.13.0, tauri-plugin-global-shortcut 2.4.1, tauri-plugin-notification 2.8.1, tauri-plugin-single-instance 2.5.5, tauri-runtime 2.13.0, tauri-runtime-wry 2.13.0, tauri-utils 2.11.0, thiserror 2.0.21, time 0.3.55, time-core 0.1.9, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, utf8-zero 0.8.1
+### @tauri-apps/api 2.13.0, pdfjs-dist 6.5.438, anyhow 1.0.105, constant_time_eq 0.6.2, erased-serde 0.4.11, fdeflate 0.3.7, field-offset 0.3.6, half 2.7.1, itoa 1.0.19, libc 0.2.191, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-conv 0.2.2, pin-project-lite 0.2.18, proc-macro2 1.0.107, quote 1.0.47, raw-window-handle 0.6.2, ryu 1.0.23, semver 1.0.28, serde 1.0.229, serde_core 1.0.229, serde_json 1.0.157, serde-untagged 0.1.9, simdutf8 0.1.5, syn 3.0.10, tauri 2.13.0, tauri-plugin-global-shortcut 2.4.1, tauri-plugin-notification 2.8.1, tauri-plugin-single-instance 2.5.5, tauri-runtime 2.13.0, tauri-runtime-wry 2.13.0, tauri-utils 2.11.0, thiserror 2.0.21, time 0.3.55, time-core 0.1.9, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, utf8-zero 0.8.1
 
 ~~~text
 Apache License
@@ -2597,7 +2597,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ~~~
 
-### adler2 2.0.1, anyhow 1.0.105, async-channel 2.5.0, async-executor 1.14.1, async-io 2.6.0, async-lock 3.5.0, async-process 2.5.0, async-signal 0.2.14, async-task 4.7.1, atk 0.19.0, atk-sys 0.19.0, atomic-waker 1.1.2, blocking 1.7.0, cairo-rs 0.22.11, cairo-sys-rs 0.22.9, concurrent-queue 2.5.0, ctor 1.0.14, endi 1.1.1, erased-serde 0.4.11, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, futures-lite 2.6.1, gdk 0.19.0, gdk-pixbuf 0.22.11, gdk-pixbuf-sys 0.22.9, gdk-sys 0.19.0, gdkwayland-sys 0.19.0, gdkx11 0.19.0, gdkx11-sys 0.19.0, gio 0.22.11, gio-sys 0.22.11, glib 0.22.11, glib-sys 0.22.11, gobject-sys 0.22.9, gtk 0.19.0, gtk-sys 0.19.0, itoa 1.0.19, linux-raw-sys 0.12.1, once_cell 1.21.4, ordered-stream 0.2.0, pango 0.22.9, pango-sys 0.22.11, parking 2.2.1, pin-project-lite 0.2.18, piper 0.2.5, polling 3.11.0, proc-macro2 1.0.107, quote 1.0.47, rustix 1.1.6, semver 1.0.28, serde 1.0.229, serde_core 1.0.229, serde_json 1.0.154, serde-untagged 0.1.9, siphasher 1.0.4, syn 3.0.10, thiserror 2.0.21, tinyvec 1.13.3, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, utf8-zero 0.8.1, winnow 1.0.5, x11 2.21.0, x11-dl 2.21.0, zmij 1.0.23, zvariant_utils 4.2.0
+### adler2 2.0.1, anyhow 1.0.105, async-channel 2.5.0, async-executor 1.14.1, async-io 2.6.0, async-lock 3.5.0, async-process 2.5.0, async-signal 0.2.14, async-task 4.7.1, atk 0.19.0, atk-sys 0.19.0, atomic-waker 1.1.2, blocking 1.7.0, cairo-rs 0.22.11, cairo-sys-rs 0.22.9, concurrent-queue 2.5.0, ctor 1.0.14, endi 1.1.1, erased-serde 0.4.11, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, futures-lite 2.6.1, gdk 0.19.0, gdk-pixbuf 0.22.11, gdk-pixbuf-sys 0.22.9, gdk-sys 0.19.0, gdkwayland-sys 0.19.0, gdkx11 0.19.0, gdkx11-sys 0.19.0, gio 0.22.11, gio-sys 0.22.11, glib 0.22.11, glib-sys 0.22.11, gobject-sys 0.22.9, gtk 0.19.0, gtk-sys 0.19.0, itoa 1.0.19, linux-raw-sys 0.12.1, once_cell 1.21.4, ordered-stream 0.2.0, pango 0.22.9, pango-sys 0.22.11, parking 2.2.1, pin-project-lite 0.2.18, piper 0.2.5, polling 3.11.0, proc-macro2 1.0.107, quote 1.0.47, rustix 1.1.6, semver 1.0.28, serde 1.0.229, serde_core 1.0.229, serde_json 1.0.157, serde-untagged 0.1.9, siphasher 1.0.4, syn 3.0.10, thiserror 2.0.21, tinyvec 1.13.3, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, utf8-zero 0.8.1, winnow 1.0.5, x11 2.21.0, x11-dl 2.21.0, zmij 1.0.23, zvariant_utils 4.2.0
 
 ~~~text
 Permission is hereby granted, free of charge, to any

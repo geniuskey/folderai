@@ -183,7 +183,7 @@ and Tauri's NSIS plugin (MIT or Apache-2.0). It uses the Microsoft Edge WebView2
 | semver | 1.0.28 | MIT OR Apache-2.0 | Rust | https://github.com/dtolnay/semver |
 | serde | 1.0.229 | MIT OR Apache-2.0 | Rust | https://github.com/serde-rs/serde |
 | serde_core | 1.0.229 | MIT OR Apache-2.0 | Rust | https://github.com/serde-rs/serde |
-| serde_json | 1.0.154 | MIT OR Apache-2.0 | Rust | https://github.com/serde-rs/json |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | Rust | https://github.com/serde-rs/json |
 | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | Rust | https://github.com/toml-rs/toml |
 | serde_with | 3.25.0 | MIT OR Apache-2.0 | Rust | https://github.com/jonasbb/serde_with/ |
 | serde-untagged | 0.1.9 | MIT OR Apache-2.0 | Rust | https://github.com/dtolnay/serde-untagged |
@@ -324,7 +324,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~
 
-### @tauri-apps/api 2.13.0, pdfjs-dist 6.5.438, anyhow 1.0.105, constant_time_eq 0.6.2, erased-serde 0.4.11, fdeflate 0.3.7, half 2.7.1, itoa 1.0.19, libc 0.2.191, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-conv 0.2.2, pin-project-lite 0.2.18, raw-window-handle 0.6.2, ryu 1.0.23, semver 1.0.28, serde 1.0.229, serde_core 1.0.229, serde_json 1.0.154, serde-untagged 0.1.9, simdutf8 0.1.5, tauri 2.13.0, tauri-plugin-global-shortcut 2.4.1, tauri-plugin-notification 2.8.1, tauri-plugin-single-instance 2.5.5, tauri-runtime 2.13.0, tauri-runtime-wry 2.13.0, tauri-utils 2.11.0, tauri-winrt-notification 0.8.1, thiserror 2.0.21, time 0.3.55, time-core 0.1.9, typed-path 0.13.0, typeid 1.0.3, utf8-zero 0.8.1
+### @tauri-apps/api 2.13.0, pdfjs-dist 6.5.438, anyhow 1.0.105, constant_time_eq 0.6.2, erased-serde 0.4.11, fdeflate 0.3.7, half 2.7.1, itoa 1.0.19, libc 0.2.191, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-conv 0.2.2, pin-project-lite 0.2.18, raw-window-handle 0.6.2, ryu 1.0.23, semver 1.0.28, serde 1.0.229, serde_core 1.0.229, serde_json 1.0.157, serde-untagged 0.1.9, simdutf8 0.1.5, tauri 2.13.0, tauri-plugin-global-shortcut 2.4.1, tauri-plugin-notification 2.8.1, tauri-plugin-single-instance 2.5.5, tauri-runtime 2.13.0, tauri-runtime-wry 2.13.0, tauri-utils 2.11.0, tauri-winrt-notification 0.8.1, thiserror 2.0.21, time 0.3.55, time-core 0.1.9, typed-path 0.13.0, typeid 1.0.3, utf8-zero 0.8.1
 
 ~~~text
 Apache License
@@ -2499,7 +2499,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ~~~
 
-### adler2 2.0.1, anyhow 1.0.105, ctor 1.0.14, erased-serde 0.4.11, fastrand 2.5.0, itoa 1.0.19, once_cell 1.21.4, pin-project-lite 0.2.18, semver 1.0.28, serde 1.0.229, serde_core 1.0.229, serde_json 1.0.154, serde-untagged 0.1.9, siphasher 1.0.4, thiserror 2.0.21, tinyvec 1.13.3, typed-path 0.13.0, typeid 1.0.3, utf8-zero 0.8.1, winnow 1.0.5, zmij 1.0.23
+### adler2 2.0.1, anyhow 1.0.105, ctor 1.0.14, erased-serde 0.4.11, fastrand 2.5.0, itoa 1.0.19, once_cell 1.21.4, pin-project-lite 0.2.18, semver 1.0.28, serde 1.0.229, serde_core 1.0.229, serde_json 1.0.157, serde-untagged 0.1.9, siphasher 1.0.4, thiserror 2.0.21, tinyvec 1.13.3, typed-path 0.13.0, typeid 1.0.3, utf8-zero 0.8.1, winnow 1.0.5, zmij 1.0.23
 
 ~~~text
 Permission is hereby granted, free of charge, to any
