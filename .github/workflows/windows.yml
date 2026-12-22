@@ -91,6 +91,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - id: build
         run: pnpm tauri build
+      # This machine has the Visual C++ runtime, which a user's PC may not.
+      - name: Check that the exe only needs DLLs of Windows
+        shell: pwsh
+        run: ./scripts/dlls.ps1 target/release/folderai.exe
       - name: Set the screen size for the E2E tests
         shell: pwsh
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force

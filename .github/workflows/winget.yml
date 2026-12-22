@@ -5,7 +5,7 @@ name: winget
 on:
   push:
     branches: [main]
-    paths: [scripts/winget.mjs, .github/workflows/winget.yml]
+    paths: [scripts/winget.mjs, scripts/dlls.ps1, .github/workflows/winget.yml]
   workflow_dispatch:
     inputs:
       version:
@@ -74,6 +74,7 @@ jobs:
           }
           $exe = Join-Path $app.InstallLocation.Trim('"') folderai.exe
           if (-not (Test-Path $exe)) { throw "$exe is missing." }
+          ./scripts/dlls.ps1 $exe
           Start-Process $app.UninstallString.Trim('"') /S
           # The uninstaller goes on in a copy of itself.
           foreach ($i in 1..60) { if (-not (Test-Path $exe)) { 'Uninstalled.'; exit 0 }; Start-Sleep 1 }
