@@ -1,6 +1,6 @@
 name: winget
-# Makes the winget manifests of a published release, and installs FolderAI with
-# them as winget would. The manifests are kept as an artifact, to be sent to
+# Makes and validates the winget manifests of a published release, and installs
+# the setup they name as winget would. The manifests are kept as an artifact, to be sent to
 # microsoft/winget-pkgs by hand.
 on:
   push:
@@ -45,44 +45,41 @@ jobs:
         run: |
           winget validate --manifest $env:DIR --disable-interactivity
           exit $LASTEXITCODE
-      - name: Install, compare with what Windows lists, and uninstall
+      # Not with `winget install --manifest`: what a local manifest downloads is
+      # marked as from the internet, and SmartScreen stops the unsigned installer
+      # to ask. From winget's own source it is trusted. So the installer is run
+      # here as winget runs it.
+      - name: Install silently, compare with what Windows lists, and uninstall
         shell: pwsh
+        timeout-minutes: 5
         env:
           DIR: ${{ steps.make.outputs.dir }}
         run: |
-          winget settings --enable LocalManifestFiles
-          $install = Start-Process winget -PassThru -NoNewWindow -ArgumentList "install --manifest $env:DIR --silent --accept-package-agreements --accept-source-agreements --disable-interactivity"
+          $manifest = Get-Content "$env:DIR/Euiyun.FolderAI.installer.yaml" -Raw
+          $url = [regex]::Match($manifest, 'InstallerUrl: (\S+)').Groups[1].Value
+          $sha256 = [regex]::Match($manifest, 'InstallerSha256: (\S+)').Groups[1].Value
+          $setup = "$env:RUNNER_TEMP\setup.exe"
+          curl.exe -fsSL --retry 3 -o $setup $url
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash $setup).Hash -ne $sha256) { throw 'The installer is not the one in the manifest.' }
+          $install = Start-Process $setup /S -PassThru
           $null = $install.Handle # Without it, ExitCode stays empty.
-          if (-not $install.WaitForExit(180000)) {
-            # What it waits for: the processes it started, and the screen.
-            Get-CimInstance Win32_Process | Where-Object CreationDate -gt (Get-Date).AddMinutes(-4) |
-              Sort-Object CreationDate | Format-Table ProcessId, ParentProcessId, Name, CommandLine -Wrap | Out-String -Width 250
-            Get-Process | Where-Object MainWindowTitle | Format-Table Id, ProcessName, MainWindowTitle
-            Get-ChildItem $env:LOCALAPPDATA\FolderAI -ErrorAction SilentlyContinue
-            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-            $area = [Windows.Forms.SystemInformation]::VirtualScreen
-            $shot = [Drawing.Bitmap]::new($area.Width, $area.Height)
-            [Drawing.Graphics]::FromImage($shot).CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
-            New-Item target/winget -ItemType Directory -Force | Out-Null
-            $shot.Save("$PWD/target/winget/stuck.png")
-            throw 'The silent install does not end.'
-          }
-          if ($install.ExitCode) { exit $install.ExitCode }
+          if (-not $install.WaitForExit(120000)) { throw 'The silent install does not end.' }
+          if ($install.ExitCode) { throw "The installer ended with $($install.ExitCode)." }
           $app = Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FolderAI
-          $app | Format-List DisplayName, DisplayVersion, Publisher, InstallLocation
+          $app | Format-List DisplayName, DisplayVersion, Publisher, InstallLocation, UninstallString
           $version = Split-Path $env:DIR -Leaf
           if ($app.DisplayName -ne 'FolderAI' -or $app.DisplayVersion -ne $version -or $app.Publisher -ne 'Euiyun') {
             throw 'Windows lists the app differently from the manifests.'
           }
           $exe = Join-Path $app.InstallLocation.Trim('"') folderai.exe
           if (-not (Test-Path $exe)) { throw "$exe is missing." }
-          winget uninstall --manifest $env:DIR --silent --accept-source-agreements --disable-interactivity
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          winget list --id FolderAI --accept-source-agreements --disable-interactivity
+          Start-Process $app.UninstallString.Trim('"') /S
           # The uninstaller goes on in a copy of itself.
-          foreach ($i in 1..30) { if (-not (Test-Path $exe)) { exit 0 }; Start-Sleep 1 }
+          foreach ($i in 1..60) { if (-not (Test-Path $exe)) { 'Uninstalled.'; exit 0 }; Start-Sleep 1 }
           throw "$exe is still there."
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
         with:
           name: winget-manifests
           path: target/winget/

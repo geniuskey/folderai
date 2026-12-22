@@ -180,7 +180,7 @@ pnpm tauri build    # 설치 파일: target\release\bundle\nsis\
 
 릴리스하려면 `package.json`, `Cargo.toml`, `Cargo.lock`, `src-tauri/tauri.conf.json`의 버전과 이 README 맨 위의 ‘현재 버전’ 줄을 올려 main에 푸시하세요. 그 버전의 태그(예: `v0.2.0`)가 아직 없으면 GitHub Actions가 테스트와 빌드를 거쳐 태그를 만들고 설치 파일을 릴리스에 올립니다. 태그는 직접 푸시하지 않습니다. Windows 워크플로를 직접 실행하면 릴리스하지 않고 설치 파일만 빌드합니다(14일 동안 보관).
 
-릴리스한 뒤 winget 워크플로를 실행하면 그 버전의 winget 매니페스트를 만들고, 그 매니페스트로 설치와 제거가 되는지 확인합니다. 결과물의 파일은 [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)에 PR로 직접 올립니다.
+릴리스한 뒤 winget 워크플로를 실행하면 그 버전의 winget 매니페스트를 만들어 검증하고, 매니페스트에 적힌 설치 파일이 조용히 설치되고 제거되는지 확인합니다. 결과물의 파일은 [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)에 PR로 직접 올립니다.
 
 테스트는 다음과 같이 실행합니다.
 
