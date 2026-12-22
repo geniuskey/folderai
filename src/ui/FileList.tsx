@@ -21,7 +21,7 @@ import { touched } from "./band";
 import type { Band } from "./band";
 import type { Item } from "./commands";
 import { stepView } from "./commands";
-import { groupLabel, headersIn, itemsIn, linesOf, placeOf, stepLines, touchedIn } from "./groups";
+import { groupLabel, headersIn, itemsIn, joinsOf, linesOf, placeOf, stepLines, touchedIn } from "./groups";
 import { dropOn, FileIcon, Glyph, rowIcon } from "./Icon";
 import { openAt, openMenu } from "./Menu";
 import { NameEditor } from "./NameEditor";
@@ -808,6 +808,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
         role="row"
         aria-rowindex={i + 2}
         aria-selected={selected}
+        data-join={(selected && joinsOf(lines, i, !!down, tab.selected)) || undefined}
         data-name={row?.name}
         data-size={row?.size.state}
         data-bytes={known ?? undefined}

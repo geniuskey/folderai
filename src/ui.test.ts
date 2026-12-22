@@ -7,7 +7,7 @@ import ko from "./locales/ko";
 import { COLUMNS, moveColumn, setLayout } from "./layout";
 import { DEFAULT_TYPES, defaultsByKind, parseExtensions, previewKind, withType } from "./preview";
 import { touched } from "./ui/band";
-import { dateGroupStarts, groupLabel, headersIn, itemsIn, linesOf, placeOf, stepLines, touchedIn } from "./ui/groups";
+import { dateGroupStarts, groupLabel, headersIn, itemsIn, joinsOf, linesOf, placeOf, stepLines, touchedIn } from "./ui/groups";
 import { find, inAll, looksLikePath, recentFirst, remember } from "./ui/find";
 import { fitText } from "./ui/label";
 import { arcLabel, arcPath, colorSlots } from "./ui/sunburst";
@@ -404,6 +404,11 @@ describe("groups", () => {
   it("start each group on a line of its own, below its heading", () => {
     expect(grouped.runs.map((r) => r.top)).toEqual([5, 30]);
     expect(grouped.extent).toBe(60);
+    // 0 1 | 2, then 3 4 | 5 6 | 7 in the next group.
+    const all = new Set([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect([0, 1, 2, 3, 6, 7].map((i) => joinsOf(grouped, i, false, all))).toEqual(["right down", "left", "up", "right down", "left up", "up"]);
+    expect(joinsOf(grouped, 3, false, new Set([2, 3, 6]))).toBe("");
+    expect(joinsOf(linesOf([], 6, 3, 10, 0), 1, true, new Set([0, 1, 4]))).toBe("up right");
     expect(placeOf(grouped, 2)).toEqual({ at: 15, column: 0, first: false });
     expect(placeOf(grouped, 3)).toEqual({ at: 30, column: 0, first: true });
     expect(placeOf(grouped, 6)).toEqual({ at: 40, column: 1, first: false });

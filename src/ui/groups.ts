@@ -49,6 +49,24 @@ export function placeOf(lines: Lines, i: number): { at: number; column: number; 
   return { at: run.top + line * lines.line, column: offset % lines.perLine, first: line === 0 };
 }
 
+/**
+ * The sides on which a selected item touches another one, so that they are
+ * drawn as one area. With `down`, lines are columns.
+ */
+export function joinsOf(lines: Lines, i: number, down: boolean, selected: ReadonlySet<number>): string {
+  const { perLine } = lines;
+  const run = lines.runs[runOf(lines, i)];
+  const offset = i - run.start;
+  const column = offset % perLine;
+  const [before, after, back, on] = down ? ["up", "down", "left", "right"] : ["left", "right", "up", "down"];
+  return [
+    column > 0 && selected.has(i - 1) && before,
+    column < perLine - 1 && offset + 1 < run.count && selected.has(i + 1) && after,
+    offset >= perLine && selected.has(i - perLine) && back,
+    offset + perLine < run.count && selected.has(i + perLine) && on,
+  ].filter(Boolean).join(" ");
+}
+
 /** The items whose lines reach into `[from, to)`, as `[first, end)`. */
 export function itemsIn(lines: Lines, from: number, to: number): [number, number] {
   let first = Infinity;
