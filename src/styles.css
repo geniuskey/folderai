@@ -801,6 +801,16 @@ dialog .scope p { margin: 4px 0 0; }
 .answer code { border-radius: 3px; padding: 1px 4px; background: var(--hover); }
 .answer pre, .written pre { overflow: auto; max-height: 40vh; border-radius: 6px; padding: 8px 10px; background: var(--field); white-space: pre; user-select: text; }
 .answer pre code { padding: 0; background: none; }
+.answer blockquote { margin-left: 0; padding-left: 10px; border-left: 3px solid var(--edge); color: var(--muted); }
+.answer hr { border: 0; border-top: 1px solid var(--line); }
+.answer :is(li, blockquote) > :is(p, ul, ol) { margin: 2px 0; }
+/* The pane is narrow: wide tables and formulas scroll on their own. */
+.answer .table { overflow-x: auto; }
+.answer table { border-collapse: collapse; font-size: 0.95em; }
+.answer :is(th, td) { border: 1px solid var(--edge); padding: 3px 8px; text-align: left; vertical-align: top; overflow-wrap: normal; word-break: keep-all; }
+.answer th { background: var(--hover); font-weight: 600; }
+.answer math { font-family: "Cambria Math", "STIX Two Math", "Noto Sans Math", math; font-size: 1.1em; white-space: normal; }
+.answer .math.display { display: block; overflow-x: auto; overflow-y: hidden; margin: 8px 0; }
 .caret { display: inline-block; width: 7px; height: 1em; margin-left: 2px; vertical-align: text-bottom; background: currentColor; animation: caret 1s steps(2, start) infinite; }
 @keyframes caret { to { visibility: hidden; } }
 .chat p.outcome { color: var(--muted); font-size: 12px; }

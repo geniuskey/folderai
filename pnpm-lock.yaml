@@ -193,6 +193,9 @@ importers:
       preact:
         specifier: ^11.2.0
         version: 11.2.0
+      temml:
+        specifier: ^0.14.1
+        version: 0.14.1
     devDependencies:
       '@preact/preset-vite':
         specifier: ^2.10.6
@@ -1119,6 +1122,10 @@ packages:
   std-env@4.3.0:
     resolution: {integrity: sha512-OtU/EgQ1kIm5KwqQpBC6ZEMXrZRui11w8zgfTWp8cdO9B8OaPsbA8bTHO2P+HNo1VlUTGMVBwPhydu6poeXiag==}
 
+  temml@0.14.1:
+    resolution: {integrity: sha512-g4mi74qfAvLPLxI6QRnIIxOVhy3q7cZPMrXFWyh0JOVM47yYWpz5zd7n+Sk+aPDEue/t9rvSnxSW7KKvYPJHRg==}
+    engines: {node: '>=18.13.0'}
+
   tinybench@6.2.5:
     resolution: {integrity: sha512-b/8GRMdnY4cqkfCLyaFpTGIv1qwfi3oT0mWaepwT++6Z/ZrYehNfZZ2JDKVLKGhNoEkS3IIB1ELtCT0XS5DtOA==}
     engines: {node: '>=20.0.0'}
@@ -1952,6 +1959,8 @@ snapshots:
   stack-trace@1.0.0: {}
 
   std-env@4.3.0: {}
+
+  temml@0.14.1: {}
 
   tinybench@6.2.5: {}
 

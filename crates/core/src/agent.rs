@@ -314,7 +314,7 @@ fn converse(req: &Request<'_>, progress: &Progress, view: &mut View<'_>) -> Resu
             }
             Err(e) => return Err(e),
             Ok(reply) => {
-                let text: String = reply["say"].as_str().unwrap_or("").trim().chars().take(MAX_SAY).collect();
+                let text = said(reply["say"].as_str().unwrap_or(""));
                 let changes = reply["changes"].as_array().filter(|c| !c.is_empty());
                 let wanted = strings(&reply["items"]);
                 let steps = plan_of(&reply["plan"]);
@@ -494,18 +494,54 @@ fn saying(content: &str) -> String {
             '\\' => match chars.next() {
                 Some('n') => text.push('\n'),
                 Some('t') => text.push('\t'),
+                Some('r') => text.push('\r'),
+                Some('b') => text.push('\u{8}'),
+                Some('f') => text.push('\u{c}'),
                 Some('u') => {
-                    let code: String = chars.by_ref().take(4).collect();
-                    text.extend(u32::from_str_radix(&code, 16).ok().and_then(char::from_u32));
+                    let code: String = chars.clone().take(4).collect();
+                    match u32::from_str_radix(&code, 16) {
+                        Ok(code) => {
+                            text.extend(char::from_u32(code));
+                            chars.nth(3);
+                        }
+                        Err(_) => text.push_str("\\u"),
+                    }
                 }
-                Some(c) if !matches!(c, 'r' | 'b' | 'f') => text.push(c),
-                Some(_) => {}
+                Some(c @ ('"' | '\\' | '/')) => text.push(c),
+                // Not allowed in JSON, so it was meant to be a backslash.
+                Some(c) => text.extend(['\\', c]),
                 None => break,
             },
             c => text.push(c),
         }
     }
-    text.trim().chars().take(MAX_SAY).collect()
+    said(&text)
+}
+
+/// What the model says, with TeX put right. A model that forgets to double the
+/// backslash of "\frac" or "\times" in JSON has written a form feed or a tab.
+fn said(text: &str) -> String {
+    const COMMANDS: [(char, char, &[&str]); 3] = [
+        ('\n', 'n', &["abla", "eq", "eg", "otin"]),
+        ('\r', 'r', &["ight", "ightarrow", "angle", "ceil", "floor", "ho", "brace", "vert"]),
+        ('\t', 't', &["imes", "ext", "extbf", "extit", "extrm", "heta", "au", "an", "anh", "o", "op", "ilde", "frac", "riangle", "herefore"]),
+    ];
+    let mut fixed = String::with_capacity(text.len());
+    for (at, c) in text.char_indices() {
+        let rest = &text[at + c.len_utf8()..];
+        let word = &rest[..rest.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(rest.len())];
+        let letter = match c {
+            '\u{8}' if !word.is_empty() => Some('b'),
+            '\u{c}' if !word.is_empty() => Some('f'),
+            _ => COMMANDS.iter().find(|(control, _, ends)| *control == c && ends.contains(&word)).map(|(_, letter, _)| *letter),
+        };
+        match letter {
+            Some(letter) => fixed.extend(['\\', letter]),
+            None if matches!(c, '\r' | '\u{8}' | '\u{c}') => {}
+            None => fixed.push(c),
+        }
+    }
+    fixed.trim().chars().take(MAX_SAY).collect()
 }
 
 fn clip(text: &str) -> String {
@@ -621,7 +657,7 @@ Examples of changes:
 {{"op":"move","items":["*.jpg","*.png"],"folder":"Photos/{{year}}/{{month}}","name":"","text":""}}
 {{"op":"rename","items":["i4-i9"],"folder":"","name":"Trip {{n}}","text":""}}
 
-Base changes on what you have seen. Look into a folder before you change what is inside it. Keep files that belong together in one place, such as a program, a project or a website, and never take these apart. Write new names in the language of the existing ones, unless asked otherwise. In "say", write in {language}: one short sentence about what you are doing when you look, the idea behind the changes in one to four short sentences when you propose, and the answer with the facts you found, such as counts and sizes, when you answer. An answer may use simple Markdown: lists, **bold** and `names`."#
+Base changes on what you have seen. Look into a folder before you change what is inside it. Keep files that belong together in one place, such as a program, a project or a website, and never take these apart. Write new names in the language of the existing ones, unless asked otherwise. In "say", write in {language}: one short sentence about what you are doing when you look, the idea behind the changes in one to four short sentences when you propose, and the answer with the facts you found, such as counts and sizes, when you answer. An answer may use Markdown: lists, **bold**, `names`, and a small table when items are compared by several facts. Write formulas in TeX between $ signs, or $$ for one on its own line, with every backslash doubled, as JSON needs: "$\\frac{{1}}{{2}}$"."#
     )
 }
 
@@ -3039,6 +3075,14 @@ mod tests {
         assert_eq!(saying(r#"<think>{"say":"x"}</think> {"say":"끝\u0021", "do":"#), "끝!");
         assert_eq!(saying(r#"<think>{"say":"x"#), "");
         assert_eq!(saying(r#"{"do":"list""#), "");
+        // Formulas, with backslashes doubled or not, are the same in both ways.
+        for say in [r"$\\frac{1}{2} \\times \\alpha \\neq \\beta$", r"$\frac{1}{2} \times \alpha \neq \beta$"] {
+            let reply = format!(r#"{{"say":"{say}\n끝\t."}}"#);
+            let want = "$\\frac{1}{2} \\times \\alpha \\neq \\beta$\n끝\t.";
+            assert_eq!(saying(&reply), want);
+            assert_eq!(said(ai::object(&reply).unwrap()["say"].as_str().unwrap()), want);
+        }
+        assert_eq!(ai::object(r#"{"say":"D:\Photos\\a\upsilon"}"#).unwrap()["say"], r"D:\Photos\a\upsilon");
 
         let long = "가".repeat(MAX_CONTEXT / 6);
         let message = |role: &str, content: &str| json!({ "role": role, "content": content });

@@ -216,7 +216,33 @@ pub(crate) fn object(content: &str) -> Result<Value> {
         (Some(a), Some(b)) if a < b => &content[a..=b],
         _ => return Err(Code::AiResponse.into()),
     };
-    serde_json::from_str(json).map_err(|e| Error::new(Code::AiResponse, e.to_string()))
+    serde_json::from_str(json)
+        .or_else(|e| serde_json::from_str(&double_backslashes(json)).map_err(|_| e))
+        .map_err(|e| Error::new(Code::AiResponse, e.to_string()))
+}
+
+/// Doubles the backslashes that JSON does not allow. Models forget to, as in
+/// "\alpha" in a formula or "D:\Photos".
+fn double_backslashes(json: &str) -> String {
+    let mut fixed = String::with_capacity(json.len() + 16);
+    let mut rest = json;
+    while let Some(at) = rest.find('\\') {
+        let after = &rest[at + 1..];
+        fixed.push_str(&rest[..=at]);
+        let valid = match after.chars().next() {
+            Some('u') => after.len() > 4 && after.as_bytes()[1..5].iter().all(u8::is_ascii_hexdigit),
+            Some(c) => "\"\\/bfnrt".contains(c),
+            None => true,
+        };
+        // What follows a valid one is taken along, as it may be a backslash.
+        let taken = usize::from(valid && !after.is_empty());
+        if !valid {
+            fixed.push('\\');
+        }
+        fixed.push_str(&after[..taken]);
+        rest = &after[taken..];
+    }
+    fixed + rest
 }
 
 /// Explicitly requested preview only. No conversation history, tools or file access.
