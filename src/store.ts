@@ -381,6 +381,13 @@ export function fail(e: unknown) {
   notify(detail ? `${errorText(code)} ${detail}` : errorText(code));
 }
 
+/**
+ * How long anything else waits for folders to be listed. A server that is gone
+ * can take a minute to say so, and its tab shows that it is loading meanwhile.
+ */
+const PATIENCE = 2000;
+const briefly = (work: Promise<unknown>) => Promise.race([work, new Promise((r) => setTimeout(r, PATIENCE))]);
+
 // ---- Startup and settings
 
 /** The page says it at once, and the text follows once its language is loaded, unless another was chosen meanwhile. */
@@ -419,7 +426,8 @@ export async function start() {
   const handoff = boot.handoff as Handoff | { parked: Parked } | null;
   const parked = handoff && "parked" in handoff ? handoff.parked.workspace : undefined;
   const resumed = parked ?? (boot.first && boot.settings.start === "restore" ? lastWorkspace() : null);
-  await openFirstTabs(handoff, boot.settings.start, boot.first, resumed);
+  // It places the tabs at once, and then lists their folders.
+  await briefly(openFirstTabs(handoff, boot.settings.start, boot.first, resumed));
   keepSession();
   keepWorkspace(resumed, boot.first);
   keepOnePanel();
@@ -448,7 +456,7 @@ async function useSettings(next: Settings) {
   if (before && before.gitStatus !== next.gitStatus) for (const x of tabs.peek()) void refreshGit(x.id);
   if (before?.showHidden === next.showHidden && before.showSystem === next.showSystem) return;
   foldersChanged.value++;
-  await Promise.all(tabs.peek().map((x) => reload(x.id, undefined, true)));
+  await briefly(Promise.all(tabs.peek().map((x) => reload(x.id, undefined, true))));
 }
 
 type Renamed = { window: string; from: PathKey; to: PathKey };
@@ -643,6 +651,7 @@ function removeTab(id: number) {
   if (tab.search) void api.searchRelease(tab.search.search).catch(() => {});
   if (typeof tab.agent?.job === "number") void api.jobCancel(tab.agent.job).catch(() => {});
   outdated.delete(id);
+  nextRefresh.delete(id);
   for (const key of latest.keys()) if (key.startsWith(`${id}:`)) latest.delete(key);
   if (list.length === 1) return void getCurrentWindow().close().catch(fail);
   batch(() => {
@@ -797,17 +806,17 @@ async function openFirstTabs(
   if (start === "computer") return newTab(THIS_PC);
   const kept = !handoff && workspaceOf(resumed);
   if (kept) {
-    await Promise.all(kept.tabs.map((stop) => addTab(stop)));
+    const loading = Promise.all(kept.tabs.map((stop) => addTab(stop)));
     activeId.value = (tabs.peek()[kept.active] ?? tabs.peek()[0]).id;
-    return;
+    return void (await loading);
   }
   if (start === "restore" && first) {
     try {
       const saved: { paths: PathKey[]; active: number } = JSON.parse(localStorage.getItem(SESSION) ?? "{}");
       if (saved.paths.length) {
-        await Promise.all(saved.paths.map((path) => newTab(path)));
+        const loading = Promise.all(saved.paths.map((path) => newTab(path)));
         activeId.value = (tabs.peek()[saved.active] ?? tabs.peek()[0]).id;
-        return;
+        return void (await loading);
       }
     } catch {
       // Nothing usable was saved.
@@ -1133,7 +1142,8 @@ export async function reload(id: number, select?: PathKey[], again = false) {
 
 /** Tabs whose folder has changed. */
 const outdated = new Set<number>();
-let nextRefresh = 0;
+/** When each tab may be refreshed again, so that a slow one holds up no other. */
+const nextRefresh = new Map<number, number>();
 
 const handsOn = () => held.peek() || renaming.peek() !== null;
 
@@ -1158,12 +1168,13 @@ async function watchFolders() {
 /** Refreshes the visible list in place, when that disturbs nothing. */
 async function refreshOutdated() {
   const shown = [activeId.peek(), ...(panes.peek() ?? [])];
-  const tab = getTab(shown.find((id) => outdated.has(id)) ?? activeId.peek());
-  if (!tab || !outdated.has(tab.id) || tab.loading || handsOn() || performance.now() < nextRefresh) return;
+  const due = (id: number) => outdated.has(id) && getTab(id)?.loading === false && performance.now() >= (nextRefresh.get(id) ?? 0);
+  const tab = getTab(shown.find(due) ?? -1);
+  if (!tab || handsOn()) return;
   const { id, listing, total } = tab;
   outdated.delete(id);
   const started = performance.now();
-  nextRefresh = Infinity;
+  nextRefresh.set(id, Infinity);
   try {
     const keep = await selectedPaths(id);
     const [cursor] = listing === null ? [] : await api.listPaths(listing, [tab.cursor]);
@@ -1177,7 +1188,7 @@ async function refreshOutdated() {
     outdated.add(id);
   }
   // A large folder that keeps changing must not be listed all the time.
-  nextRefresh = performance.now() + 4 * (performance.now() - started);
+  if (getTab(id)) nextRefresh.set(id, performance.now() + 4 * (performance.now() - started));
   if (!tab.query && getTab(id)?.total !== total) foldersChanged.value++;
 }
 
@@ -1704,7 +1715,7 @@ async function poll() {
           summary.live === now.live && summary.cached === now.cached) continue;
         patch(id, { scan: summary });
         completed = now.status === "running" && summary.status === "done";
-        if (now.status === "running" && summary.status !== "running") await resort(id);
+        if (now.status === "running" && summary.status !== "running") void resort(id).catch(fail);
         else if (changed) outdated.add(id);
       } catch {
         // Released while the request was in flight.
@@ -1753,13 +1764,41 @@ export const lastChange = { added: new Set<PathKey>(), removed: new Set<PathKey>
 const noteRemoved = (paths: PathKey[], trash: boolean) =>
   Object.assign(lastChange, { removed: new Set(paths), trash, at: performance.now() });
 
+/**
+ * Lists every tab's folder again after an operation, and selects `created` in
+ * tab `id`. Waits for the tabs in view alone, and not for long.
+ */
+async function relist(id: number, created?: PathKey[]) {
+  const inView = [id, activeId.peek(), ...(panes.peek() ?? [])];
+  const waits: Promise<void>[] = [];
+  for (const x of tabs.peek()) {
+    const seen = inView.includes(x.id);
+    // Still being listed: again once that is done, instead of asking a slow server twice.
+    if (x.loading && !seen) {
+      outdated.add(x.id);
+      continue;
+    }
+    const work = (async () => {
+      await reload(x.id, x.id === id ? created : undefined);
+      const now = getTab(x.id);
+      if (!x.error && now?.path === x.path && now.query === x.query) await leaveMissing(x.id);
+    })();
+    if (seen) waits.push(work);
+    else void work.catch(fail);
+  }
+  await briefly(Promise.all(waits));
+}
+
+/** Whether the tab lists `path` as it is now, with what was made there selected. */
+const settledOn = (id: number, path: PathKey) => {
+  const tab = getTab(id);
+  return tab?.path === path && !tab.loading;
+};
+
 export async function finish(id: number, report: Report, dest: PathKey | null) {
   const created = report.created.length ? report.created : undefined;
   Object.assign(lastChange, { added: new Set(created), at: performance.now() });
-  await Promise.all(tabs.peek().map(async (x) => {
-    await reload(x.id, x.id === id && x.path === dest ? created : undefined);
-    if (!x.error) await leaveMissing(x.id);
-  }));
+  await relist(id, getTab(id)?.path === dest ? created : undefined);
   void emit("operated", thisWindow()).catch(fail);
   await afterOperation();
   if (report.failures.length || report.skipped) dialog.value = { type: "report", report };
@@ -1871,7 +1910,7 @@ async function createItem(id: number, create: (parent: PathKey) => Promise<Repor
   let created = false;
   await working(async () => {
     await finish(id, await create(parent), parent);
-    created = getTab(id)?.path === parent;
+    created = settledOn(id, parent);
   });
   if (created) await startRename(id);
 }
@@ -1918,7 +1957,7 @@ export async function compress(id: number) {
   let created = false;
   await working(async () => {
     await finish(id, await api.compress(items), dest ?? null);
-    created = dest !== undefined && getTab(id)?.path === dest;
+    created = dest !== undefined && settledOn(id, dest);
   });
   if (created) await startRename(id);
 }
@@ -2713,10 +2752,7 @@ async function afterChanges(id: number, moved: [PathKey, PathKey][]) {
   // What was dropped on the chat may be somewhere else by now.
   patch(id, { attached: [] });
   for (const [from, to] of moved) await followMove(from, to);
-  await Promise.all(tabs.peek().map(async (x) => {
-    await reload(x.id);
-    if (!x.error) await leaveMissing(x.id);
-  }));
+  await relist(id);
   void emit("operated", thisWindow()).catch(fail);
   await afterOperation();
 }
