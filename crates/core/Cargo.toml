@@ -33,7 +33,7 @@ rusqlite = { version = "0.44", features = ["bundled", "hooks", "limits"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.62" # used by the `implement` macro
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
   "UI_ViewManagement",
   "Win32_Foundation",
   "Win32_Globalization",
@@ -100,4 +100,4 @@ test = false
 sevenz-rust2 = { version = "0.28", default-features = false, features = ["aes256", "compress"] }
 
 [target.'cfg(windows)'.dev-dependencies]
-windows = { version = "0.62", features = ["Win32_System_StationsAndDesktops"] }
+windows = { version = "0.101", features = ["Win32_System_StationsAndDesktops"] }
