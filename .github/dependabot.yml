@@ -10,6 +10,13 @@ updates:
     groups:
       rust:
         update-types: [minor, patch]
+    # Has to be the version that webview2-com and Tauri use, as their types are
+    # passed to it. Raise these together with them.
+    ignore:
+      - dependency-name: windows
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: windows-core
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: npm
     directory: /
     schedule: { interval: weekly }
