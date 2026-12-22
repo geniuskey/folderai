@@ -1,0 +1,34 @@
+# Updates come together once a week. Run `pnpm licenses:update` after merging
+# one, as the list of licenses names each version.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+    commit-message: { prefix: chore }
+    groups:
+      rust:
+        update-types: [minor, patch]
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+    commit-message: { prefix: chore }
+    groups:
+      web:
+        update-types: [minor, patch]
+    # Pinned in package.json. Security updates still come.
+    ignore:
+      - dependency-name: monaco-editor
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: pdfjs-dist
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 2
+    commit-message: { prefix: chore }
+    groups:
+      actions:
+        patterns: ["*"]

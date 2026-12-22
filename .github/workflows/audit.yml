@@ -1,0 +1,39 @@
+name: Audit
+# Looks for known vulnerabilities in the dependencies. Apart from the Windows
+# workflow, so that a new advisory never holds up a release.
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.lock, pnpm-lock.yaml, .github/workflows/audit.yml]
+  pull_request:
+    paths: [Cargo.lock, pnpm-lock.yaml, .github/workflows/audit.yml]
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo install cargo-audit --locked
+      # Fails on vulnerabilities, and only lists crates without a maintainer.
+      - run: cargo audit
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: npm install -g pnpm@12.6.0
+      # What ships in the app, then what only builds it.
+      - run: pnpm audit --prod
+      - run: pnpm audit --audit-level high
+        if: ${{ !cancelled() }}
