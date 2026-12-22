@@ -1,0 +1,4 @@
+# The C++ runtime goes into the exe. Tauri only does this for its C part, and
+# UnRAR needs the C++ part (MSVCP140.dll) too, which Windows does not come with.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
