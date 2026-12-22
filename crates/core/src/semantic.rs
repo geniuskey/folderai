@@ -46,6 +46,8 @@ const MAX_FILES: usize = 50_000;
 const BATCH: usize = 16;
 const SNIPPET: usize = 160;
 const MAX_QUERY: usize = 500;
+/// The columns of a sheet, up to `XFD`.
+const MAX_COLUMNS: usize = 16_384;
 /// Files that a search by meaning finds at most.
 pub const MAX_FOUND: usize = 200;
 /// Files that score this far below the best one are not shown.
@@ -267,8 +269,9 @@ fn workbook(zip: &mut zip::ZipArchive<fs::File>, left: &mut u64) -> Result<Strin
             let mut line = String::new();
             for (attributes, cell) in elements(row, "c") {
                 // `r` is the cell's place, as `AB12`: the letters count columns from A.
-                let at = attribute(attributes, "r").map(|r| r.bytes().take_while(u8::is_ascii_alphabetic).fold(0, |n, b| n * 26 + (b.to_ascii_uppercase() - b'A') as usize + 1));
-                let at = at.filter(|n| *n > 0).map_or(column, |n| n - 1).max(column);
+                let at = attribute(attributes, "r").map(|r| r.bytes().take_while(u8::is_ascii_alphabetic).fold(0usize, |n, b| n.saturating_mul(26).saturating_add((b.to_ascii_uppercase() - b'A') as usize + 1)));
+                // A place no sheet has is left out, or a small file could ask for endless tabs.
+                let at = at.filter(|n| (1..=MAX_COLUMNS).contains(n)).map_or(column, |n| n - 1).max(column);
                 line.extend(std::iter::repeat_n('\t', at - column));
                 let stored = elements(cell, "v").first().map(|(_, v)| unescape(v));
                 let value = match attribute(attributes, "t") {
@@ -279,6 +282,10 @@ fn workbook(zip: &mut zip::ZipArchive<fs::File>, left: &mut u64) -> Result<Strin
                 line.push_str(&flat(value.unwrap_or_default()));
                 line.push('\t');
                 column = at + 1;
+                // A long text or a far column can be named again and again.
+                if text.len() + line.len() > crate::text_edit::LIMIT {
+                    return Err(Code::TooLarge.into());
+                }
             }
             text.push_str(line.trim_end_matches('\t'));
             text.push('\n');
@@ -425,14 +432,46 @@ fn snippet(piece: &str) -> String {
 
 /// Vectors of the given texts from the model server, each of length 1.
 fn embed(settings: &AiSettings, inputs: &[String]) -> Result<Vec<Vec<f32>>> {
+    ask(settings, inputs)?
+}
+
+/// As `embed`, with the server's refusal of these texts apart from failures
+/// that any text would meet.
+fn ask(settings: &AiSettings, inputs: &[String]) -> Result<Result<Vec<Vec<f32>>>> {
     check(settings)?;
     let body = json!({ "model": settings.embedding_model.trim(), "input": inputs });
     let (status, reply) = ai::post(settings, "embeddings", &body, Duration::from_secs(300), MAX_RESPONSE)?;
     if status != 200 {
         let message = ai::error_message(&reply).unwrap_or_default();
-        return Err(Error::new(Code::AiConnection, format!("HTTP {status} {message}")));
+        let error = Error::new(Code::AiConnection, format!("HTTP {status} {message}"));
+        // Too long for the model, for one. Some servers say 500 for it.
+        return if matches!(status, 400 | 413 | 422 | 500) { Ok(Err(error)) } else { Err(error) };
     }
-    vectors(&reply, inputs.len()).ok_or_else(|| Code::AiResponse.into())
+    Ok(vectors(&reply, inputs.len()).ok_or_else(|| Code::AiResponse.into()))
+}
+
+/// The vector of each text, or `None` for one that the server refuses, which
+/// is found by asking for ever fewer at once.
+fn embed_each(settings: &AiSettings, inputs: &[String], progress: &Progress) -> Result<Vec<Option<Vec<f32>>>> {
+    if inputs.is_empty() {
+        return Ok(vec![]);
+    }
+    progress.check()?;
+    let refused = match ask(settings, inputs)? {
+        Ok(vectors) => return Ok(vectors.into_iter().map(Some).collect()),
+        Err(refused) => refused,
+    };
+    if inputs.len() == 1 {
+        // A server that refuses a plain word too is not refusing the text.
+        return match ask(settings, &["text".to_owned()])? {
+            Ok(_) => Ok(vec![None]),
+            Err(_) => Err(refused),
+        };
+    }
+    let (left, right) = inputs.split_at(inputs.len() / 2);
+    let mut out = embed_each(settings, left, progress)?;
+    out.extend(embed_each(settings, right, progress)?);
+    Ok(out)
 }
 
 /// The vectors in a reply, in the order of the inputs, all of one length.
@@ -743,14 +782,16 @@ impl Semantic {
                 *s = Store { model: model.clone(), ..Store::default() };
             }
         });
-        let mut files = Vec::new();
+        let (mut files, mut unread) = (Vec::new(), Vec::new());
         for root in folders(&job.settings) {
-            walk(&root, job, &mut files, progress)?;
+            walk(&root, job, &mut files, &mut unread, progress)?;
         }
         let whole = files.len() < MAX_FILES;
         let todo: Vec<(PathBuf, u64, i64)> = self.with_store(|s| {
             let seen: HashSet<&Path> = files.iter().map(|(p, ..)| p.as_path()).collect();
-            let gone: Vec<PathBuf> = s.docs.keys().filter(|p| whole && !seen.contains(p.as_path())).cloned().collect();
+            // What is in a folder that could not be read may still be there.
+            let gone = |p: &Path| whole && !seen.contains(p) && !unread.iter().any(|dir| p.starts_with(dir));
+            let gone: Vec<PathBuf> = s.docs.keys().filter(|p| gone(p)).cloned().collect();
             let mut moved = HashMap::new();
             for path in gone {
                 let doc = s.docs.remove(&path).expect("a key of the map");
@@ -808,19 +849,24 @@ impl Semantic {
                 pieces.iter().map(move |piece| format!("{name}\n{piece}"))
             })
             .collect();
-        let vectors = if inputs.is_empty() { vec![] } else { embed(settings, &inputs)? };
+        let vectors = embed_each(settings, &inputs, progress)?;
         progress.check()?;
         let mut store = lock(&self.store);
         let Some(store) = store.as_mut().filter(|_| self.cleared.load(Ordering::SeqCst) == cleared) else { return Ok(()) };
-        let dims = vectors.first().map_or(store.dims, Vec::len);
+        let dims = vectors.iter().flatten().next().map_or(store.dims, Vec::len);
+        if vectors.iter().flatten().any(|v| v.len() != dims) {
+            return Err(Code::AiResponse.into());
+        }
         if store.dims != dims && !store.docs.values().all(|d| d.snippets.is_empty()) {
             return Err(Error::new(Code::AiResponse, format!("{} numbers instead of {}", dims, store.dims)));
         }
         store.dims = dims;
         let mut vectors = vectors.into_iter();
         for (path, len, modified, pieces) in files {
-            let vectors = vectors.by_ref().take(pieces.len()).flatten().collect();
-            let snippets = pieces.iter().map(|p| snippet(p)).collect();
+            // Refused pieces are left out, and not asked for again until the file changes.
+            let kept = pieces.iter().zip(vectors.by_ref()).filter_map(|(piece, v)| Some((snippet(piece), v?)));
+            let (snippets, vectors): (Vec<String>, Vec<Vec<f32>>) = kept.unzip();
+            let vectors = vectors.concat();
             store.docs.insert(path, Doc { len, modified, snippets, vectors });
             progress.item_done();
         }
@@ -847,16 +893,36 @@ fn extension(path: &Path) -> String {
 }
 
 /// The files below `root` that are read, with their sizes and times. Leaves
-/// out what the index leaves out, what the settings hide, and links.
-fn walk(root: &Path, job: &Job, files: &mut Vec<(PathBuf, u64, i64)>, progress: &Progress) -> Result<()> {
+/// out what the index leaves out, what the settings hide, and links. Folders
+/// that could not be read, as on a drive that is not connected, go to `unread`.
+fn walk(
+    root: &Path,
+    job: &Job,
+    files: &mut Vec<(PathBuf, u64, i64)>,
+    unread: &mut Vec<PathBuf>,
+    progress: &Progress,
+) -> Result<()> {
     let mut queue = vec![root.to_path_buf()];
     while let Some(dir) = queue.pop() {
         progress.check()?;
         if job.exclude.skips(&dir) {
             continue;
         }
-        let Ok(entries) = fs::read_dir(paths::io(&dir)) else { continue };
-        for entry in entries.flatten() {
+        let entries = match fs::read_dir(paths::io(&dir)) {
+            Ok(entries) => entries,
+            Err(e) => {
+                // One deleted since its parent was read is gone.
+                if dir == root || e.kind() != std::io::ErrorKind::NotFound {
+                    unread.push(dir);
+                }
+                continue;
+            }
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                unread.push(dir.clone());
+                break;
+            };
             let name = entry.file_name();
             let Ok(meta) = entry.metadata() else { continue };
             if ops::is_own_temp(&name) || !job.shown.includes(&name, &meta) || meta.file_type().is_symlink() {
@@ -1072,6 +1138,12 @@ mod tests {
                     }
                 };
                 let request: Value = serde_json::from_str(&body).unwrap();
+                // Refused with whatever is asked for along with it.
+                if request["input"].as_array().unwrap().iter().any(|i| i.as_str().unwrap().contains("REFUSED")) {
+                    lock(&seen).push(request);
+                    socket.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
+                    continue;
+                }
                 let data: Vec<Value> = request["input"].as_array().unwrap().iter().enumerate().map(|(i, input)| {
                     let text = input.as_str().unwrap().to_lowercase();
                     let mut v: Vec<f32> = WORDS.iter().map(|w| text.matches(w).count() as f32).collect();
@@ -1148,5 +1220,115 @@ mod tests {
         reopened.clear().unwrap();
         assert_eq!(reopened.status(&settings).files, 0);
         assert!(reopened.find(&settings, "budget", &[], 10).unwrap().is_empty());
+    }
+
+    fn settings_for(endpoint: String, folders: &[&Path]) -> AiSettings {
+        AiSettings {
+            enabled: true,
+            endpoint,
+            semantic: true,
+            embedding_model: "embed".into(),
+            semantic_folders: folders.iter().map(|f| PathKey(f.to_path_buf())).collect(),
+            ..AiSettings::default()
+        }
+    }
+
+    fn job_of(settings: &AiSettings) -> Job {
+        Job { settings: settings.clone(), exclude: Exclude::new(vec![], &[]), shown: Shown::ALL }
+    }
+
+    #[test]
+    fn a_folder_that_is_away_keeps_what_was_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (here, drive, away) = (tmp.path().join("here"), tmp.path().join("drive"), tmp.path().join("away"));
+        fs::create_dir_all(&here).unwrap();
+        fs::create_dir_all(drive.join("sub")).unwrap();
+        fs::write(here.join("a.txt"), "tax").unwrap();
+        fs::write(here.join("b.txt"), "trip").unwrap();
+        fs::write(drive.join("sub").join("c.txt"), "budget").unwrap();
+        let (endpoint, asked) = serve();
+        let settings = settings_for(endpoint, &[&here, &drive]);
+        let semantic = Semantic::new(tmp.path().join("semantic.bin"));
+        semantic.update(job_of(&settings));
+        assert_eq!(wait(&semantic, &settings).files, 3);
+
+        fs::rename(&drive, &away).unwrap();
+        fs::remove_file(here.join("b.txt")).unwrap();
+        semantic.update(job_of(&settings));
+        assert_eq!(wait(&semantic, &settings).files, 2);
+
+        // Back again, it is not read anew, and what is deleted there goes.
+        fs::rename(&away, &drive).unwrap();
+        let before = lock(&asked).len();
+        semantic.update(job_of(&settings));
+        assert_eq!((wait(&semantic, &settings).files, lock(&asked).len()), (2, before));
+        fs::remove_dir_all(drive.join("sub")).unwrap();
+        semantic.update(job_of(&settings));
+        assert_eq!(wait(&semantic, &settings).files, 1);
+
+        // A folder no longer chosen is forgotten.
+        let fewer = settings_for(settings.endpoint.clone(), &[&drive]);
+        semantic.update(job_of(&fewer));
+        assert_eq!(wait(&semantic, &fewer).files, 0);
+    }
+
+    #[test]
+    fn a_refused_document_does_not_stop_the_others() {
+        let tmp = tempfile::tempdir().unwrap();
+        let docs = tmp.path().join("docs");
+        fs::create_dir_all(&docs).unwrap();
+        for i in 0..40 {
+            fs::write(docs.join(format!("{i:02}.txt")), if i == 7 { "REFUSED" } else { "tax" }).unwrap();
+        }
+        let (endpoint, asked) = serve();
+        let settings = settings_for(endpoint, &[&docs]);
+        let semantic = Semantic::new(tmp.path().join("semantic.bin"));
+        semantic.update(job_of(&settings));
+        let status = wait(&semantic, &settings);
+        assert_eq!((status.files, status.error.is_none(), status.updated.is_some()), (39, true, true));
+        let before = lock(&asked).len();
+        semantic.update(job_of(&settings));
+        assert_eq!((wait(&semantic, &settings).files, lock(&asked).len()), (39, before));
+    }
+
+    #[test]
+    fn a_server_that_refuses_everything_leaves_no_document_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let docs = tmp.path().join("docs");
+        fs::create_dir_all(&docs).unwrap();
+        fs::write(docs.join("a.txt"), "tax").unwrap();
+        fs::write(docs.join("b.txt"), "trip").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://127.0.0.1:{}/v1", listener.local_addr().unwrap().port());
+        std::thread::spawn(move || {
+            for socket in listener.incoming() {
+                let mut socket = socket.unwrap();
+                let mut data = Vec::new();
+                let mut buf = [0; 65536];
+                // The request ends with its JSON body.
+                while !data.ends_with(b"}") {
+                    let n = socket.read(&mut buf).unwrap();
+                    data.extend_from_slice(&buf[..n]);
+                }
+                socket.write_all(b"HTTP/1.1 500 Error\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
+            }
+        });
+        let settings = settings_for(endpoint, &[&docs]);
+        let semantic = Semantic::new(tmp.path().join("semantic.bin"));
+        semantic.update(job_of(&settings));
+        let status = wait(&semantic, &settings);
+        assert_eq!(status.error.unwrap().code, Code::AiConnection);
+        assert!(status.updated.is_none() && semantic.with_store(|s| s.docs.is_empty()));
+    }
+
+    #[test]
+    fn a_sheet_with_impossible_places_stays_small() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("a.xlsx");
+        let sheet = |rows: &str| zip(&path, &[("xl/worksheets/sheet1.xml", rows)]);
+        sheet(r#"<row><c r="ZZZZZZZ1"><v>1</v></c><c r="ZZZZZZZZZZZZZZZZZZZZZZZZ1"><v>2</v></c><c r="D1"><v>3</v></c></row>"#);
+        assert_eq!(document_text(&path).unwrap(), "[sheet1]\n1\t2\t\t3");
+        sheet(&r#"<row><c r="XFD1"><v>1</v></c></row>"#.repeat(2000));
+        assert_eq!(document_text(&path).unwrap_err().code, Code::TooLarge);
     }
 }
