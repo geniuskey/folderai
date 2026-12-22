@@ -31,12 +31,18 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "dir=$dir" >> $env:GITHUB_OUTPUT
           Get-ChildItem $dir | ForEach-Object { "--- $($_.Name)"; Get-Content $_ -Encoding utf8 }
+      # The runner's own is too old to know the current manifest schema.
+      - name: Update winget
+        shell: pwsh
+        run: |
+          Install-Module Microsoft.WinGet.Client -Force -Scope CurrentUser
+          Repair-WinGetPackageManager -Latest -Force
+          winget --version
       - name: Validate
         shell: pwsh
         env:
           DIR: ${{ steps.make.outputs.dir }}
         run: |
-          winget --version
           winget validate --manifest $env:DIR --disable-interactivity
           exit $LASTEXITCODE
       - name: Install, compare with what Windows lists, and uninstall
