@@ -51,8 +51,23 @@ jobs:
           DIR: ${{ steps.make.outputs.dir }}
         run: |
           winget settings --enable LocalManifestFiles
-          winget install --manifest $env:DIR --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $install = Start-Process winget -PassThru -NoNewWindow -ArgumentList "install --manifest $env:DIR --silent --accept-package-agreements --accept-source-agreements --disable-interactivity"
+          $null = $install.Handle # Without it, ExitCode stays empty.
+          if (-not $install.WaitForExit(180000)) {
+            # What it waits for: the processes it started, and the screen.
+            Get-CimInstance Win32_Process | Where-Object CreationDate -gt (Get-Date).AddMinutes(-4) |
+              Sort-Object CreationDate | Format-Table ProcessId, ParentProcessId, Name, CommandLine -Wrap | Out-String -Width 250
+            Get-Process | Where-Object MainWindowTitle | Format-Table Id, ProcessName, MainWindowTitle
+            Get-ChildItem $env:LOCALAPPDATA\FolderAI -ErrorAction SilentlyContinue
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $area = [Windows.Forms.SystemInformation]::VirtualScreen
+            $shot = [Drawing.Bitmap]::new($area.Width, $area.Height)
+            [Drawing.Graphics]::FromImage($shot).CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
+            New-Item target/winget -ItemType Directory -Force | Out-Null
+            $shot.Save("$PWD/target/winget/stuck.png")
+            throw 'The silent install does not end.'
+          }
+          if ($install.ExitCode) { exit $install.ExitCode }
           $app = Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FolderAI
           $app | Format-List DisplayName, DisplayVersion, Publisher, InstallLocation
           $version = Split-Path $env:DIR -Leaf
@@ -67,6 +82,7 @@ jobs:
           foreach ($i in 1..30) { if (-not (Test-Path $exe)) { exit 0 }; Start-Sleep 1 }
           throw "$exe is still there."
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
           name: winget-manifests
           path: target/winget/
