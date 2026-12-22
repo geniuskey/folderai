@@ -132,7 +132,11 @@ struct App {
     /// `None` when the settings were there but could not be read, so that
     /// the defaults in their place are never written over them.
     settings_file: Option<PathBuf>,
+    /// Never held while waiting for the main thread, which reads it as
+    /// windows close.
     settings: Mutex<Settings>,
+    /// Held while the settings are replaced, so that two saves never meet.
+    saving: Mutex<()>,
     scans: Mutex<HashMap<u64, Arc<Scan>>>,
     scan_cache: Arc<ScanCache>,
     index: Arc<Index>,
@@ -352,6 +356,7 @@ async fn boot(app: State<'_, Shared>, window: WebviewWindow) -> Result<Boot> {
         if lock(&app.settings).favorites.is_none() {
             let folders = platform::known_folders().into_iter().map(|(_, path)| path);
             let favorites = folders.filter(|p| paths::io(p).is_dir()).map(|p| Favorite::Folder(PathKey(p))).collect();
+            let _saving = lock(&app.saving);
             let mut settings = lock(&app.settings);
             if settings.favorites.is_none() {
                 settings.favorites = Some(favorites);
@@ -391,7 +396,10 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
         if settings.ai.enabled {
             ai::endpoint_base(&settings.ai.endpoint)?;
         }
-        let mut current = lock(&app.settings);
+        let _saving = lock(&app.saving);
+        // The key, the icon and the event below wait for the main thread, so
+        // the settings are not locked meanwhile.
+        let current = lock(&app.settings).clone();
         if current.autostart != settings.autostart {
             if is_installed(window.app_handle()) {
                 tray::run_at_login(settings.autostart)?;
@@ -406,6 +414,7 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
             app.hotkey.store(tray::set_hotkey(window.app_handle(), &settings.hotkey), Ordering::SeqCst);
         }
         settings.save(file)?;
+        *lock(&app.settings) = settings.clone();
         if !settings.ai.send_images {
             vision::forget();
         }
@@ -427,13 +436,11 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
             let _ = tray::sync(window.app_handle(), &settings);
         }
         if !tray::on(&settings) {
-            // Its window closing may end the app, which reads the settings.
             let app = window.app_handle().clone();
             std::thread::spawn(move || windows::stop_resting(&app));
         }
-        *current = settings;
-        // Still locked, so that the latest settings also arrive last.
-        let _ = window.emit("settings", &*current);
+        // Before another save, so that the latest settings also arrive last.
+        let _ = window.emit("settings", &settings);
         Ok(())
     })
     .await
@@ -2393,6 +2400,7 @@ fn main() {
             }
             app.manage(Arc::new(App {
                 settings: Mutex::new(settings),
+                saving: Mutex::default(),
                 settings_file: read.then(|| settings_file.clone()),
                 scans: Mutex::default(),
                 scan_cache: Arc::new(ScanCache::new(data_dir.join("scans"))),
