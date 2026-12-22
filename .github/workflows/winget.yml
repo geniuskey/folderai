@@ -74,7 +74,6 @@ jobs:
           }
           $exe = Join-Path $app.InstallLocation.Trim('"') folderai.exe
           if (-not (Test-Path $exe)) { throw "$exe is missing." }
-          winget list --id FolderAI --accept-source-agreements --disable-interactivity
           Start-Process $app.UninstallString.Trim('"') /S
           # The uninstaller goes on in a copy of itself.
           foreach ($i in 1..60) { if (-not (Test-Path $exe)) { 'Uninstalled.'; exit 0 }; Start-Sleep 1 }
