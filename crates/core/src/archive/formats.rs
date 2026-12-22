@@ -306,6 +306,11 @@ mod rar {
     use std::ffi::c_int;
     use unrar_sys as sys;
 
+    // UnRAR takes random bytes from it, but its crate does not link to it.
+    #[cfg(windows)]
+    #[link(name = "advapi32")]
+    extern "system" {}
+
     /// RAR keeps whether an entry is a link, a junction or a hard link here.
     const NO_REDIRECTION: u32 = 0;
 
