@@ -5,20 +5,18 @@ use crate::listing::{Hit, Listing, Shown, SortBy};
 use crate::query::{unix_ms, Item, Query, Set};
 use crate::scan::{kind_of, Kind};
 use crate::settings::Settings;
-use crate::{lock, ops, paths, platform, text, PathKey};
+use crate::{contents, lock, ops, paths, platform, PathKey};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::Metadata;
-use std::io::{ErrorKind, Read};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 const MAX_HITS: usize = 20_000;
-const MAX_TEXT: u64 = 8 << 20;
-const CHUNK: u64 = 256 << 10;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
@@ -391,7 +389,7 @@ impl Job {
         let readable = kind == Kind::File
             && local
             && self.query.reads_text(self.options.contents)
-            && meta.is_some_and(|m| m.len() <= MAX_TEXT && platform::is_present(m));
+            && meta.is_some_and(|m| m.len() <= contents::limit(path) && platform::is_present(m));
         let shown = name.to_string_lossy();
         let full = || path.to_path_buf();
         let item = Item {
@@ -435,20 +433,7 @@ impl Job {
     }
 
     fn read_text(&self, path: &Path) -> Option<String> {
-        let mut file = platform::open_present(path).ok()?.take(MAX_TEXT);
-        let mut bytes = Vec::new();
-        loop {
-            let start = bytes.len();
-            if self.stopped() {
-                return None;
-            }
-            if file.by_ref().take(CHUNK).read_to_end(&mut bytes).ok()? == 0 {
-                return text::decode(&bytes, false);
-            }
-            if !text::is_utf16(&bytes) && bytes[start..].contains(&0) {
-                return None;
-            }
-        }
+        contents::of(path, &|| self.stopped()).map(|c| c.text)
     }
 }
 
@@ -474,6 +459,11 @@ pub(crate) fn attributes(_: &Metadata) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::contents::CHUNK;
+    #[cfg(windows)]
+    use crate::contents::MAX_TEXT;
+    #[cfg(windows)]
+    use crate::semantic::tests::{office, pdf_of};
     use crate::listing::Row;
     use std::fs;
 
@@ -872,5 +862,11 @@ mod tests {
         assert_eq!(found(root, "예산 plan *.txt", contents), ["a.txt"]);
         assert_eq!(found(root, "*lan", contents), Vec::<String>::new());
         assert!(!platform::is_on_local_disk(Path::new(r"\\127.0.0.1\c$\x")));
+
+        office(&root.join("계약.docx"), &[("word/document.xml", "<w:p><w:t>임대차</w:t></w:p><w:p><w:t>계약 Lease</w:t></w:p>")]);
+        fs::write(root.join("scan_0012.pdf"), pdf_of(&["Tax invoice", "Lease"])).unwrap();
+        assert_eq!(found(root, "content:lease", ALL), ["scan_0012.pdf", "계약.docx"]);
+        assert_eq!(found(root, "content:\"임대차 계약\"", ALL), ["계약.docx"]);
+        assert_eq!(found(root, "tax lease", contents), ["scan_0012.pdf"]);
     }
 }

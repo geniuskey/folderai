@@ -10,8 +10,12 @@ use folderai_core::{lock, Code, PathKey, Result};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
+
+/// Counts previews, so that one that reads files stops when the next one starts.
+static PREVIEWS: AtomicU64 = AtomicU64::new(0);
 
 /// How soon a folder is looked at after its rules were saved.
 const SOON: Duration = Duration::from_secs(1);
@@ -53,10 +57,10 @@ fn items(app: &App, rule: &Rule) -> HashMap<Set, Vec<PathBuf>> {
     rules::sets(rule).into_iter().map(|set| (set.clone(), found(&set))).collect()
 }
 
-fn dry_run(app: &App, rule: &Rule) -> Result<Plan> {
+fn dry_run(app: &App, rule: &Rule, stopped: &(dyn Fn() -> bool + Sync)) -> Result<Plan> {
     let settings = lock(&app.settings).clone();
     let placed = lock(&app.rules).placed();
-    rules::plan(rule, &items(app, rule), &placed, settings.shown(), tray::korean(&settings), now_ms())
+    rules::plan(rule, &items(app, rule), &placed, settings.shown(), tray::korean(&settings), now_ms(), stopped)
 }
 
 /// Makes the changes of one rule, and keeps them in the log and the undo
@@ -64,7 +68,7 @@ fn dry_run(app: &App, rule: &Rule) -> Result<Plan> {
 fn apply(app: &App, rule: &Rule) -> Result<(Option<Done>, Option<i64>)> {
     // A run on request must not meet one that a change started.
     let _alone = lock(&app.rules_running);
-    let plan = dry_run(app, rule)?;
+    let plan = dry_run(app, rule, &|| false)?;
     if plan.steps.is_empty() {
         return Ok((lock(&app.rules).record_failed(rule, plan.failures.len(), now_ms())?, plan.due_ms));
     }
@@ -179,7 +183,8 @@ pub async fn rules_delete(app: State<'_, Shared>, id: u64) -> Result<()> {
 /// What the rule would do now, saved or not, without doing it.
 #[tauri::command]
 pub async fn rules_preview(app: State<'_, Shared>, rule: Rule) -> Result<Plan> {
-    pool(app, move |app| dry_run(app, &rule)).await
+    let this = PREVIEWS.fetch_add(1, Ordering::SeqCst) + 1;
+    pool(app, move |app| dry_run(app, &rule, &|| PREVIEWS.load(Ordering::SeqCst) != this)).await
 }
 
 /// Runs a saved rule now, even if it is turned off.

@@ -116,6 +116,19 @@ impl Query {
         self.root.as_ref().is_some_and(|n| n.reads_text(contents))
     }
 
+    /// Some match may depend on a word that is not in the file text.
+    pub fn excludes_text(&self) -> bool {
+        fn any(node: &Node, not: bool) -> bool {
+            match node {
+                Node::All(nodes) | Node::Any(nodes) => nodes.iter().any(|n| any(n, not)),
+                Node::Not(node) => any(node, !not),
+                Node::Leaf(Leaf::Content(_)) => not,
+                Node::Leaf(_) => false,
+            }
+        }
+        self.root.as_ref().is_some_and(|n| any(n, false))
+    }
+
     /// `text` is called at most once, and only for files, when some term
     /// needs the text. It returns the decoded text in any case. With
     /// `contents`, plain words may be in the text instead of the name.
@@ -1083,6 +1096,8 @@ mod tests {
         let q = |text: &str| Query::parse_on(text, today());
         assert!(q("content:x").reads_text(false));
         assert!(q("a !<b|content:x>").reads_text(false));
+        assert!(q("a !<b|content:x>").excludes_text());
+        assert!(!q("!a content:x").excludes_text() && !q("!<!content:x>").excludes_text());
         assert!(q("a").reads_text(true) && !q("a").reads_text(false));
         assert!(!q("*.txt ww:a case:b x\\ regex:c ext:txt").reads_text(true));
 

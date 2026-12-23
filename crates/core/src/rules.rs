@@ -9,6 +9,9 @@
 //! a rule has put in place, or that an undo has put back, are not taken up
 //! again by any rule: a rename cannot repeat itself, two rules cannot pass a
 //! file back and forth, and an undo is not undone at once.
+//!
+//! A rule can ask for what is in a file with `content:`. A file that cannot
+//! be read is left alone then, as nobody knows whether it matches.
 
 use crate::agent::{self, Entry};
 use crate::history::Change;
@@ -18,14 +21,15 @@ use crate::progress::Progress;
 use crate::query::{Item, Query, Set};
 use crate::scan::{kind_of, modified_ms, Kind};
 use crate::search::{attributes, lower};
-use crate::{lock, paths, platform, settings, Code, Error, PathKey, Result};
+use crate::{contents, lock, paths, platform, settings, Code, Error, PathKey, Result};
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
-use std::fs;
+use std::fs::{self, Metadata};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Entries kept in the activity log.
@@ -36,6 +40,8 @@ const MAX_WAIT_MINUTES: u32 = 7 * 24 * 60;
 pub const DEFAULT_WAIT_MINUTES: u32 = 2;
 /// How long a folder must be quiet after a change before its rules run.
 const QUIET: Duration = Duration::from_secs(3);
+/// Files read at the same time for rules that ask what is in them.
+const READING: usize = 4;
 /// Browsers and download tools write into these, and rename them when done.
 const UNFINISHED: [&str; 7] = ["crdownload", "part", "partial", "download", "opdownload", "tmp", "!ut"];
 
@@ -184,6 +190,7 @@ pub fn sets(rule: &Rule) -> Vec<Set> {
 
 /// The changes the rule would make now, without making them. `placed` has
 /// the files that rules leave alone, as `RuleStore::placed` gives them.
+/// Gives up once `stopped`, which matters when files have to be read.
 pub fn plan(
     rule: &Rule,
     items: &HashMap<Set, Vec<PathBuf>>,
@@ -191,6 +198,7 @@ pub fn plan(
     shown: Shown,
     korean: bool,
     now_ms: i64,
+    stopped: &(dyn Fn() -> bool + Sync),
 ) -> Result<Plan> {
     check(rule)?;
     let query = Query::parse(&rule.query).with_sets(items);
@@ -199,7 +207,11 @@ pub fn plan(
         _ => HashSet::new(),
     };
     let wait = i64::from(rule.wait_minutes) * 60_000;
+    // Elsewhere, no disk is known to be local.
+    let local = query.reads_text(false) && (!cfg!(windows) || platform::is_on_local_disk(&rule.folder.0));
+    let mut plan = Plan::default();
     let mut found = Vec::new();
+    let mut unread = Vec::new();
     for entry in fs::read_dir(paths::io(&rule.folder.0))? {
         let Ok(entry) = entry else { continue };
         let name = entry.file_name();
@@ -227,21 +239,33 @@ pub fn plan(
             attributes: attributes(&meta),
             path: &full,
         };
-        if query.matches(&item, false, || None) {
-            found.push((path, meta));
+        let reads = Cell::new(false);
+        let matches = query.matches(&item, false, || {
+            reads.set(true);
+            None
+        });
+        if !matches && !reads.get() {
+            continue;
         }
-    }
-    found.sort_by(|(a, _), (b, _)| a.cmp(b));
-
-    let mut plan = Plan::default();
-    let mut taken = HashSet::new();
-    for (path, meta) in found {
+        // One that is still being written is not read either.
         let last = modified_ms(&meta).max(created_ms(&meta).unwrap_or(i64::MIN));
         if now_ms - last < wait {
             plan.waiting += 1;
             plan.due_ms = Some(plan.due_ms.map_or(last + wait, |due| due.min(last + wait)));
-            continue;
+        } else if !reads.get() {
+            found.push((path, meta));
+        } else if local && meta.len() <= contents::limit(&path) {
+            unread.push((path, meta));
         }
+    }
+    found.extend(with_text(&query, unread, stopped));
+    if stopped() {
+        return Err(Code::Cancelled.into());
+    }
+    found.sort_by(|(a, _), (b, _)| a.cmp(b));
+
+    let mut taken = HashSet::new();
+    for (path, meta) in found {
         let entry = Entry::new(path.clone(), &meta);
         let wanted = (|| {
             if rule.act == Act::Tag {
@@ -281,6 +305,44 @@ pub fn plan(
         plan.steps.push(Planned { path: PathKey(path), target: PathKey(target), renumbered: !free, stamp });
     }
     Ok(plan)
+}
+
+/// Those of `files` that match once their text is known, read by a few
+/// threads. A text that was read only in part tells what is in the file, but
+/// not what is missing.
+fn with_text(query: &Query, files: Vec<(PathBuf, Metadata)>, stopped: &(dyn Fn() -> bool + Sync)) -> Vec<(PathBuf, Metadata)> {
+    let threads = files.len().min(READING);
+    let queue = Mutex::new(files);
+    let found = Mutex::new(Vec::new());
+    let work = || loop {
+        let Some((path, meta)) = lock(&queue).pop() else { return };
+        if stopped() {
+            return;
+        }
+        let Some(read) = contents::of(&path, stopped) else { continue };
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let full = || path.clone();
+        let item = Item {
+            name: &name,
+            lower: &lower(&name),
+            kind: Kind::File,
+            size: Some(meta.len()),
+            modified_ms: Some(modified_ms(&meta)),
+            created_ms: created_ms(&meta),
+            attributes: attributes(&meta),
+            path: &full,
+        };
+        let known = read.whole || !query.excludes_text();
+        if known && query.matches(&item, false, || Some(read.text)) {
+            lock(&found).push((path.clone(), meta));
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(work);
+        }
+    });
+    found.into_inner().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn unfinished(name: &OsStr) -> bool {
@@ -566,6 +628,7 @@ impl Schedule {
 mod tests {
     use super::*;
     use crate::history::{self, History, Kind as Change};
+    use crate::semantic::tests::{office, pdf_of};
     use std::time::SystemTime;
 
     const SHOWN: Shown = Shown { hidden: false, system: false };
@@ -580,7 +643,7 @@ mod tests {
     }
 
     fn planned(rule: &Rule, placed: &HashSet<String>) -> Plan {
-        plan(rule, &HashMap::new(), placed, SHOWN, true, now()).unwrap()
+        plan(rule, &HashMap::new(), placed, SHOWN, true, now(), &|| false).unwrap()
     }
 
     fn names(plan: &Plan, base: &Path) -> Vec<String> {
@@ -649,6 +712,37 @@ mod tests {
     }
 
     #[test]
+    fn rules_look_into_files_and_leave_those_they_cannot_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let at = |name: &str| dir.join(name);
+        fs::write(at("scan_0012.pdf"), pdf_of(&["Tax invoice", "total"])).unwrap();
+        fs::write(at("scan_0013.pdf"), pdf_of(&["Lease"])).unwrap();
+        fs::write(at("image only.pdf"), pdf_of(&[""])).unwrap();
+        fs::write(at("broken.pdf"), "%PDF-1.4").unwrap();
+        office(&at("세금.docx"), &[("word/document.xml", "<w:p><w:t>전자 세금계산서</w:t></w:p>")]);
+        fs::write(at("메모.txt"), "세금계산서 보내기").unwrap();
+
+        let moved = |query: &str| {
+            let plan = planned(&rule(dir, query, Act::Move, "x"), &HashSet::new());
+            plan.steps.iter().map(|s| s.path.0.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(moved("content:invoice"), ["scan_0012.pdf"]);
+        assert_eq!(moved("content:\"INVOICE total\" ext:pdf"), ["scan_0012.pdf"]);
+        assert_eq!(moved("content:세금계산서"), ["메모.txt", "세금.docx"]);
+        assert_eq!(moved("ext:pdf !content:invoice"), ["scan_0013.pdf"]);
+        assert_eq!(moved("broken|content:lease"), ["broken.pdf", "scan_0013.pdf"]);
+        // Plain words are looked for in names alone.
+        assert!(moved("세금계산서").is_empty());
+
+        let mut rule = rule(dir, "ext:pdf content:invoice", Act::Move, "x");
+        assert_eq!(plan(&rule, &HashMap::new(), &HashSet::new(), SHOWN, true, now(), &|| true).unwrap_err().code, Code::Cancelled);
+        rule.wait_minutes = 10;
+        let plan = planned(&rule, &HashSet::new());
+        assert!(plan.steps.is_empty() && plan.waiting == 4 && plan.due_ms.is_some());
+    }
+
+    #[test]
     fn a_copy_is_taken_back_if_the_original_stays() {
         let tmp = tempfile::tempdir().unwrap();
         let (from, dir) = (tmp.path().join("a.pdf"), tmp.path().join("new"));
@@ -701,7 +795,7 @@ mod tests {
         let tagged = rule(dir, "*.zip", Act::Tag, "압축");
         assert_eq!(sets(&tagged), [Set::Tag("압축".into())]);
         let items = HashMap::from([(Set::Tag("압축".into()), vec![dir.join("a.zip")])]);
-        let plan = plan(&tagged, &items, &HashSet::new(), SHOWN, true, now()).unwrap();
+        let plan = plan(&tagged, &items, &HashSet::new(), SHOWN, true, now(), &|| false).unwrap();
         assert_eq!(names(&plan, dir), ["b.zip > b.zip"]);
 
         for (query, act, target) in [

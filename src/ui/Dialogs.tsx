@@ -1284,7 +1284,7 @@ function RuleEditor({ rule, done }: { rule: FolderRule; done: (saved: boolean) =
       </label>
       <div id="rule-preview" class="rule-preview" role="status">
         <strong>{t("rulePreview")}</strong>
-        {problem ? <p class="warning">{problem}</p> : !complete ? <small class="muted">{t("rulePreviewEmpty")}</small> : plan && (
+        {problem ? <p class="warning">{problem}</p> : !complete ? <small class="muted">{t("rulePreviewEmpty")}</small> : !plan ? <small class="muted">{t("loading")}</small> : (
           <>
             <small class="muted">
               {plan.steps.length ? t("rulePreviewCount", number(plan.steps.length)) : t("rulePreviewNone")}

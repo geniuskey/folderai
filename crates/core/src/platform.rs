@@ -105,8 +105,15 @@ mod imp {
     use windows::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
     use windows::Win32::Storage::FileSystem::*;
     use windows::Win32::System::Com::*;
-    use windows::Win32::System::Diagnostics::Debug::{SetThreadErrorMode, SEM_FAILCRITICALERRORS};
+    use windows::Win32::System::Diagnostics::Debug::{
+        SetErrorMode, SetThreadErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX,
+    };
     use windows::Win32::System::Ioctl::IOCTL_STORAGE_CHECK_VERIFY2;
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+    };
+    use windows::Win32::System::Threading::GetCurrentProcess;
     use windows::Win32::System::Registry::{
         RegDeleteKeyW, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_DWORD,
         RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
@@ -1133,6 +1140,23 @@ mod imp {
         }
     }
 
+    /// Sets limits to this process, a helper that reads files nobody vouches
+    /// for: it ends when it takes too much memory, and without a message.
+    pub(crate) fn contain() {
+        const MEMORY: usize = 1 << 30;
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION { ProcessMemoryLimit: MEMORY, ..Default::default() };
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+        unsafe {
+            SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+            // The job is there for as long as the process is, so it is not closed.
+            if let Ok(job) = CreateJobObjectW(None, PCWSTR::null()) {
+                let size = std::mem::size_of_val(&limits) as u32;
+                let _ = SetInformationJobObject(job, JobObjectExtendedLimitInformation, std::ptr::from_ref(&limits).cast(), size);
+                let _ = AssignProcessToJobObject(job, GetCurrentProcess());
+            }
+        }
+    }
+
     /// Asks the device itself: a file system would first have to be mounted.
     fn has_no_medium(letter: char) -> bool {
         let device = OpenOptions::new().access_mode(FILE_READ_ATTRIBUTES.0).open(format!(r"\\.\{letter}:"));
@@ -2132,6 +2156,8 @@ mod imp {
     }
 
     pub(crate) fn no_disk_prompts() {}
+
+    pub(crate) fn contain() {}
 
     pub fn may_be_customized(_meta: &std::fs::Metadata) -> bool {
         false

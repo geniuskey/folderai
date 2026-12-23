@@ -17,6 +17,7 @@ use crate::listing::{natural, Shown};
 use crate::progress::{Progress, Status};
 use crate::scan::modified_ms;
 use crate::settings::AiSettings;
+use crate::contents::{self, Contents};
 use crate::{ai, lock, ops, paths, platform, text, Code, Error, PathKey, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -45,6 +46,8 @@ const MAX_FILES: usize = 50_000;
 /// Pieces sent to the server at once.
 const BATCH: usize = 16;
 const SNIPPET: usize = 160;
+/// How long the pages of one PDF are read.
+const MAX_PAGES_TIME: Duration = Duration::from_secs(10);
 const MAX_QUERY: usize = 500;
 /// The columns of a sheet, up to `XFD`.
 const MAX_COLUMNS: usize = 16_384;
@@ -72,6 +75,12 @@ const DOCUMENTS: &[&str] = &[
 pub fn reads(ext: &str) -> bool {
     let ext = ext.to_ascii_lowercase();
     ext == "pdf" || [TEXTS, MARKUP, DOCUMENTS].iter().any(|kinds| kinds.contains(&ext.as_str()))
+}
+
+/// Whether `extract` reads files of this kind.
+pub(crate) fn is_document(path: &Path) -> bool {
+    let ext = extension(path);
+    ext == "pdf" || DOCUMENTS.contains(&ext.as_str())
 }
 
 /// Whether the settings turn search by meaning on.
@@ -110,7 +119,7 @@ pub(crate) fn read(path: &Path) -> Option<String> {
         return None;
     }
     let text = if ext == "pdf" {
-        pdf(path)?
+        contents::extract(path, CHUNK * MAX_CHUNKS * 4, &|| false)??.text
     } else if DOCUMENTS.contains(&ext.as_str()) {
         document(path, &ext)?
     } else {
@@ -155,30 +164,47 @@ fn document(path: &Path, ext: &str) -> Option<String> {
     Some(text)
 }
 
-/// The text of a PDF's first pages, as far as it is used. A scan has none,
-/// and neither has a PDF that needs a password to open.
-fn pdf(path: &Path) -> Option<String> {
+/// The text of a PDF, about `limit` bytes of it, or the whole text of another
+/// document. Only for `contents`, which keeps a bad document from doing harm.
+pub(crate) fn extract(path: &Path, limit: usize) -> Option<Contents> {
+    if extension(path) == "pdf" {
+        return pdf(path, limit);
+    }
+    let text = std::panic::catch_unwind(|| document_text(path)).ok()?.ok()?;
+    Some(Contents { text, whole: true })
+}
+
+/// The text of a PDF's first pages, up to about `limit` bytes. A scan has
+/// none, and neither has a PDF that needs a password to open.
+fn pdf(path: &Path, limit: usize) -> Option<Contents> {
     let mut bytes = Vec::new();
     platform::open_present(path).ok()?.take(MAX_FILE).read_to_end(&mut bytes).ok()?;
     // The decoder panics on some broken files, and one of them must not stop
     // the files after it.
-    let text = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let doc = std::panic::catch_unwind(|| {
         let mut doc = pdf_extract::Document::load_mem(&bytes).ok()?;
         if doc.is_encrypted() && doc.decrypt("").is_err() {
             return None;
         }
-        let mut text = String::new();
-        for page in doc.get_pages().into_keys() {
-            // A page it cannot read is left out, and what it read of it kept.
-            let _ = pdf_extract::output_doc_page(&doc, &mut pdf_extract::PlainTextOutput::new(&mut text), page);
-            text.push('\n');
-            if text.len() > CHUNK * MAX_CHUNKS * 4 {
-                break;
-            }
+        let pages: Vec<u32> = doc.get_pages().into_keys().collect();
+        Some((doc, pages))
+    });
+    let (doc, pages) = doc.ok()??;
+    let started = Instant::now();
+    let (mut text, mut whole) = (String::new(), true);
+    for page in pages {
+        if text.len() > limit || started.elapsed() > MAX_PAGES_TIME {
+            whole = false;
+            break;
         }
-        Some(text)
-    }));
-    Some(syllables(&text.ok()??))
+        // A page it cannot read is left out, and what it read of it kept.
+        let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            pdf_extract::output_doc_page(&doc, &mut pdf_extract::PlainTextOutput::new(&mut text), page).is_ok()
+        }));
+        whole &= read.unwrap_or(false);
+        text.push('\n');
+    }
+    Some(Contents { text: syllables(&text), whole })
 }
 
 /// Some PDFs place each Hangul syllable of a heading apart, so that it reads
@@ -360,7 +386,8 @@ fn unescape(text: &str) -> String {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let entity = rest[1..].find(';').filter(|n| *n <= 10).map(|n| &rest[1..n + 1]);
+        // Only looks as far as a name can be, or many a lone `&` would take for ever.
+        let entity = rest.bytes().skip(1).take(11).position(|b| b == b';').map(|n| &rest[1..n + 1]);
         let char = entity.and_then(|e| match e {
             "lt" => Some('<'),
             "gt" => Some('>'),
@@ -943,7 +970,7 @@ fn walk(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::Write;
     use std::net::TcpListener;
@@ -976,7 +1003,8 @@ mod tests {
         assert_eq!(snippet(&"a ".repeat(200)).chars().count(), SNIPPET + 1);
     }
 
-    fn zip(path: &Path, parts: &[(&str, &str)]) {
+    /// An Office, Hangul or OpenDocument file with these parts.
+    pub(crate) fn office(path: &Path, parts: &[(&str, &str)]) {
         let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
         for (name, text) in parts {
             zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
@@ -990,10 +1018,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let at = |name: &str| dir.join(name);
-        zip(&at("a.docx"), &[("word/document.xml", "<w:p><w:t>세금 신고</w:t></w:p>"), ("docProps/core.xml", "<t>no</t>")]);
-        zip(&at("b.pptx"), &[("ppt/slides/slide10.xml", "<a:p><a:t>ten</a:t></a:p>"), ("ppt/slides/slide2.xml", "<a:p><a:t>two</a:t></a:p>")]);
-        zip(&at("c.xlsx"), &[("xl/sharedStrings.xml", "<sst><si><t>budget</t></si><si><t>total</t></si></sst>")]);
-        zip(&at("d.hwpx"), &[("Contents/section0.xml", "<hp:p><hp:t>한글 문서</hp:t></hp:p>")]);
+        office(&at("a.docx"), &[("word/document.xml", "<w:p><w:t>세금 신고</w:t></w:p>"), ("docProps/core.xml", "<t>no</t>")]);
+        office(&at("b.pptx"), &[("ppt/slides/slide10.xml", "<a:p><a:t>ten</a:t></a:p>"), ("ppt/slides/slide2.xml", "<a:p><a:t>two</a:t></a:p>")]);
+        office(&at("c.xlsx"), &[("xl/sharedStrings.xml", "<sst><si><t>budget</t></si><si><t>total</t></si></sst>")]);
+        office(&at("d.hwpx"), &[("Contents/section0.xml", "<hp:p><hp:t>한글 문서</hp:t></hp:p>")]);
         fs::write(at("e.md"), "# 회의록\n\n예산   회의").unwrap();
         fs::write(at("g.bin.txt"), b"MZ\x90\0\x03\0\0\0").unwrap();
         fs::write(at("h.pdf"), "%PDF-1.7").unwrap();
@@ -1010,7 +1038,7 @@ mod tests {
     }
 
     /// A PDF with one line of text in Helvetica on each page.
-    fn pdf_of(pages: &[&str]) -> Vec<u8> {
+    pub(crate) fn pdf_of(pages: &[&str]) -> Vec<u8> {
         let kids: Vec<String> = (0..pages.len()).map(|i| format!("{} 0 R", 4 + 2 * i)).collect();
         let mut objects = vec![
             "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
@@ -1025,6 +1053,23 @@ mod tests {
             let stream = format!("BT /F1 24 Tf 72 700 Td ({text}) Tj ET");
             objects.push(format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()));
         }
+        pdf_with(&objects)
+    }
+
+    /// A PDF whose page draws a form that draws itself, which a reader that
+    /// does not expect it follows until its stack is used up.
+    pub(crate) fn pdf_that_draws_itself() -> Vec<u8> {
+        let drawing = |dict: &str| format!("<< {dict} /Length 6 >>\nstream\n/F Do\n\nendstream");
+        pdf_with(&[
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /F 5 0 R >> >> /Contents 4 0 R >>".to_owned(),
+            drawing(""),
+            drawing("/Type /XObject /Subtype /Form /BBox [0 0 9 9]"),
+        ])
+    }
+
+    fn pdf_with(objects: &[String]) -> Vec<u8> {
         let mut out = b"%PDF-1.4\n".to_vec();
         let mut offsets = Vec::new();
         for (i, object) in objects.iter().enumerate() {
@@ -1050,11 +1095,11 @@ mod tests {
     fn documents_give_all_their_text_to_compare() {
         let tmp = tempfile::tempdir().unwrap();
         let at = |name: &str| tmp.path().join(name);
-        zip(&at("a.docx"), &[("word/document.xml", "<w:body><w:p><w:r><w:t>첫 문단</w:t></w:r></w:p><w:p><w:r><w:t>a &amp; b</w:t><w:tab/><w:t>c</w:t></w:r></w:p></w:body>")]);
+        office(&at("a.docx"), &[("word/document.xml", "<w:body><w:p><w:r><w:t>첫 문단</w:t></w:r></w:p><w:p><w:r><w:t>a &amp; b</w:t><w:tab/><w:t>c</w:t></w:r></w:p></w:body>")]);
         assert_eq!(document_text(&at("a.docx")).unwrap(), "첫 문단\na & b c");
-        zip(&at("b.pptx"), &[("ppt/slides/slide10.xml", "<a:p><a:t>ten</a:t></a:p>"), ("ppt/slides/slide2.xml", "<a:p><a:t>two</a:t></a:p>")]);
+        office(&at("b.pptx"), &[("ppt/slides/slide10.xml", "<a:p><a:t>ten</a:t></a:p>"), ("ppt/slides/slide2.xml", "<a:p><a:t>two</a:t></a:p>")]);
         assert_eq!(document_text(&at("b.pptx")).unwrap(), "two\n\nten");
-        zip(
+        office(
             &at("c.xlsx"),
             &[
                 ("xl/workbook.xml", r#"<workbook><sheets><sheet name="예산 &amp; 결산" sheetId="1"/><sheet name="Notes" sheetId="2"/></sheets></workbook>"#),
@@ -1178,7 +1223,7 @@ mod tests {
         fs::write(docs.join("plan.md"), "budget for next year").unwrap();
         fs::write(docs.join("photo.jpg"), "tax").unwrap();
         fs::write(docs.join("node_modules").join("tax.txt"), "tax").unwrap();
-        zip(&docs.join("deal.docx"), &[("word/document.xml", "<w:p><w:t>contract draft</w:t></w:p>")]);
+        office(&docs.join("deal.docx"), &[("word/document.xml", "<w:p><w:t>contract draft</w:t></w:p>")]);
         let (endpoint, asked) = serve();
         let settings = AiSettings {
             enabled: true,
@@ -1325,7 +1370,7 @@ mod tests {
     fn a_sheet_with_impossible_places_stays_small() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("a.xlsx");
-        let sheet = |rows: &str| zip(&path, &[("xl/worksheets/sheet1.xml", rows)]);
+        let sheet = |rows: &str| office(&path, &[("xl/worksheets/sheet1.xml", rows)]);
         sheet(r#"<row><c r="ZZZZZZZ1"><v>1</v></c><c r="ZZZZZZZZZZZZZZZZZZZZZZZZ1"><v>2</v></c><c r="D1"><v>3</v></c></row>"#);
         assert_eq!(document_text(&path).unwrap(), "[sheet1]\n1\t2\t\t3");
         sheet(&r#"<row><c r="XFD1"><v>1</v></c></row>"#.repeat(2000));

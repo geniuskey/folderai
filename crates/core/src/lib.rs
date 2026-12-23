@@ -8,6 +8,7 @@ pub mod autostart;
 pub mod cleanup;
 pub mod cloud;
 pub mod complete;
+pub mod contents;
 pub mod data_preview;
 pub mod details;
 pub mod diagnose;

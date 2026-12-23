@@ -19,6 +19,7 @@ use folderai_core::history::Change;
 use folderai_core::archive;
 use folderai_core::autostart::Autostart;
 use folderai_core::cloud;
+use folderai_core::contents;
 use folderai_core::git::{self, Repos};
 use folderai_core::network;
 use folderai_core::edit;
@@ -2295,6 +2296,12 @@ fn main() {
     }
     if std::env::args().nth(1).as_deref() == Some(mcp::FLAG) {
         return mcp::relay();
+    }
+    if std::env::args().nth(1).as_deref() == Some(contents::FLAG) {
+        return contents::serve();
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        contents::use_helpers(exe, &[contents::FLAG]);
     }
     let mut context = tauri::generate_context!();
     // Separate identifiers give each edition its own single-instance lock.
