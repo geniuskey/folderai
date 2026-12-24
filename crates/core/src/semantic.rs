@@ -18,7 +18,7 @@ use crate::progress::{Progress, Status};
 use crate::scan::modified_ms;
 use crate::settings::AiSettings;
 use crate::contents::{self, Contents};
-use crate::{ai, lock, ops, paths, platform, text, Code, Error, PathKey, Result};
+use crate::{ai, hwp, lock, ops, paths, platform, text, Code, Error, PathKey, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -74,13 +74,13 @@ const DOCUMENTS: &[&str] = &[
 /// Whether files of this kind are read.
 pub fn reads(ext: &str) -> bool {
     let ext = ext.to_ascii_lowercase();
-    ext == "pdf" || [TEXTS, MARKUP, DOCUMENTS].iter().any(|kinds| kinds.contains(&ext.as_str()))
+    matches!(ext.as_str(), "pdf" | "hwp") || [TEXTS, MARKUP, DOCUMENTS].iter().any(|kinds| kinds.contains(&ext.as_str()))
 }
 
 /// Whether `extract` reads files of this kind.
 pub(crate) fn is_document(path: &Path) -> bool {
     let ext = extension(path);
-    ext == "pdf" || DOCUMENTS.contains(&ext.as_str())
+    matches!(ext.as_str(), "pdf" | "hwp") || DOCUMENTS.contains(&ext.as_str())
 }
 
 /// Whether the settings turn search by meaning on.
@@ -118,7 +118,7 @@ pub(crate) fn read(path: &Path) -> Option<String> {
     if !meta.is_file() || meta.len() > MAX_FILE || !platform::is_present(&meta) {
         return None;
     }
-    let text = if ext == "pdf" {
+    let text = if matches!(ext.as_str(), "pdf" | "hwp") {
         contents::extract(path, CHUNK * MAX_CHUNKS * 4, &|| false)??.text
     } else if DOCUMENTS.contains(&ext.as_str()) {
         document(path, &ext)?
@@ -164,11 +164,14 @@ fn document(path: &Path, ext: &str) -> Option<String> {
     Some(text)
 }
 
-/// The text of a PDF, about `limit` bytes of it, or the whole text of another
+/// The text of a PDF or `.hwp`, about `limit` bytes of it, or the whole text of another
 /// document. Only for `contents`, which keeps a bad document from doing harm.
 pub(crate) fn extract(path: &Path, limit: usize) -> Option<Contents> {
     if extension(path) == "pdf" {
         return pdf(path, limit);
+    }
+    if extension(path) == "hwp" {
+        return std::panic::catch_unwind(|| hwp::read(path, limit)).ok()?;
     }
     let text = std::panic::catch_unwind(|| document_text(path)).ok()?.ok()?;
     Some(Contents { text, whole: true })
@@ -1031,6 +1034,7 @@ pub(crate) mod tests {
         office(&at("b.pptx"), &[("ppt/slides/slide10.xml", "<a:p><a:t>ten</a:t></a:p>"), ("ppt/slides/slide2.xml", "<a:p><a:t>two</a:t></a:p>")]);
         office(&at("c.xlsx"), &[("xl/sharedStrings.xml", "<sst><si><t>budget</t></si><si><t>total</t></si></sst>")]);
         office(&at("d.hwpx"), &[("Contents/section0.xml", "<hp:p><hp:t>한글 문서</hp:t></hp:p>")]);
+        fs::write(at("d.HWP"), crate::hwp::tests::hwp_of(&["한글 5.0", "문서"])).unwrap();
         fs::write(at("e.md"), "# 회의록\n\n예산   회의").unwrap();
         fs::write(at("g.bin.txt"), b"MZ\x90\0\x03\0\0\0").unwrap();
         fs::write(at("h.pdf"), "%PDF-1.7").unwrap();
@@ -1039,6 +1043,7 @@ pub(crate) mod tests {
         assert_eq!(read(&at("b.pptx")).as_deref(), Some("two\nten"));
         assert_eq!(read(&at("c.xlsx")).as_deref(), Some("budget\ntotal"));
         assert_eq!(read(&at("d.hwpx")).as_deref(), Some("한글 문서"));
+        assert_eq!(read(&at("d.HWP")).as_deref(), Some("한글 5.0\n문서"));
         assert_eq!(read(&at("e.md")).as_deref(), Some("# 회의록\n예산 회의"));
         assert_eq!(read(&at("g.bin.txt")), None);
         assert_eq!(read(&at("h.pdf")), None);

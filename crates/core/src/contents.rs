@@ -389,12 +389,14 @@ mod tests {
         fs::write(at("scan.pdf"), pdf_of(&["", ""])).unwrap();
         fs::write(at("broken.pdf"), "%PDF-1.4 nothing").unwrap();
         fs::write(at("c.txt"), "세금\n계산서").unwrap();
+        fs::write(at("d.hwp"), crate::hwp::tests::hwp_of(&["임대차", "계약서"])).unwrap();
         let text = |name: &str| of(&at(name), GO_ON).map(|c| (c.text, c.whole));
         assert_eq!(text("a.docx"), Some(("세금 계산서 합계".into(), true)));
         assert_eq!(text("b.PDF"), Some(("Tax return total 1,250".into(), true)));
         assert_eq!(text("scan.pdf"), None);
         assert_eq!(text("broken.pdf"), None);
         assert_eq!(text("c.txt"), Some(("세금\n계산서".into(), true)));
+        assert_eq!(text("d.hwp"), Some(("임대차 계약서".into(), true)));
         assert_eq!(text("gone.pdf"), None);
         assert_eq!(of(&at("a.docx"), &|| true), None);
 

@@ -94,7 +94,7 @@ pub const TOOLS: &[Tool] = &[
         about: "Finds files and folders by name with FolderAI's live index, in its Everything-style syntax: words must all \
                 be in the name; \"a phrase\"; *.pdf and ? wildcards; a|b either; !a not; ext:pdf;jpg; size:>100mb; \
                 dm:today, dm:lastweek, dm:2024; path:word; file: or folder:; tag:name; memo:text (in the user's note on it); recent:; about:subject (by meaning, \
-                if that is on); git:changed; content:word (in the text of text, PDF, Office and HWPX files, only if the user lets agents read contents). Returns path, size, modified time and kind.",
+                if that is on); git:changed; content:word (in the text of text, PDF, Office, HWP and HWPX files, only if the user lets agents read contents). Returns path, size, modified time and kind.",
         changes: false,
         args: &[
             arg("query", Type::Text(MAX_QUERY), true, "Search terms in FolderAI's syntax."),

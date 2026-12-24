@@ -287,10 +287,10 @@ mod tests {
     #[test]
     fn words_in_pictures_and_scanned_pages_are_read() {
         let Some(language) = reading().language else {
-            eprintln!("no text recognition on this computer");
+            // Or the test would say nothing where it matters.
+            assert!(std::env::var_os("CI").is_none(), "no text recognition on this computer");
             return;
         };
-        eprintln!("reading {language}");
         let dir = tempfile::tempdir().unwrap();
         let (width, height, gray) = drawn("Rental agreement 2026");
         let picture = dir.path().join("photo.bmp");

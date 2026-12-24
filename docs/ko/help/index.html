@@ -201,7 +201,7 @@
     <li><kbd>Ctrl+F</kbd>, <kbd>Ctrl+E</kbd>, <kbd>F3</kbd>을 누르고 입력합니다. 폴더에서는 그 폴더와 하위 폴더를, 내 PC에서는 모든 드라이브를 검색합니다.</li>
     <li>고정 로컬 드라이브의 파일과 폴더 이름을 색인해 두므로 입력하는 대로 결과가 나옵니다. 색인은 변경을 따라가고 다음 실행을 위해 저장됩니다. 설정의 검색 탭에서 끄거나 뺄 폴더를 지정할 수 있습니다.</li>
     <li>띄어 쓴 단어가 이름에 모두 들어 있는 항목을 찾습니다. 따옴표로 묶어 구절을 찾거나, <code>*.txt</code>처럼 <code>*</code>와 <code>?</code>를 쓸 수 있습니다.</li>
-    <li>조건: <code>ext:pdf</code>, <code>type:folder</code>, <code>size:&gt;=1gb</code>, <code>modified:2024-03</code>, <code>content:"예산"</code>, <code>tag:중요</code>, <code>memo:</code>, <code>recent:</code>. <code>content:</code>는 텍스트 파일과 PDF, Office, 한글(HWPX) 문서의 내용에서 찾습니다. 스캔한 문서의 글자는 아래의 문서 내용 색인에서 읽도록 켰을 때만 찾습니다. 설정에서 파일 내용 검색을 켜면 조건 없이 입력한 단어도 내용에서 찾습니다.</li>
+    <li>조건: <code>ext:pdf</code>, <code>type:folder</code>, <code>size:&gt;=1gb</code>, <code>modified:2024-03</code>, <code>content:"예산"</code>, <code>tag:중요</code>, <code>memo:</code>, <code>recent:</code>. <code>content:</code>는 텍스트 파일과 PDF, Office, 한글(HWP, HWPX) 문서의 내용에서 찾습니다. 스캔한 문서의 글자는 아래의 문서 내용 색인에서 읽도록 켰을 때만 찾습니다. 설정에서 파일 내용 검색을 켜면 조건 없이 입력한 단어도 내용에서 찾습니다.</li>
     <li>Everything 검색 문법도 씁니다. <code>a|b</code>는 둘 중 하나, <code>!a</code>는 제외, <code>&lt;a|b&gt; c</code>는 묶음이며, <code>regex:</code>, <code>case:</code>, <code>ww:</code>, <code>path:</code>, <code>file:</code>, <code>folder:</code>, <code>parent:</code>, <code>depth:</code>, <code>len:</code>, <code>startwith:</code>, <code>endwith:</code>, <code>attrib:h</code>, <code>dm:today</code>, <code>dc:lastweek</code>, <code>size:huge</code> 등이 있습니다. <code>\</code>가 들어간 단어는 전체 경로에서 찾습니다.</li>
   </ul>
   <h3>문서 내용 색인</h3>
@@ -210,7 +210,7 @@
   <h3>자연어로 검색</h3>
   <p>&ldquo;지난달에 받은 1GB 넘는 동영상&rdquo;처럼 입력하고 <kbd>Ctrl+Enter</kbd>나 전구 단추를 누릅니다. 입력한 내용을 조건으로 바꿔 칩으로 보여 주며, 칩을 지우면 그 조건이 빠집니다. 날짜, 크기, 파일 종류, 내용 같은 흔한 표현은 AI 없이 해석하고, AI를 켜면 더 다양한 표현을 이해합니다. 모델이 해석하는 동안 <kbd>Esc</kbd>를 누르면 기다리지 않고 원래 검색을 그대로 둡니다.</p>
   <h3>의미로 검색</h3>
-  <p>AI를 켠 상태에서 설정의 AI 탭에서 <strong>내용의 의미로 문서 찾기</strong>를 켜고, 같은 서버에 불러온 임베딩 모델(예: <code>nomic-embed-text</code>, <code>bge-m3</code>)을 고릅니다. 그러면 고른 폴더(따로 고르지 않으면 문서와 바탕 화면)의 텍스트, Markdown, CSV, 코드, PDF, Word, PowerPoint, Excel, 한글(HWPX), OpenDocument 문서를 읽어 둡니다. 스캔한 PDF처럼 글자가 이미지로만 들어 있는 문서는 내용으로 찾지 못합니다. <code>about:"계약서 초안"</code>이나 &ldquo;세금 관련 PDF&rdquo; 같은 자연어로 검색하면 내용이 가까운 문서부터 나오고, 이름 옆에 맞는 부분을 보여 줍니다. 바뀐 파일만 다시 읽으며, AI 설정에서 진행 상황을 보고 업데이트하거나 지울 수 있습니다. AI 도우미도 이 방법으로 파일을 찾습니다.</p>
+  <p>AI를 켠 상태에서 설정의 AI 탭에서 <strong>내용의 의미로 문서 찾기</strong>를 켜고, 같은 서버에 불러온 임베딩 모델(예: <code>nomic-embed-text</code>, <code>bge-m3</code>)을 고릅니다. 그러면 고른 폴더(따로 고르지 않으면 문서와 바탕 화면)의 텍스트, Markdown, CSV, 코드, PDF, Word, PowerPoint, Excel, 한글(HWP, HWPX), OpenDocument 문서를 읽어 둡니다. 스캔한 PDF처럼 글자가 이미지로만 들어 있는 문서는 내용으로 찾지 못합니다. <code>about:"계약서 초안"</code>이나 &ldquo;세금 관련 PDF&rdquo; 같은 자연어로 검색하면 내용이 가까운 문서부터 나오고, 이름 옆에 맞는 부분을 보여 줍니다. 바뀐 파일만 다시 읽으며, AI 설정에서 진행 상황을 보고 업데이트하거나 지울 수 있습니다. AI 도우미도 이 방법으로 파일을 찾습니다.</p>
 
   <h2 id="palette">명령 팔레트</h2>
   <figure class="shot movie">

@@ -26,6 +26,7 @@ pub mod icon;
 pub mod image_info;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod icon_source;
+mod hwp;
 pub mod index;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod launch;

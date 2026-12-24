@@ -31,6 +31,10 @@ url = "2"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 rusqlite = { version = "0.44", features = ["bundled", "hooks", "limits"] }
 
+# The container and the compression of Hangul documents.
+cfb = "0.14"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.62" # used by the `implement` macro
 windows-future = "0.3" # what `windows` returns while it works

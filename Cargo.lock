@@ -1317,10 +1317,12 @@ version = "0.5.14"
 dependencies = [
  "base64 0.23.1",
  "block2",
+ "cfb",
  "csv",
  "csv-core",
  "encoding_rs",
  "encoding_rs_io",
+ "flate2",
  "gtk",
  "icu_normalizer",
  "jpeg-encoder",
