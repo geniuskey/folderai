@@ -5,14 +5,14 @@ import { api } from "../api";
 import { DEFAULT_RULE, plan, splitStem, TOKENS } from "../batchRename";
 import type { Casing, Order, Rule, Token } from "../batchRename";
 import type {
-  Failure, IndexStatus, Issue, McpActivity, PathKey, PlanItem, PreviewKind, Rule as FolderRule, RulePlan, RuleRun, SemanticStatus, Settings, Side, SyncPlan,
+  Failure, IndexStatus, Issue, McpActivity, OcrReading, PathKey, PlanItem, PreviewKind, Rule as FolderRule, RulePlan, RuleRun, SemanticStatus, Settings, Side, SyncPlan,
 } from "../api";
 import { Modal } from "./Modal";
 import { FolderPicker } from "./FolderPicker";
 import { MergePicker } from "./MergePicker";
 import { confirmSync, firstChoices, picksOf, syncTotals } from "../folderCompare";
 import { bytes, dateTime, number } from "../format";
-import { errorText, t } from "../i18n";
+import { errorText, locale, t } from "../i18n";
 import type { Key } from "../i18n";
 import { DEFAULTS, layout, setLayout, TOOL_GROUP_NAMES } from "../layout";
 import type { Layout } from "../layout";
@@ -482,7 +482,7 @@ const PAGES = {
   },
   search: {
     saved: {
-      searchSubfolders: true, searchContents: false, fullText: false, fullTextFolders: [], searchIndex: true, indexSkipDrives: [],
+      searchSubfolders: true, searchContents: false, fullText: false, fullTextFolders: [], fullTextSeen: false, searchIndex: true, indexSkipDrives: [],
       indexExclude: [
         "$Recycle.Bin", "System Volume Information", "node_modules", ".pnpm-store", ".git", "venv", ".venv",
         "site-packages", "__pycache__", "target", ".gradle", ".cache",
@@ -814,6 +814,13 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
               {option("fullText")}
               <small>{t("fullTextHelp")}</small>
               <fieldset class="dependent" disabled={!draft.fullText}>
+                {WINDOWS && (
+                  <>
+                    {option("fullTextSeen")}
+                    <small>{t("fullTextSeenHelp")}</small>
+                    {draft.fullText && draft.fullTextSeen && <SeenLanguage />}
+                  </>
+                )}
                 <KeptFolders
                   id="full-text" label="fullTextFolders" help="fullTextFoldersHelp"
                   value={draft.fullTextFolders} change={(fullTextFolders) => setDraft((s) => ({ ...s, fullTextFolders }))}
@@ -950,6 +957,27 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
       </div>
       <div class="actions">{actions}</div>
     </aside>
+  );
+}
+
+/** The language of the words that can be read in pictures, and what to do about one that cannot. */
+function SeenLanguage() {
+  const [reading, setReading] = useState<OcrReading | null>(null);
+  useEffect(() => {
+    const read = () => void api.ocrReading().then(setReading, () => {});
+    read();
+    // The user may come back from adding a language in Windows' settings.
+    window.addEventListener("focus", read);
+    return () => window.removeEventListener("focus", read);
+  }, []);
+  if (!reading) return null;
+  const { language, missing } = reading;
+  const name = (tag: string) => new Intl.DisplayNames([locale.value], { type: "language" }).of(tag) ?? tag;
+  return (
+    <p id="seen-language" class="muted" role="status">
+      {language ? t("seenLanguage", name(language)) : t("seenNone")}
+      {(missing || !language) && ` ${t("seenMissing", name(missing ?? locale.value))}`}
+    </p>
   );
 }
 

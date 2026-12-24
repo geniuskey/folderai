@@ -402,7 +402,11 @@ impl Job {
         let readable = kind == Kind::File
             && local
             && self.query.reads_text(self.options.contents)
-            && meta.is_some_and(|m| m.len() <= contents::limit(path) && platform::is_present(m));
+            && meta.is_some_and(|m| {
+                // A picture too large to be read here may still be kept.
+                let limit = if self.texts.is_some() { contents::seen_limit(path) } else { contents::limit(path) };
+                m.len() <= limit && platform::is_present(m)
+            });
         let shown = name.to_string_lossy();
         let full = || path.to_path_buf();
         let item = Item {
@@ -448,6 +452,9 @@ impl Job {
     fn read_text(&self, path: &Path, meta: &Metadata) -> Option<String> {
         if let Some(text) = self.texts.as_ref().and_then(|texts| texts.text(path, meta)) {
             return text;
+        }
+        if meta.len() > contents::limit(path) {
+            return None;
         }
         contents::of(path, &|| self.stopped()).map(|c| c.text)
     }
@@ -619,7 +626,7 @@ mod tests {
         let root = dir.path().join("docs");
         fs::create_dir(&root).unwrap();
         let texts = FullText::new(dir.path().join("texts.db"));
-        let job = |folders| crate::fulltext::Job { folders, exclude: crate::index::Exclude::new(vec![], &[]), shown: Shown::ALL };
+        let job = |folders| crate::fulltext::Job { folders, exclude: crate::index::Exclude::new(vec![], &[]), shown: Shown::ALL, seen: false };
         for name in ["same.txt", "changed.txt"] {
             fs::write(root.join(name), "사과 나무").unwrap();
         }

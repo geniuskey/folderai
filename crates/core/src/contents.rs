@@ -8,7 +8,7 @@
 //! are set up, as in tests, documents are read in place.
 
 use crate::scan::modified_ms;
-use crate::{lock, paths, platform, semantic, text, PathKey};
+use crate::{lock, ocr, paths, platform, semantic, text, PathKey};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -30,6 +30,8 @@ const MAX_DOCUMENT: u64 = 64 << 20;
 /// How long a helper may take for one document. It stops earlier by itself
 /// between the pages of a PDF, and gives what it has.
 const LATEST: Duration = Duration::from_secs(20);
+/// As `LATEST`, when it reads the words in pictures.
+const LATEST_SEEN: Duration = Duration::from_secs(120);
 /// How long a helper may still go on once nobody needs its answer. Starting
 /// another one would take longer than most documents.
 const GRACE: Duration = Duration::from_millis(300);
@@ -68,6 +70,22 @@ pub(crate) fn fresh(path: &Path, stopped: &dyn Fn() -> bool) -> Option<Option<Co
     if semantic::is_document(path) { read_document(path, stopped) } else { plain(path, stopped) }
 }
 
+/// The largest file of this kind whose text may be kept from `seen`.
+pub(crate) fn seen_limit(path: &Path) -> u64 {
+    if ocr::takes(path) { MAX_DOCUMENT } else { limit(path) }
+}
+
+/// The words that can be seen in a scan or a photo, as `fresh` gives them.
+/// This takes long, so searches do not wait for it.
+pub(crate) fn seen(path: &Path, language: &str, stopped: &dyn Fn() -> bool) -> Option<Option<Contents>> {
+    drop(platform::open_present(path).ok()?);
+    let read = match READERS.get() {
+        Some(readers) => readers.ask(path, 0, Some(language), stopped)?,
+        None => ocr::read(path, language),
+    };
+    Some(read.map(tidy))
+}
+
 fn plain(path: &Path, stopped: &dyn Fn() -> bool) -> Option<Option<Contents>> {
     let mut file = platform::open_present(path).ok()?.take(MAX_TEXT);
     let mut bytes = Vec::new();
@@ -103,17 +121,20 @@ fn read_document(path: &Path, stopped: &dyn Fn() -> bool) -> Option<Option<Conte
     // One that another program holds open may be free the next time.
     drop(platform::open_present(path).ok()?);
     let read = extract(path, MAX_TEXT as usize, stopped)?;
-    // Where a line ends in a document is up to its layout, so a phrase may go
-    // on in the next one.
-    let read = read.map(|c| Contents { text: c.text.split_whitespace().collect::<Vec<_>>().join(" "), ..c });
-    Some(read.filter(|c| c.text.contains(char::is_alphanumeric)))
+    Some(read.map(tidy).filter(|c| c.text.contains(char::is_alphanumeric)))
+}
+
+/// Where a line ends in a document is up to its layout, so a phrase may go on
+/// in the next one.
+fn tidy(contents: Contents) -> Contents {
+    Contents { text: contents.text.split_whitespace().collect::<Vec<_>>().join(" "), ..contents }
 }
 
 /// The text of a document as it comes, about `limit` bytes of it. `Some(None)`
 /// if it has none that can be read, and `None` if that is not known.
 pub(crate) fn extract(path: &Path, limit: usize, stopped: &dyn Fn() -> bool) -> Option<Option<Contents>> {
     match READERS.get() {
-        Some(readers) => readers.ask(path, limit, stopped),
+        Some(readers) => readers.ask(path, limit, None, stopped),
         None => Some(semantic::extract(path, limit)),
     }
 }
@@ -181,6 +202,9 @@ impl Known {
 struct Request {
     path: PathKey,
     limit: usize,
+    /// Reads the words that can be seen, in this language.
+    #[serde(default)]
+    seen: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -209,8 +233,14 @@ pub fn serve() {
     });
     let work = move || {
         while let Ok(line) = requests.recv_timeout(IDLE) {
-            let Ok(Request { path, limit }) = serde_json::from_str(&line) else { return };
-            let reply = Reply { contents: semantic::extract(&path.0, limit) };
+            let Ok(Request { path, limit, seen }) = serde_json::from_str(&line) else { return };
+            // Reading pictures keeps the processor busy, and nobody waits for it.
+            platform::give_way(seen.is_some());
+            let contents = match seen {
+                Some(language) => ocr::read(&path.0, &language),
+                None => semantic::extract(&path.0, limit),
+            };
+            let reply = Reply { contents };
             let Ok(reply) = serde_json::to_string(&reply) else { return };
             // A library may have printed something, so this starts a new line.
             let mut out = std::io::stdout().lock();
@@ -240,8 +270,10 @@ impl Readers {
     }
 
     /// As `extract`. A document that ends its helper counts as unreadable.
-    fn ask(&self, path: &Path, limit: usize, stopped: &dyn Fn() -> bool) -> Option<Option<Contents>> {
-        let request = serde_json::to_string(&Request { path: PathKey(path.to_path_buf()), limit }).ok()?;
+    fn ask(&self, path: &Path, limit: usize, seen: Option<&str>, stopped: &dyn Fn() -> bool) -> Option<Option<Contents>> {
+        let latest = if seen.is_some() { LATEST_SEEN } else { LATEST };
+        let request = Request { path: PathKey(path.to_path_buf()), limit, seen: seen.map(str::to_owned) };
+        let request = serde_json::to_string(&request).ok()?;
         let free = self.helpers.iter().find_map(|h| h.try_lock().ok());
         let mut slot = free.unwrap_or_else(|| lock(&self.helpers[self.next.fetch_add(1, Ordering::Relaxed) % HELPERS]));
         loop {
@@ -255,7 +287,7 @@ impl Readers {
                 Some(helper) => helper,
                 None => Helper::start(&self.program, &self.args).ok()?,
             };
-            match helper.ask(&request, stopped) {
+            match helper.ask(&request, latest, stopped) {
                 Ok(reply) => {
                     *slot = Some(helper);
                     return Some(reply.contents);
@@ -301,9 +333,9 @@ impl Helper {
         Ok(Self { process, input, replies })
     }
 
-    fn ask(&mut self, request: &str, stopped: &dyn Fn() -> bool) -> Result<Reply, Failure> {
+    fn ask(&mut self, request: &str, latest: Duration, stopped: &dyn Fn() -> bool) -> Result<Reply, Failure> {
         writeln!(self.input, "{request}").map_err(|_| Failure::Ended)?;
-        let latest = Instant::now() + LATEST;
+        let latest = Instant::now() + latest;
         let mut unneeded = None;
         loop {
             match self.replies.recv_timeout(Duration::from_millis(50)) {
@@ -379,19 +411,24 @@ mod tests {
         fs::write(&good, pdf_of(&["Tax return"])).unwrap();
         fs::write(&bad, pdf_that_draws_itself()).unwrap();
         let readers = helpers();
-        let words = |path: &Path| readers.ask(path, 1000, GO_ON).map(|c| c.map(|c| c.text.trim().to_owned()));
+        let words = |path: &Path| readers.ask(path, 1000, None, GO_ON).map(|c| c.map(|c| c.text.trim().to_owned()));
         assert_eq!(words(&good), Some(Some("Tax return".into())));
         // In a helper that is running, and in one that starts for it.
         assert_eq!(words(&bad), Some(None));
         assert_eq!(words(&bad), Some(None));
         assert_eq!(words(&good), Some(Some("Tax return".into())));
-        assert_eq!(readers.ask(&good, 1000, &|| true), None);
+        assert_eq!(readers.ask(&good, 1000, None, &|| true), None);
 
         // One that ended for lack of work is replaced.
         lock(&readers.helpers[0]).as_mut().unwrap().process.kill().unwrap();
         assert_eq!(words(&good), Some(Some("Tax return".into())));
         let nobody = Readers::new(tmp.path().join("nothing"), &[]);
-        assert_eq!(nobody.ask(&good, 1000, GO_ON), None);
+        assert_eq!(nobody.ask(&good, 1000, None, GO_ON), None);
+
+        // Asked for the words in a picture, the same helper looks at it.
+        let ask = |path: &Path| readers.ask(path, 0, Some("en-US"), GO_ON);
+        assert_eq!(ask(&good.with_extension("png")), Some(None));
+        assert_eq!(words(&good), Some(Some("Tax return".into())));
     }
 
     #[test]

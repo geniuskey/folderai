@@ -9,6 +9,10 @@
 //! goes through the folders, and takes the text from here only for a file
 //! whose size and time are still the same. It reads all others itself.
 //!
+//! If the user wants it, the words that can be seen in scans and photos are
+//! kept too. Reading those takes long, so it is only done here, after all
+//! other files, and never while searching.
+//!
 //! `grams` has the pairs of letters in each text, which work for any language
 //! and for words as short as Korean ones. They tell which texts cannot have a
 //! word, and the others are looked through.
@@ -20,7 +24,8 @@ use crate::scan::modified_ms;
 use crate::scan_live::now_ms;
 use crate::search::lower;
 use crate::settings::Settings;
-use crate::{contents, lock, paths, platform, semantic, Code, Error, PathKey, Result};
+use crate::contents::Contents;
+use crate::{contents, lock, ocr, paths, platform, semantic, Code, Error, PathKey, Result};
 use rusqlite::{params, Connection, ErrorCode, OpenFlags, OptionalExtension};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -31,10 +36,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Files of another version are made anew.
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 const TABLES: &str = "
     CREATE TABLE docs(id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE, len INTEGER NOT NULL,
-        modified INTEGER NOT NULL, bytes INTEGER NOT NULL);
+        modified INTEGER NOT NULL, bytes INTEGER NOT NULL, seen TEXT);
     CREATE TABLE texts(id INTEGER PRIMARY KEY, text TEXT NOT NULL);
     CREATE VIRTUAL TABLE grams USING fts5(pairs, content='', contentless_delete=1, detail=none, tokenize='ascii');
     CREATE TABLE facts(name TEXT PRIMARY KEY, value INTEGER NOT NULL);";
@@ -66,6 +71,8 @@ pub struct Job {
     pub folders: Vec<PathBuf>,
     pub exclude: Exclude,
     pub shown: Shown,
+    /// Also keeps the words that can be seen in scans and photos.
+    pub seen: bool,
 }
 
 impl Job {
@@ -98,9 +105,20 @@ pub struct FullTextStatus {
     pub error: Option<Error>,
 }
 
+type Look = fn(&Path, &str, &dyn Fn() -> bool) -> Option<Option<Contents>>;
+
+/// How words in pictures are read, which tests replace.
+struct Eyes {
+    language: fn() -> Option<String>,
+    read: Look,
+}
+
+const EYES: Eyes = Eyes { language: || ocr::reading().language, read: contents::seen };
+
 pub struct FullText {
     file: PathBuf,
     max_bytes: u64,
+    eyes: Eyes,
     /// `None` while it is turned off.
     job: Mutex<Option<Arc<Job>>>,
     /// For searches. Updates write with a connection of their own.
@@ -116,23 +134,49 @@ pub struct FullText {
     error: Mutex<Option<(Error, i64)>>,
 }
 
+/// What an update knows of a file that is kept.
+struct Doc {
+    id: i64,
+    len: u64,
+    modified: i64,
+    bytes: u64,
+    seen: Option<String>,
+}
+
+impl Doc {
+    /// Whether to look for words in it, if it is a picture.
+    fn unseen(&self, language: &Option<String>) -> bool {
+        language.is_some() && if self.seen.is_some() { self.seen != *language } else { self.bytes == 0 }
+    }
+}
+
+struct File {
+    path: PathBuf,
+    key: String,
+    len: u64,
+    modified: i64,
+}
+
 struct Read {
     key: String,
     len: u64,
     modified: i64,
     text: String,
+    /// The language in which its words were looked for in a picture, if they were.
+    seen: Option<String>,
 }
 
 impl FullText {
     /// Kept in `file`. Nothing is read or written until `set`.
     pub fn new(file: PathBuf) -> Arc<Self> {
-        Self::with_room(file, MAX_BYTES)
+        Self::with(file, MAX_BYTES, EYES)
     }
 
-    fn with_room(file: PathBuf, max_bytes: u64) -> Arc<Self> {
+    fn with(file: PathBuf, max_bytes: u64, eyes: Eyes) -> Arc<Self> {
         Arc::new(Self {
             file,
             max_bytes,
+            eyes,
             job: Mutex::default(),
             reader: Mutex::default(),
             removed: AtomicU64::new(0),
@@ -316,21 +360,20 @@ impl FullText {
 
     fn build(&self, db: &mut Connection, job: &Job, progress: &Progress) -> Result<()> {
         let sql = |e: rusqlite::Error| self.failed(&e);
-        let known = |db: &Connection| -> rusqlite::Result<HashMap<String, (i64, u64, i64)>> {
-            let mut all = db.prepare("SELECT path, id, len, modified FROM docs")?;
-            let all = all.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get::<_, i64>(2)? as u64, r.get(3)?))))?;
-            all.collect()
-        };
-        // First, so that a folder taken off the list is gone even if this is stopped.
+        // First, so that what is no longer wanted is gone even if this is stopped.
         let mut kept = known(db).map_err(sql)?;
-        let outside: Vec<i64> = kept.iter().filter(|(path, _)| !job.covers(Path::new(path))).map(|(_, doc)| doc.0).collect();
-        forget(db, &outside).map_err(sql)?;
-        kept.retain(|path, _| job.covers(Path::new(path)));
+        let wanted = |path: &str, doc: &Doc| job.covers(Path::new(path)) && (job.seen || doc.seen.is_none());
+        let unwanted: Vec<i64> = kept.iter().filter(|(path, doc)| !wanted(path, doc)).map(|(_, doc)| doc.id).collect();
+        forget(db, &unwanted).map_err(sql)?;
+        kept.retain(|path, doc| wanted(path, doc));
 
         let (mut files, mut unread) = (Vec::new(), Vec::new());
         let takes = |path: &Path, meta: &Metadata| match meta.is_dir() {
             true => !platform::needs_recall(meta),
-            false => meta.len() <= contents::limit(path) && platform::is_present(meta),
+            false => {
+                let limit = if job.seen { contents::seen_limit(path) } else { contents::limit(path) };
+                meta.len() <= limit && platform::is_present(meta)
+            }
         };
         for root in &job.folders {
             // Elsewhere, no disk is known to be local.
@@ -341,47 +384,68 @@ impl FullText {
             semantic::walk(root, &job.exclude, job.shown, &takes, MAX_FILES, &mut files, &mut unread, progress)?;
         }
         let whole = files.len() < MAX_FILES;
-        let mut seen = HashSet::new();
-        let mut todo = Vec::new();
+        // The words in pictures, which are read last, if this computer can.
+        let language = if job.seen { (self.eyes.language)() } else { None };
+        let mut found = HashSet::new();
+        let (mut todo, mut pictures) = (Vec::new(), Vec::new());
         for (path, len, modified) in files {
             let Some(key) = key(&path) else { continue };
-            if !seen.insert(key.clone()) {
+            if !found.insert(key.clone()) {
                 continue;
             }
-            if kept.get(&key).is_none_or(|doc| (doc.1, doc.2) != (len, modified)) {
-                todo.push((path, key, len, modified));
+            let file = File { path, key, len, modified };
+            match kept.get(&file.key).filter(|doc| (doc.len, doc.modified) == (len, modified)) {
+                None => todo.push(file),
+                Some(doc) if doc.unseen(&language) && ocr::takes(&file.path) => pictures.push(file),
+                Some(_) => {}
             }
         }
         // What is in a folder that could not be read may still be there.
-        let gone = |path: &str| whole && !seen.contains(path) && !unread.iter().any(|dir| paths::is_within(Path::new(path), dir));
-        let gone: Vec<i64> = kept.iter().filter(|(path, _)| gone(path)).map(|(_, doc)| doc.0).collect();
+        let gone = |path: &str| whole && !found.contains(path) && !unread.iter().any(|dir| paths::is_within(Path::new(path), dir));
+        let gone: Vec<i64> = kept.iter().filter(|(path, _)| gone(path)).map(|(_, doc)| doc.id).collect();
         forget(db, &gone).map_err(sql)?;
 
-        // What was changed last is most likely looked for.
-        todo.sort_by_key(|(_, _, _, modified)| std::cmp::Reverse(*modified));
-        progress.start(todo.len());
         let total: i64 = db.query_row("SELECT coalesce(sum(bytes), 0) FROM docs", [], |r| r.get(0)).map_err(sql)?;
         let (mut total, mut full) = (total as u64, !whole);
         let (mut pending, mut bytes, mut written) = (Vec::new(), 0, Instant::now());
-        for (path, key, len, modified) in todo {
-            if progress.is_cancelled() {
-                break;
-            }
-            progress.working_on(&path);
-            if let Some(read) = contents::fresh(&path, &|| progress.is_cancelled()) {
-                let text = read.map(|c| c.text).unwrap_or_default();
-                if total + text.len() as u64 > self.max_bytes {
-                    full = true;
-                    break;
+        let mut count = todo.len() + pictures.len();
+        progress.start(count);
+        let stopped = || progress.is_cancelled();
+        'all: for looks in [false, true] {
+            let mut files = std::mem::take(if looks { &mut pictures } else { &mut todo });
+            // What was changed last is most likely looked for.
+            files.sort_by_key(|file| std::cmp::Reverse(file.modified));
+            for file in files {
+                if stopped() {
+                    break 'all;
                 }
-                total += text.len() as u64;
-                bytes += text.len();
-                pending.push(Read { key, len, modified, text });
-            }
-            progress.item_done();
-            if bytes >= BATCH || written.elapsed() > WRITE_EVERY {
-                keep(db, &std::mem::take(&mut pending)).map_err(sql)?;
-                (bytes, written) = (0, Instant::now());
+                progress.working_on(&file.path);
+                let seen = language.clone().filter(|_| looks);
+                let read = match &seen {
+                    Some(language) => (self.eyes.read)(&file.path, language, &stopped),
+                    None => contents::fresh(&file.path, &stopped),
+                };
+                if let Some(read) = read {
+                    let text = read.map(|c| c.text).unwrap_or_default();
+                    if total + text.len() as u64 > self.max_bytes {
+                        full = true;
+                        break 'all;
+                    }
+                    total += text.len() as u64;
+                    bytes += text.len();
+                    let File { path, key, len, modified } = file;
+                    if !looks && language.is_some() && text.is_empty() && ocr::takes(&path) {
+                        pictures.push(File { path, key: key.clone(), len, modified });
+                        count += 1;
+                        progress.start(count);
+                    }
+                    pending.push(Read { key, len, modified, text, seen });
+                }
+                progress.item_done();
+                if bytes >= BATCH || written.elapsed() > WRITE_EVERY {
+                    keep(db, &std::mem::take(&mut pending)).map_err(sql)?;
+                    (bytes, written) = (0, Instant::now());
+                }
             }
         }
         keep(db, &pending).map_err(sql)?;
@@ -477,6 +541,16 @@ fn fact(db: &Connection, name: &str) -> rusqlite::Result<Option<i64>> {
     db.query_row("SELECT value FROM facts WHERE name = ?1", [name], |r| r.get(0)).optional()
 }
 
+fn known(db: &Connection) -> rusqlite::Result<HashMap<String, Doc>> {
+    let mut all = db.prepare("SELECT path, id, len, modified, bytes, seen FROM docs")?;
+    let doc = |r: &rusqlite::Row<'_>| {
+        let (len, bytes) = (r.get::<_, i64>(2)? as u64, r.get::<_, i64>(4)? as u64);
+        Ok((r.get(0)?, Doc { id: r.get(1)?, len, modified: r.get(3)?, bytes, seen: r.get(5)? }))
+    };
+    let all = all.query_map([], doc)?;
+    all.collect()
+}
+
 fn forget(db: &mut Connection, ids: &[i64]) -> rusqlite::Result<()> {
     let change = db.transaction()?;
     for id in ids {
@@ -496,14 +570,14 @@ fn forget_one(db: &Connection, id: i64) -> rusqlite::Result<()> {
 /// does not take it for the old one.
 fn keep(db: &mut Connection, files: &[Read]) -> rusqlite::Result<()> {
     let change = db.transaction()?;
-    for Read { key, len, modified, text } in files {
+    for Read { key, len, modified, text, seen } in files {
         let old = change.prepare_cached("SELECT id FROM docs WHERE path = ?1")?.query_row([key], |r| r.get(0)).optional()?;
         if let Some(old) = old {
             forget_one(&change, old)?;
         }
         change
-            .prepare_cached("INSERT INTO docs(path, len, modified, bytes) VALUES(?1, ?2, ?3, ?4)")?
-            .execute(params![key, *len as i64, modified, text.len() as i64])?;
+            .prepare_cached("INSERT INTO docs(path, len, modified, bytes, seen) VALUES(?1, ?2, ?3, ?4, ?5)")?
+            .execute(params![key, *len as i64, modified, text.len() as i64, seen])?;
         if text.is_empty() {
             continue;
         }
@@ -556,13 +630,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("docs");
         fs::create_dir(&root).unwrap();
-        let texts = FullText::with_room(dir.path().join("data").join("texts.db"), max_bytes);
+        let texts = FullText::with(dir.path().join("data").join("texts.db"), max_bytes, EYES);
         Setup { root, texts, _dir: dir }
     }
 
     fn job(folders: &[&Path]) -> Option<Job> {
         let folders = folders.iter().map(|p| p.to_path_buf()).collect();
-        Some(Job { folders, exclude: Exclude::new(vec![], &["node_modules".into()]), shown: Shown::ALL })
+        Some(Job { folders, exclude: Exclude::new(vec![], &["node_modules".into()]), shown: Shown::ALL, seen: false })
     }
 
     fn run(texts: &FullText) {
@@ -741,6 +815,65 @@ mod tests {
         run(&texts);
         assert_eq!(running.text(&path, &fs::metadata(&path).unwrap()), None);
         assert_eq!(found(&texts, &root, "content:사과"), ["a.txt"]);
+    }
+
+    #[test]
+    fn words_in_pictures_are_read_last_and_only_while_wanted() {
+        use std::sync::atomic::AtomicUsize;
+        static LANGUAGE: Mutex<Option<&str>> = Mutex::new(Some("en-US"));
+        static LOOKS: AtomicUsize = AtomicUsize::new(0);
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("docs");
+        fs::create_dir(&root).unwrap();
+        let read = |path: &Path, language: &str, _: &dyn Fn() -> bool| {
+            LOOKS.fetch_add(1, Ordering::SeqCst);
+            let text = match (path.file_stem()?.to_str()?, language) {
+                ("scan" | "photo", "ko") => "임대차 계약서",
+                ("scan" | "photo", _) => "Rental agreement",
+                _ => return Some(None),
+            };
+            Some(Some(Contents { text: text.into(), whole: true }))
+        };
+        let eyes = Eyes { language: || lock(&LANGUAGE).map(str::to_owned), read };
+        let texts = FullText::with(dir.path().join("texts.db"), MAX_BYTES, eyes);
+        fs::write(root.join("a.txt"), "Rental car").unwrap();
+        fs::write(root.join("typed.pdf"), pdf_of(&["Rental agreement"])).unwrap();
+        fs::write(root.join("scan.pdf"), pdf_of(&[""])).unwrap();
+        fs::write(root.join("cat.png"), [0; 100]).unwrap();
+        // Larger than the text files that are read.
+        fs::File::create(root.join("photo.jpg")).unwrap().set_len(contents::MAX_TEXT + 1).unwrap();
+        let wants = |seen: bool| texts.set(job(&[&root]).map(|job| Job { seen, ..job })).unwrap();
+        let looks = || LOOKS.swap(0, Ordering::SeqCst);
+        let big = ["photo.jpg".to_owned()];
+
+        wants(false);
+        run(&texts);
+        assert_eq!(find(&texts, &root, "content:rental"), (vec!["a.txt".into(), "typed.pdf".into()], big.to_vec()));
+        assert_eq!(looks(), 0);
+        // Once it is wanted, those without words of their own are looked at, once.
+        wants(true);
+        run(&texts);
+        assert_eq!(looks(), 3);
+        assert_eq!(found(&texts, &root, "content:rental"), ["a.txt", "photo.jpg", "scan.pdf", "typed.pdf"]);
+        run(&texts);
+        assert_eq!(looks(), 0);
+        // A changed one is looked at again.
+        fs::write(root.join("cat.png"), [0; 200]).unwrap();
+        run(&texts);
+        assert_eq!(looks(), 1);
+        // Again in a language added later, but what was read stays while none is there.
+        *lock(&LANGUAGE) = None;
+        run(&texts);
+        assert_eq!((looks(), found(&texts, &root, "content:agreement").len()), (0, 3));
+        *lock(&LANGUAGE) = Some("ko");
+        run(&texts);
+        assert_eq!(looks(), 3);
+        assert_eq!(found(&texts, &root, "content:계약"), ["photo.jpg", "scan.pdf"]);
+        // No longer wanted, it is forgotten, and the rest stays.
+        wants(false);
+        run(&texts);
+        assert_eq!(find(&texts, &root, "content:rental|content:계약"), (vec!["a.txt".into(), "typed.pdf".into()], big.to_vec()));
+        assert_eq!(looks(), 0);
     }
 
     #[test]

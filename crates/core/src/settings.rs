@@ -222,6 +222,8 @@ pub struct Settings {
     /// Empty means Documents, the Desktop and Downloads.
     #[serde(deserialize_with = "lenient")]
     pub full_text_folders: Vec<PathKey>,
+    /// Also keeps the words in scans and photos, which take long to read.
+    pub full_text_seen: bool,
     /// Keeps the names on every fixed local drive in memory, so that
     /// searching them is instant.
     pub search_index: bool,
@@ -295,6 +297,7 @@ impl Default for Settings {
             search_contents: false,
             full_text: false,
             full_text_folders: Vec::new(),
+            full_text_seen: false,
             search_index: true,
             index_skip_drives: Vec::new(),
             index_exclude: INDEX_EXCLUDE.map(String::from).to_vec(),
@@ -416,6 +419,7 @@ mod tests {
         expected["ai"] = serde_json::json!({ "enabled": false, "endpoint": "http://127.0.0.1:1/v1", "headers": "", "model": "m", "sendContents": false, "sendImages": false, "visionModel": "", "autoApply": false, "semantic": false, "embeddingModel": "", "semanticFolders": [] });
         expected["fullText"] = false.into();
         expected["fullTextFolders"] = serde_json::json!([]);
+        expected["fullTextSeen"] = false.into();
         // A drive letter is no path on macOS and Linux.
         if !cfg!(windows) {
             expected["favorites"] = serde_json::json!([]);

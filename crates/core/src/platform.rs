@@ -113,7 +113,9 @@ mod imp {
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
     };
-    use windows::Win32::System::Threading::GetCurrentProcess;
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
+    };
     use windows::Win32::System::Registry::{
         RegDeleteKeyW, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_DWORD,
         RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
@@ -1157,6 +1159,12 @@ mod imp {
         }
     }
 
+    /// Lets the programs the user works with go before this helper, or no longer.
+    pub(crate) fn give_way(on: bool) {
+        let class = if on { BELOW_NORMAL_PRIORITY_CLASS } else { NORMAL_PRIORITY_CLASS };
+        let _ = unsafe { SetPriorityClass(GetCurrentProcess(), class) };
+    }
+
     /// Asks the device itself: a file system would first have to be mounted.
     fn has_no_medium(letter: char) -> bool {
         let device = OpenOptions::new().access_mode(FILE_READ_ATTRIBUTES.0).open(format!(r"\\.\{letter}:"));
@@ -2158,6 +2166,8 @@ mod imp {
     pub(crate) fn no_disk_prompts() {}
 
     pub(crate) fn contain() {}
+
+    pub(crate) fn give_way(_on: bool) {}
 
     pub fn may_be_customized(_meta: &std::fs::Metadata) -> bool {
         false

@@ -35,6 +35,7 @@ use folderai_core::fulltext::{self, FullText, FullTextStatus};
 use folderai_core::folder_sync::{self, Direction, Pick, SyncPlan};
 use folderai_core::listing::{Group, GroupSpec, Listing, Row, SortBy};
 use folderai_core::nlsearch::{self, Day};
+use folderai_core::ocr;
 use folderai_core::ops::{self, Mode, NewName, OnConflict, PastePlan, Report, TrashPlan};
 use folderai_core::platform::{self, Accent, Drive};
 use folderai_core::preview::{self as file_preview, Media};
@@ -430,7 +431,7 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
         if reads(&current) != reads(&settings) {
             app.semantic.update(semantic_job(&settings));
         }
-        let keeps = |s: &Settings| s.full_text.then(|| (fulltext::folders(s), index_rules(s), s.shown()));
+        let keeps = |s: &Settings| s.full_text.then(|| (fulltext::folders(s), index_rules(s), s.shown(), s.full_text_seen));
         let kept = if keeps(&current) == keeps(&settings) {
             Ok(())
         } else {
@@ -468,7 +469,12 @@ fn semantic_job(settings: &Settings) -> semantic::Job {
 
 /// What the text of files is kept for, or `None` while that is off.
 fn full_text_job(settings: &Settings) -> Option<fulltext::Job> {
-    let job = || fulltext::Job { folders: fulltext::folders(settings), exclude: index_rules(settings), shown: settings.shown() };
+    let job = || fulltext::Job {
+        folders: fulltext::folders(settings),
+        exclude: index_rules(settings),
+        shown: settings.shown(),
+        seen: settings.full_text_seen,
+    };
     settings.full_text.then(job)
 }
 
@@ -1204,6 +1210,12 @@ async fn full_text_status(app: State<'_, Shared>) -> Result<FullTextStatus> {
         Ok(app.full_text.status(&settings))
     })
     .await
+}
+
+/// The language in which words in scans and photos can be read.
+#[tauri::command]
+async fn ocr_reading(app: State<'_, Shared>) -> Result<ocr::Reading> {
+    pool(app, move |_| Ok(ocr::reading())).await
 }
 
 /// Reads new and changed files in the background.
@@ -2585,6 +2597,7 @@ fn main() {
             search_interpret,
             search_release,
             full_text_status,
+            ocr_reading,
             full_text_update,
             full_text_cancel,
             semantic_status,

@@ -33,7 +33,15 @@ rusqlite = { version = "0.44", features = ["bundled", "hooks", "limits"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.62" # used by the `implement` macro
+windows-future = "0.3" # what `windows` returns while it works
 windows = { version = "0.62", features = [
+  "Data_Pdf",
+  "Foundation",
+  "Globalization",
+  "Graphics_Imaging",
+  "Media_Ocr",
+  "Storage_Streams",
+  "System_UserProfile",
   "UI_ViewManagement",
   "Win32_Foundation",
   "Win32_Globalization",

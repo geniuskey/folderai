@@ -33,6 +33,7 @@ pub mod listing;
 pub mod mcp;
 pub mod network;
 pub mod nlsearch;
+pub mod ocr;
 pub mod ops;
 pub mod paths;
 pub mod platform;

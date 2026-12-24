@@ -1351,6 +1351,7 @@ dependencies = [
  "url",
  "windows",
  "windows-core",
+ "windows-future",
  "zip",
 ]
 

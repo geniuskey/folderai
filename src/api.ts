@@ -163,6 +163,8 @@ export type Settings = {
   fullText: boolean;
   /** Empty means Documents, the Desktop and Downloads. */
   fullTextFolders: PathKey[];
+  /** Also keeps the words in scans and photos, which only Windows can read. */
+  fullTextSeen: boolean;
   /** Keeps every name on the fixed local drives in memory for instant search. */
   searchIndex: boolean;
   /** Fixed drives the index leaves out. */
@@ -202,6 +204,8 @@ export type SemanticStatus = {
   running: boolean; done: number; total: number; current: string;
   error: AppError | null;
 };
+/** Language tags: the one that is read, and the user's first one if it cannot be. */
+export type OcrReading = { language: string | null; missing: string | null };
 export type FullTextStatus = Omit<SemanticStatus, "chunks"> & {
   /** Bytes on the disk. */
   size: number;
@@ -734,6 +738,7 @@ export const api = {
   indexStatus: () => invoke<IndexStatus>("index_status"),
   trendClear: () => invoke<void>("trend_clear"),
   fullTextStatus: () => invoke<FullTextStatus>("full_text_status"),
+  ocrReading: () => invoke<OcrReading>("ocr_reading"),
   /** Reads new and changed files in the background. */
   fullTextUpdate: () => invoke<void>("full_text_update"),
   fullTextCancel: () => invoke<void>("full_text_cancel"),
