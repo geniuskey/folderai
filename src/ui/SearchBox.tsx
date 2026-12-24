@@ -3,10 +3,10 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { t } from "../i18n";
-import { activeId, fail, getTab, notify, placeName, search, serverOf, showSearch, tabs, THIS_PC } from "../store";
+import { activeId, fail, getTab, notify, placeName, search, serverOf, settings, showSearch, tabs, THIS_PC } from "../store";
 import type { Tab } from "../store";
 import { DrivesArt, Glyph } from "./Icon";
-import { hasFilters, localToday, termLabel, terms, withoutTerm } from "./terms";
+import { hasFilters, localToday, looksInside, termLabel, terms, withoutTerm } from "./terms";
 
 /** Searching starts this long after the last key. */
 const PAUSE = 400;
@@ -48,6 +48,15 @@ export async function searchAllDrives(id: number, text?: string) {
   focusSearch();
   await opening;
   if (activeId.peek() === id) focusSearch();
+}
+
+const SUGGESTED = "folderai.fullTextSuggested";
+
+/** Says once, at the first search for what is in files, that they can be read ahead. */
+function suggestFullText(text: string) {
+  if (!looksInside(text) || settings.peek()?.fullText !== false || localStorage.getItem(SUGGESTED)) return;
+  localStorage.setItem(SUGGESTED, "1");
+  notify(t("fullTextSuggest"));
 }
 
 /** Text that already has terms such as `ext:pdf` or `tag:name` is searched as it is. */
@@ -126,6 +135,7 @@ export function SearchBox({ tab }: { tab: Tab }) {
     clearTimeout(timer.current);
     sent.current = value.trim();
     void search(tab.id, value);
+    suggestFullText(value);
   };
   /** Reads the text as a request, and otherwise searches for it as it is. */
   const ask = async (value: string, force: boolean) => {

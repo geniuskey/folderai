@@ -159,6 +159,10 @@ export type Settings = {
   confirmTrash: boolean;
   searchSubfolders: boolean;
   searchContents: boolean;
+  /** Keeps the text of files in `fullTextFolders` on this computer for searches. */
+  fullText: boolean;
+  /** Empty means Documents, the Desktop and Downloads. */
+  fullTextFolders: PathKey[];
   /** Keeps every name on the fixed local drives in memory for instant search. */
   searchIndex: boolean;
   /** Fixed drives the index leaves out. */
@@ -197,6 +201,12 @@ export type SemanticStatus = {
   /** While updating: files done of those to read, and the one being read. */
   running: boolean; done: number; total: number; current: string;
   error: AppError | null;
+};
+export type FullTextStatus = Omit<SemanticStatus, "chunks"> & {
+  /** Bytes on the disk. */
+  size: number;
+  /** Not everything fits, and the rest is read when searched. */
+  full: boolean;
 };
 export type Known = "profile" | "desktop" | "documents" | "downloads" | "pictures" | "music" | "videos";
 export type Crumb = { name: string; path: PathKey; known: Known | null };
@@ -723,6 +733,10 @@ export const api = {
   searchRelease: (search: number) => invoke<void>("search_release", { search }),
   indexStatus: () => invoke<IndexStatus>("index_status"),
   trendClear: () => invoke<void>("trend_clear"),
+  fullTextStatus: () => invoke<FullTextStatus>("full_text_status"),
+  /** Reads new and changed files in the background. */
+  fullTextUpdate: () => invoke<void>("full_text_update"),
+  fullTextCancel: () => invoke<void>("full_text_cancel"),
   semanticStatus: () => invoke<SemanticStatus>("semantic_status"),
   /** Reads new and changed documents in the background. */
   semanticUpdate: () => invoke<void>("semantic_update"),

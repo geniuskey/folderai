@@ -204,6 +204,8 @@
     <li>조건: <code>ext:pdf</code>, <code>type:folder</code>, <code>size:&gt;=1gb</code>, <code>modified:2024-03</code>, <code>content:"예산"</code>, <code>tag:중요</code>, <code>memo:</code>, <code>recent:</code>. <code>content:</code>는 텍스트 파일과 PDF, Office, 한글(HWPX) 문서의 내용에서 찾습니다. 스캔한 문서의 글자는 찾지 못합니다. 설정에서 파일 내용 검색을 켜면 조건 없이 입력한 단어도 내용에서 찾습니다.</li>
     <li>Everything 검색 문법도 씁니다. <code>a|b</code>는 둘 중 하나, <code>!a</code>는 제외, <code>&lt;a|b&gt; c</code>는 묶음이며, <code>regex:</code>, <code>case:</code>, <code>ww:</code>, <code>path:</code>, <code>file:</code>, <code>folder:</code>, <code>parent:</code>, <code>depth:</code>, <code>len:</code>, <code>startwith:</code>, <code>endwith:</code>, <code>attrib:h</code>, <code>dm:today</code>, <code>dc:lastweek</code>, <code>size:huge</code> 등이 있습니다. <code>\</code>가 들어간 단어는 전체 경로에서 찾습니다.</li>
   </ul>
+  <h3>문서 내용 색인</h3>
+  <p>파일 내용을 더 빨리 찾으려면 설정의 검색 탭에서 <strong>문서 내용을 색인해 빠르게 찾기</strong>를 켭니다. 기본은 꺼져 있습니다. 켜면 고른 폴더(따로 고르지 않으면 문서, 바탕 화면, 다운로드)에 있는 파일의 글자를 이 컴퓨터에 저장해 두어, <code>content:</code>로 찾을 때마다 파일을 다시 읽지 않습니다. 색인한 뒤에 바뀐 파일은 직접 읽으므로 결과는 같습니다. 색인은 FolderAI를 시작할 때와 내용을 검색할 때 새로 고치고, 설정에서 진행 상황을 볼 수 있습니다. 글자를 1GB까지 암호화하지 않고 저장하며, 클라우드에만 있는 파일과 검색 색인에서 뺀 폴더는 저장하지 않습니다. 목록에서 폴더를 빼면 그 폴더의 내용을, 옵션을 끄면 저장한 내용을 모두 지웁니다.</p>
   <h3>자연어로 검색</h3>
   <p>&ldquo;지난달에 받은 1GB 넘는 동영상&rdquo;처럼 입력하고 <kbd>Ctrl+Enter</kbd>나 전구 단추를 누릅니다. 입력한 내용을 조건으로 바꿔 칩으로 보여 주며, 칩을 지우면 그 조건이 빠집니다. 날짜, 크기, 파일 종류, 내용 같은 흔한 표현은 AI 없이 해석하고, AI를 켜면 더 다양한 표현을 이해합니다. 모델이 해석하는 동안 <kbd>Esc</kbd>를 누르면 기다리지 않고 원래 검색을 그대로 둡니다.</p>
   <h3>의미로 검색</h3>

@@ -31,6 +31,7 @@ use folderai_core::launch::{self, Target};
 use folderai_core::complete::{self, Completion};
 use folderai_core::details::{self, ItemInfo};
 use folderai_core::diagnose;
+use folderai_core::fulltext::{self, FullText, FullTextStatus};
 use folderai_core::folder_sync::{self, Direction, Pick, SyncPlan};
 use folderai_core::listing::{Group, GroupSpec, Listing, Row, SortBy};
 use folderai_core::nlsearch::{self, Day};
@@ -45,7 +46,7 @@ use folderai_core::scan_cache::{SavedScan, ScanCache};
 use folderai_core::trend::{self, Recorder, TrendStore};
 use folderai_core::scan_diff::Comparison;
 use folderai_core::scan_live;
-use folderai_core::search::{Allow, Options, Search, SearchSummary};
+use folderai_core::search::{Allow, Kept, Options, Search, SearchSummary};
 use folderai_core::semantic::{self, Semantic, SemanticStatus};
 use folderai_core::settings::{Favorite, Settings};
 use folderai_core::shell_menu::Target as MenuTarget;
@@ -143,6 +144,8 @@ struct App {
     index: Arc<Index>,
     /// Documents searched by meaning.
     semantic: Arc<Semantic>,
+    /// The text of files, for searches that look into them.
+    full_text: Arc<FullText>,
     trend: Arc<Recorder>,
     /// Drives whose free space went fast, until the user has seen them.
     alerts: Mutex<Vec<trend::Alert>>,
@@ -427,6 +430,12 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
         if reads(&current) != reads(&settings) {
             app.semantic.update(semantic_job(&settings));
         }
+        let keeps = |s: &Settings| s.full_text.then(|| (fulltext::folders(s), index_rules(s), s.shown()));
+        let kept = if keeps(&current) == keeps(&settings) {
+            Ok(())
+        } else {
+            app.full_text.set(full_text_job(&settings)).map(|()| app.full_text.update())
+        };
         app.index.set_exclude(index_rules(&settings));
         app.index.set_enabled(settings.search_index);
         app.trend.set_enabled(settings.size_records);
@@ -442,7 +451,8 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
         }
         // Before another save, so that the latest settings also arrive last.
         let _ = window.emit("settings", &settings);
-        Ok(())
+        // The user has to know if texts are still on the disk. The next start tries again.
+        kept
     })
     .await
 }
@@ -454,6 +464,12 @@ fn index_rules(settings: &Settings) -> Exclude {
 /// Search by meaning leaves out what the index and the list leave out.
 fn semantic_job(settings: &Settings) -> semantic::Job {
     semantic::Job { settings: settings.ai.clone(), exclude: index_rules(settings), shown: settings.shown() }
+}
+
+/// What the text of files is kept for, or `None` while that is off.
+fn full_text_job(settings: &Settings) -> Option<fulltext::Job> {
+    let job = || fulltext::Job { folders: fulltext::folders(settings), exclude: index_rules(settings), shown: settings.shown() };
+    settings.full_text.then(job)
 }
 
 #[tauri::command]
@@ -1133,6 +1149,9 @@ fn start_search(app: &App, roots: &[PathKey], text: &str, options: Options, allo
         });
         about.insert(subject, paths.collect::<Vec<_>>());
     }
+    if Query::parse(text).reads_text(options.contents) {
+        app.full_text.refresh(now_ms());
+    }
     let items = |set: &Set| match set {
         Set::Tag(name) => lock(&app.tags).tagged(name, now_ms()),
         Set::Memo(text) => lock(&app.tags).with_memo(text, now_ms()),
@@ -1143,7 +1162,8 @@ fn start_search(app: &App, roots: &[PathKey], text: &str, options: Options, allo
         Set::About(subject) => about.get(subject).cloned().unwrap_or_default(),
         Set::Changed => roots.iter().flat_map(|root| app.git.changed(&root.0)).collect(),
     };
-    Ok(Search::start_within(app.id(), roots, text, options, Some(&app.index), allow, items)?.with_notes(notes))
+    let kept = Kept { index: Some(&app.index), texts: Some(&app.full_text) };
+    Ok(Search::start_within(app.id(), roots, text, options, kept, allow, items)?.with_notes(notes))
 }
 
 #[tauri::command]
@@ -1173,6 +1193,34 @@ async fn search_interpret(
         let semantic = semantic::enabled(&settings);
         let req = nlsearch::Request { settings: &settings, text: &text, today, force, semantic };
         Ok(app.job(job, |progress| nlsearch::interpret(&req, Some(progress))))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn full_text_status(app: State<'_, Shared>) -> Result<FullTextStatus> {
+    pool(app, move |app| {
+        let settings = lock(&app.settings).clone();
+        Ok(app.full_text.status(&settings))
+    })
+    .await
+}
+
+/// Reads new and changed files in the background.
+#[tauri::command]
+async fn full_text_update(app: State<'_, Shared>) -> Result<()> {
+    pool(app, move |app| {
+        app.full_text.update();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn full_text_cancel(app: State<'_, Shared>) -> Result<()> {
+    pool(app, move |app| {
+        app.full_text.cancel();
+        Ok(())
     })
     .await
 }
@@ -2390,6 +2438,16 @@ fn main() {
             index.set_enabled(settings.search_index);
             let trend = Recorder::start(Arc::new(TrendStore::new(data_dir.join("trend"))), &index, settings.size_records);
             let semantic = Semantic::new(data_dir.join("semantic.bin"));
+            let full_text = FullText::new(data_dir.join("texts.db"));
+            // Off also when the settings could not be read, but then nothing is deleted.
+            if read || settings.full_text {
+                let (full_text, job) = (Arc::clone(&full_text), full_text_job(&settings));
+                std::thread::spawn(move || {
+                    if full_text.set(job).is_ok() {
+                        full_text.refresh(now_ms());
+                    }
+                });
+            }
             let rule_store = RuleStore::load(&settings_file.with_file_name("rules.json"));
             let handle = app.handle().clone();
             let rule_runs = Schedule::start(move |folder| rules::run_folder(&handle, folder));
@@ -2413,6 +2471,7 @@ fn main() {
                 scan_cache: Arc::new(ScanCache::new(data_dir.join("scans"))),
                 index,
                 semantic,
+                full_text,
                 trend: Arc::clone(&trend),
                 alerts: Mutex::default(),
                 hotkey,
@@ -2525,6 +2584,9 @@ fn main() {
             index_status,
             search_interpret,
             search_release,
+            full_text_status,
+            full_text_update,
+            full_text_cancel,
             semantic_status,
             semantic_update,
             semantic_cancel,

@@ -811,7 +811,8 @@ impl Semantic {
         });
         let (mut files, mut unread) = (Vec::new(), Vec::new());
         for root in folders(&job.settings) {
-            walk(&root, job, &mut files, &mut unread, progress)?;
+            let takes = |path: &Path, meta: &fs::Metadata| meta.is_dir() || (meta.len() <= MAX_FILE && reads(&extension(path)));
+            walk(&root, &job.exclude, job.shown, &takes, MAX_FILES, &mut files, &mut unread, progress)?;
         }
         let whole = files.len() < MAX_FILES;
         let todo: Vec<(PathBuf, u64, i64)> = self.with_store(|s| {
@@ -919,12 +920,17 @@ fn extension(path: &Path) -> String {
     path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
-/// The files below `root` that are read, with their sizes and times. Leaves
-/// out what the index leaves out, what the settings hide, and links. Folders
-/// that could not be read, as on a drive that is not connected, go to `unread`.
-fn walk(
+/// The files below `root` that `takes` takes, with their sizes and times, until
+/// there are `max`. Goes into the folders it takes. Leaves out what the index
+/// leaves out, what the settings hide, and links. Folders that could not be
+/// read, as on a drive that is not connected, go to `unread`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn walk(
     root: &Path,
-    job: &Job,
+    exclude: &Exclude,
+    shown: Shown,
+    takes: &dyn Fn(&Path, &fs::Metadata) -> bool,
+    max: usize,
     files: &mut Vec<(PathBuf, u64, i64)>,
     unread: &mut Vec<PathBuf>,
     progress: &Progress,
@@ -932,7 +938,7 @@ fn walk(
     let mut queue = vec![root.to_path_buf()];
     while let Some(dir) = queue.pop() {
         progress.check()?;
-        if job.exclude.skips(&dir) {
+        if exclude.skips(&dir) {
             continue;
         }
         let entries = match fs::read_dir(paths::io(&dir)) {
@@ -952,15 +958,18 @@ fn walk(
             };
             let name = entry.file_name();
             let Ok(meta) = entry.metadata() else { continue };
-            if ops::is_own_temp(&name) || !job.shown.includes(&name, &meta) || meta.file_type().is_symlink() {
+            if ops::is_own_temp(&name) || !shown.includes(&name, &meta) || meta.file_type().is_symlink() {
                 continue;
             }
             let path = dir.join(&name);
+            if !takes(&path, &meta) {
+                continue;
+            }
             if meta.is_dir() {
                 queue.push(path);
-            } else if meta.is_file() && meta.len() <= MAX_FILE && reads(&extension(&path)) {
+            } else if meta.is_file() {
                 files.push((path, meta.len(), modified_ms(&meta)));
-                if files.len() >= MAX_FILES {
+                if files.len() >= max {
                     return Ok(());
                 }
             }

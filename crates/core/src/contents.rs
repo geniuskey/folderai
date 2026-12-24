@@ -59,14 +59,16 @@ pub(crate) fn limit(path: &Path) -> u64 {
 /// cannot be read, or once `stopped`. Whether the file is on this computer is
 /// up to the caller.
 pub(crate) fn of(path: &Path, stopped: &dyn Fn() -> bool) -> Option<Contents> {
-    if semantic::is_document(path) {
-        document(path, stopped)
-    } else {
-        plain(path, stopped).map(|text| Contents { text, whole: true })
-    }
+    if semantic::is_document(path) { document(path, stopped) } else { plain(path, stopped)? }
 }
 
-fn plain(path: &Path, stopped: &dyn Fn() -> bool) -> Option<String> {
+/// As `of`, for keeping it elsewhere: `Some(None)` if the file has no text,
+/// and `None` if that is not known, as when another program holds it.
+pub(crate) fn fresh(path: &Path, stopped: &dyn Fn() -> bool) -> Option<Option<Contents>> {
+    if semantic::is_document(path) { read_document(path, stopped) } else { plain(path, stopped) }
+}
+
+fn plain(path: &Path, stopped: &dyn Fn() -> bool) -> Option<Option<Contents>> {
     let mut file = platform::open_present(path).ok()?.take(MAX_TEXT);
     let mut bytes = Vec::new();
     loop {
@@ -75,10 +77,10 @@ fn plain(path: &Path, stopped: &dyn Fn() -> bool) -> Option<String> {
             return None;
         }
         if file.by_ref().take(CHUNK).read_to_end(&mut bytes).ok()? == 0 {
-            return text::decode(&bytes, false);
+            return Some(text::decode(&bytes, false).map(|text| Contents { text, whole: true }));
         }
         if !text::is_utf16(&bytes) && bytes[start..].contains(&0) {
-            return None;
+            return Some(None);
         }
     }
 }
@@ -92,15 +94,19 @@ fn document(path: &Path, stopped: &dyn Fn() -> bool) -> Option<Contents> {
     if let Some(known) = lock(&KNOWN).get(path, stamp) {
         return known;
     }
+    let read = read_document(path, stopped)?;
+    lock(&KNOWN).put(path, stamp, read.clone());
+    read
+}
+
+fn read_document(path: &Path, stopped: &dyn Fn() -> bool) -> Option<Option<Contents>> {
     // One that another program holds open may be free the next time.
     drop(platform::open_present(path).ok()?);
     let read = extract(path, MAX_TEXT as usize, stopped)?;
     // Where a line ends in a document is up to its layout, so a phrase may go
     // on in the next one.
     let read = read.map(|c| Contents { text: c.text.split_whitespace().collect::<Vec<_>>().join(" "), ..c });
-    let read = read.filter(|c| c.text.contains(char::is_alphanumeric));
-    lock(&KNOWN).put(path, stamp, read.clone());
-    read
+    Some(read.filter(|c| c.text.contains(char::is_alphanumeric)))
 }
 
 /// The text of a document as it comes, about `limit` bytes of it. `Some(None)`

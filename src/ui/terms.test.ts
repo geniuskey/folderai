@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { locale } from "../i18n";
-import { hasFilters, localToday, termLabel, terms, withoutTerm } from "./terms";
+import { hasFilters, localToday, looksInside, termLabel, terms, withoutTerm } from "./terms";
 
 afterEach(() => {
   locale.value = "en";
@@ -44,6 +44,11 @@ describe("search terms", () => {
       "파일만", "크기: 100 MB 이상", "수정한 날짜: 2024-03-31까지",
     ]);
     expect(label('about:"세금 신고"')).toEqual(["주제: 세금 신고"]);
+  });
+
+  it("tell whether files are looked into", () => {
+    expect(["content:rent", 'ext:pdf CONTENT:"임대차 계약"'].every(looksInside)).toBe(true);
+    expect(["", "content", "content:", 'content:""', '"content:rent"', "about:rent"].some(looksInside)).toBe(false);
   });
 
   it("use the local date", () => {

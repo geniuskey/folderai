@@ -300,7 +300,7 @@ fn changes_made_while_off_are_found_on_the_next_start() {
 #[test]
 fn searches_below_an_indexed_folder_are_answered_from_it() {
     use folderai_core::listing::SortBy;
-    use folderai_core::search::{Options, Search};
+    use folderai_core::search::{Kept, Options, Search};
     use folderai_core::PathKey;
 
     let tmp = tempfile::tempdir().unwrap();
@@ -326,7 +326,8 @@ fn searches_below_an_indexed_folder_are_answered_from_it() {
 
     let all = found("*.txt").len();
     let allow: folderai_core::search::Allow = std::sync::Arc::new(|path| !path.ends_with("top.txt"));
-    let s = Search::start_within(1, &[PathKey(root.clone())], "*.txt", options, Some(&index), Some(allow), |_| Vec::new()).unwrap();
+    let kept = Kept { index: Some(&index), texts: None };
+    let s = Search::start_within(1, &[PathKey(root.clone())], "*.txt", options, kept, Some(allow), |_| Vec::new()).unwrap();
     let end = Instant::now() + LONG;
     while s.summary().running {
         assert!(Instant::now() < end);

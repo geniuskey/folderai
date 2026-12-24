@@ -18,6 +18,7 @@ pub mod text_edit;
 pub mod ai;
 pub mod error;
 pub mod folder_sync;
+pub mod fulltext;
 pub mod git;
 mod hint;
 pub mod history;

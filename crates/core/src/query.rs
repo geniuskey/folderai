@@ -116,6 +116,25 @@ impl Query {
         self.root.as_ref().is_some_and(|n| n.reads_text(contents))
     }
 
+    /// Every word that may be looked for in the file text, in lowercase. In a
+    /// text without any of them, each such term fails as in an empty one.
+    pub(crate) fn text_words(&self, contents: bool) -> Vec<&str> {
+        fn collect<'q>(node: &'q Node, contents: bool, words: &mut Vec<&'q str>) {
+            match node {
+                Node::All(nodes) | Node::Any(nodes) => nodes.iter().for_each(|n| collect(n, contents, words)),
+                Node::Not(node) => collect(node, contents, words),
+                Node::Leaf(Leaf::Content(word)) => words.push(word),
+                Node::Leaf(Leaf::Text(Text { find: Find::Part(word), in_text: true, .. })) if contents => words.push(word),
+                Node::Leaf(_) => {}
+            }
+        }
+        let mut words = Vec::new();
+        if let Some(root) = &self.root {
+            collect(root, contents, &mut words);
+        }
+        words
+    }
+
     /// Some match may depend on a word that is not in the file text.
     pub fn excludes_text(&self) -> bool {
         fn any(node: &Node, not: bool) -> bool {

@@ -52,6 +52,9 @@ export function terms(query: string): Term[] {
   return found;
 }
 
+/** Whether a search looks into files, as with `content:rent`. */
+export const looksInside = (query: string) => terms(query).some((x) => x.kind === "content" && x.value.trim() !== "");
+
 export const hasFilters = (query: string) => terms(query).some((x) => x.kind !== "name");
 
 export function withoutTerm(query: string, term: Term): string {

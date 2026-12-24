@@ -482,7 +482,7 @@ const PAGES = {
   },
   search: {
     saved: {
-      searchSubfolders: true, searchContents: false, searchIndex: true, indexSkipDrives: [],
+      searchSubfolders: true, searchContents: false, fullText: false, fullTextFolders: [], searchIndex: true, indexSkipDrives: [],
       indexExclude: [
         "$Recycle.Bin", "System Volume Information", "node_modules", ".pnpm-store", ".git", "venv", ".venv",
         "site-packages", "__pycache__", "target", ".gradle", ".cache",
@@ -636,8 +636,9 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
             onClick={() => {
               const indexExclude = draft.indexExclude.map((x) => x.trim()).filter(Boolean);
               const semanticFolders = draft.ai.semanticFolders.map((x) => x.trim()).filter(Boolean);
+              const fullTextFolders = draft.fullTextFolders.map((x) => x.trim()).filter(Boolean);
               const ai = { ...draft.ai, semanticFolders };
-              void saveSettings(mergeSettings(opened, { ...draft, indexExclude, ai }, settings.peek()!)).then(() => {
+              void saveSettings(mergeSettings(opened, { ...draft, indexExclude, fullTextFolders, ai }, settings.peek()!)).then(() => {
                 setLayout(view);
                 close();
               }, problem);
@@ -809,6 +810,18 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
               {option("searchContents")}
               <small>{t("searchContentsHelp")}</small>
             </SettingsCard>
+            <SettingsCard title="groupFullText" icon="text">
+              {option("fullText")}
+              <small>{t("fullTextHelp")}</small>
+              <fieldset class="dependent" disabled={!draft.fullText}>
+                <KeptFolders
+                  id="full-text" label="fullTextFolders" help="fullTextFoldersHelp"
+                  value={draft.fullTextFolders} change={(fullTextFolders) => setDraft((s) => ({ ...s, fullTextFolders }))}
+                  load={api.fullTextStatus} cancel={api.fullTextCancel} update={settings.value?.fullText ? api.fullTextUpdate : undefined}
+                  count={(s) => `${t("fullTextCount", number(s.files), bytes(s.size))}${s.full ? ` · ${t("fullTextFull")}` : ""}`}
+                />
+              </fieldset>
+            </SettingsCard>
             <SettingsCard title="groupSearchIndex" icon="list">
               {option("searchIndex")}
               <small>{t("searchIndexHelp")}</small>
@@ -912,7 +925,12 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
                     {embeddingChoices.map((m) => <option key={m} value={m}>{m}</option>)}
                   </select>
                   <small>{t("embeddingModelHelp")}</small>
-                  <SemanticFolders value={draft.ai.semanticFolders} change={(semanticFolders) => ai({ semanticFolders })} />
+                  <KeptFolders
+                    id="semantic" label="semanticFolders" help="semanticFoldersHelp"
+                    value={draft.ai.semanticFolders} change={(semanticFolders) => ai({ semanticFolders })}
+                    load={api.semanticStatus} cancel={api.semanticCancel} update={api.semanticUpdate} clear={api.semanticClear}
+                    count={(s) => t("semanticCount", number(s.files), number(s.chunks))}
+                  />
                 </fieldset>
               </fieldset>
             </SettingsCard>
@@ -935,11 +953,22 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
   );
 }
 
-/** The folders searched by meaning, one per line, and how far reading them has come. Blank lines are dropped on save. */
-function SemanticFolders({ value, change }: { value: PathKey[]; change: (next: PathKey[]) => void }) {
-  const [status, setStatus] = useState<SemanticStatus | null>(null);
+type Reading = Omit<SemanticStatus, "chunks">;
+
+/**
+ * Folders whose files are read ahead of searches, one per line, and how far
+ * reading them has come. Blank lines are dropped on save. Without `update`,
+ * it starts once it is saved.
+ */
+function KeptFolders<S extends Reading>({ id, label, help, value, change, load, count, update, cancel, clear }: {
+  id: string; label: Key; help: Key;
+  value: PathKey[]; change: (next: PathKey[]) => void;
+  load: () => Promise<S>; count: (status: S) => string;
+  update?: () => Promise<void>; cancel: () => Promise<void>; clear?: () => Promise<void>;
+}) {
+  const [status, setStatus] = useState<S | null>(null);
   const [cleared, setCleared] = useState(false);
-  const read = () => api.semanticStatus().then(setStatus, () => {});
+  const read = () => load().then(setStatus, () => {});
   useEffect(() => {
     void read();
     const timer = window.setInterval(read, 1000);
@@ -954,24 +983,26 @@ function SemanticFolders({ value, change }: { value: PathKey[]; change: (next: P
         ? t("semanticFailed", `${errorText(status.error.code)} ${status.error.detail}`)
         : status.updated === null
           ? t("semanticNever")
-          : `${t("semanticCount", number(status.files), number(status.chunks))} · ${t("semanticUpdated", dateTime(status.updated))}`;
+          : `${count(status)} · ${t("semanticUpdated", dateTime(status.updated))}`;
   return (
     <>
-      <label for="semantic-folders">{t("semanticFolders")}</label>
+      <label for={`${id}-folders`}>{t(label)}</label>
       <textarea
-        id="semantic-folders" rows={3} spellcheck={false} value={value.join("\n")}
+        id={`${id}-folders`} rows={3} spellcheck={false} value={value.join("\n")}
         placeholder={status?.folders.join("\n")}
         onInput={(e) => change(e.currentTarget.value.split("\n"))}
       />
-      <small class="muted">{t("semanticFoldersHelp")}</small>
-      <p id="semantic-state" class="muted" role="status">{cleared && !status?.running ? t("semanticCleared") : state}</p>
+      <small class="muted">{t(help)}</small>
+      <p id={`${id}-state`} class="muted" role="status">
+        {!update ? t("startsOnSave") : cleared && !status?.running ? t("semanticCleared") : state}
+      </p>
       <div class="inline">
         {status?.running ? (
-          <button class="standard" onClick={() => act(api.semanticCancel)}>{t("semanticCancel")}</button>
-        ) : (
-          <button class="standard" onClick={() => act(() => (setCleared(false), api.semanticUpdate()))}>{t("semanticUpdate")}</button>
+          <button class="standard" onClick={() => act(cancel)}>{t("semanticCancel")}</button>
+        ) : update && (
+          <button class="standard" onClick={() => act(() => (setCleared(false), update()))}>{t("semanticUpdate")}</button>
         )}
-        <button class="standard" onClick={() => act(() => (setCleared(true), api.semanticClear()))}>{t("semanticClear")}</button>
+        {clear && <button class="standard" onClick={() => act(() => (setCleared(true), clear()))}>{t("semanticClear")}</button>}
       </div>
     </>
   );

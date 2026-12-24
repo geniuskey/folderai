@@ -1,5 +1,6 @@
 //! Background search by name, and optionally by text, below some folders.
 
+use crate::fulltext::{FullText, Lookup};
 use crate::index::{Entry, Index};
 use crate::listing::{Hit, Listing, Shown, SortBy};
 use crate::query::{unix_ms, Item, Query, Set};
@@ -46,6 +47,13 @@ pub struct SearchSummary {
 /// Which items may be found.
 pub type Allow = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
 
+/// What may answer in place of the disk.
+#[derive(Clone, Copy, Default)]
+pub struct Kept<'a> {
+    pub index: Option<&'a Arc<Index>>,
+    pub texts: Option<&'a Arc<FullText>>,
+}
+
 /// Stops when dropped.
 pub struct Search {
     id: u64,
@@ -58,6 +66,8 @@ struct Job {
     options: Options,
     /// Nothing else is found, looked into or counted.
     allow: Option<Allow>,
+    /// Texts of files that need not be read.
+    texts: Option<Lookup>,
     stopped: AtomicBool,
     state: Mutex<State>,
     wake: Condvar,
@@ -99,16 +109,17 @@ impl Search {
         index: Option<&Arc<Index>>,
         items: impl FnMut(&Set) -> Vec<PathBuf>,
     ) -> std::io::Result<Self> {
-        Self::start_within(id, roots, text, options, index, None, items)
+        Self::start_within(id, roots, text, options, Kept { index, texts: None }, None, items)
     }
 
-    /// As `start_with_sets`, but only finds what `allow` takes.
+    /// As `start_with_sets`, but only finds what `allow` takes, and takes the
+    /// text of files from `kept` where it is still the same.
     pub fn start_within(
         id: u64,
         roots: &[PathKey],
         text: &str,
         options: Options,
-        index: Option<&Arc<Index>>,
+        kept: Kept<'_>,
         allow: Option<Allow>,
         mut items: impl FnMut(&Set) -> Vec<PathBuf>,
     ) -> std::io::Result<Self> {
@@ -118,12 +129,14 @@ impl Search {
             (set, items)
         }).collect();
         let query = query.with_sets(&sets);
+        let words = query.text_words(options.contents);
+        let texts = kept.texts.filter(|_| !words.is_empty()).and_then(|texts| texts.lookup(&words));
         if let Some(items) = query.required_set().and_then(|set| sets.get(set)) {
             let items = items.clone();
-            return Ok(Self::of_set(id, roots, query, options, allow, items));
+            return Ok(Self::of_set(id, roots, query, options, allow, texts, items));
         }
-        let search = Self::create(id, roots, query, options, allow);
-        if let Some(index) = index {
+        let search = Self::create(id, roots, query, options, allow, texts);
+        if let Some(index) = kept.index {
             let mut state = lock(&search.job.state);
             if roots.len() > 1 {
                 state.queue.retain(|folder| !index.skips(&folder.path));
@@ -155,7 +168,7 @@ impl Search {
         Ok(search)
     }
 
-    fn create(id: u64, roots: &[PathKey], query: Query, options: Options, allow: Option<Allow>) -> Self {
+    fn create(id: u64, roots: &[PathKey], query: Query, options: Options, allow: Option<Allow>, texts: Option<Lookup>) -> Self {
         let mut queue = Vec::new();
         if !query.is_empty() {
             let covers = |a: &Path, b: &Path| paths::is_within(b, a) && (options.subfolders || paths::is_within(a, b));
@@ -168,15 +181,15 @@ impl Search {
             queue.reverse();
         }
         let state = Mutex::new(State { queue, ..State::default() });
-        let job = Job { query, options, allow, stopped: AtomicBool::new(false), state, wake: Condvar::new() };
+        let job = Job { query, options, allow, texts, stopped: AtomicBool::new(false), state, wake: Condvar::new() };
         Self { id, job: Arc::new(job), notes: HashMap::new() }
     }
 
     /// Finished from the start: those of `items` below the roots that match,
     /// numbered in their order. Items that cannot be read are left out.
-    fn of_set(id: u64, roots: &[PathKey], query: Query, options: Options, allow: Option<Allow>, items: Vec<PathBuf>) -> Self {
+    fn of_set(id: u64, roots: &[PathKey], query: Query, options: Options, allow: Option<Allow>, texts: Option<Lookup>, items: Vec<PathBuf>) -> Self {
         let state = Mutex::new(State::default());
-        let job = Job { query, options, allow, stopped: AtomicBool::new(false), state, wake: Condvar::new() };
+        let job = Job { query, options, allow, texts, stopped: AtomicBool::new(false), state, wake: Condvar::new() };
         let inside = |path: &Path, PathKey(root): &PathKey| match options.subfolders {
             true => paths::is_within(path, root),
             false => path.parent().is_some_and(|p| paths::is_within(p, root) && paths::is_within(root, p)),
@@ -402,7 +415,7 @@ impl Job {
             attributes: meta.map_or(0, attributes),
             path: &full,
         };
-        let text = || readable.then(|| self.read_text(path)).flatten();
+        let text = || self.read_text(path, meta.filter(|_| readable)?);
         self.query.matches(&item, self.options.contents, text).then_some(kind)
     }
 
@@ -432,7 +445,10 @@ impl Job {
         self.wake.notify_all();
     }
 
-    fn read_text(&self, path: &Path) -> Option<String> {
+    fn read_text(&self, path: &Path, meta: &Metadata) -> Option<String> {
+        if let Some(text) = self.texts.as_ref().and_then(|texts| texts.text(path, meta)) {
+            return text;
+        }
         contents::of(path, &|| self.stopped()).map(|c| c.text)
     }
 }
@@ -595,6 +611,47 @@ mod tests {
         assert_eq!(found, [("c.pdf", Some("계약 조건")), ("b.pdf", None)]);
     }
 
+    /// Only files on a local disk are looked into, which is known only on Windows.
+    #[cfg(windows)]
+    #[test]
+    fn text_that_is_kept_is_not_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("docs");
+        fs::create_dir(&root).unwrap();
+        let texts = FullText::new(dir.path().join("texts.db"));
+        let job = |folders| crate::fulltext::Job { folders, exclude: crate::index::Exclude::new(vec![], &[]), shown: Shown::ALL };
+        for name in ["same.txt", "changed.txt"] {
+            fs::write(root.join(name), "사과 나무").unwrap();
+        }
+        texts.set(Some(job(vec![root.clone()]))).unwrap();
+        texts.update();
+        let started = Instant::now();
+        while texts.status(&Settings::default()).running {
+            assert!(started.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // With the same size and time, only what is kept can still say what was there.
+        for (name, later) in [("same.txt", 0), ("changed.txt", 10)] {
+            let time = fs::metadata(root.join(name)).unwrap().modified().unwrap();
+            fs::write(root.join(name), "포도 나무").unwrap();
+            fs::File::options().write(true).open(root.join(name)).unwrap().set_modified(time + Duration::from_secs(later)).unwrap();
+        }
+        fs::write(root.join("new.txt"), "사과").unwrap();
+        let search = |text: &str, contents: bool| {
+            let options = Options { contents, ..ALL };
+            let kept = Kept { index: None, texts: Some(&texts) };
+            let s = Search::start_within(1, &[key(&root)], text, options, kept, None, |_| vec![]).unwrap();
+            finish(&s);
+            rows(&s).into_iter().map(|r| r.name).collect::<Vec<_>>()
+        };
+        assert_eq!(search("content:사과", false), ["new.txt", "same.txt"]);
+        assert_eq!(search("content:포도", false), ["changed.txt"]);
+        assert_eq!(search("!content:사과", false), ["changed.txt"]);
+        assert_eq!(search("사과", true), ["new.txt", "same.txt"]);
+        texts.set(None).unwrap();
+        assert_eq!(search("content:포도", false), ["changed.txt", "same.txt"]);
+    }
+
     #[test]
     fn every_term_must_match_the_name() {
         for (query, name) in [
@@ -678,7 +735,7 @@ mod tests {
             let left_out = own.clone();
             let allow: Allow = Arc::new(move |path| !paths::is_within(path, &left_out));
             let items = |_: &Set| vec![open.join("settings.json"), own.join("deep").join("settings.json")];
-            let s = Search::start_within(1, &[key(tmp.path())], text, ALL, None, Some(allow), items).unwrap();
+            let s = Search::start_within(1, &[key(tmp.path())], text, ALL, Kept::default(), Some(allow), items).unwrap();
             let found = finish(&s).found;
             assert_eq!(rows(&s).len(), found);
             found
@@ -758,7 +815,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (old, new) = (tmp.path().join("old"), tmp.path().join("new"));
         fs::create_dir_all(new.join("sub")).unwrap();
-        let s = Search::create(1, &[key(&old)], Query::parse("x"), ALL, None);
+        let s = Search::create(1, &[key(&old)], Query::parse("x"), ALL, None, None);
         s.rebase(&old, &new);
         let (folder, seen) = s.job.next().unwrap();
         assert_eq!((&folder.path, seen), (&new, 1));
@@ -774,7 +831,7 @@ mod tests {
 
     #[test]
     fn the_number_of_hits_is_limited() {
-        let s = Search::create(1, &[key(&std::env::temp_dir())], Query::parse("x"), ALL, None);
+        let s = Search::create(1, &[key(&std::env::temp_dir())], Query::parse("x"), ALL, None, None);
         let hits = |n: usize| vec![Hit { path: "x".into(), kind: Kind::File, order: 0 }; n];
         s.job.add(&mut hits(MAX_HITS), &mut vec![], 0);
         assert!(s.summary().running && !s.summary().truncated);
@@ -807,7 +864,7 @@ mod tests {
         assert!(ended(job));
 
         // This one's threads would otherwise wait for more folders.
-        let s = Search::create(1, &[key(tmp.path())], Query::parse("x"), ALL, None);
+        let s = Search::create(1, &[key(tmp.path())], Query::parse("x"), ALL, None, None);
         assert!(s.job.next().is_some());
         let job = Arc::clone(&s.job);
         let waiting = std::thread::spawn(move || job.next().is_none());
@@ -820,24 +877,24 @@ mod tests {
     fn text_is_decoded_and_binary_files_are_skipped() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("x");
-        let s = Search::create(1, &[], Query::parse(""), ALL, None);
+        let s = Search::create(1, &[], Query::parse(""), ALL, None, None);
         let read = |bytes: &[u8]| {
             fs::write(&file, bytes).unwrap();
-            s.job.read_text(&file).map(|t| t.len())
+            s.job.read_text(&file, &fs::metadata(&file).unwrap()).map(|t| t.len())
         };
         assert_eq!(read(b""), Some(0));
         assert_eq!(read(b"a\0b"), None);
         assert_eq!(read(b"\x01\x02\x03\x04\x05ab"), None);
         if platform::is_korean_system() != Some(false) {
             fs::write(&file, b"\xc7\xd1\xb1\xdb \xb9\xae\xbc\xad").unwrap();
-            assert_eq!(s.job.read_text(&file).as_deref(), Some("한글 문서"));
+            assert_eq!(s.job.read_text(&file, &fs::metadata(&file).unwrap()).as_deref(), Some("한글 문서"));
         }
         let mut long = vec![b'a'; CHUNK as usize * 2];
         assert_eq!(read(&long), Some(long.len()));
         long.push(0);
         assert_eq!(read(&long), None);
         s.cancel();
-        assert_eq!(s.job.read_text(&file), None);
+        assert_eq!(s.job.read_text(&file, &fs::metadata(&file).unwrap()), None);
     }
 
     // Elsewhere, no disk is known to be local.
