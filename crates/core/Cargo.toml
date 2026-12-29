@@ -37,7 +37,7 @@ flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.62" # used by the `implement` macro
-windows-future = "0.3" # what `windows` returns while it works
+windows-future = "0.101" # what `windows` returns while it works
 windows = { version = "0.62", features = [
   "Data_Pdf",
   "Foundation",
