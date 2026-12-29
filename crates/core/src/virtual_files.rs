@@ -153,7 +153,7 @@ pub fn sweep(temp: &Path) {
 #[cfg(windows)]
 mod imp {
     use super::*;
-    use crate::transfer::{failed, format, named};
+    use crate::transfer::{dragged_files, failed, format, named};
     use std::io::Write;
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::fs::OpenOptionsExt;
@@ -264,18 +264,21 @@ mod imp {
 
     /// Whether there are contents to save. Does not ask for any of them.
     pub fn offered(data: &IDataObject) -> bool {
-        let (mut list, mut contents) = (false, false);
+        offers(data, &[named(CFSTR_FILEDESCRIPTORW), named(CFSTR_FILECONTENTS)])
+    }
+
+    /// Whether the source lists all these formats. Does not ask for any data.
+    pub fn offers(data: &IDataObject, wanted: &[u16]) -> bool {
+        let mut missing = wanted.to_vec();
         unsafe {
             let Ok(formats) = data.EnumFormatEtc(DATADIR_GET.0 as u32) else { return false };
-            let (list_id, contents_id) = (named(CFSTR_FILEDESCRIPTORW), named(CFSTR_FILECONTENTS));
             let mut next = [FORMATETC::default()];
-            while !(list && contents) && formats.Next(&mut next, None) == S_OK {
-                list |= next[0].cfFormat == list_id;
-                contents |= next[0].cfFormat == contents_id;
+            while !missing.is_empty() && formats.Next(&mut next, None) == S_OK {
+                missing.retain(|id| *id != next[0].cfFormat);
                 CoTaskMemFree(Some(next[0].ptd.cast_const().cast()));
             }
         }
-        list && contents
+        missing.is_empty()
     }
 
     fn descriptors(data: &IDataObject) -> Result<Vec<FILEDESCRIPTORW>> {
@@ -436,8 +439,93 @@ mod imp {
         SystemTime::UNIX_EPOCH.checked_add(Duration::new(ticks / 10_000_000, (ticks % 10_000_000) as u32 * 100))
     }
 
+    /// Takes the files that a source names now that they are dropped. It may
+    /// delete those it only made for this as soon as the drop has ended, so
+    /// they are copied before that. Others stay where they are.
+    fn save_files(files: Vec<PathBuf>, batch: &Batch, since: SystemTime) -> Result<Staging> {
+        if files.is_empty() {
+            return Err(Code::NotFound.into());
+        }
+        let mut staging = Staging::create()?;
+        let temp = fs::canonicalize(std::env::temp_dir())?;
+        for file in files {
+            if batch.released() {
+                break;
+            }
+            if !passing(&file, &temp, since) {
+                staging.files.push(PathKey(file));
+                continue;
+            }
+            let Some(name) = file.file_name() else { continue };
+            let to = staging.root().join(name);
+            keep(&file, &to, batch, &mut staging.failures);
+            if fs::symlink_metadata(paths::io(&to)).is_ok() {
+                staging.files.push(PathKey(to));
+            }
+        }
+        if !staging.files.is_empty() {
+            return Ok(staging);
+        }
+        Err(match staging.failures.first() {
+            Some(Failure { path, error }) => Error::new(error.code, format!("{path}: {}", error.detail)),
+            None => Code::NotFound.into(),
+        })
+    }
+
+    /// Whether a file was probably only made for this drop: it is among the
+    /// temporary files, or is newer than the drag.
+    fn passing(file: &Path, temp: &Path, since: SystemTime) -> bool {
+        let Ok(real) = fs::canonicalize(paths::io(file)) else { return true };
+        let new = |path: &Path| fs::metadata(path).and_then(|m| m.created()).is_ok_and(|time| time >= since);
+        real.starts_with(temp) || new(&real) || real.parent().is_some_and(new)
+    }
+
+    /// Copies a file or folder, and notes what cannot be copied. Links are not
+    /// followed.
+    fn keep(from: &Path, to: &Path, batch: &Batch, failures: &mut Vec<Failure>) {
+        if batch.released() {
+            return;
+        }
+        let mut copy = || -> Result<()> {
+            let kind = fs::symlink_metadata(paths::io(from))?.file_type();
+            if kind.is_symlink() {
+                return Err(Error::new(Code::Io, "links are not copied"));
+            }
+            if !kind.is_dir() {
+                if let Err(e) = fs::copy(paths::io(from), paths::io(to)) {
+                    let _ = fs::remove_file(paths::io(to));
+                    return Err(e.into());
+                }
+                return Ok(());
+            }
+            fs::create_dir(paths::io(to))?;
+            for entry in fs::read_dir(paths::io(from))? {
+                let name = entry?.file_name();
+                keep(&from.join(&name), &to.join(&name), batch, failures);
+            }
+            Ok(())
+        };
+        if let Err(error) = copy() {
+            failures.push(Failure { path: from.to_string_lossy().into_owned(), error });
+        }
+    }
+
+    /// Like `receive`, for files that are only named once they are dropped.
+    /// `since` is when the drag arrived.
+    pub fn receive_files(data: &IDataObject, batch: &Arc<Batch>, since: SystemTime) -> bool {
+        let files = dragged_files(data);
+        if files.is_empty() && offered(data) {
+            return receive(data, batch);
+        }
+        deliver(batch, || save_files(files, batch, since))
+    }
+
     fn save_into(data: &IDataObject, batch: &Batch) -> bool {
-        let result = catch_unwind(AssertUnwindSafe(|| save(data, batch)));
+        deliver(batch, || save(data, batch))
+    }
+
+    fn deliver(batch: &Batch, save: impl FnOnce() -> Result<Staging>) -> bool {
+        let result = catch_unwind(AssertUnwindSafe(save));
         let result = result.unwrap_or_else(|_| Err(Error::new(Code::Io, "saving stopped")));
         let saved = result.is_ok() && !batch.released();
         batch.arrived(result);

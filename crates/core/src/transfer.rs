@@ -96,7 +96,7 @@ fn compare(sources: &[PathBuf], dest: &Path, name: String, labels: Labels) -> Op
         labels,
         // Explorer also goes by the first item.
         same_volume: sources.first().is_some_and(|first| platform::same_volume(first, dest)),
-        same_folder: sources.iter().all(|s| s.parent().is_some_and(|p| same(p, dest))),
+        same_folder: !sources.is_empty() && sources.iter().all(|s| s.parent().is_some_and(|p| same(p, dest))),
     })
 }
 
@@ -131,8 +131,12 @@ enum Target {
 #[derive(Debug)]
 struct Drag {
     session: u64,
-    /// Empty if there are only contents, which can only be copied.
+    /// Empty if there are only contents, which can only be copied, or if the
+    /// files are `late`.
     sources: Vec<PathBuf>,
+    /// The source only names its files once they are dropped, as programs for
+    /// archives do: they extract them at that moment.
+    late: bool,
     allowed: u32,
     keys: u32,
     target: Target,
@@ -142,7 +146,7 @@ struct Drag {
 
 impl Drag {
     fn action(&self, same_volume: bool) -> Option<Action> {
-        if self.sources.is_empty() {
+        if self.sources.is_empty() && !self.late {
             return (self.allowed & bit(Action::Copy) != 0).then_some(Action::Copy);
         }
         choose(self.keys, self.allowed, same_volume)
@@ -152,7 +156,7 @@ impl Drag {
     /// down, it must not think they moved. Contents alone have no path to note.
     fn harmless(&self) -> Option<Action> {
         let wanted = [Action::Copy, Action::Link].into_iter().find(|a| self.allowed & bit(*a) != 0);
-        wanted.filter(|_| !self.sources.is_empty())
+        wanted.filter(|_| self.late || !self.sources.is_empty())
     }
 
     /// What dropping here would do, and the folder to name next to the pointer.
@@ -228,22 +232,35 @@ impl DropZone {
         let Some(spot) = compare(&drag.sources, dest, String::new(), Labels::default()) else {
             return Ok(None);
         };
-        let Some(action) = drag.action(spot.same_volume) else { return Ok(None) };
+        let Some(mut action) = drag.action(spot.same_volume) else { return Ok(None) };
+        let mut actions = permitted(drag.allowed);
         let sources = if drag.sources.is_empty() {
-            match self.batch(session).and_then(|batch| batch.wait()) {
-                Some(staging) => staging?.files.clone(),
-                None => return Ok(None),
+            let Some(staging) = self.batch(session).and_then(|batch| batch.wait()) else { return Ok(None) };
+            let staging = staging?;
+            if staging.files.iter().any(|file| staging.contains(&file.0)) {
+                // Our own copies, which are deleted afterwards.
+                (action, actions) = (Action::Copy, vec![Action::Copy]);
+            } else if staging.files.iter().any(|file| paths::is_within(dest, &file.0)) {
+                return Ok(None);
             }
+            staging.files.clone()
         } else {
             drag.sources.into_iter().map(PathKey).collect()
         };
-        Ok(Some(Dropped { sources, action, ask: drag.keys & RIGHT != 0, actions: permitted(drag.allowed) }))
+        Ok(Some(Dropped { sources, action, ask: drag.keys & RIGHT != 0, actions }))
     }
 
-    /// Like `take`, but only tells which files were dropped, without asking
-    /// or waiting. `None` if they cannot be attached.
+    /// Like `take`, but only tells which files were dropped, without asking.
+    /// `None` if they cannot be attached.
     pub fn attach(&self, session: u64) -> Result<Option<Vec<PathKey>>> {
         let drag = self.dropped(session)?;
+        if drag.late {
+            let Some(staging) = self.batch(session).and_then(|batch| batch.wait()) else { return Ok(None) };
+            let staging = staging?;
+            // Copies do not last, so there is no path to note.
+            let lasting = !staging.files.iter().any(|file| staging.contains(&file.0));
+            return Ok((lasting && drag.harmless().is_some()).then(|| staging.files.clone()));
+        }
         Ok(drag.harmless().map(|_| drag.sources.into_iter().map(PathKey).collect()))
     }
 
@@ -281,11 +298,11 @@ impl DropZone {
 }
 
 impl DropZone {
-    fn enter(&self, sources: Vec<PathBuf>, allowed: u32, keys: u32) {
+    fn enter(&self, sources: Vec<PathBuf>, late: bool, allowed: u32, keys: u32) {
         let mut zone = lock(&self.0);
         zone.sessions += 1;
         let session = zone.sessions;
-        zone.drag = Some(Drag { session, sources, allowed, keys, target: Target::Unknown, answer: 0 });
+        zone.drag = Some(Drag { session, sources, late, allowed, keys, target: Target::Unknown, answer: 0 });
     }
 
     fn over(&self, keys: u32) -> Option<(u64, Option<Action>, Option<Spot>)> {
@@ -338,9 +355,10 @@ mod imp {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::rc::Rc;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::SystemTime;
     use windows::core::{implement, w, Ref, BOOL, PCWSTR};
     use windows::Win32::Foundation::{
-        GlobalFree, DRAGDROP_E_INVALIDHWND, HANDLE, HGLOBAL, HWND, LPARAM, POINT, POINTL, WPARAM,
+        GlobalFree, DRAGDROP_E_INVALIDHWND, HANDLE, HGLOBAL, HWND, LPARAM, POINT, POINTL, S_OK, WPARAM,
     };
     use windows::Win32::Graphics::Gdi::ScreenToClient;
     use windows::Win32::System::Com::*;
@@ -402,7 +420,7 @@ mod imp {
             .collect()
     }
 
-    fn dragged_files(data: &IDataObject) -> Vec<PathBuf> {
+    pub(crate) fn dragged_files(data: &IDataObject) -> Vec<PathBuf> {
         unsafe {
             let Ok(mut medium) = data.GetData(&format(CF_HDROP.0)) else { return vec![] };
             let files = file_names(HDROP(medium.u.hGlobal.0));
@@ -460,6 +478,8 @@ mod imp {
         data: RefCell<Option<IDataObject>>,
         at: Cell<Option<POINT>>,
         described: RefCell<Option<(Action, Option<String>)>>,
+        /// When the drag arrived, if its files are only named once dropped.
+        late: Cell<Option<SystemTime>>,
     }
 
     impl DropTarget {
@@ -506,15 +526,28 @@ mod imp {
         ) -> windows::core::Result<()> {
             let data = data.ok()?;
             let (screen, page) = self.points(pt);
-            let files = dragged_files(data);
+            // Only the shell's own objects are asked for their files already.
+            // Others may extract them for it, which fails or takes long now.
+            let shell = virtual_files::offers(data, &[named(CFSTR_SHELLIDLIST)]);
+            let mut files = if shell { dragged_files(data) } else { vec![] };
+            if files.first().is_some_and(|file| paths::io(file).symlink_metadata().is_err()) {
+                files.clear();
+            }
+            // Some sources only answer when asked, and list nothing.
+            let named_later = || {
+                virtual_files::offers(data, &[CF_HDROP.0])
+                    || unsafe { data.QueryGetData(&format(CF_HDROP.0)) } == S_OK
+            };
+            let late = files.is_empty() && named_later();
+            self.late.set(late.then(SystemTime::now));
             unsafe {
-                let contents = files.is_empty() && virtual_files::offered(data);
-                if files.is_empty() && !contents {
+                let contents = files.is_empty() && !late && virtual_files::offered(data);
+                if files.is_empty() && !late && !contents {
                     *effect = DROPEFFECT_NONE;
                 } else {
                     self.data.replace(Some(data.clone()));
                     let allowed = if contents { *effect & DROPEFFECT_COPY } else { *effect };
-                    self.zone.enter(files, allowed.0, keys.0);
+                    self.zone.enter(files, late, allowed.0, keys.0);
                     *effect = self.update(keys.0, page);
                 }
                 if let Some(image) = &self.image {
@@ -572,7 +605,11 @@ mod imp {
             self.end();
             if let Some((session, _)) = dropped {
                 (self.notify)(Event::Drop { session, x: page.x, y: page.y });
-                if self.zone.batch(session).is_some_and(|batch| !virtual_files::receive(data, &batch)) {
+                let received = |batch: &Arc<Batch>| match self.late.get() {
+                    Some(since) => virtual_files::receive_files(data, batch, since),
+                    None => virtual_files::receive(data, batch),
+                };
+                if self.zone.batch(session).is_some_and(|batch| !received(&batch)) {
                     result = DROPEFFECT_NONE;
                 }
             }
@@ -596,6 +633,7 @@ mod imp {
                 data: RefCell::default(),
                 at: Cell::default(),
                 described: RefCell::default(),
+                late: Cell::default(),
             }
             .into();
             // Windows of the browser's other processes cannot be taken over.
@@ -857,7 +895,7 @@ impl DropZone {
                 #[cfg(target_os = "macos")]
                 let paths = paths.iter().map(|path| mac::stored(path)).collect();
                 // The source never changes the files: `ops` copies or moves them.
-                self.enter(paths, bit(Action::Copy) | bit(Action::Move) | bit(Action::Link), keys);
+                self.enter(paths, false, bit(Action::Copy) | bit(Action::Move) | bit(Action::Link), keys);
                 self.over(keys).map(|(session, ..)| Event::Over { session, x, y })
             }
             Native::Over { x, y } => self.over(keys).map(|(session, ..)| Event::Over { session, x, y }),
@@ -936,7 +974,7 @@ mod tests {
     }
 
     fn drag(zone: &DropZone, dir: &Path) -> u64 {
-        zone.enter(vec![dir.join("folder"), dir.join("file")], ALL, 0);
+        zone.enter(vec![dir.join("folder"), dir.join("file")], false, ALL, 0);
         zone.over(0).unwrap().0
     }
 
@@ -985,7 +1023,7 @@ mod tests {
     fn the_right_button_still_asks_once_it_is_up() {
         let tmp = tempfile::tempdir().unwrap();
         let zone = DropZone::default();
-        zone.enter(vec![tmp.path().join("a")], bit(Action::Copy), RIGHT);
+        zone.enter(vec![tmp.path().join("a")], false, bit(Action::Copy), RIGHT);
         let session = zone.over(RIGHT).unwrap().0;
         zone.finish(0);
         let dropped = zone.take(session, &tmp.path().join("b")).unwrap().unwrap();
@@ -1006,7 +1044,7 @@ mod tests {
         for (allowed, action) in effects {
             for keys in [0, CONTROL, SHIFT, CONTROL | SHIFT, ALT, RIGHT] {
                 let zone = DropZone::default();
-                zone.enter(vec!["a".into(), "b".into()], allowed, keys);
+                zone.enter(vec!["a".into(), "b".into()], false, allowed, keys);
                 let session = zone.over(keys).unwrap().0;
                 zone.hover_attach(session, 1);
                 let (_, shown, spot) = zone.over(keys).unwrap();
@@ -1022,7 +1060,7 @@ mod tests {
     fn contents_without_files_are_not_attached() {
         for answered in [true, false] {
             let zone = DropZone::default();
-            zone.enter(vec![], bit(Action::Copy), 0);
+            zone.enter(vec![], false, bit(Action::Copy), 0);
             let session = zone.over(0).unwrap().0;
             if answered {
                 zone.hover_attach(session, 1);

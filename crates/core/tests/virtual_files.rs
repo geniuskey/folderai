@@ -74,6 +74,8 @@ struct Offer {
     items: Vec<Item>,
     /// Other formats, each with its raw contents.
     others: Vec<(u16, Vec<u8>)>,
+    /// A file that is only written once the list of files is asked for.
+    extract: Option<PathBuf>,
     asynchronous: bool,
     go: Option<mpsc::Receiver<()>>,
 }
@@ -152,6 +154,11 @@ impl IDataObject_Impl for Source_Impl {
     fn GetData(&self, wanted: *const FORMATETC) -> Result<STGMEDIUM> {
         let wanted = unsafe { *wanted };
         let mut offer = self.offer.borrow_mut();
+        if wanted.cfFormat == CF_HDROP.0 {
+            if let Some(file) = offer.extract.take() {
+                fs::write(file, "extracted").unwrap();
+            }
+        }
         if let Some((_, bytes)) = offer.others.iter().find(|(id, _)| *id == wanted.cfFormat) {
             return Ok(memory(bytes));
         }
@@ -671,15 +678,43 @@ fn a_drop_without_anything_usable_fails_clearly() {
     }
 }
 
-#[test]
-fn real_files_win_over_contents() {
-    let dir = temp();
-    let file = dir.path().join("real.txt");
-    fs::write(&file, "real").unwrap();
+/// A list of files as in `CF_HDROP`.
+fn names(file: &Path) -> (u16, Vec<u8>) {
     let header = DROPFILES { pFiles: size_of::<DROPFILES>() as u32, fWide: true.into(), ..Default::default() };
     let mut files = raw(&header).to_vec();
     files.extend(file.to_str().unwrap().encode_utf16().chain([0, 0]).flat_map(u16::to_ne_bytes));
-    let others = vec![(CF_HDROP.0, files)];
+    (CF_HDROP.0, files)
+}
+
+/// Programs for archives extract files when they are dropped, and delete them
+/// right after that.
+#[test]
+fn files_that_are_extracted_by_the_drop_are_kept() {
+    let window = Window::new();
+    let (dir, dest) = (temp(), temp());
+    let file = dir.path().join("문서.txt");
+    let offer = Offer { others: vec![names(&file)], extract: Some(file.clone()), ..Offer::default() };
+    let program = Program::new(offer);
+    let (session, effect) = window.enter(program.data(), MK_LBUTTON);
+    assert_eq!(effect, DROPEFFECT_COPY);
+    window.zone.hover(session, 1, Some((dest.path().into(), "Target".into())), Labels::default());
+    assert_eq!(window.over(MK_LBUTTON), DROPEFFECT_COPY);
+    assert!(!file.exists(), "it was extracted before the drop");
+    assert_eq!(window.release_button(program.data()), DROPEFFECT_COPY);
+    fs::remove_file(&file).unwrap();
+    let dropped = window.zone.take(session, dest.path()).unwrap().unwrap();
+    assert_eq!((dropped.action, dropped.actions), (Action::Copy, vec![Action::Copy]));
+    copy(&dropped.sources, dest.path());
+    assert_eq!(fs::read_to_string(dest.path().join("문서.txt")).unwrap(), "extracted");
+}
+
+#[test]
+fn real_files_win_over_contents() {
+    // Not among the temporary files, which would be copied.
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = dir.path().join("real.txt");
+    fs::write(&file, "real").unwrap();
+    let others = vec![names(&file)];
     let window = Window::new();
     let program = Program::new(Offer { items: vec![stream("a", "a")], others, ..Offer::default() });
     let (session, _) = window.drop(program.data());
