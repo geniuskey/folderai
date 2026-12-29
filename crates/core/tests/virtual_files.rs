@@ -720,8 +720,11 @@ fn real_files_win_over_contents() {
     let (session, _) = window.drop(program.data());
     let dest = temp();
     let dropped = window.zone.take(session, dest.path()).unwrap().unwrap();
-    assert_eq!((dropped.sources, dropped.actions.len()), (vec![PathKey(file)], 3));
+    assert_eq!((&dropped.sources, dropped.actions.len()), (&vec![PathKey(file)], 3));
     assert_eq!((program.log.lists.load(SeqCst), program.contents()), (0, 0));
+    // They are used where they are, and nothing is left behind.
+    assert!(window.zone.staged(&dropped.sources).is_empty());
+    window.zone.release(session);
     assert!(window.staged().is_empty());
 }
 
