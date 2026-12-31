@@ -1,18 +1,19 @@
 // End-to-end check of the assistant, the command palette and the tab menus.
 // It only changes its own files, and uses neither the Recycle Bin nor the
-// clipboard. It turns on AI in the app's settings and then puts them back, so
-// it is best used with a build that has its own identifier.
+// clipboard. A private test profile keeps the model settings local to the test.
 // Usage: node e2e/assistant.mjs <folderai.exe>
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { launch } from "./harness.mjs";
+import { launch, testExecutable } from "./harness.mjs";
 
 const OUT = path.resolve("e2e/out");
 fs.mkdirSync(OUT, { recursive: true });
-const root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "folderai-assistant-"));
+const base = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "folderai-assistant-"));
+const root = path.join(base, "자료");
+fs.mkdirSync(root);
 const at = (...p) => path.join(root, ...p);
 for (const dir of ["기존 폴더", "다른 폴더"]) fs.mkdirSync(at(dir));
 for (const name of ["IMG_1.jpg", "IMG_2.jpg", "IMG_3.jpg", "보고서.pdf", "메모.txt"]) fs.writeFileSync(at(name), name);
@@ -51,9 +52,15 @@ const stub = http.createServer((req, res) => {
     res.end("data: [DONE]\n\n");
   });
 });
-await new Promise((r) => stub.listen(0, "127.0.0.1", r));
-
-const app = await launch(process.argv[2], { port: 9666 });
+let app;
+try {
+  app = await launch(testExecutable(base), { port: 9666 });
+  await new Promise((resolve, reject) => stub.once("error", reject).listen(0, "127.0.0.1", resolve));
+} catch (error) {
+  if (app) await app.close();
+  fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  throw error;
+}
 const { page } = app;
 page.setDefaultTimeout(10000);
 const errors = [];
@@ -356,6 +363,6 @@ try {
   await app.close();
   stub.closeAllConnections();
   stub.close();
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 process.exit(failed ? 1 : 0);

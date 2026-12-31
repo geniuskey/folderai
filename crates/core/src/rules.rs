@@ -16,11 +16,12 @@
 use crate::agent::{self, Entry};
 use crate::history::Change;
 use crate::listing::{created_ms, Shown};
-use crate::ops::{self, Failure, Report, Stamp};
+use crate::ops::{self, Failure, FileState, Report};
 use crate::progress::Progress;
 use crate::query::{Item, Query, Set};
 use crate::scan::{kind_of, modified_ms, Kind};
 use crate::search::{attributes, lower};
+use crate::tags::{file_id, FileId};
 use crate::{contents, lock, paths, platform, settings, Code, Error, PathKey, Result};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
@@ -82,7 +83,14 @@ pub struct Planned {
     /// The name was taken, so it got a number.
     pub renumbered: bool,
     #[serde(skip)]
-    stamp: Option<Stamp>,
+    stamp: FileState,
+}
+
+impl Planned {
+    /// Tags, too, must only be applied to the file that matched the rule.
+    pub fn unchanged(&self) -> bool {
+        FileState::read(&self.path.0).is_ok_and(|now| now == self.stamp)
+    }
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -188,13 +196,25 @@ pub fn sets(rule: &Rule) -> Vec<Set> {
     sets
 }
 
+/// Previous placements keyed by path. Older data and file systems without
+/// stable identifiers retain the conservative path-only behavior.
+pub type Placed = HashMap<String, Option<FileId>>;
+
+fn already_placed(placed: &Placed, path: &Path) -> bool {
+    match placed.get(&key(path)) {
+        Some(Some(id)) => file_id(path).is_none_or(|current| current == *id),
+        Some(None) => true,
+        None => false,
+    }
+}
+
 /// The changes the rule would make now, without making them. `placed` has
 /// the files that rules leave alone, as `RuleStore::placed` gives them.
 /// Gives up once `stopped`, which matters when files have to be read.
 pub fn plan(
     rule: &Rule,
     items: &HashMap<Set, Vec<PathBuf>>,
-    placed: &HashSet<String>,
+    placed: &Placed,
     shown: Shown,
     korean: bool,
     now_ms: i64,
@@ -213,6 +233,9 @@ pub fn plan(
     let mut found = Vec::new();
     let mut unread = Vec::new();
     for entry in fs::read_dir(paths::io(&rule.folder.0))? {
+        if stopped() {
+            return Err(Code::Cancelled.into());
+        }
         let Ok(entry) = entry else { continue };
         let name = entry.file_name();
         let Ok(meta) = entry.metadata() else { continue };
@@ -222,7 +245,7 @@ pub fn plan(
             || !shown.includes(&name, &meta)
             || !platform::is_present(&meta)
             || unfinished(&name)
-            || placed.contains(&key(&path))
+            || already_placed(placed, &path)
             || tagged.contains(&key(&path))
         {
             continue;
@@ -253,19 +276,22 @@ pub fn plan(
             plan.waiting += 1;
             plan.due_ms = Some(plan.due_ms.map_or(last + wait, |due| due.min(last + wait)));
         } else if !reads.get() {
-            found.push((path, meta));
+            found.push(Candidate::new(path, meta));
         } else if local && meta.len() <= contents::limit(&path) {
-            unread.push((path, meta));
+            unread.push(Candidate::new(path, meta));
         }
     }
     found.extend(with_text(&query, unread, stopped));
     if stopped() {
         return Err(Code::Cancelled.into());
     }
-    found.sort_by(|(a, _), (b, _)| a.cmp(b));
+    found.sort_by(|a, b| a.path.cmp(&b.path));
 
     let mut taken = HashSet::new();
-    for (path, meta) in found {
+    for Candidate { path, meta, stamp } in found {
+        if stopped() {
+            return Err(Code::Cancelled.into());
+        }
         let entry = Entry::new(path.clone(), &meta);
         let wanted = (|| {
             if rule.act == Act::Tag {
@@ -285,7 +311,6 @@ pub fn plan(
                 continue;
             }
         };
-        let stamp = ops::stamp(&path).ok();
         if rule.act == Act::Tag {
             plan.steps.push(Planned { path: PathKey(path.clone()), target: PathKey(path), renumbered: false, stamp });
             continue;
@@ -307,19 +332,34 @@ pub fn plan(
     Ok(plan)
 }
 
+/// Capture identity with the metadata that matched, before queuing a content read.
+struct Candidate {
+    path: PathBuf,
+    meta: Metadata,
+    stamp: FileState,
+}
+
+impl Candidate {
+    fn new(path: PathBuf, meta: Metadata) -> Self {
+        let stamp = FileState::from_metadata(&path, &meta);
+        Self { path, meta, stamp }
+    }
+}
+
 /// Those of `files` that match once their text is known, read by a few
 /// threads. A text that was read only in part tells what is in the file, but
 /// not what is missing.
-fn with_text(query: &Query, files: Vec<(PathBuf, Metadata)>, stopped: &(dyn Fn() -> bool + Sync)) -> Vec<(PathBuf, Metadata)> {
+fn with_text(query: &Query, files: Vec<Candidate>, stopped: &(dyn Fn() -> bool + Sync)) -> Vec<Candidate> {
     let threads = files.len().min(READING);
     let queue = Mutex::new(files);
     let found = Mutex::new(Vec::new());
     let work = || loop {
-        let Some((path, meta)) = lock(&queue).pop() else { return };
+        let Some(file) = lock(&queue).pop() else { return };
+        let Candidate { path, meta, .. } = &file;
         if stopped() {
             return;
         }
-        let Some(read) = contents::of(&path, stopped) else { continue };
+        let Some(read) = contents::of(path, stopped) else { continue };
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let full = || path.clone();
         let item = Item {
@@ -327,14 +367,14 @@ fn with_text(query: &Query, files: Vec<(PathBuf, Metadata)>, stopped: &(dyn Fn()
             lower: &lower(&name),
             kind: Kind::File,
             size: Some(meta.len()),
-            modified_ms: Some(modified_ms(&meta)),
-            created_ms: created_ms(&meta),
-            attributes: attributes(&meta),
+            modified_ms: Some(modified_ms(meta)),
+            created_ms: created_ms(meta),
+            attributes: attributes(meta),
             path: &full,
         };
         let known = read.whole || !query.excludes_text();
         if known && query.matches(&item, false, || Some(read.text)) {
-            lock(&found).push((path.clone(), meta));
+            lock(&found).push(file);
         }
     };
     std::thread::scope(|scope| {
@@ -380,7 +420,7 @@ pub fn run(plan: &Plan, progress: &Progress) -> (Report, Vec<(PathKey, PathKey)>
 
 fn run_step(step: &Planned, report: &mut Report, progress: &Progress) -> Result<PathBuf> {
     let from = &step.path.0;
-    if !step.stamp.is_some_and(|seen| ops::stamp(from).is_ok_and(|now| now.is_still(&seen))) {
+    if !step.unchanged() {
         return Err(Error::new(Code::Changed, from.display().to_string()));
     }
     let parent = step.target.0.parent().ok_or(Code::InvalidPath)?;
@@ -410,8 +450,8 @@ fn run_step(step: &Planned, report: &mut Report, progress: &Progress) -> Result<
 /// is all there is, or is no longer as it was made.
 fn take_back(from: &Path, target: &Path, report: &mut Report, before: usize) {
     let is_file = |p: &Path| ops::stamp(p).is_ok_and(|s| s.kind == Kind::File);
-    let made = matches!(report.chains.last().map(Vec::as_slice), Some([Change::Added { path, stamp }])
-        if path == target && ops::stamp(target).is_ok_and(|now| now.is_still(stamp)));
+    let made = matches!(report.chains.last().map(Vec::as_slice), Some([Change::Added { path, state, .. }])
+        if path == target && FileState::read(target).is_ok_and(|now| now == *state));
     if made && report.chains.len() > before && is_file(from) && fs::remove_file(paths::io(target)).is_ok() {
         report.chains.pop();
         agent::unmake(report, before);
@@ -424,6 +464,8 @@ struct Data {
     rules: Vec<Rule>,
     log: Vec<Done>,
     placed: Vec<PathKey>,
+    #[serde(rename = "placedIds", skip_serializing_if = "HashMap::is_empty")]
+    placed_ids: HashMap<String, FileId>,
 }
 
 /// The rules and what they did, kept in a file in the app's data folder.
@@ -483,6 +525,16 @@ impl RuleStore {
         self.data.log.iter().find(|d| d.id == id)
     }
 
+    /// Never start or disable an automatic rule when saving the change fails.
+    fn set_rules(&mut self, rules: Vec<Rule>) -> Result<()> {
+        let previous = std::mem::replace(&mut self.data.rules, rules);
+        if let Err(e) = self.save() {
+            self.data.rules = previous;
+            return Err(e);
+        }
+        Ok(())
+    }
+
     /// Adds a rule, or replaces the one with its id.
     pub fn put(&mut self, mut rule: Rule) -> Result<Rule> {
         self.ready()?;
@@ -490,21 +542,21 @@ impl RuleStore {
         rule.query = rule.query.trim().to_owned();
         rule.target = rule.target.trim().to_owned();
         check(&rule)?;
-        match self.data.rules.iter_mut().find(|r| r.id == rule.id && rule.id != 0) {
+        let mut rules = self.data.rules.clone();
+        match rules.iter_mut().find(|r| r.id == rule.id && rule.id != 0) {
             Some(old) => *old = rule.clone(),
             None => {
-                rule.id = self.data.rules.iter().map(|r| r.id).max().unwrap_or(0) + 1;
-                self.data.rules.push(rule.clone());
+                rule.id = rules.iter().map(|r| r.id).max().unwrap_or(0).checked_add(1).ok_or_else(|| invalid("id"))?;
+                rules.push(rule.clone());
             }
         }
-        self.save()?;
+        self.set_rules(rules)?;
         Ok(rule)
     }
 
     pub fn remove(&mut self, id: u64) -> Result<()> {
         self.ready()?;
-        self.data.rules.retain(|r| r.id != id);
-        self.save()
+        self.set_rules(self.data.rules.iter().filter(|r| r.id != id).cloned().collect())
     }
 
     /// The folders that enabled rules watch.
@@ -523,14 +575,31 @@ impl RuleStore {
         self.data.rules.iter().filter(|r| r.enabled && key(&r.folder.0) == key(folder)).cloned().collect()
     }
 
-    pub fn placed(&self) -> HashSet<String> {
-        self.data.placed.iter().map(|p| key(&p.0)).collect()
+    pub fn placed(&self) -> Placed {
+        self.data.placed.iter().map(|p| {
+            let name = key(&p.0);
+            let id = self.data.placed_ids.get(&name).copied();
+            (name, id)
+        }).collect()
     }
 
     fn place(&mut self, paths: impl IntoIterator<Item = PathKey>) {
-        self.data.placed.extend(paths);
+        let paths: Vec<_> = paths.into_iter().collect();
+        let replaced: HashSet<_> = paths.iter().map(|p| key(&p.0)).collect();
+        self.data.placed.retain(|p| !replaced.contains(&key(&p.0)));
+        for path in paths {
+            let name = key(&path.0);
+            if let Some(id) = file_id(&path.0) {
+                self.data.placed_ids.insert(name, id);
+            } else {
+                self.data.placed_ids.remove(&name);
+            }
+            self.data.placed.push(path);
+        }
         let over = self.data.placed.len().saturating_sub(MAX_PLACED);
-        self.data.placed.drain(..over);
+        for old in self.data.placed.drain(..over) {
+            self.data.placed_ids.remove(&key(&old.0));
+        }
     }
 
     /// Keeps what a run did, and leaves what it put in place alone from now on.
@@ -642,7 +711,7 @@ mod tests {
         Rule { id: 0, name: "정리".into(), enabled: true, folder, query: query.into(), act, target: target.into(), wait_minutes: 0 }
     }
 
-    fn planned(rule: &Rule, placed: &HashSet<String>) -> Plan {
+    fn planned(rule: &Rule, placed: &Placed) -> Plan {
         plan(rule, &HashMap::new(), placed, SHOWN, true, now(), &|| false).unwrap()
     }
 
@@ -665,7 +734,7 @@ mod tests {
         fs::write(dir.join("영수증").join(month).join("영수증 1.pdf"), "old").unwrap();
 
         let rule = rule(dir, "ext:pdf 영수증", Act::Move, "영수증/{year}-{month}");
-        let plan = planned(&rule, &HashSet::new());
+        let plan = planned(&rule, &Placed::new());
         assert_eq!(
             names(&plan, dir),
             [format!("영수증 1.pdf > 영수증/{month}/영수증 1 (2).pdf"), format!("영수증 2.PDF > 영수증/{month}/영수증 2.PDF")]
@@ -676,7 +745,7 @@ mod tests {
         assert_eq!((report.done, moved.len()), (2, 2));
         assert_eq!(fs::read_to_string(dir.join("영수증").join(month).join("영수증 1.pdf")).unwrap(), "old");
         assert!(!dir.join("영수증 1.pdf").exists() && dir.join("메모.pdf").exists());
-        assert!(planned(&rule, &HashSet::new()).steps.is_empty());
+        assert!(planned(&rule, &Placed::new()).steps.is_empty());
 
         // The moves are undone as one entry, including the folders made for them.
         let mut history = History::default();
@@ -694,11 +763,11 @@ mod tests {
         fs::write(dir.join("scan.jpg"), "x").unwrap();
         let mut rule = rule(dir, "*.jpg", Act::Rename, "{date} {name}");
         rule.wait_minutes = 10;
-        let plan = planned(&rule, &HashSet::new());
+        let plan = planned(&rule, &Placed::new());
         assert!(plan.steps.is_empty() && plan.waiting == 1 && plan.due_ms.unwrap() > now());
 
         rule.wait_minutes = 0;
-        let plan = planned(&rule, &HashSet::new());
+        let plan = planned(&rule, &Placed::new());
         let day = agent::date(modified_ms(&fs::metadata(dir.join("scan.jpg")).unwrap()));
         assert_eq!(names(&plan, dir), [format!("scan.jpg > {day} scan.jpg")]);
 
@@ -708,7 +777,18 @@ mod tests {
         store.record(done).unwrap();
         assert!(planned(&rule, &store.placed()).steps.is_empty());
         // Without that, the new name would get the date again.
-        assert_eq!(planned(&rule, &HashSet::new()).steps.len(), 1);
+        assert_eq!(planned(&rule, &Placed::new()).steps.len(), 1);
+
+        // A new arrival at the old path is a different file, even after restarting.
+        let store = RuleStore::load(&dir.join("data").join("rules.json"));
+        let renamed = dir.join(format!("{day} scan.jpg"));
+        if file_id(&renamed).is_some() {
+            fs::rename(&renamed, dir.join("kept.bin")).unwrap();
+            fs::write(&renamed, "another picture").unwrap();
+            assert_eq!(planned(&rule, &store.placed()).steps.len(), 1);
+        }
+        let old: Placed = [(key(&renamed), None)].into();
+        assert!(planned(&rule, &old).steps.is_empty());
     }
 
     #[test]
@@ -724,7 +804,7 @@ mod tests {
         fs::write(at("메모.txt"), "세금계산서 보내기").unwrap();
 
         let moved = |query: &str| {
-            let plan = planned(&rule(dir, query, Act::Move, "x"), &HashSet::new());
+            let plan = planned(&rule(dir, query, Act::Move, "x"), &Placed::new());
             plan.steps.iter().map(|s| s.path.0.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>()
         };
         assert_eq!(moved("content:invoice"), ["scan_0012.pdf"]);
@@ -736,10 +816,36 @@ mod tests {
         assert!(moved("세금계산서").is_empty());
 
         let mut rule = rule(dir, "ext:pdf content:invoice", Act::Move, "x");
-        assert_eq!(plan(&rule, &HashMap::new(), &HashSet::new(), SHOWN, true, now(), &|| true).unwrap_err().code, Code::Cancelled);
+        assert_eq!(plan(&rule, &HashMap::new(), &Placed::new(), SHOWN, true, now(), &|| true).unwrap_err().code, Code::Cancelled);
         rule.wait_minutes = 10;
-        let plan = planned(&rule, &HashSet::new());
+        let plan = planned(&rule, &Placed::new());
         assert!(plan.steps.is_empty() && plan.waiting == 4 && plan.due_ms.is_some());
+    }
+
+    #[test]
+    fn rules_keep_the_stamp_that_matched_even_if_a_file_changes_during_planning() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("bill.txt");
+        for action in [Act::Tag, Act::Move, Act::Rename] {
+            fs::write(&file, "before").unwrap();
+            let rule = rule(dir.path(), "size:6", action, "after");
+            let calls = std::sync::atomic::AtomicUsize::new(0);
+            let change = || {
+                // The first check visits the entry, the next comes after matching.
+                if calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 1 {
+                    fs::write(&file, "changed since").unwrap();
+                }
+                false
+            };
+            let plan = plan(&rule, &HashMap::new(), &Placed::new(), SHOWN, true, now() + 1000, &change).unwrap();
+            assert_eq!(plan.steps.len(), 1);
+            assert!(!plan.steps[0].unchanged());
+            if action != Act::Tag {
+                let (report, moved) = run(&plan, &Progress::default());
+                assert!(moved.is_empty());
+                assert_eq!(report.failures[0].error.code, Code::Changed);
+            }
+        }
     }
 
     #[test]
@@ -795,7 +901,7 @@ mod tests {
         let tagged = rule(dir, "*.zip", Act::Tag, "압축");
         assert_eq!(sets(&tagged), [Set::Tag("압축".into())]);
         let items = HashMap::from([(Set::Tag("압축".into()), vec![dir.join("a.zip")])]);
-        let plan = plan(&tagged, &items, &HashSet::new(), SHOWN, true, now(), &|| false).unwrap();
+        let plan = plan(&tagged, &items, &Placed::new(), SHOWN, true, now(), &|| false).unwrap();
         assert_eq!(names(&plan, dir), ["b.zip > b.zip"]);
 
         for (query, act, target) in [
@@ -836,6 +942,20 @@ mod tests {
     }
 
     #[cfg(windows)]
+    #[test]
+    fn failed_saves_leave_the_active_rules_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("rules.json");
+        let mut store = RuleStore::load(&file);
+        let original = store.put(rule(tmp.path(), "*.pdf", Act::Move, "문서")).unwrap();
+        fs::create_dir(file.with_extension("json.tmp")).unwrap();
+        assert!(store.put(rule(tmp.path(), "*.zip", Act::Tag, "압축")).is_err());
+        assert!(store.put(Rule { enabled: false, ..original.clone() }).is_err());
+        assert!(store.remove(original.id).is_err());
+        assert_eq!(store.rules(), std::slice::from_ref(&original));
+        assert_eq!(RuleStore::load(&file).rules(), store.rules());
+    }
+
     #[test]
     fn rules_that_cannot_be_read_are_not_written_over() {
         use std::os::windows::fs::OpenOptionsExt;

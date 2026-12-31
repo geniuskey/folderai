@@ -105,14 +105,17 @@ fn plain(path: &Path, stopped: &dyn Fn() -> bool) -> Option<Option<Contents>> {
 
 fn document(path: &Path, stopped: &dyn Fn() -> bool) -> Option<Contents> {
     let meta = fs::symlink_metadata(paths::io(path)).ok()?;
-    if !meta.is_file() || meta.len() > MAX_DOCUMENT || stopped() {
+    if !meta.is_file() || meta.len() > MAX_DOCUMENT || !platform::is_present(&meta) || stopped() {
         return None;
     }
-    let stamp = (meta.len(), modified_ms(&meta));
+    let stamp = Stamp::new(path, &meta);
     if let Some(known) = lock(&KNOWN).get(path, stamp) {
         return known;
     }
     let read = read_document(path, stopped)?;
+    if !stamp.matches(path) {
+        return None;
+    }
     lock(&KNOWN).put(path, stamp, read.clone());
     read
 }
@@ -139,7 +142,30 @@ pub(crate) fn extract(path: &Path, limit: usize, stopped: &dyn Fn() -> bool) -> 
     }
 }
 
-type Stamp = (u64, i64);
+/// Shared by the in-memory cache, full text and semantic search. A different
+/// file can take the same path with the same length and modification time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Stamp {
+    pub len: u64,
+    pub modified: i64,
+    pub revision: [u8; 24],
+}
+
+impl Stamp {
+    pub fn new(path: &Path, meta: &fs::Metadata) -> Self {
+        let mut revision = [0; 24];
+        for (part, value) in revision.chunks_exact_mut(8).zip(platform::file_revision(path, meta)) {
+            part.copy_from_slice(&value.to_le_bytes());
+        }
+        Self { len: meta.len(), modified: modified_ms(meta), revision }
+    }
+
+    pub fn matches(&self, path: &Path) -> bool {
+        let Ok(meta) = fs::symlink_metadata(paths::io(path)) else { return false };
+        meta.is_file() && platform::is_present(&meta) && self.len == meta.len()
+            && self.modified == modified_ms(&meta) && self.revision == Self::new(path, &meta).revision
+    }
+}
 
 struct Doc {
     stamp: Stamp,
@@ -368,6 +394,20 @@ mod tests {
 
     const GO_ON: &dyn Fn() -> bool = &|| false;
 
+    #[test]
+    fn cached_document_replaced_with_the_same_length_and_time_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("case.pdf");
+        fs::write(&path, pdf_of(&["first"])).unwrap();
+        let meta = fs::metadata(&path).unwrap();
+        assert_eq!(of(&path, GO_ON).unwrap().text, "first");
+        fs::rename(&path, dir.path().join("old.pdf")).unwrap();
+        fs::write(&path, pdf_of(&["other"])).unwrap();
+        fs::File::options().write(true).open(&path).unwrap().set_modified(meta.modified().unwrap()).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().len(), meta.len());
+        assert_eq!(of(&path, GO_ON).unwrap().text, "other");
+    }
+
     /// Not a test: what `helpers` starts this program for.
     #[test]
     #[ignore = "the helper of other tests"]
@@ -438,17 +478,18 @@ mod tests {
         let mut known = Known { docs: None, bytes: 0, uses: 0 };
         let text = |n: usize| Some(Contents { text: "x".repeat(n), whole: true });
         let each = KEPT / 10;
+        let stamp = Stamp { len: 1, modified: 1, ..Stamp::default() };
         for i in 0..9 {
-            known.put(Path::new(&i.to_string()), (1, 1), text(each));
+            known.put(Path::new(&i.to_string()), stamp, text(each));
         }
-        assert!(known.get(Path::new("0"), (1, 1)).is_some());
-        assert!(known.get(Path::new("0"), (1, 2)).is_none());
-        known.put(Path::new("9"), (1, 1), text(each));
+        assert!(known.get(Path::new("0"), stamp).is_some());
+        assert!(known.get(Path::new("0"), Stamp { modified: 2, ..stamp }).is_none());
+        known.put(Path::new("9"), stamp, text(each));
         assert!(known.bytes <= KEPT);
-        assert!(known.get(Path::new("0"), (1, 1)).is_some() && known.get(Path::new("9"), (1, 1)).is_some());
-        assert!(known.get(Path::new("1"), (1, 1)).is_none());
-        known.put(Path::new("long"), (1, 1), text(KEPT / 4));
-        assert!(known.get(Path::new("long"), (1, 1)).is_none());
+        assert!(known.get(Path::new("0"), stamp).is_some() && known.get(Path::new("9"), stamp).is_some());
+        assert!(known.get(Path::new("1"), stamp).is_none());
+        known.put(Path::new("long"), stamp, text(KEPT / 4));
+        assert!(known.get(Path::new("long"), stamp).is_none());
         let sum: usize = known.docs.as_ref().unwrap().values().map(|d| Known::size(&d.contents)).sum();
         assert_eq!(known.bytes, sum);
     }

@@ -1510,8 +1510,8 @@ fn take(dir: &Path, within: &Path, rel: &Path, names: &Names, parts: &mut Vec<Pa
         };
         // It went away meanwhile.
         let Ok(meta) = entry.metadata() else { continue };
-        taken.below.add(&meta);
         let name = entry.file_name();
+        taken.below.add(&name, &meta);
         if ops::is_own_temp(&name) {
             continue;
         }
@@ -1531,7 +1531,7 @@ fn take(dir: &Path, within: &Path, rel: &Path, names: &Names, parts: &mut Vec<Pa
         let at = parts.len();
         let inside = take(&dir.join(&name), within, &rel, names, parts, unread);
         taken.size += inside.size;
-        taken.below.absorb(inside.below);
+        taken.below.absorb(&name, inside.below);
         if inside.whole {
             parts.truncate(at);
             stamp.below = Some(inside.below);

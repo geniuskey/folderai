@@ -17,7 +17,7 @@ import type { Key } from "../i18n";
 import { DEFAULTS, layout, setLayout, TOOL_GROUP_NAMES } from "../layout";
 import type { Layout } from "../layout";
 import { claudeCodeCommand, claudeDesktopConfig } from "../mcp";
-import { mergeSettings } from "../settings";
+import { autoLoadModels, folderLines, fullPath, mergeSettings, readingMatches } from "../settings";
 import { DEFAULT_TYPES, defaultsByKind, KINDS, parseExtensions, withType } from "../preview";
 import { isComplete, newRule, ruleName, shortPath } from "../rules";
 import { FileIcon, Glyph } from "./Icon";
@@ -141,16 +141,18 @@ function UndoDialog({ d }: { d: Of<"undo"> }) {
 
 function TrashDialog({ d }: { d: Of<"trash"> }) {
   const cancel = () => discardPlan(d.token);
+  const focusDelete = d.permanent && d.plan.items.length > 0;
   return (
     <Modal
       title={t(d.permanent ? "deleteTitle" : "trashTitle")}
       onCancel={cancel}
       actions={
         <>
-          <button class="standard" autofocus onClick={cancel}>{t("cancel")}</button>
+          <button class="standard" autofocus={!focusDelete} onClick={cancel}>{t("cancel")}</button>
           <button
             id="confirm"
             class="danger"
+            autofocus={focusDelete}
             disabled={d.plan.items.length === 0}
             onClick={() => void confirmPlan(d, "skip")}
           >
@@ -538,10 +540,13 @@ function FolderViewCard() {
 
 /** The settings, in the place of the panes beside the list. Nothing applies until they are saved. */
 export function SettingsPane({ page: first }: { page?: SettingsPage }) {
-  const close = closeSettings;
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const close = () => { if (!saving) closeSettings(); };
   const [page, setPage] = useState<Page>(first ?? "general");
   const [opened] = useState<Settings>(settings.peek()!);
   const [draft, setDraft] = useState<Settings>(opened);
+  const saved = settings.value ?? opened;
   const [view, setView] = useState<Partial<Layout>>({});
   const [models, setModels] = useState<string[]>([]);
   const [message, setMessage] = useState("");
@@ -551,16 +556,49 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
   }, [page]);
   const ai = (change: Partial<Settings["ai"]>) => setDraft((s) => ({ ...s, ai: { ...s.ai, ...change } }));
   const mcp = (change: Partial<Settings["mcp"]>) => setDraft((s) => ({ ...s, mcp: { ...s.mcp, ...change } }));
-  const problem = (e: unknown) => {
-    const { code, detail } = asError(e);
-    setPage("ai");
-    setMessage(`${errorText(code)} ${detail}`);
+  const showError = (message: string, field?: string) => {
+    setSaveError(message);
+    if (field) {
+      setPage(field === "full-text-folders" ? "search" : "ai");
+      requestAnimationFrame(() => {
+        const item = document.getElementById(field);
+        item?.scrollIntoView({ block: "nearest" });
+        item?.focus();
+      });
+    }
   };
+  async function save() {
+    if (saving) return;
+    const indexExclude = draft.indexExclude.map((x) => x.trim()).filter(Boolean);
+    const semanticFolders = folderLines(draft.ai.semanticFolders, WINDOWS);
+    const fullTextFolders = folderLines(draft.fullTextFolders, WINDOWS);
+    for (const [id, paths] of [["full-text", fullTextFolders], ["semantic", semanticFolders]] as const) {
+      const bad = paths.find((path) => !fullPath(path, WINDOWS));
+      if (bad) return showError(t("invalidFolderPath", bad), `${id}-folders`);
+    }
+    const ai = { ...draft.ai, semanticFolders };
+    setSaving(true);
+    setSaveError("");
+    try {
+      await saveSettings(mergeSettings(opened, { ...draft, indexExclude, fullTextFolders, ai }, settings.peek()!));
+      setLayout(view);
+      closeSettings();
+    } catch (e) {
+      const { code } = asError(e);
+      showError(problemText(e), code === "aiEndpoint" ? "ai-endpoint" : code === "aiHeader" ? "ai-headers" : undefined);
+    } finally {
+      setSaving(false);
+    }
+  }
   const defaults = PAGES[page];
 
   const loads = useRef(0);
+  const scheduled = useRef(0);
+  const [loadingModels, setLoadingModels] = useState(false);
   async function loadModels() {
+    window.clearTimeout(scheduled.current);
     const load = ++loads.current;
+    setLoadingModels(true);
     setMessage(t("loading"));
     try {
       const found = await api.aiModels(draft.ai.endpoint, draft.ai.headers);
@@ -569,17 +607,25 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
       setMessage(t("aiModelsFound", found.length));
       setDraft((s) => (s.ai.model || !found[0] ? s : { ...s, ai: { ...s.ai, model: found[0] } }));
     } catch (e) {
-      if (load === loads.current) problem(e);
+      if (load === loads.current) setMessage(problemText(e));
+    } finally {
+      if (load === loads.current) setLoadingModels(false);
     }
   }
 
-  // While the address is being typed, it is asked only once typing pauses.
+  // Invalidate a previous response immediately, including during the debounce.
   const loadOn = page === "ai" && draft.ai.enabled;
-  useEffect(() => {
-    if (!loadOn) return;
-    const timer = window.setTimeout(() => void loadModels(), 400);
-    return () => window.clearTimeout(timer);
-  }, [loadOn, draft.ai.endpoint, draft.ai.headers]);
+  const automatic = autoLoadModels(draft.ai, saved.ai);
+  useLayoutEffect(() => {
+    setModels([]);
+    setLoadingModels(false);
+    setMessage("");
+    if (loadOn && automatic && draft.ai.endpoint.trim()) scheduled.current = window.setTimeout(() => void loadModels(), 400);
+    return () => {
+      loads.current++;
+      window.clearTimeout(scheduled.current);
+    };
+  }, [loadOn, automatic, draft.ai.endpoint, draft.ai.headers]);
   // A saved model stays selectable while the endpoint does not list it.
   const choices = draft.ai.model && !models.includes(draft.ai.model) ? [draft.ai.model, ...models] : models;
   const vision = draft.ai.visionModel;
@@ -616,11 +662,14 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
 
   const actions = (
         <>
+          {saveError && <p class="warning settings-error" role="alert">{saveError}</p>}
           {defaults && (
             <button
               id="restore-defaults"
+              disabled={saving}
               class="standard"
               onClick={() => {
+                setSaveError("");
                 setDraft((s) => ({ ...s, ...defaults.saved }) as Settings);
                 setView((v) => ({ ...v, ...defaults.view }));
               }}
@@ -629,22 +678,9 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
             </button>
           )}
           <span class="grow" />
-          <button class="standard" onClick={close}>{t("cancel")}</button>
-          <button
-            id="save-settings"
-            class="primary"
-            onClick={() => {
-              const indexExclude = draft.indexExclude.map((x) => x.trim()).filter(Boolean);
-              const semanticFolders = draft.ai.semanticFolders.map((x) => x.trim()).filter(Boolean);
-              const fullTextFolders = draft.fullTextFolders.map((x) => x.trim()).filter(Boolean);
-              const ai = { ...draft.ai, semanticFolders };
-              void saveSettings(mergeSettings(opened, { ...draft, indexExclude, fullTextFolders, ai }, settings.peek()!)).then(() => {
-                setLayout(view);
-                close();
-              }, problem);
-            }}
-          >
-            {t("save")}
+          <button class="standard" disabled={saving} onClick={close}>{t("cancel")}</button>
+          <button id="save-settings" class="primary" disabled={saving} onClick={() => void save()}>
+            {t(saving ? "savingSettings" : "save")}
           </button>
         </>
   );
@@ -652,6 +688,8 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
   return (
     <aside
       class="settings-pane"
+      aria-busy={saving}
+      onInput={() => saveError && setSaveError("")}
       aria-labelledby="settings-title"
       onKeyDown={(e) => {
         // Typing here must not reach the list's keys, and Escape leaves as it did the dialog.
@@ -664,7 +702,7 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
         <Glyph name="settings" />
         <h2 id="settings-title">{t("settings")}</h2>
         <span class="grow" />
-        <button class="icon" aria-label={t("close")} title={t("close")} onClick={close}><Glyph name="close" /></button>
+        <button class="icon" disabled={saving} aria-label={t("close")} title={t("close")} onClick={close}><Glyph name="close" /></button>
       </header>
       <div
         class="pages"
@@ -688,7 +726,7 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
           </button>
         ))}
       </div>
-      <div ref={pageBody} id="settings-page" role="tabpanel" aria-labelledby={`page-${page}`}>
+      <div ref={pageBody} id="settings-page" role="tabpanel" inert={saving} aria-labelledby={`page-${page}`}>
         {page === "general" && (
           <>
             <SettingsCard title="groupStartup" icon="folder">
@@ -824,7 +862,8 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
                 <KeptFolders
                   id="full-text" label="fullTextFolders" help="fullTextFoldersHelp"
                   value={draft.fullTextFolders} change={(fullTextFolders) => setDraft((s) => ({ ...s, fullTextFolders }))}
-                  load={api.fullTextStatus} cancel={api.fullTextCancel} update={settings.value?.fullText ? api.fullTextUpdate : undefined}
+                  load={api.fullTextStatus} cancel={api.fullTextCancel} enabled={draft.fullText}
+                  update={saved.fullText && readingMatches(draft, saved, "fullText", WINDOWS) ? api.fullTextUpdate : undefined}
                   count={(s) => `${t("fullTextCount", number(s.files), bytes(s.size))}${s.full ? ` · ${t("fullTextFull")}` : ""}`}
                 />
               </fieldset>
@@ -884,13 +923,15 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
                   placeholder="Authorization: Bearer …" onInput={(e) => ai({ headers: e.currentTarget.value })}
                 />
                 <small>{t("aiHeadersHelp")}</small>
+                {loadOn && !automatic && <small class="warning">{t("aiHeadersReview")}</small>}
                 <label for="ai-model">{t("aiModel")}</label>
                 <div class="inline">
                   <select id="ai-model" value={draft.ai.model} onChange={(e) => ai({ model: e.currentTarget.value })}>
                     {!choices.length && <option value="">{t("aiNoModels")}</option>}
                     {choices.map((m) => <option key={m} value={m}>{m}</option>)}
                   </select>
-                  <button id="load-models" class="standard" onClick={() => void loadModels()}>{t("aiLoadModels")}</button>
+                  <button id="load-models" class="standard" disabled={loadingModels || !draft.ai.endpoint.trim()}
+                    onClick={() => void loadModels()}>{t("aiLoadModels")}</button>
                 </div>
               </fieldset>
               {message && <p id="settings-message" role="status">{message}</p>}
@@ -932,14 +973,16 @@ export function SettingsPane({ page: first }: { page?: SettingsPage }) {
                     {embeddingChoices.map((m) => <option key={m} value={m}>{m}</option>)}
                   </select>
                   <small>{t("embeddingModelHelp")}</small>
-                  <KeptFolders
-                    id="semantic" label="semanticFolders" help="semanticFoldersHelp"
-                    value={draft.ai.semanticFolders} change={(semanticFolders) => ai({ semanticFolders })}
-                    load={api.semanticStatus} cancel={api.semanticCancel} update={api.semanticUpdate} clear={api.semanticClear}
-                    count={(s) => t("semanticCount", number(s.files), number(s.chunks))}
-                  />
                 </fieldset>
               </fieldset>
+              <KeptFolders
+                id="semantic" label="semanticFolders" help="semanticFoldersHelp"
+                value={draft.ai.semanticFolders} change={(semanticFolders) => ai({ semanticFolders })}
+                enabled={draft.ai.enabled && draft.ai.semantic} needsModel={!embedding.trim()}
+                update={readingMatches(draft, saved, "semantic", WINDOWS) ? api.semanticUpdate : undefined}
+                load={api.semanticStatus} cancel={api.semanticCancel} clear={api.semanticClear}
+                count={(s) => t("semanticCount", number(s.files), number(s.chunks))}
+              />
             </SettingsCard>
             <SettingsCard title="groupMcp" icon="network">
               {box("mcp-enabled", "mcpEnable", draft.mcp.enabled, (enabled) => mcp({ enabled }))}
@@ -988,49 +1031,100 @@ type Reading = Omit<SemanticStatus, "chunks">;
  * reading them has come. Blank lines are dropped on save. Without `update`,
  * it starts once it is saved.
  */
-function KeptFolders<S extends Reading>({ id, label, help, value, change, load, count, update, cancel, clear }: {
+function KeptFolders<S extends Reading>({ id, label, help, value, change, enabled, needsModel, load, count, update, cancel, clear }: {
   id: string; label: Key; help: Key;
+  enabled: boolean; needsModel?: boolean;
   value: PathKey[]; change: (next: PathKey[]) => void;
   load: () => Promise<S>; count: (status: S) => string;
   update?: () => Promise<void>; cancel: () => Promise<void>; clear?: () => Promise<void>;
 }) {
   const [status, setStatus] = useState<S | null>(null);
   const [cleared, setCleared] = useState(false);
-  const read = () => load().then(setStatus, () => {});
+  const [pending, setPending] = useState(false);
+  const [failure, setFailure] = useState("");
+  const [readError, setReadError] = useState("");
   useEffect(() => {
+    if (pending || (!enabled && !clear)) return;
+    let live = true;
+    let timer = 0;
+    async function read() {
+      let running = false;
+      try {
+        const next = await load();
+        if (!live) return;
+        setStatus(next);
+        running = next.running;
+        if (running || next.files || next.updated !== null) setCleared(false);
+        setReadError("");
+      } catch (e) {
+        if (live) setReadError(problemText(e));
+      }
+      if (live && (enabled || running)) timer = window.setTimeout(read, running ? 800 : 5000);
+    }
     void read();
-    const timer = window.setInterval(read, 1000);
-    return () => clearInterval(timer);
-  }, []);
-  const act = (run: () => Promise<void>) => void run().then(read, (e) => setStatus((s) => s && { ...s, error: asError(e) }));
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [enabled, pending, load, clear]);
+  async function act(run: () => Promise<void>) {
+    if (pending) return;
+    setPending(true);
+    setFailure("");
+    try {
+      await run();
+      setCleared(run === clear);
+      setStatus(null);
+    } catch (e) {
+      setFailure(problemText(e));
+    } finally {
+      setPending(false);
+    }
+  }
+  const tab = active();
+  const here = tab && inFolder(tab) ? tab.path : "";
+  const folders = folderLines(value, WINDOWS);
+  const added = folderLines([...folders, here], WINDOWS);
+  const problem = failure || readError;
+  const ready = enabled && !needsModel && update;
+  const hasData = status && (status.files > 0 || status.updated !== null || status.running || status.error);
+  if (!enabled && !(clear && (hasData || problem || cleared || pending))) return null;
   const state = !status
-    ? ""
+    ? t("loading")
     : status.running
-      ? t("semanticRunning", number(status.done), number(status.total), status.current)
+      ? status.total ? t("semanticRunning", number(status.done), number(status.total), status.current) : t("indexScanning")
       : status.error
         ? t("semanticFailed", `${errorText(status.error.code)} ${status.error.detail}`)
         : status.updated === null
-          ? t("semanticNever")
+          ? status.files ? count(status) : t("semanticNever")
           : `${count(status)} · ${t("semanticUpdated", dateTime(status.updated))}`;
   return (
     <>
-      <label for={`${id}-folders`}>{t(label)}</label>
-      <textarea
-        id={`${id}-folders`} rows={3} spellcheck={false} value={value.join("\n")}
-        placeholder={status?.folders.join("\n")}
-        onInput={(e) => change(e.currentTarget.value.split("\n"))}
-      />
-      <small class="muted">{t(help)}</small>
-      <p id={`${id}-state`} class="muted" role="status">
-        {!update ? t("startsOnSave") : cleared && !status?.running ? t("semanticCleared") : state}
+      {enabled && <>
+        <div class="inline">
+          <label for={`${id}-folders`}>{t(label)}</label>
+          <span class="grow" />
+          {here && <button id={`${id}-add`} class="standard" title={here} disabled={added.length === folders.length}
+            onClick={() => change(added)}>{t("addCurrentFolder")}</button>}
+        </div>
+        <textarea
+          id={`${id}-folders`} rows={3} spellcheck={false} value={value.join("\n")}
+          placeholder={update ? status?.folders.join("\n") : undefined}
+          onInput={(e) => change(e.currentTarget.value.split("\n"))}
+        />
+        <small class="muted">{t(help)}</small>
+      </>}
+      {problem && <p class="warning" role="alert">{problem}</p>}
+      {enabled && !ready && <small class="muted">{t(needsModel ? "semanticNeedModel" : "startsOnSave")}</small>}
+      <p id={`${id}-state`} class="reading-state muted" role="status">
+        {pending ? t("loading") : cleared ? t("semanticCleared") : (ready || hasData) && !readError ? state : ""}
       </p>
+      {status?.running && status.total > 0 && <progress max={status.total} value={status.done} aria-label={t(label)} />}
       <div class="inline">
         {status?.running ? (
-          <button class="standard" onClick={() => act(cancel)}>{t("semanticCancel")}</button>
-        ) : update && (
-          <button class="standard" onClick={() => act(() => (setCleared(false), update()))}>{t("semanticUpdate")}</button>
+          <button class="standard" disabled={pending} onClick={() => void act(cancel)}>{t("semanticCancel")}</button>
+        ) : ready && (
+          <button id={`${id}-update`} class="standard" disabled={pending} onClick={() => void act(ready)}>{t("semanticUpdate")}</button>
         )}
-        {clear && <button class="standard" onClick={() => act(() => (setCleared(true), clear()))}>{t("semanticClear")}</button>}
+        {clear && (hasData || problem) && <button id={`${id}-clear`} class="standard" disabled={pending}
+          onClick={() => void act(clear)}>{t("semanticClear")}</button>}
       </div>
     </>
   );

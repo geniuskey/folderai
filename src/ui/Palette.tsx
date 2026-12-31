@@ -93,6 +93,8 @@ function commands(tab: Tab): Entry[] {
     command("newWindow", "newWindow", "Ctrl+N", () => newWindow()),
     command("newFolder", "add", "Ctrl+Shift+N", () => createFolder(id), { disabled: !folder }),
     command("pageSearch", "search", "Ctrl+F", focusSearch),
+    command("searchFilters", "search", "", () => document.getElementById("edit-filters")?.click(),
+      { disabled: !document.getElementById("edit-filters") }),
     command("allDrivesSearch", "search", "Ctrl+Shift+F", () => searchAllDrives(id)),
     command("editAddress", "location", "Ctrl+L", () => editAddress(id)),
     command("back", "back", "Alt+←", () => goBack(id), { disabled: tab.back.length === 0 }),

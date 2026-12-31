@@ -20,7 +20,7 @@ const LIMIT: usize = 50;
 #[derive(Clone, Debug)]
 pub enum Change {
     /// Created or copied here. The stamp shows whether it was edited since.
-    Added { path: PathBuf, stamp: Stamp },
+    Added { path: PathBuf, stamp: Stamp, state: ops::FileState },
     Moved { from: PathBuf, to: PathBuf, state: ops::FileState },
     Recycled { original: PathBuf, item: Recycled },
     /// A folder made only to hold other items. Unlike with `Added`, undoing
@@ -197,8 +197,8 @@ pub fn reverse(entry: Entry, progress: &Progress) -> (Report, Outcome) {
 
 fn reverse_one(change: Change, report: &mut Report) -> Result<Change> {
     match change {
-        Change::Added { path, stamp } => {
-            if !ops::stamp_all(&path)?.is_still(&stamp) {
+        Change::Added { path, stamp, state } => {
+            if !ops::stamp_all(&path)?.is_still(&stamp) || !state.same_version(ops::FileState::read(&path)?) {
                 return Err(Error::new(Code::Changed, path.display().to_string()));
             }
             let item = platform::recycle(&path)?;
@@ -217,8 +217,7 @@ fn reverse_one(change: Change, report: &mut Report) -> Result<Change> {
             platform::restore(&item, &original)?;
             report.touch(&original);
             report.created.push(PathKey(original.clone()));
-            let stamp = ops::stamp_all(&original)?;
-            Ok(Change::Added { path: original, stamp })
+            ops::added(&original)
         }
         Change::MadeDir(path) => {
             match fs::remove_dir(paths::io(&path)) {
@@ -336,6 +335,25 @@ mod tests {
         fs::write(dir.join("a.txt"), "edited since").unwrap();
         assert_eq!(again(&mut history, false).failures[0].error.code, Code::Changed);
         assert!(dir.join("a.txt").exists());
+    }
+
+    #[test]
+    fn undo_preserves_a_replacement_with_the_same_length_and_modified_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("file.txt");
+        let dest = tmp.path().join("copies");
+        fs::create_dir(&dest).unwrap();
+        fs::write(&source, "one").unwrap();
+        let copy = dest.join("file.txt");
+        let mut history = History::default();
+        let plan = ops::plan_paste(&[key(&source)], &dest, Mode::Copy).unwrap();
+        history.record(1, Kind::Copy, &mut ops::run_paste(plan, OnConflict::Skip, &Progress::default()));
+        let time = fs::metadata(&copy).unwrap().modified().unwrap();
+        fs::rename(&copy, dest.join("original.txt")).unwrap();
+        fs::write(&copy, "two").unwrap();
+        fs::File::options().write(true).open(&copy).unwrap().set_modified(time).unwrap();
+        assert_eq!(again(&mut history, false).failures[0].error.code, Code::Changed);
+        assert_eq!(fs::read_to_string(copy).unwrap(), "two");
     }
 
     #[test]

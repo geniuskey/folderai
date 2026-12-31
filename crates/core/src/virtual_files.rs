@@ -16,12 +16,11 @@ pub use imp::*;
 const PREFIX: &str = "folderai-drop-";
 
 /// Saved files. Their folder is deleted with the last reference.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Staging {
-    path: PathBuf,
-    /// An open handle, so that the folder can be neither deleted nor replaced.
-    /// Windows closes it even if the app crashes.
-    held: Option<File>,
+    /// A source may supply ordinary paths only after the drop. Those need
+    /// neither a temporary folder nor cleanup.
+    folder: Option<Temporary>,
     pub files: Vec<PathKey>,
     /// What could not be saved. None of it is among `files`.
     pub failures: Vec<Failure>,
@@ -29,11 +28,18 @@ pub struct Staging {
 
 impl Staging {
     pub(crate) fn contains(&self, path: &Path) -> bool {
-        paths::is_within(path, &self.path)
+        self.folder.as_ref().is_some_and(|dir| paths::is_within(path, &dir.path))
     }
 }
 
-impl Drop for Staging {
+#[derive(Debug)]
+struct Temporary {
+    path: PathBuf,
+    /// Keeps the folder from being deleted or replaced while it is in use.
+    held: Option<File>,
+}
+
+impl Drop for Temporary {
     fn drop(&mut self) {
         drop(self.held.take());
         // This does not follow links. `sweep` gets what cannot be deleted now.
@@ -184,7 +190,7 @@ mod imp {
             .open(paths::io(path))
     }
 
-    impl Staging {
+    impl Temporary {
         fn create() -> Result<Self> {
             let id = GUID::new().map_err(failed)?.to_u128();
             let path = std::env::temp_dir().join(format!("{PREFIX}{id:032x}"));
@@ -208,7 +214,7 @@ mod imp {
                 LocalFree(Some(HLOCAL(access.0)));
                 created.map_err(failed)?;
             }
-            let mut staging = Self { path, held: None, files: vec![], failures: vec![] };
+            let mut staging = Self { path, held: None };
             let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
             staging.held = Some(open_folder(&staging.path, FILE_LIST_DIRECTORY, share)?);
             fs::create_dir(paths::io(&staging.root()))?;
@@ -305,13 +311,14 @@ mod imp {
     /// Saves everything to a new folder.
     fn save(data: &IDataObject, batch: &Batch) -> Result<Staging> {
         let (zone, items) = (zone(data), descriptors(data)?);
-        let mut staging = Staging::create()?;
-        let root = staging.root();
+        let mut staging = Staging::default();
+        let folder = staging.folder.insert(Temporary::create()?);
+        let root = folder.root();
         for (index, item) in items.iter().enumerate() {
             if batch.released() {
                 break;
             }
-            let part = staging.path.join(index.to_string());
+            let part = folder.path.join(index.to_string());
             let name = item.cFileName;
             let name = &name[..name.iter().position(|c| *c == 0).unwrap_or(name.len())];
             let saved = String::from_utf16(name).map_err(|_| Code::InvalidName.into()).and_then(|name| {
@@ -446,7 +453,7 @@ mod imp {
         if files.is_empty() {
             return Err(Code::NotFound.into());
         }
-        let mut staging = Staging::create()?;
+        let mut staging = Staging::default();
         let temp = fs::canonicalize(std::env::temp_dir())?;
         for file in files {
             if batch.released() {
@@ -457,7 +464,14 @@ mod imp {
                 continue;
             }
             let Some(name) = file.file_name() else { continue };
-            let to = staging.root().join(name);
+            let folder = match &staging.folder {
+                Some(folder) => folder,
+                None => staging.folder.insert(Temporary::create()?),
+            };
+            // Two directories in an archive may each supply a file of the
+            // same name. Never copy the second over the first.
+            let to = folder.root().join(name);
+            let to = if fs::symlink_metadata(paths::io(&to)).is_ok() { crate::ops::free_name(&to)? } else { to };
             keep(&file, &to, batch, &mut staging.failures);
             if fs::symlink_metadata(paths::io(&to)).is_ok() {
                 staging.files.push(PathKey(to));
@@ -476,8 +490,26 @@ mod imp {
     /// temporary files, or is newer than the drag.
     fn passing(file: &Path, temp: &Path, since: SystemTime) -> bool {
         let Ok(real) = fs::canonicalize(paths::io(file)) else { return true };
+        // A copy of the temporary root (or one of its ancestors) would
+        // contain its own staging folder and recurse into itself.
+        if paths::is_within(temp, &real) {
+            return false;
+        }
         let new = |path: &Path| fs::metadata(path).and_then(|m| m.created()).is_ok_and(|time| time >= since);
-        real.starts_with(temp) || new(&real) || real.parent().is_some_and(new)
+        paths::is_within(&real, temp) || new(&real) || real.parent().is_some_and(new)
+    }
+
+    #[test]
+    fn never_stage_a_parent_of_the_staging_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("temp");
+        fs::create_dir(&dir).unwrap();
+        let temp = fs::canonicalize(&dir).unwrap();
+        let file = dir.join("new.txt");
+        fs::write(&file, "hello").unwrap();
+        assert!(!passing(root.path(), &temp, SystemTime::UNIX_EPOCH));
+        assert!(!passing(&dir, &temp, SystemTime::UNIX_EPOCH));
+        assert!(passing(&file, &temp, SystemTime::UNIX_EPOCH));
     }
 
     /// Copies a file or folder, and notes what cannot be copied. Links are not

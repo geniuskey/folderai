@@ -518,6 +518,7 @@ export type MenuCommand = "open" | "cut" | "copy" | "paste" | "link" | "delete" 
 export type Chosen = "preview" | "nothing" | "done" | { created: PathKey } | { own: MenuCommand };
 export type Report = {
   done: number; skipped: number; cancelled: boolean; failures: Failure[]; created: PathKey[];
+  movedSources?: PathKey[];
   movedFolders?: [PathKey, PathKey][];
 };
 
@@ -898,7 +899,7 @@ export const api = {
   properties: (target: MenuTarget) => invoke<null>("properties", { target }),
   clipboardRead: () => invoke<Clip | null>("clipboard_read"),
   clipboardWrite: (paths: PathKey[], mode: Mode) => invoke<void>("clipboard_write", { paths, mode }),
-  clipboardClear: (moved: PathKey[]) => invoke<void>("clipboard_clear", { moved }),
+  clipboardClear: (original: PathKey[], moved: PathKey[]) => invoke<void>("clipboard_clear", { original, moved }),
   watch: (folders: PathKey[]) => invoke<void>("watch", { folders }),
   windowOpen: (handoff: unknown, scan: number | null, at: Point | null) =>
     invoke<void>("window_open", { handoff, scan, at }),

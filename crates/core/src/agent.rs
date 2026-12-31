@@ -13,10 +13,10 @@
 use crate::autostart::Autostart;
 use crate::history::Change;
 use crate::listing::{natural, Shown};
-use crate::ops::{self, Failure, Report, Stamp};
+use crate::ops::{self, Failure, FileState, Report, Stamp};
 use crate::progress::{Event, Look, Progress};
 pub use crate::progress::PlanStep;
-use crate::scan::{kind_of, modified_ms, Kind};
+use crate::scan::{kind_of, Kind};
 use crate::query::Query;
 use crate::rules::{self, Act, Rule};
 use crate::search::lower;
@@ -183,6 +183,8 @@ pub struct Step {
     target: PathBuf,
     #[serde(skip)]
     stamp: Option<Stamp>,
+    #[serde(skip)]
+    source: Option<FileState>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -822,9 +824,7 @@ pub(crate) struct Entry {
 
 impl Entry {
     pub(crate) fn new(path: PathBuf, meta: &Metadata) -> Self {
-        let kind = kind_of(meta.file_type());
-        let size = if kind == Kind::File { meta.len() } else { 0 };
-        Self { path, stamp: Stamp { kind, size, modified: modified_ms(meta), below: None }, recall: platform::needs_recall(meta) }
+        Self { path, stamp: Stamp::from_metadata(meta), recall: platform::needs_recall(meta) }
     }
 
     pub(crate) fn find(path: &Path) -> Option<Self> {
@@ -2033,17 +2033,16 @@ impl<'a> View<'a> {
             let Entry { path, stamp, .. } = &goal.entry;
             let mut step = self.step(Op::Trash, Some(&goal.entry), path.clone());
             if stamp.kind == Kind::Dir {
-                let mut files = 0;
-                let mut visit = |entry: &Entry| {
-                    let stays = !leaving.contains(&key(&entry.path));
-                    files += usize::from(stays && entry.stamp.kind != Kind::Dir);
-                    stays
+                let stays = |dir: &Path, name: &OsStr| leaving.is_empty() || !leaving.contains(&key(&dir.join(name)));
+                let (files, below) = match remaining(path, self.progress, stays) {
+                    Ok(found) => found,
+                    Err(e) if e.code == Code::Cancelled => return Err(e),
+                    Err(e) => {
+                        rejected.push(ops::failure(Path::new(&self.told(path)), e));
+                        continue;
+                    }
                 };
-                let mut walk = Walk { shown: Shown::ALL, ..self.walk() };
-                match walk.run(path, true, &mut visit) {
-                    Err(e) if e.code == Code::TooMany => {}
-                    counted => counted?,
-                }
+                step.stamp = Some(Stamp { below: Some(below), ..*stamp });
                 step.files = Some(files);
             }
             steps.push(step);
@@ -2072,6 +2071,7 @@ impl<'a> View<'a> {
             text: None,
             target,
             stamp,
+            source: entry.and_then(|e| FileState::read(&e.path).ok()),
         }
     }
 
@@ -2548,6 +2548,27 @@ pub fn run(draft: &Draft, picked: &[usize], progress: &Progress) -> (Report, Vec
     (report, moved)
 }
 
+/// A count alone cannot distinguish the files that were approved from new
+/// ones in their place. Never approve a partially inspected folder.
+fn remaining(dir: &Path, progress: &Progress, stays: impl Fn(&Path, &OsStr) -> bool) -> Result<(usize, ops::Below)> {
+    let mut left = MAX_WALK;
+    let mut files = 0;
+    let below = ops::below(dir, &mut |parent, name, meta| {
+        progress.check()?;
+        left = left.checked_sub(1).ok_or(Code::TooMany)?;
+        if !stays(parent, name) {
+            return Ok(false);
+        }
+        if kind_of(meta.file_type()) != Kind::Dir {
+            files += 1;
+        } else if platform::needs_recall(meta) {
+            return Err(Code::Offline.into());
+        }
+        Ok(true)
+    })?;
+    Ok((files, below.checked(dir)?))
+}
+
 /// Whether all of it was done. If not, what went wrong is in the report.
 fn run_step(
     step: &Step,
@@ -2577,29 +2598,20 @@ fn run_step(
     let Some(from) = from else {
         return make_dir(&step.target, root, report).map(|_| true);
     };
-    if !step.stamp.is_some_and(|seen| ops::stamp(from).is_ok_and(|now| now.is_still(&seen))) {
+    let mut now = ops::stamp(from).map_err(|_| Error::new(Code::Changed, from.display().to_string()))?;
+    if step.files.is_some() && now.kind == Kind::Dir {
+        now.below = Some(remaining(from, progress, |_, _| true)?.1);
+    }
+    if step.op == Op::Trash && staying.iter().any(|path| paths::is_within(path, from)) {
+        return Err(Code::Dependent.into());
+    }
+    // A parent folder may change time when earlier approved moves empty it.
+    // Its identity must still be the one that was shown.
+    let same = step.source.is_some_and(|seen| FileState::read(from).is_ok_and(|state| state.same_version(seen)));
+    if !same || !step.stamp.is_some_and(|seen| now.is_still(&seen)) {
         return Err(Error::new(Code::Changed, from.display().to_string()));
     }
     if step.op == Op::Trash {
-        // It was to be emptied first, so this would remove more than was shown.
-        if staying.iter().any(|path| paths::is_within(path, from)) {
-            return Err(Code::Dependent.into());
-        }
-        // A folder's own time does not tell whether something came into it below.
-        if let Some(shown) = step.files {
-            let mut files = 0;
-            let mut walk = Walk { shown: Shown::ALL, progress, left: MAX_WALK };
-            match walk.run(from, true, &mut |entry| {
-                files += usize::from(entry.stamp.kind != Kind::Dir);
-                true
-            }) {
-                Err(e) if e.code == Code::TooMany => {}
-                counted => counted?,
-            }
-            if files > shown {
-                return Err(Error::new(Code::Changed, from.display().to_string()));
-            }
-        }
         let item = platform::recycle(from)?;
         report.touch(from);
         report.chains.push(vec![Change::Recycled { original: from.into(), item }]);
@@ -2672,6 +2684,7 @@ pub(crate) fn make_dir(dir: &Path, root: &Path, report: &mut Report) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scan::modified_ms;
     use crate::history::{self, History};
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -3718,6 +3731,40 @@ mod tests {
         let (report, _) = run(&draft, &[0, 2], &Progress::default());
         assert_eq!((report.done, codes(&report.failures)), (1, vec![Code::Dependent]));
         assert_eq!(tree(tmp.path()), ["a.txt", "old/b.txt", "old/in/c.txt"]);
+    }
+
+    #[test]
+    fn an_approved_file_cannot_be_swapped_for_another_with_the_same_time() {
+        let tmp = folder(&["old.txt"]);
+        let file = tmp.path().join("old.txt");
+        fs::write(&file, "one").unwrap();
+        let time = fs::metadata(&file).unwrap().modified().unwrap();
+        let changes = json!([{"op":"move", "items":["old.txt"], "folder":"done"}]);
+        let (draft, rejected) = drafted(tmp.path(), &[], changes);
+        assert!(rejected.is_empty());
+        fs::rename(&file, tmp.path().join("kept.txt")).unwrap();
+        fs::write(&file, "two").unwrap();
+        fs::File::options().write(true).open(&file).unwrap().set_modified(time).unwrap();
+        let (report, _) = run(&draft, &all(&draft), &Progress::default());
+        assert_eq!((report.done, codes(&report.failures)), (0, vec![Code::Changed]));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "two");
+    }
+
+    #[test]
+    fn an_approved_folder_is_not_recycled_when_the_count_stays_but_the_contents_change() {
+        let tmp = folder(&["old/a.txt", "old/in/b.txt"]);
+        let changes = json!([
+            {"op":"move", "items":["old/a.txt"], "folder":"."},
+            {"op":"trash", "items":["old"]},
+        ]);
+        let (draft, rejected) = drafted(tmp.path(), &[], changes);
+        assert!(rejected.is_empty());
+        assert_eq!(draft.steps[1].files, Some(1));
+        let inside = tmp.path().join("old/in");
+        fs::rename(inside.join("b.txt"), inside.join("keep.txt")).unwrap();
+        let (report, _) = run(&draft, &all(&draft), &Progress::default());
+        assert_eq!((report.done, codes(&report.failures)), (1, vec![Code::Changed]));
+        assert_eq!(tree(tmp.path()), ["a.txt", "old/in/keep.txt"]);
     }
 
     #[test]

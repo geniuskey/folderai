@@ -400,6 +400,7 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
         settings.preview = settings.preview.normalized();
         if settings.ai.enabled {
             ai::endpoint_base(&settings.ai.endpoint)?;
+            ai::headers(&settings.ai.headers)?;
         }
         let _saving = lock(&app.saving);
         // The key, the icon and the event below wait for the main thread, so
@@ -426,7 +427,7 @@ async fn save_settings(app: State<'_, Shared>, window: WebviewWindow, mut settin
         // Read again when what is read, or how, changed.
         let reads = |s: &Settings| {
             let ai = &s.ai;
-            (semantic::enabled(ai), ai.endpoint.clone(), ai.embedding_model.clone(), semantic::folders(ai), index_rules(s), s.shown())
+            (semantic::enabled(ai), ai.endpoint.clone(), ai.headers.clone(), ai.embedding_model.clone(), semantic::folders(ai), index_rules(s), s.shown())
         };
         if reads(&current) != reads(&settings) {
             app.semantic.update(semantic_job(&settings));
@@ -465,6 +466,16 @@ fn index_rules(settings: &Settings) -> Exclude {
 /// Search by meaning leaves out what the index and the list leave out.
 fn semantic_job(settings: &Settings) -> semantic::Job {
     semantic::Job { settings: settings.ai.clone(), exclude: index_rules(settings), shown: settings.shown() }
+}
+
+/// A search can be waiting on a model while the user switches servers,
+/// removes a folder or turns AI off. Only schedule work for the live settings.
+fn refresh_semantic(app: &App) {
+    let _saving = lock(&app.saving);
+    let settings = lock(&app.settings).clone();
+    if semantic::enabled(&settings.ai) {
+        app.semantic.refresh(semantic_job(&settings), now_ms());
+    }
 }
 
 /// What the text of files is kept for, or `None` while that is off.
@@ -1148,7 +1159,7 @@ fn start_search(app: &App, roots: &[PathKey], text: &str, options: Options, allo
         let Set::About(subject) = set else { continue };
         let within: Vec<PathBuf> = roots.iter().map(|r| r.0.clone()).collect();
         let found = app.semantic.find(&settings.ai, &subject, &within, semantic::MAX_FOUND)?;
-        app.semantic.refresh(semantic_job(&settings), now_ms());
+        refresh_semantic(app);
         let paths = found.into_iter().map(|f| {
             notes.insert(f.path.0.clone(), f.snippet);
             f.path.0
@@ -1239,13 +1250,18 @@ async fn full_text_cancel(app: State<'_, Shared>) -> Result<()> {
 
 #[tauri::command]
 async fn semantic_status(app: State<'_, Shared>) -> Result<SemanticStatus> {
-    pool(app, move |app| Ok(app.semantic.status(&lock(&app.settings).ai))).await
+    pool(app, move |app| {
+        let ai = lock(&app.settings).ai.clone();
+        Ok(app.semantic.status(&ai))
+    })
+    .await
 }
 
 /// Reads new and changed documents in the background.
 #[tauri::command]
 async fn semantic_update(app: State<'_, Shared>) -> Result<()> {
     pool(app, move |app| {
+        let _saving = lock(&app.saving);
         let settings = lock(&app.settings).clone();
         semantic::check(&settings.ai)?;
         app.semantic.update(semantic_job(&settings));
@@ -1977,8 +1993,8 @@ async fn clipboard_write(
 }
 
 #[tauri::command]
-async fn clipboard_clear(app: State<'_, Shared>, window: WebviewWindow, moved: Vec<PathKey>) -> Result<()> {
-    pool(app, move |_| transfer::clear_clipboard(handle(&window), &moved)).await
+async fn clipboard_clear(app: State<'_, Shared>, window: WebviewWindow, original: Vec<PathKey>, moved: Vec<PathKey>) -> Result<()> {
+    pool(app, move |_| transfer::finish_cut(handle(&window), &original, &moved)).await
 }
 
 #[tauri::command]
@@ -2451,15 +2467,6 @@ fn main() {
             let trend = Recorder::start(Arc::new(TrendStore::new(data_dir.join("trend"))), &index, settings.size_records);
             let semantic = Semantic::new(data_dir.join("semantic.bin"));
             let full_text = FullText::new(data_dir.join("texts.db"));
-            // Off also when the settings could not be read, but then nothing is deleted.
-            if read || settings.full_text {
-                let (full_text, job) = (Arc::clone(&full_text), full_text_job(&settings));
-                std::thread::spawn(move || {
-                    if full_text.set(job).is_ok() {
-                        full_text.refresh(now_ms());
-                    }
-                });
-            }
             let rule_store = RuleStore::load(&settings_file.with_file_name("rules.json"));
             let handle = app.handle().clone();
             let rule_runs = Schedule::start(move |folder| rules::run_folder(&handle, folder));
@@ -2470,11 +2477,6 @@ fn main() {
                 rule_runs.after(folder, Duration::from_secs(5));
             }
             rule_watcher.set(folders);
-            if semantic::enabled(&settings.ai) {
-                // Reading what is kept can take a moment, which the window must not wait for.
-                let (semantic, job) = (Arc::clone(&semantic), semantic_job(&settings));
-                std::thread::spawn(move || semantic.refresh(job, now_ms()));
-            }
             app.manage(Arc::new(App {
                 settings: Mutex::new(settings),
                 saving: Mutex::default(),
@@ -2513,6 +2515,20 @@ fn main() {
                 handle: app.handle().clone(),
                 next: AtomicU64::new(1),
             }));
+            // Reading the caches can take a moment. Do it off the UI thread,
+            // serialized with saves, without restoring a stale startup snapshot.
+            let state = Arc::clone(app.state::<Shared>().inner());
+            std::thread::spawn(move || {
+                {
+                    let _saving = lock(&state.saving);
+                    let settings = lock(&state.settings).clone();
+                    // Never delete stored texts just because settings were unreadable.
+                    if (read || settings.full_text) && state.full_text.set(full_text_job(&settings)).is_ok() {
+                        state.full_text.refresh(now_ms());
+                    }
+                }
+                refresh_semantic(&state);
+            });
             mcp::sync(&app.state::<Shared>(), mcp_on);
             let handle = app.handle().clone();
             trend.on_alert(Some(Box::new(move |alert| tell_alert(&handle, alert))));

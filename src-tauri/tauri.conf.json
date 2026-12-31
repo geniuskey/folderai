@@ -1,11 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "FolderAI",
-  "version": "0.5.14",
+  "version": "0.5.15",
   "identifier": "com.euiyun.folderai",
   "build": {
     "beforeDevCommand": "pnpm run dev:web",
-    "devUrl": "http://127.0.0.1:1420",
+    "devUrl": "http://127.0.0.1:15142",
     "beforeBuildCommand": "pnpm build",
     "frontendDist": "../dist"
   },

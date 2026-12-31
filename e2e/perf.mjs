@@ -1,31 +1,36 @@
-// Measures a large synthetic folder in the installed app.
+// Measures a large synthetic folder with its own test profile.
 // Usage: node e2e/perf.mjs <folderai.exe> [items]
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { launch } from "./harness.mjs";
+import { launch, testExecutable } from "./harness.mjs";
 
 const FILES = Number(process.argv[3] ?? 120000);
+assert(Number.isSafeInteger(FILES) && FILES >= 4, "items must be a whole number of at least 4");
 const FLAT = Math.floor(FILES / 4);
-const root = path.join(fs.realpathSync.native(os.tmpdir()), `대량 폴더 ${process.pid}`);
-let bytes = 0;
-let dirs = 1;
-const data = Buffer.alloc(100, 1);
-fs.mkdirSync(path.join(root, "평평한 폴더"), { recursive: true });
-for (let i = 0; i < FILES; i++) {
-  let dir = path.join(root, "평평한 폴더");
-  if (i >= FLAT) {
-    dir = path.join(root, `그룹 ${i % 30}`, `하위 ${Math.floor(i / 30) % 40}`);
-    if (!fs.existsSync(dir)) {
-      dirs += fs.existsSync(path.dirname(dir)) ? 1 : 2;
-      fs.mkdirSync(dir, { recursive: true });
+const base = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "folderai-perf-"));
+const root = path.join(base, "대량 폴더");
+function prepare() {
+  let bytes = 0;
+  let dirs = 1;
+  const data = Buffer.alloc(100, 1);
+  fs.mkdirSync(path.join(root, "평평한 폴더"), { recursive: true });
+  for (let i = 0; i < FILES; i++) {
+    let dir = path.join(root, "평평한 폴더");
+    if (i >= FLAT) {
+      dir = path.join(root, `그룹 ${i % 30}`, `하위 ${Math.floor(i / 30) % 40}`);
+      if (!fs.existsSync(dir)) {
+        dirs += fs.existsSync(path.dirname(dir)) ? 1 : 2;
+        fs.mkdirSync(dir, { recursive: true });
+      }
     }
+    const size = i % 101;
+    fs.writeFileSync(path.join(dir, `file${i}.dat`), data.subarray(0, size));
+    bytes += size;
   }
-  const size = i % 101;
-  fs.writeFileSync(path.join(dir, `file${i}.dat`), data.subarray(0, size));
-  bytes += size;
+  return { bytes, dirs };
 }
 
 /** Peak working set of the app and of its WebView2 processes, in MiB. */
@@ -43,10 +48,15 @@ function memory(pid) {
   };
 }
 
-const app = await launch(process.argv[2]);
-const { page } = app;
+let app;
 let code = 0;
 try {
+  // Fail fast on a missing executable. Clean up even if creating the
+  // large fixture runs out of space or the WebView fails to start.
+  const exe = testExecutable(base);
+  const { bytes, dirs } = prepare();
+  app = await launch(exe, { port: 9477 });
+  const { page } = app;
   const before = memory(app.child.pid);
   await page.keyboard.press("Control+l");
   await page.locator("#address-input").fill(root);
@@ -95,6 +105,24 @@ try {
   const t1 = performance.now();
   await page.keyboard.press("End");
   await page.waitForSelector(`.row[data-name="file${FLAT - 1}.dat"]`);
+  const list = { rows: FLAT, openMs: listOpenMs, jumpToEndMs: Math.round(performance.now() - t1),
+    domRows: await page.locator("#list .row").count() };
+
+  // Match one file in each group of 101 across the entire tree. Keep the
+  // name index off so this also exercises the direct filesystem search.
+  await page.keyboard.press("Control+l");
+  await page.fill("#address-input", root);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction((p) => document.querySelector("#address")?.title === p, root);
+  const query = "ext:dat size:empty";
+  const expected = Math.ceil(FILES / 101);
+  await page.fill("#search", query);
+  const begin = performance.now();
+  await page.press("#search", "Enter");
+  await page.waitForFunction((n) => document.querySelector(".filter-chips")
+    && Number(document.querySelector("#list")?.getAttribute("aria-rowcount")) === n + 1
+    && !document.querySelector(".tab.on .spinner"), expected, { timeout: 120000 });
+  const search = { query, matches: expected, elapsedMs: Math.round(performance.now() - begin) };
   const result = {
     environment: {
       os: `${os.version()} ${os.release()}`, cpu: os.cpus()[0].model, cores: os.cpus().length,
@@ -104,8 +132,7 @@ try {
     items: { files: FILES, dirs, total: FILES + dirs, bytes },
     note: "Files were created just before measuring, so run 1 is not a cold-cache measurement.",
     runs,
-    list: { rows: FLAT, openMs: listOpenMs, jumpToEndMs: Math.round(performance.now() - t1),
-      domRows: await page.locator("#list .row").count() },
+    list, search,
     memory: { beforeScan: before, afterThreeScans: memory(app.child.pid) },
   };
   console.log(JSON.stringify(result, null, 2));
@@ -113,10 +140,10 @@ try {
   fs.writeFileSync("e2e/out/perf.json", JSON.stringify(result, null, 2));
 } catch (e) {
   console.error(e);
-  await page.screenshot({ path: "e2e/out/perf-failure.png" }).catch(() => {});
+  await app?.page.screenshot({ path: "e2e/out/perf-failure.png" }).catch(() => {});
   code = 1;
 } finally {
-  await app.close();
-  fs.rmSync(root, { recursive: true, force: true });
+  if (app) await app.close();
+  fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 process.exit(code);

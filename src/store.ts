@@ -2093,8 +2093,14 @@ export function rememberClip(clip: Clip | null) {
 
 /** Cut files are where they were only until they are pasted. */
 export function forgetMoved(moved: PathKey[]) {
+  if (!moved.length) return;
   const gone = new Set(moved);
-  clipHistory.value = clipHistory.peek().filter((x) => x.mode !== "move" || !x.paths.some((path) => gone.has(path)));
+  const kept: Clip[] = [];
+  for (const clip of clipHistory.peek()) {
+    const next = clip.mode === "move" ? { ...clip, paths: clip.paths.filter((path) => !gone.has(path)) } : clip;
+    if (next.paths.length && !kept.some((x) => sameClip(x, next))) kept.push(next);
+  }
+  clipHistory.value = kept;
 }
 
 async function readClipboard() {
@@ -2429,9 +2435,9 @@ async function runPlan(
   deleteSources = false,
 ) {
   const report = await track(token, kind, () => api.runPlan(token, onConflict, deleteSources));
-  if (cut && !report.cancelled) {
-    forgetMoved(cut);
-    await api.clipboardClear(cut).catch(fail);
+  if (cut && report.movedSources?.length) {
+    forgetMoved(report.movedSources);
+    await api.clipboardClear(cut, report.movedSources).catch(fail);
     await readClipboard();
   }
   await finish(id, report, dest);

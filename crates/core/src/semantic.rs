@@ -8,19 +8,19 @@
 //! it, only with the endpoint in the settings, and never for files that are
 //! only in the cloud.
 //!
-//! The vectors are kept on this computer with each file's size and time, so
+//! The vectors are kept on this computer with each file's identity, size and time, so
 //! that unchanged files are not read or sent again. A file that was renamed
-//! or moved keeps its vectors when its size and time are still the same.
+//! or moved keeps its vectors only after verifying the text of all its pieces.
 
 use crate::index::Exclude;
 use crate::listing::{natural, Shown};
 use crate::progress::{Progress, Status};
-use crate::scan::modified_ms;
 use crate::settings::AiSettings;
-use crate::contents::{self, Contents};
+use crate::contents::{self, Contents, Stamp};
 use crate::{ai, hwp, lock, ops, paths, platform, text, Code, Error, PathKey, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
@@ -59,7 +59,9 @@ const MAX_RESPONSE: u64 = 64 << 20;
 const SAVE_EVERY: Duration = Duration::from_secs(60);
 /// A search updates what is kept if it is older than this.
 const FRESH: i64 = 10 * 60 * 1000;
-const MAGIC: &[u8; 8] = b"FAISEM01";
+const OLD_MAGIC: &[u8; 8] = b"FAISEM01";
+const DIGEST_MAGIC: &[u8; 8] = b"FAISEM02";
+const MAGIC: &[u8; 8] = b"FAISEM03";
 
 const TEXTS: &[&str] = &[
     "txt", "text", "md", "markdown", "rst", "org", "tex", "csv", "tsv", "log", "json", "jsonl", "xml", "yaml", "yml",
@@ -105,6 +107,19 @@ pub fn folders(settings: &AiSettings) -> Vec<PathBuf> {
     }
     let known = platform::known_folders();
     ["documents", "desktop"].iter().filter_map(|name| known.iter().find(|(n, _)| n == name).map(|(_, p)| p.clone())).collect()
+}
+
+/// Visit each tree only once even when a child precedes its parent in the settings.
+pub(crate) fn roots(folders: &[PathBuf]) -> Vec<&Path> {
+    let mut roots: Vec<&Path> = Vec::new();
+    for folder in folders {
+        if roots.iter().any(|root| paths::is_within(folder, root)) {
+            continue;
+        }
+        roots.retain(|root| !paths::is_within(root, folder));
+        roots.push(folder);
+    }
+    roots
 }
 
 /// The text of a file, without markup, as far as it is used. `None` for
@@ -535,11 +550,21 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
 /// is not read again while it does not change.
 #[derive(Clone, Debug, PartialEq)]
 struct Doc {
-    len: u64,
-    modified: i64,
+    stamp: Stamp,
+    /// Zero for older stores, which may only reuse a file in place.
+    digest: [u8; 32],
     snippets: Vec<String>,
     /// One vector after the other, `dims` numbers each.
     vectors: Vec<f32>,
+}
+
+fn digest(pieces: &[String]) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    for piece in pieces {
+        hash.update((piece.len() as u64).to_le_bytes());
+        hash.update(piece.as_bytes());
+    }
+    hash.finalize().into()
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -561,31 +586,43 @@ pub struct Found {
     pub snippet: String,
 }
 
+/// Check files after releasing the store lock. A stale top hit must not
+/// determine the cutoff or use up a place on the list.
+fn best(candidates: Vec<(Found, Stamp)>, limit: usize, valid: impl Fn(&Path, Stamp) -> bool) -> Vec<Found> {
+    let mut hits: Vec<Found> = Vec::new();
+    for (hit, stamp) in candidates {
+        if hits.len() >= limit || hits.first().is_some_and(|first| hit.score < first.score - SPREAD) {
+            break;
+        }
+        if valid(&hit.path.0, stamp) {
+            hits.push(hit);
+        }
+    }
+    hits
+}
+
 impl Store {
     fn chunks(&self) -> usize {
         self.docs.values().map(|d| d.snippets.len()).sum()
     }
 
     /// Files below `within`, closest first, with what matched best.
-    fn rank(&self, query: &[f32], within: &[PathBuf], limit: usize) -> Vec<Found> {
+    fn rank(&self, query: &[f32], within: &[PathBuf]) -> Vec<(Found, Stamp)> {
         if self.dims == 0 || query.len() != self.dims {
             return vec![];
         }
         let inside = |p: &Path| within.is_empty() || within.iter().any(|w| paths::is_within(p, w));
-        let mut found: Vec<Found> = self
+        let mut found: Vec<_> = self
             .docs
             .iter()
             .filter(|(path, _)| inside(path))
             .filter_map(|(path, doc)| {
                 let scores = doc.vectors.chunks_exact(self.dims).map(|v| dot(v, query)).enumerate();
                 let (best, score) = scores.max_by(|a, b| a.1.total_cmp(&b.1))?;
-                Some(Found { path: PathKey(path.clone()), score, snippet: doc.snippets[best].clone() })
+                Some((Found { path: PathKey(path.clone()), score, snippet: doc.snippets[best].clone() }, doc.stamp))
             })
             .collect();
-        found.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.path.0.cmp(&b.path.0)));
-        let floor = found.first().map_or(0.0, |f| f.score - SPREAD);
-        found.retain(|f| f.score >= floor);
-        found.truncate(limit);
+        found.sort_by(|(a, _), (b, _)| b.score.total_cmp(&a.score).then_with(|| a.path.0.cmp(&b.path.0)));
         found
     }
 
@@ -601,8 +638,10 @@ impl Store {
         out.extend((self.docs.len() as u32).to_le_bytes());
         for (path, doc) in &self.docs {
             text(&mut out, &PathKey(path.clone()).encode());
-            out.extend(doc.len.to_le_bytes());
-            out.extend(doc.modified.to_le_bytes());
+            out.extend(doc.stamp.len.to_le_bytes());
+            out.extend(doc.stamp.modified.to_le_bytes());
+            out.extend(doc.stamp.revision);
+            out.extend(doc.digest);
             out.extend((doc.snippets.len() as u32).to_le_bytes());
             for s in &doc.snippets {
                 text(&mut out, s);
@@ -613,18 +652,29 @@ impl Store {
     }
 
     fn decode(bytes: &[u8]) -> Option<Self> {
-        let mut r = Reader(bytes.strip_prefix(MAGIC)?);
+        let mut r = Reader(bytes);
+        let version = r.take(8)?;
+        if version != MAGIC && version != DIGEST_MAGIC && version != OLD_MAGIC {
+            return None;
+        }
         let model = r.text()?;
         let dims = r.u32()? as usize;
         let updated = Some(r.i64()?).filter(|t| *t != i64::MIN);
         let mut docs = HashMap::new();
         for _ in 0..r.u32()? {
             let PathKey(path) = PathKey::decode(&r.text()?).ok()?;
-            let (len, modified, count) = (r.u64()?, r.i64()?, r.u32()? as usize);
+            let (len, modified) = (r.u64()?, r.i64()?);
+            let revision = if version == MAGIC { r.take(24)?.try_into().ok()? } else { [0; 24] };
+            let stamp = Stamp { len, modified, revision };
+            let digest = if version == OLD_MAGIC { [0; 32] } else { r.take(32)?.try_into().ok()? };
+            let count = r.u32()? as usize;
+            if count > MAX_CHUNKS || (count > 0 && dims == 0) {
+                return None;
+            }
             let snippets = (0..count).map(|_| r.text()).collect::<Option<Vec<_>>>()?;
             let vectors = r.take(count.checked_mul(dims)?.checked_mul(4)?)?;
             let vectors = vectors.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
-            docs.insert(path, Doc { len, modified, snippets, vectors });
+            docs.insert(path, Doc { stamp, digest, snippets, vectors });
         }
         r.0.is_empty().then_some(Self { model, dims, updated, docs })
     }
@@ -691,6 +741,8 @@ pub struct Semantic {
     running: Mutex<Option<Arc<Progress>>>,
     /// One update at a time; a new one waits for the one it cancelled.
     turn: Mutex<()>,
+    /// Serialize publishing and clearing without waiting for a model request.
+    writing: Mutex<()>,
     /// Why the last update stopped early, and when.
     error: Mutex<Option<(Error, i64)>>,
     /// Counts `clear`, so that an update running then keeps nothing.
@@ -705,6 +757,7 @@ impl Semantic {
             store: Mutex::default(),
             running: Mutex::default(),
             turn: Mutex::default(),
+            writing: Mutex::default(),
             error: Mutex::default(),
             cleared: AtomicU64::new(0),
         })
@@ -742,17 +795,20 @@ impl Semantic {
             return self.cancel();
         }
         let progress = Arc::new(Progress::default());
-        if let Some(old) = lock(&self.running).replace(Arc::clone(&progress)) {
+        let mut running = lock(&self.running);
+        if let Some(old) = running.replace(Arc::clone(&progress)) {
             old.cancel();
         }
+        let cleared = self.cleared.load(Ordering::SeqCst);
+        drop(running);
         let me = Arc::clone(self);
         std::thread::spawn(move || {
             let turn = lock(&me.turn);
             platform::no_disk_prompts();
-            let result = if progress.is_cancelled() { Ok(()) } else { me.build(&job, &progress) };
+            let result = if progress.is_cancelled() { Ok(()) } else { me.build(&job, &progress, cleared) };
             // What was read before it stopped is kept too.
             if result.is_err() {
-                let _ = me.save();
+                let _ = me.save(cleared);
             }
             drop(turn);
             let mut running = lock(&me.running);
@@ -768,7 +824,8 @@ impl Semantic {
     /// failed, was a while ago.
     pub fn refresh(self: &Arc<Self>, job: Job, now_ms: i64) {
         let old = |t: i64| now_ms - t > FRESH || t > now_ms;
-        let due = self.with_store(|s| s.updated.is_none_or(old)) && lock(&self.error).as_ref().is_none_or(|(_, t)| old(*t));
+        let due = self.with_store(|s| s.updated.is_none_or(old) || s.docs.values().any(|d| d.stamp.revision == [0; 24]))
+            && lock(&self.error).as_ref().is_none_or(|(_, t)| old(*t));
         if due && lock(&self.running).is_none() {
             self.update(job);
         }
@@ -783,18 +840,27 @@ impl Semantic {
 
     /// Removes everything kept, in memory and on the disk.
     pub fn clear(&self) -> Result<()> {
-        self.cancel();
+        let mut running = lock(&self.running);
+        if let Some(progress) = running.take() {
+            progress.cancel();
+        }
+        let _writing = lock(&self.writing);
         let mut store = lock(&self.store);
         self.cleared.fetch_add(1, Ordering::SeqCst);
         *store = Some(Store::default());
         *lock(&self.error) = None;
-        match fs::remove_file(&self.file) {
+        let remove = |file: &Path| match fs::remove_file(file) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
-        }
+        };
+        remove(&self.file).and(remove(&self.file.with_extension("tmp")))
     }
 
-    fn save(&self) -> Result<()> {
+    fn save(&self, cleared: u64) -> Result<()> {
+        let _writing = lock(&self.writing);
+        if self.cleared.load(Ordering::SeqCst) != cleared {
+            return Ok(());
+        }
         let bytes = self.with_store(|s| s.encode());
         if let Some(dir) = self.file.parent() {
             fs::create_dir_all(dir)?;
@@ -804,78 +870,111 @@ impl Semantic {
         Ok(fs::rename(tmp, &self.file)?)
     }
 
-    fn build(&self, job: &Job, progress: &Progress) -> Result<()> {
-        let cleared = self.cleared.load(Ordering::SeqCst);
+    fn build(&self, job: &Job, progress: &Progress, cleared: u64) -> Result<()> {
         let model = job.settings.embedding_model.trim().to_owned();
-        self.with_store(|s| {
-            if s.model != model {
-                *s = Store { model: model.clone(), ..Store::default() };
-            }
-        });
         let (mut files, mut unread) = (Vec::new(), Vec::new());
-        for root in folders(&job.settings) {
-            let takes = |path: &Path, meta: &fs::Metadata| meta.is_dir() || (meta.len() <= MAX_FILE && reads(&extension(path)));
-            walk(&root, &job.exclude, job.shown, &takes, MAX_FILES, &mut files, &mut unread, progress)?;
+        let folders = folders(&job.settings);
+        for root in roots(&folders) {
+            let takes = |path: &Path, meta: &fs::Metadata| {
+                if meta.is_dir() { !platform::needs_recall(meta) } else {
+                    meta.len() <= MAX_FILE && reads(&extension(path)) && platform::is_present(meta)
+                }
+            };
+            walk(root, &job.exclude, job.shown, &takes, MAX_FILES, &mut files, &mut unread, progress)?;
         }
         let whole = files.len() < MAX_FILES;
-        let todo: Vec<(PathBuf, u64, i64)> = self.with_store(|s| {
+        let (todo, mut moved) = self.with_store(|s| -> Result<_> {
+            progress.check()?;
+            if s.model != model {
+                *s = Store { model, ..Store::default() };
+            }
             let seen: HashSet<&Path> = files.iter().map(|(p, ..)| p.as_path()).collect();
             // What is in a folder that could not be read may still be there.
-            let gone = |p: &Path| whole && !seen.contains(p) && !unread.iter().any(|dir| p.starts_with(dir));
+            let gone = |p: &Path| {
+                !seen.contains(p) && ((whole && !unread.iter().any(|dir| p.starts_with(dir)))
+                    || !folders.iter().any(|dir| paths::is_within(p, dir))
+                    || p.parent().is_some_and(|dir| job.exclude.leaves_out(dir)))
+            };
             let gone: Vec<PathBuf> = s.docs.keys().filter(|p| gone(p)).cloned().collect();
             let mut moved = HashMap::new();
             for path in gone {
                 let doc = s.docs.remove(&path).expect("a key of the map");
-                moved.insert((doc.len, doc.modified, extension(&path)), doc);
+                if doc.digest != [0; 32] {
+                    moved.insert((doc.stamp.len, doc.stamp.modified, extension(&path), doc.digest), doc);
+                }
             }
             let mut todo = Vec::new();
-            for (path, len, modified) in &files {
-                if s.docs.get(path).is_some_and(|d| d.len == *len && d.modified == *modified) {
-                    continue;
-                }
-                match moved.remove(&(*len, *modified, extension(path))) {
-                    Some(doc) => {
-                        s.docs.insert(path.clone(), doc);
-                    }
-                    None => todo.push((path.clone(), *len, *modified)),
+            for (path, stamp) in files {
+                if s.docs.get(&path).is_none_or(|d| d.stamp != stamp) {
+                    // Keep each old entry until its turn. Cancelling an upgrade
+                    // must not discard documents we have yet to compare.
+                    todo.push((path, stamp));
                 }
             }
-            todo
-        });
+            Ok((todo, moved))
+        })?;
         progress.start(todo.len());
-        let mut pending: Vec<(PathBuf, u64, i64, Vec<String>)> = Vec::new();
+        let mut pending = Vec::new();
         let mut saved = Instant::now();
-        for (path, len, modified) in todo {
+        for (path, stamp) in todo {
             progress.check()?;
             progress.working_on(&path);
             let pieces = read(&path).map(|text| chunks(&text)).unwrap_or_default();
-            pending.push((path, len, modified, pieces));
-            if pending.iter().map(|p| p.3.len()).sum::<usize>() >= BATCH {
+            if !stamp.matches(&path) {
+                progress.item_done();
+                continue;
+            }
+            progress.check()?;
+            let previous = self.with_store(|s| s.docs.remove(&path));
+            // Matching times and sizes are common for files unpacked together.
+            // Verify all text, including what is beyond the displayed snippet.
+            let hash = digest(&pieces);
+            let previous = previous.filter(|doc| {
+                // Old indexes have only the saved excerpts. Check them locally
+                // before upgrading, without sending unchanged documents again.
+                doc.digest == hash || (doc.digest == [0; 32] && doc.stamp.len == stamp.len && doc.stamp.modified == stamp.modified
+                    && doc.snippets.len() == pieces.len() && doc.snippets.iter().zip(&pieces).all(|(s, p)| *s == snippet(p)))
+            }).or_else(|| moved.remove(&(stamp.len, stamp.modified, extension(&path), hash)));
+            if let Some(mut doc) = previous {
+                doc.stamp = stamp;
+                doc.digest = hash;
+                self.with_store(|s| {
+                    if self.cleared.load(Ordering::SeqCst) == cleared {
+                        s.docs.insert(path, doc);
+                    }
+                });
+                progress.item_done();
+            } else {
+                pending.push((path, stamp, pieces));
+            }
+            if pending.iter().map(|p| p.2.len()).sum::<usize>() >= BATCH {
                 self.keep(&job.settings, std::mem::take(&mut pending), cleared, progress)?;
             }
             if saved.elapsed() > SAVE_EVERY {
-                self.save()?;
+                self.save(cleared)?;
                 saved = Instant::now();
             }
         }
         self.keep(&job.settings, pending, cleared, progress)?;
-        if self.cleared.load(Ordering::SeqCst) == cleared {
-            self.with_store(|s| s.updated = Some(crate::scan_live::now_ms()));
-        }
-        self.save()
+        self.with_store(|s| {
+            if self.cleared.load(Ordering::SeqCst) == cleared {
+                s.updated = Some(crate::scan_live::now_ms());
+            }
+        });
+        self.save(cleared)
     }
 
     /// Asks for the vectors of the pieces of some files and keeps them.
     fn keep(
         &self,
         settings: &AiSettings,
-        files: Vec<(PathBuf, u64, i64, Vec<String>)>,
+        files: Vec<(PathBuf, Stamp, Vec<String>)>,
         cleared: u64,
         progress: &Progress,
     ) -> Result<()> {
         let inputs: Vec<String> = files
             .iter()
-            .flat_map(|(path, _, _, pieces)| {
+            .flat_map(|(path, _, pieces)| {
                 let name = paths::display_name(path);
                 pieces.iter().map(move |piece| format!("{name}\n{piece}"))
             })
@@ -893,12 +992,12 @@ impl Semantic {
         }
         store.dims = dims;
         let mut vectors = vectors.into_iter();
-        for (path, len, modified, pieces) in files {
+        for (path, stamp, pieces) in files {
             // Refused pieces are left out, and not asked for again until the file changes.
             let kept = pieces.iter().zip(vectors.by_ref()).filter_map(|(piece, v)| Some((snippet(piece), v?)));
             let (snippets, vectors): (Vec<String>, Vec<Vec<f32>>) = kept.unzip();
             let vectors = vectors.concat();
-            store.docs.insert(path, Doc { len, modified, snippets, vectors });
+            store.docs.insert(path, Doc { stamp, digest: digest(&pieces), snippets, vectors });
             progress.item_done();
         }
         Ok(())
@@ -910,12 +1009,26 @@ impl Semantic {
         check(settings)?;
         let text: String = text.trim().chars().take(MAX_QUERY).collect();
         let model = settings.embedding_model.trim();
-        let empty = self.with_store(|s| s.model != model || s.chunks() == 0);
-        if text.is_empty() || empty {
+        let selected = folders(settings);
+        let scopes = if within.is_empty() {
+            selected
+        } else {
+            selected.iter().flat_map(|folder| within.iter().filter_map(move |dir| {
+                if paths::is_within(folder, dir) {
+                    Some(folder.clone())
+                } else {
+                    paths::is_within(dir, folder).then(|| dir.clone())
+                }
+            })).collect()
+        };
+        if text.is_empty() || scopes.is_empty() || self.with_store(|s| s.model != model || s.chunks() == 0) {
             return Ok(vec![]);
         }
+        let generation = self.cleared.load(Ordering::SeqCst);
         let query = embed(settings, &[text])?.pop().ok_or_else(|| Error::from(Code::AiResponse))?;
-        Ok(self.with_store(|s| s.rank(&query, within, limit)))
+        let ranked = self.with_store(|s| if s.model == model { s.rank(&query, &scopes) } else { vec![] });
+        let hits = best(ranked, limit, |path, stamp| stamp.matches(path));
+        Ok(if generation == self.cleared.load(Ordering::SeqCst) { hits } else { vec![] })
     }
 }
 
@@ -934,10 +1047,14 @@ pub(crate) fn walk(
     shown: Shown,
     takes: &dyn Fn(&Path, &fs::Metadata) -> bool,
     max: usize,
-    files: &mut Vec<(PathBuf, u64, i64)>,
+    files: &mut Vec<(PathBuf, Stamp)>,
     unread: &mut Vec<PathBuf>,
     progress: &Progress,
 ) -> Result<()> {
+    // A selected root may itself be inside an excluded folder or drive.
+    if files.len() >= max || exclude.leaves_out(root) {
+        return Ok(());
+    }
     let mut queue = vec![root.to_path_buf()];
     while let Some(dir) = queue.pop() {
         progress.check()?;
@@ -955,6 +1072,7 @@ pub(crate) fn walk(
             }
         };
         for entry in entries {
+            progress.check()?;
             let Ok(entry) = entry else {
                 unread.push(dir.clone());
                 break;
@@ -971,7 +1089,8 @@ pub(crate) fn walk(
             if meta.is_dir() {
                 queue.push(path);
             } else if meta.is_file() {
-                files.push((path, meta.len(), modified_ms(&meta)));
+                let stamp = Stamp::new(&path, &meta);
+                files.push((path, stamp));
                 if files.len() >= max {
                     return Ok(());
                 }
@@ -1143,7 +1262,8 @@ pub(crate) mod tests {
     }
 
     fn doc(vectors: &[f32], snippets: &[&str]) -> Doc {
-        Doc { len: 1, modified: 2, snippets: snippets.iter().map(|s| s.to_string()).collect(), vectors: vectors.to_vec() }
+        let stamp = Stamp { len: 1, modified: 2, ..Stamp::default() };
+        Doc { stamp, digest: [0; 32], snippets: snippets.iter().map(|s| s.to_string()).collect(), vectors: vectors.to_vec() }
     }
 
     #[test]
@@ -1155,14 +1275,15 @@ pub(crate) mod tests {
         store.docs.insert(root.join("far.txt"), doc(&[-1.0, 0.0], &["far"]));
         store.docs.insert(root.join("empty.txt"), doc(&[], &[]));
         store.docs.insert(std::env::temp_dir().join("elsewhere.txt"), doc(&[1.0, 0.0], &["out"]));
-        let found = store.rank(&[1.0, 0.0], std::slice::from_ref(&root), 10);
+        let rank = |query: &[f32], within: &[PathBuf], limit| best(store.rank(query, within), limit, |_, _| true);
+        let found = rank(&[1.0, 0.0], std::slice::from_ref(&root), 10);
         let names: Vec<_> = found.iter().map(|f| (paths::display_name(&f.path.0), f.snippet.as_str())).collect();
         assert_eq!(names, [("tax.txt".to_owned(), "세금 신고")]);
-        let found = store.rank(&[0.8, 0.6], std::slice::from_ref(&root), 10);
+        let found = rank(&[0.8, 0.6], std::slice::from_ref(&root), 10);
         assert_eq!(found.len(), 2);
         assert!(found[0].score > found[1].score && found[0].path.0.ends_with("meeting.md"));
-        assert_eq!(store.rank(&[1.0, 0.0], &[], 1).len(), 1);
-        assert!(store.rank(&[1.0, 0.0, 0.0], &[], 10).is_empty());
+        assert_eq!(rank(&[1.0, 0.0], &[], 1).len(), 1);
+        assert!(rank(&[1.0, 0.0, 0.0], &[], 10).is_empty());
 
         let back = Store::decode(&store.encode()).unwrap();
         assert_eq!(back, store);
@@ -1294,6 +1415,132 @@ pub(crate) mod tests {
 
     fn job_of(settings: &AiSettings) -> Job {
         Job { settings: settings.clone(), exclude: Exclude::new(vec![], &[]), shown: Shown::ALL }
+    }
+
+    #[test]
+    fn clearing_removes_interrupted_writes_and_stops_late_saves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("semantic.bin");
+        let semantic = Semantic::new(file.clone());
+        let before = semantic.cleared.load(Ordering::SeqCst);
+        semantic.save(before).unwrap();
+        fs::write(file.with_extension("tmp"), b"unfinished").unwrap();
+        semantic.clear().unwrap();
+        semantic.save(before).unwrap();
+        assert!(!file.exists() && !file.with_extension("tmp").exists());
+    }
+
+    #[test]
+    fn older_stores_still_work_without_resending_their_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("document.txt");
+        fs::write(&path, "tax").unwrap();
+        let (endpoint, asked) = serve();
+        let settings = settings_for(endpoint, &[tmp.path()]);
+        let mut store = Store { model: "embed".into(), dims: 5, ..Store::default() };
+        let mut old = doc(&[1.0, 0.0, 0.0, 0.0, 0.0], &["tax"]);
+        old.stamp = Stamp::new(&path, &fs::metadata(&path).unwrap());
+        old.stamp.revision = [0; 24];
+        store.docs.insert(path.clone(), old);
+        let mut bytes = store.encode();
+        let start = bytes.len() - (24 + 32 + 4 + 4 + 3 + 5 * 4);
+        bytes[..8].copy_from_slice(DIGEST_MAGIC);
+        bytes.drain(start..start + 24);
+        assert_eq!(Store::decode(&bytes).as_ref(), Some(&store));
+        bytes[..8].copy_from_slice(OLD_MAGIC);
+        bytes.drain(start..start + 32);
+        assert_eq!(Store::decode(&bytes), Some(store));
+        let file = tmp.path().join("semantic.bin");
+        fs::write(&file, bytes).unwrap();
+        let semantic = Semantic::new(file.clone());
+        semantic.update(job_of(&settings));
+        assert_eq!(wait(&semantic, &settings).files, 1);
+        assert!(lock(&asked).is_empty());
+        let upgraded = Store::decode(&fs::read(&file).unwrap()).unwrap();
+        assert!(upgraded.docs[&path].stamp.matches(&path));
+        assert_ne!(upgraded.docs[&path].digest, [0; 32]);
+        assert_eq!(semantic.find(&settings, "tax", &[], 1).unwrap()[0].snippet, "tax");
+        assert_eq!(lock(&asked).len(), 1);
+    }
+
+    #[test]
+    fn a_document_replaced_with_the_same_length_and_time_cannot_expose_an_old_snippet() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("docs");
+        fs::create_dir(&root).unwrap();
+        let path = root.join("a.txt");
+        fs::write(&path, "tax!").unwrap();
+        let time = fs::metadata(&path).unwrap().modified().unwrap();
+        let (endpoint, _) = serve();
+        let settings = settings_for(endpoint, &[&root]);
+        let semantic = Semantic::new(tmp.path().join("semantic.bin"));
+        semantic.update(job_of(&settings));
+        assert_eq!(wait(&semantic, &settings).files, 1);
+        fs::rename(&path, tmp.path().join("old.txt")).unwrap();
+        fs::write(&path, "trip").unwrap();
+        fs::File::options().write(true).open(&path).unwrap().set_modified(time).unwrap();
+        assert!(semantic.find(&settings, "tax", &[], 1).unwrap().is_empty());
+        semantic.update(job_of(&settings));
+        assert_eq!(wait(&semantic, &settings).files, 1);
+        let found = semantic.find(&settings, "trip", &[], 1).unwrap();
+        assert_eq!(found[0].snippet, "trip");
+        assert!(found[0].score > 0.99);
+    }
+
+    #[test]
+    fn a_deleted_top_match_does_not_hide_live_documents_before_refresh() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("a.txt"), "tax").unwrap();
+        fs::write(tmp.path().join("b.txt"), "budget").unwrap();
+        let (endpoint, _) = serve();
+        let settings = settings_for(endpoint, &[tmp.path()]);
+        let semantic = Semantic::new(tmp.path().join("semantic.bin"));
+        semantic.update(job_of(&settings));
+        assert_eq!(wait(&semantic, &settings).files, 2);
+        fs::remove_file(tmp.path().join("a.txt")).unwrap();
+        let found = semantic.find(&settings, "tax", &[], 1).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path.0, tmp.path().join("b.txt"));
+        assert_eq!(found[0].snippet, "budget");
+    }
+
+    #[test]
+    fn a_different_document_with_the_same_size_and_time_is_not_a_move() {
+        let tmp = tempfile::tempdir().unwrap();
+        let old = tmp.path().join("old.txt");
+        let new = tmp.path().join("new.txt");
+        let shared = "a ".repeat(SNIPPET);
+        fs::write(&old, format!("{shared}tax!")).unwrap();
+        let time = fs::metadata(&old).unwrap().modified().unwrap();
+        let (endpoint, _) = serve();
+        let settings = settings_for(endpoint, &[tmp.path()]);
+        let semantic = Semantic::new(tmp.path().join("semantic.bin"));
+        semantic.update(job_of(&settings));
+        assert_eq!(wait(&semantic, &settings).files, 1);
+        fs::remove_file(old).unwrap();
+        fs::write(&new, format!("{shared}trip")).unwrap();
+        fs::File::options().write(true).open(&new).unwrap().set_modified(time).unwrap();
+        semantic.update(job_of(&settings));
+        assert_eq!(wait(&semantic, &settings).files, 1);
+        let found = semantic.find(&settings, "trip", &[], 1).unwrap();
+        assert_eq!(found[0].path.0, new);
+        assert!(found[0].score > 0.99);
+    }
+
+    #[test]
+    fn overlapping_folders_are_read_once_and_a_removed_folder_is_immediately_out_of_scope() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sub = tmp.path().join("sub");
+        fs::create_dir(&sub).unwrap();
+        fs::write(sub.join("a.txt"), "tax").unwrap();
+        let (endpoint, asked) = serve();
+        let settings = settings_for(endpoint, &[&sub, tmp.path()]);
+        let semantic = Semantic::new(tmp.path().join("semantic.bin"));
+        semantic.update(job_of(&settings));
+        assert_eq!(wait(&semantic, &settings).files, 1);
+        assert_eq!(lock(&asked)[0]["input"].as_array().unwrap().len(), 1);
+        let other = settings_for(settings.endpoint, &[&tmp.path().join("elsewhere")]);
+        assert!(semantic.find(&other, "tax", &[tmp.path().to_path_buf()], 1).unwrap().is_empty());
     }
 
     #[test]

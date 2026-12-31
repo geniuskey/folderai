@@ -1512,6 +1512,26 @@ mod imp {
         present(meta.file_attributes())
     }
 
+    /// A cache key for file contents. Unlike the last write time, the change
+    /// time also changes when a writer puts the old timestamp back.
+    pub(crate) fn file_revision(path: &Path, meta: &std::fs::Metadata) -> [u64; 3] {
+        let flags = FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL;
+        let file = OpenOptions::new().access_mode(FILE_READ_ATTRIBUTES.0).custom_flags(flags.0).open(crate::paths::io(path));
+        let fallback = [0, meta.creation_time(), meta.last_write_time()];
+        let Ok(file) = file else { return fallback };
+        let handle = HANDLE(file.as_raw_handle());
+        let mut id = BY_HANDLE_FILE_INFORMATION::default();
+        if unsafe { GetFileInformationByHandle(handle, &mut id) }.is_err() {
+            return fallback;
+        }
+        let index = (u64::from(id.nFileIndexHigh) << 32) | u64::from(id.nFileIndexLow);
+        let mut info = FILE_BASIC_INFO::default();
+        let len = std::mem::size_of_val(&info) as u32;
+        let read = unsafe { GetFileInformationByHandleEx(handle, FileBasicInfo, (&raw mut info).cast(), len) };
+        let change = if read.is_ok() && info.ChangeTime != 0 { info.ChangeTime as u64 } else { meta.creation_time() };
+        [id.dwVolumeSerialNumber.into(), index, change]
+    }
+
     pub(crate) fn present(attributes: u32) -> bool {
         !recalls(attributes) && attributes & ATTR_OFFLINE == 0
     }
@@ -2153,6 +2173,18 @@ mod imp {
 
     pub(crate) fn is_present(_meta: &std::fs::Metadata) -> bool {
         true
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn file_revision(_path: &Path, meta: &std::fs::Metadata) -> [u64; 3] {
+        use std::os::unix::fs::MetadataExt;
+        let change = meta.ctime().wrapping_mul(1_000_000_000).wrapping_add(meta.ctime_nsec());
+        [meta.dev(), meta.ino(), change as u64]
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) fn file_revision(_path: &Path, _meta: &std::fs::Metadata) -> [u64; 3] {
+        [0; 3]
     }
 
     pub(crate) fn long_path(_path: &Path) -> Option<PathBuf> {

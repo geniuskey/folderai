@@ -126,8 +126,8 @@ jobs:
           Set-ItemProperty $key folderai.exe '--remote-debugging-port=9333'
           node e2e/app.mjs target/release/folderai.exe
           exit $LASTEXITCODE
-      # The assistant, the command palette and the tab menus.
-      - name: Run the assistant E2E
+      # Each of these tests has a disposable portable profile and local data.
+      - name: Check file operations, search, settings, rules and the assistant
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: pwsh
         timeout-minutes: 8
@@ -139,7 +139,8 @@ jobs:
           $key = 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
           New-Item $key -Force | Out-Null
           Set-ItemProperty $key folderai.exe '--remote-debugging-port=9666'
-          node e2e/assistant.mjs target/release/folderai.exe
+          $env:FOLDERAI_E2E_PORT = '9666'
+          node e2e/quality.mjs target/release/folderai.exe
           exit $LASTEXITCODE
       # Screenshots, and app.json with each step's result.
       - uses: actions/upload-artifact@v7

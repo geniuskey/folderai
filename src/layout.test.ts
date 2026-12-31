@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { iconSizeIn, moveLine, stepFrom } from "./layout";
+import { ANALYSIS_COLUMNS, DEFAULTS, analysisColumnsFrom, iconSizeIn, moveLine, stepFrom } from "./layout";
 import type { View } from "./layout";
+
+describe("size analysis columns", () => {
+  it("starts with dates hidden and preserves older customized layouts", () => {
+    expect(DEFAULTS.analysisModified).toBe(false);
+    expect(analysisColumnsFrom(["size", "trend", "share"])).toEqual(["size", "trend", "share", "modified"]);
+    const order = ["modified", "trend", "size", "share"];
+    expect(analysisColumnsFrom(order)).toEqual(order);
+  });
+
+  it("recovers from unknown, incomplete or duplicate column orders", () => {
+    for (const order of [null, [], ["share", "size"], ["bad", "share", "size"], ["size", "size", "trend"], ["share", "modified", "size"]]) {
+      expect(analysisColumnsFrom(order)).toEqual(ANALYSIS_COLUMNS);
+    }
+  });
+});
 
 /** Where Ctrl with the wheel goes, notch by notch, from a view. */
 function walk(view: View, step: number) {

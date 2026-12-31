@@ -7,7 +7,7 @@
 //!
 //! What is kept never decides alone what a search finds: the search still
 //! goes through the folders, and takes the text from here only for a file
-//! whose size and time are still the same. It reads all others itself.
+//! whose size, time and file identity still match. It reads all others itself.
 //!
 //! If the user wants it, the words that can be seen in scans and photos are
 //! kept too. Reading those takes long, so it is only done here, after all
@@ -24,7 +24,7 @@ use crate::scan::modified_ms;
 use crate::scan_live::now_ms;
 use crate::search::lower;
 use crate::settings::Settings;
-use crate::contents::Contents;
+use crate::contents::{Contents, Stamp};
 use crate::{contents, lock, ocr, paths, platform, semantic, Code, Error, PathKey, Result};
 use rusqlite::{params, Connection, ErrorCode, OpenFlags, OptionalExtension};
 use serde::Serialize;
@@ -36,10 +36,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Files of another version are made anew.
-const VERSION: i64 = 3;
+const VERSION: i64 = 4;
 const TABLES: &str = "
     CREATE TABLE docs(id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE, len INTEGER NOT NULL,
-        modified INTEGER NOT NULL, bytes INTEGER NOT NULL, seen TEXT);
+        modified INTEGER NOT NULL, revision BLOB NOT NULL, bytes INTEGER NOT NULL, seen TEXT);
     CREATE TABLE texts(id INTEGER PRIMARY KEY, text TEXT NOT NULL);
     CREATE VIRTUAL TABLE grams USING fts5(pairs, content='', contentless_delete=1, detail=none, tokenize='ascii');
     CREATE TABLE facts(name TEXT PRIMARY KEY, value INTEGER NOT NULL);";
@@ -78,9 +78,8 @@ pub struct Job {
 impl Job {
     /// Whether the text of a file at `path` may be kept.
     fn covers(&self, path: &Path) -> bool {
-        self.folders.iter().any(|root| {
-            let mut above = path.ancestors().skip(1).take_while(|a| paths::is_within(a, root));
-            paths::is_within(path, root) && !above.any(|a| self.exclude.skips(a))
+        path.parent().is_some_and(|dir| {
+            self.folders.iter().any(|root| paths::is_within(dir, root)) && !self.exclude.leaves_out(dir)
         })
     }
 }
@@ -137,8 +136,7 @@ pub struct FullText {
 /// What an update knows of a file that is kept.
 struct Doc {
     id: i64,
-    len: u64,
-    modified: i64,
+    stamp: Stamp,
     bytes: u64,
     seen: Option<String>,
 }
@@ -153,14 +151,12 @@ impl Doc {
 struct File {
     path: PathBuf,
     key: String,
-    len: u64,
-    modified: i64,
+    stamp: Stamp,
 }
 
 struct Read {
     key: String,
-    len: u64,
-    modified: i64,
+    stamp: Stamp,
     text: String,
     /// The language in which its words were looked for in a picture, if they were.
     seen: Option<String>,
@@ -303,6 +299,9 @@ impl FullText {
     /// Updates in the background if the last update, or the last that
     /// failed, was a while ago.
     pub fn refresh(self: &Arc<Self>, now_ms: i64) {
+        if lock(&self.job).is_none() {
+            return;
+        }
         let old = |t: i64| now_ms - t > FRESH || t > now_ms;
         if lock(&self.running).is_some() || lock(&self.error).as_ref().is_some_and(|(_, t)| !old(*t)) {
             return;
@@ -375,10 +374,10 @@ impl FullText {
                 meta.len() <= limit && platform::is_present(meta)
             }
         };
-        for root in &job.folders {
+        for root in semantic::roots(&job.folders) {
             // Elsewhere, no disk is known to be local.
             if cfg!(windows) && !platform::is_on_local_disk(root) {
-                unread.push(root.clone());
+                unread.push(root.to_path_buf());
                 continue;
             }
             semantic::walk(root, &job.exclude, job.shown, &takes, MAX_FILES, &mut files, &mut unread, progress)?;
@@ -387,23 +386,29 @@ impl FullText {
         // The words in pictures, which are read last, if this computer can.
         let language = if job.seen { (self.eyes.language)() } else { None };
         let mut found = HashSet::new();
-        let (mut todo, mut pictures) = (Vec::new(), Vec::new());
-        for (path, len, modified) in files {
+        let (mut todo, mut pictures, mut stale) = (Vec::new(), Vec::new(), Vec::new());
+        for (path, stamp) in files {
             let Some(key) = key(&path) else { continue };
             if !found.insert(key.clone()) {
                 continue;
             }
-            let file = File { path, key, len, modified };
-            match kept.get(&file.key).filter(|doc| (doc.len, doc.modified) == (len, modified)) {
+            let file = File { path, key, stamp };
+            match kept.get(&file.key) {
                 None => todo.push(file),
+                Some(doc) if doc.stamp != stamp => {
+                    // Free the old text before charging for the new one. Even
+                    // if reading fails or there is no room, it is obsolete.
+                    stale.push(doc.id);
+                    todo.push(file);
+                }
                 Some(doc) if doc.unseen(&language) && ocr::takes(&file.path) => pictures.push(file),
                 Some(_) => {}
             }
         }
         // What is in a folder that could not be read may still be there.
         let gone = |path: &str| whole && !found.contains(path) && !unread.iter().any(|dir| paths::is_within(Path::new(path), dir));
-        let gone: Vec<i64> = kept.iter().filter(|(path, _)| gone(path)).map(|(_, doc)| doc.id).collect();
-        forget(db, &gone).map_err(sql)?;
+        stale.extend(kept.iter().filter(|(path, _)| gone(path)).map(|(_, doc)| doc.id));
+        forget(db, &stale).map_err(sql)?;
 
         let total: i64 = db.query_row("SELECT coalesce(sum(bytes), 0) FROM docs", [], |r| r.get(0)).map_err(sql)?;
         let (mut total, mut full) = (total as u64, !whole);
@@ -414,7 +419,7 @@ impl FullText {
         'all: for looks in [false, true] {
             let mut files = std::mem::take(if looks { &mut pictures } else { &mut todo });
             // What was changed last is most likely looked for.
-            files.sort_by_key(|file| std::cmp::Reverse(file.modified));
+            files.sort_by_key(|file| std::cmp::Reverse(file.stamp.modified));
             for file in files {
                 if stopped() {
                     break 'all;
@@ -425,21 +430,26 @@ impl FullText {
                     Some(language) => (self.eyes.read)(&file.path, language, &stopped),
                     None => contents::fresh(&file.path, &stopped),
                 };
-                if let Some(read) = read {
+                if let Some(read) = read.filter(|_| file.stamp.matches(&file.path)) {
                     let text = read.map(|c| c.text).unwrap_or_default();
-                    if total + text.len() as u64 > self.max_bytes {
+                    // A new OCR language replaces the previous reading.
+                    let previous = kept.get(&file.key)
+                        .filter(|doc| looks && doc.stamp == file.stamp)
+                        .map_or(0, |doc| doc.bytes);
+                    let next = total - previous + text.len() as u64;
+                    if next > self.max_bytes {
                         full = true;
                         break 'all;
                     }
-                    total += text.len() as u64;
+                    total = next;
                     bytes += text.len();
-                    let File { path, key, len, modified } = file;
+                    let File { path, key, stamp } = file;
                     if !looks && language.is_some() && text.is_empty() && ocr::takes(&path) {
-                        pictures.push(File { path, key: key.clone(), len, modified });
+                        pictures.push(File { path, key: key.clone(), stamp });
                         count += 1;
                         progress.start(count);
                     }
-                    pending.push(Read { key, len, modified, text, seen });
+                    pending.push(Read { key, stamp, text, seen });
                 }
                 progress.item_done();
                 if bytes >= BATCH || written.elapsed() > WRITE_EVERY {
@@ -464,6 +474,7 @@ impl FullText {
 
     /// For one search that looks for `words`, in lowercase, in texts. `None` if nothing is kept.
     pub(crate) fn lookup(self: &Arc<Self>, words: &[&str]) -> Option<Lookup> {
+        lock(&self.job).as_ref()?;
         let mut reader = lock(&self.reader);
         let (last, holding) = self.ask_in(&mut reader, |db| {
             let last = db.query_row("SELECT coalesce(max(id), 0) FROM docs", [], |r| r.get(0))?;
@@ -504,26 +515,39 @@ impl Lookup {
     /// of the words. `None` if the file has to be read, as it is not kept or
     /// has changed since.
     pub(crate) fn text(&self, path: &Path, meta: &Metadata) -> Option<Option<String>> {
+        if !platform::is_present(meta) {
+            return None;
+        }
         let key = key(path)?;
         let mut reader = lock(&self.texts.reader);
         if self.texts.removed.load(Ordering::SeqCst) != self.removed {
             return None;
         }
-        self.texts.ask_in(&mut reader, |db| {
-            let mut doc = db.prepare_cached("SELECT id, bytes FROM docs WHERE path = ?1 AND len = ?2 AND modified = ?3")?;
+        let (revision, text) = self.texts.ask_in(&mut reader, |db| {
+            let mut doc = db.prepare_cached("SELECT id, bytes, seen IS NOT NULL, revision FROM docs WHERE path = ?1 AND len = ?2 AND modified = ?3")?;
             let stamp = params![key, meta.len() as i64, modified_ms(meta)];
-            let Some((id, bytes)) = doc.query_row(stamp, |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).optional()? else {
+            let row = doc.query_row(stamp, |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?, r.get::<_, [u8; 24]>(3)?))
+            }).optional()?;
+            let Some((id, bytes, seen, revision)) = row else {
                 return Ok(None);
             };
+            // Apply changes to running searches before the next update removes old rows.
+            if !lock(&self.texts.job).as_ref().is_some_and(|job| (!seen || job.seen) && job.covers(path)) {
+                return Ok(None);
+            }
             if bytes == 0 {
-                return Ok(Some(None));
+                return Ok(Some((revision, None)));
             }
             if id <= self.last && self.holding.as_ref().is_some_and(|ids| !ids.contains(&id)) {
-                return Ok(Some(Some(String::new())));
+                return Ok(Some((revision, Some(String::new()))));
             }
             let text = db.prepare_cached("SELECT text FROM texts WHERE id = ?1")?.query_row([id], |r| r.get(0)).optional()?;
-            Ok(text.map(Some))
-        })?
+            Ok(text.map(|s| (revision, Some(s))))
+        })??;
+        // File system access must not hold up other readers or clearing the index.
+        drop(reader);
+        (revision == Stamp::new(path, meta).revision && self.texts.removed.load(Ordering::SeqCst) == self.removed).then_some(text)
     }
 }
 
@@ -542,10 +566,11 @@ fn fact(db: &Connection, name: &str) -> rusqlite::Result<Option<i64>> {
 }
 
 fn known(db: &Connection) -> rusqlite::Result<HashMap<String, Doc>> {
-    let mut all = db.prepare("SELECT path, id, len, modified, bytes, seen FROM docs")?;
+    let mut all = db.prepare("SELECT path, id, len, modified, bytes, seen, revision FROM docs")?;
     let doc = |r: &rusqlite::Row<'_>| {
         let (len, bytes) = (r.get::<_, i64>(2)? as u64, r.get::<_, i64>(4)? as u64);
-        Ok((r.get(0)?, Doc { id: r.get(1)?, len, modified: r.get(3)?, bytes, seen: r.get(5)? }))
+        let stamp = Stamp { len, modified: r.get(3)?, revision: r.get(6)? };
+        Ok((r.get(0)?, Doc { id: r.get(1)?, stamp, bytes, seen: r.get(5)? }))
     };
     let all = all.query_map([], doc)?;
     all.collect()
@@ -570,14 +595,14 @@ fn forget_one(db: &Connection, id: i64) -> rusqlite::Result<()> {
 /// does not take it for the old one.
 fn keep(db: &mut Connection, files: &[Read]) -> rusqlite::Result<()> {
     let change = db.transaction()?;
-    for Read { key, len, modified, text, seen } in files {
+    for Read { key, stamp, text, seen } in files {
         let old = change.prepare_cached("SELECT id FROM docs WHERE path = ?1")?.query_row([key], |r| r.get(0)).optional()?;
         if let Some(old) = old {
             forget_one(&change, old)?;
         }
         change
-            .prepare_cached("INSERT INTO docs(path, len, modified, bytes, seen) VALUES(?1, ?2, ?3, ?4, ?5)")?
-            .execute(params![key, *len as i64, modified, text.len() as i64, seen])?;
+            .prepare_cached("INSERT INTO docs(path, len, modified, bytes, seen, revision) VALUES(?1, ?2, ?3, ?4, ?5, ?6)")?
+            .execute(params![key, stamp.len as i64, stamp.modified, text.len() as i64, seen, stamp.revision])?;
         if text.is_empty() {
             continue;
         }
@@ -719,6 +744,24 @@ mod tests {
         let status = texts.status(&settings);
         assert_eq!((status.files, status.full, status.running), (5, false, false));
         assert!(status.updated.is_some() && status.size > 0);
+    }
+
+    #[test]
+    fn indexed_file_replaced_with_the_same_length_and_time_does_not_keep_its_words() {
+        let Setup { root, texts, _dir } = setup(MAX_BYTES);
+        let path = root.join("document.txt");
+        fs::write(&path, "first").unwrap();
+        let time = fs::metadata(&path).unwrap().modified().unwrap();
+        texts.set(job(&[&root])).unwrap();
+        run(&texts);
+        let running = texts.lookup(&["first"]).unwrap();
+        fs::rename(&path, _dir.path().join("old.txt")).unwrap();
+        fs::write(&path, "other").unwrap();
+        fs::File::options().write(true).open(&path).unwrap().set_modified(time).unwrap();
+        assert_eq!(running.text(&path, &fs::metadata(&path).unwrap()), None);
+        run(&texts);
+        assert!(found(&texts, &root, "content:first").is_empty());
+        assert_eq!(found(&texts, &root, "content:other"), ["document.txt"]);
     }
 
     #[test]
@@ -874,6 +917,46 @@ mod tests {
         run(&texts);
         assert_eq!(find(&texts, &root, "content:rental|content:계약"), (vec!["a.txt".into(), "typed.pdf".into()], big.to_vec()));
         assert_eq!(looks(), 0);
+    }
+
+    #[test]
+    fn replacing_an_indexed_file_only_charges_for_the_new_text() {
+        let Setup { root, texts, _dir } = setup(12);
+        let file = root.join("a.txt");
+        fs::write(&file, "before").unwrap();
+        fs::write(root.join("b.txt"), "other!").unwrap();
+        texts.set(job(&[&root])).unwrap();
+        run(&texts);
+        fs::write(&file, "after").unwrap();
+        run(&texts);
+        assert_eq!(found(&texts, &root, "content:after"), ["a.txt"]);
+        assert!(!texts.status(&Settings::default()).full);
+        fs::write(&file, "too long to keep").unwrap();
+        run(&texts);
+        assert!(texts.status(&Settings::default()).full);
+        assert_eq!(texts.status(&Settings::default()).files, 1);
+        assert!(texts.lookup(&["after"]).unwrap().holding.unwrap().is_empty());
+    }
+
+    #[test]
+    fn exclusions_apply_above_the_chosen_folder_and_to_running_searches() {
+        let Setup { root, texts, _dir } = setup(MAX_BYTES);
+        let folder = root.join("nested");
+        fs::create_dir(&folder).unwrap();
+        let path = folder.join("a.txt");
+        fs::write(&path, "private").unwrap();
+        texts.set(job(&[&folder])).unwrap();
+        run(&texts);
+        let old = texts.lookup(&["private"]).unwrap();
+        let excluded = |exclude| job(&[&folder]).map(|j| Job { exclude, ..j });
+        texts.set(excluded(Exclude::new(vec![root.clone()], &[]))).unwrap();
+        assert_eq!(old.text(&path, &fs::metadata(&path).unwrap()), None);
+        assert_eq!(find(&texts, &folder, "content:private").1, ["a.txt"]);
+        run(&texts);
+        assert_eq!(texts.status(&Settings::default()).files, 0);
+        texts.set(excluded(Exclude::new(vec![], &["docs".into()]))).unwrap();
+        run(&texts);
+        assert_eq!(texts.status(&Settings::default()).files, 0);
     }
 
     #[test]

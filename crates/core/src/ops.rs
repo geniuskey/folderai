@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
@@ -51,11 +52,22 @@ pub struct Stamp {
 pub(crate) struct Below {
     items: u64,
     bytes: u64,
-    /// Of the files and links, added up.
-    times: i64,
+    /// A folder that could not be checked must not be permanently deleted.
+    incomplete: bool,
+    /// Independent of directory enumeration order, but sensitive to names,
+    /// parent folders and which file each size and timestamp belongs to.
+    fingerprint: u64,
 }
 
 impl Stamp {
+    /// Capture the metadata used to make a decision, even when reading the
+    /// file's contents delays the construction of the plan.
+    pub(crate) fn from_metadata(meta: &fs::Metadata) -> Self {
+        let kind = kind_of(meta.file_type());
+        let size = if kind == Kind::File { meta.len() } else { 0 };
+        Self { kind, size, modified: modified_ms(meta), below: None }
+    }
+
     /// A folder is compared by what it holds, if that was read when the user
     /// saw it; otherwise it is the same as long as it is a folder.
     pub(crate) fn is_still(&self, seen: &Self) -> bool {
@@ -65,50 +77,89 @@ impl Stamp {
 
 pub(crate) fn stamp(path: &Path) -> Result<Stamp> {
     let m = fs::symlink_metadata(paths::io(path))?;
-    let kind = kind_of(m.file_type());
-    Ok(Stamp { kind, size: if kind == Kind::File { m.len() } else { 0 }, modified: modified_ms(&m), below: None })
+    Ok(Stamp::from_metadata(&m))
 }
 
 /// Like `stamp`, and a folder with all it holds, for taking it away.
 pub(crate) fn stamp_all(path: &Path) -> Result<Stamp> {
     let mut stamp = stamp(path)?;
     if stamp.kind == Kind::Dir {
-        let mut below = Below::default();
-        add_below(path, &mut below);
-        stamp.below = Some(below);
+        stamp.below = Some(below(path, &mut |_, _, _| Ok(true))?);
     }
     Ok(stamp)
 }
 
-/// What cannot be read counts as nothing, so that a folder with a locked
-/// subfolder can still go, and stays the same while it stays unreadable.
-fn add_below(dir: &Path, below: &mut Below) {
-    let Ok(entries) = fs::read_dir(paths::io(dir)) else { return };
-    for (entry, meta) in entries.flatten().filter_map(|e| e.metadata().ok().map(|m| (e, m))) {
-        below.add(&meta);
+/// The caller may omit a subtree, for instance one due to move out first.
+/// A locked subfolder can still be recycled, but mark an incomplete walk.
+pub(crate) fn below(dir: &Path, take: &mut dyn FnMut(&Path, &OsStr, &fs::Metadata) -> Result<bool>) -> Result<Below> {
+    let unread = Below { incomplete: true, ..Below::default() };
+    let Ok(entries) = fs::read_dir(paths::io(dir)) else { return Ok(unread) };
+    // A deep tree must not exhaust the thread stack before the confirmation
+    // can even be shown. Finish each child before folding it into its parent.
+    let mut path = dir.to_path_buf();
+    let mut stack = vec![(entries, Below::default())];
+    loop {
+        let (entries, found) = stack.last_mut().expect("root is returned when popped");
+        let Some(entry) = entries.next() else {
+            let (_, done) = stack.pop().expect("the open folder");
+            let Some((_, parent)) = stack.last_mut() else { return Ok(done) };
+            parent.absorb(path.file_name().ok_or(Code::InvalidPath)?, done);
+            path.pop();
+            continue;
+        };
+        let Ok((entry, meta)) = entry.and_then(|e| e.metadata().map(|m| (e, m))) else {
+            found.incomplete = true;
+            continue;
+        };
+        let name = entry.file_name();
+        if !take(&path, &name, &meta)? {
+            continue;
+        }
+        found.add(&name, &meta);
         if kind_of(meta.file_type()) == Kind::Dir {
-            add_below(&dir.join(entry.file_name()), below);
+            path.push(&name);
+            match fs::read_dir(paths::io(&path)) {
+                Ok(children) => stack.push((children, Below::default())),
+                Err(_) => {
+                    found.absorb(&name, unread);
+                    path.pop();
+                }
+            }
         }
     }
 }
 
 impl Below {
+    pub(crate) fn checked(self, dir: &Path) -> Result<Self> {
+        if self.incomplete {
+            return Err(Error::new(Code::AccessDenied, dir.display().to_string()));
+        }
+        Ok(self)
+    }
+
+    fn include(&mut self, entry: impl Hash) {
+        let mut hash = DefaultHasher::new();
+        entry.hash(&mut hash);
+        self.fingerprint = self.fingerprint.wrapping_add(hash.finish());
+    }
+
     /// Counts an item as its folder's entry gives it, without what is below it.
-    pub(crate) fn add(&mut self, meta: &fs::Metadata) {
+    pub(crate) fn add(&mut self, name: &OsStr, meta: &fs::Metadata) {
         self.items += 1;
         match kind_of(meta.file_type()) {
-            Kind::Dir => {}
+            Kind::Dir => self.include((name, meta.file_type())),
             kind => {
                 self.bytes += if kind == Kind::File { meta.len() } else { 0 };
-                self.times = self.times.wrapping_add(modified_ms(meta));
+                self.include((name, meta.file_type(), meta.len(), meta.modified().ok(), meta.created().ok()));
             }
         }
     }
 
-    pub(crate) fn absorb(&mut self, other: Self) {
+    pub(crate) fn absorb(&mut self, name: &OsStr, other: Self) {
         self.items += other.items;
         self.bytes += other.bytes;
-        self.times = self.times.wrapping_add(other.times);
+        self.incomplete |= other.incomplete;
+        self.include((name, other.items, other.bytes, other.fingerprint, other.incomplete));
     }
 }
 
@@ -124,13 +175,17 @@ pub struct FileState {
 impl FileState {
     pub(crate) fn read(path: &Path) -> Result<Self> {
         let meta = fs::symlink_metadata(paths::io(path))?;
-        Ok(Self {
+        Ok(Self::from_metadata(path, &meta))
+    }
+
+    pub(crate) fn from_metadata(path: &Path, meta: &fs::Metadata) -> Self {
+        Self {
             kind: kind_of(meta.file_type()),
             id: crate::tags::file_id(path),
             created: meta.created().ok(),
             modified: meta.modified().ok(),
             size: meta.len(),
-        })
+        }
     }
 
     pub(crate) fn same_item(self, other: Self) -> bool {
@@ -138,6 +193,12 @@ impl FileState {
             && self.id == other.id
             && self.created == other.created
             && (self.id.is_some() || self == other)
+    }
+
+    /// After other operations a directory may have a new modification time.
+    /// Its contents are checked separately using the approved tree snapshot.
+    pub(crate) fn same_version(self, other: Self) -> bool {
+        if self.kind == Kind::Dir { self.same_item(other) } else { self == other }
     }
 }
 
@@ -157,6 +218,9 @@ pub struct PlanItem {
     pub merges: bool,
     #[serde(skip)]
     stamp: Stamp,
+    /// A different file can have exactly the same name, length and timestamps.
+    #[serde(skip)]
+    source: FileState,
     #[serde(skip)]
     target: Option<(PathBuf, Option<FileState>)>,
     /// Files inside the target folder that a merge replaces, as the user saw them.
@@ -165,6 +229,32 @@ pub struct PlanItem {
     /// Moved from a volume without a Recycle Bin.
     #[serde(skip)]
     no_bin: bool,
+}
+
+impl PlanItem {
+    fn check_source(&self) -> Result<()> {
+        let path = &self.path.0;
+        if FileState::read(path)? != self.source {
+            return Err(Error::new(Code::Changed, path.display().to_string()));
+        }
+        Ok(())
+    }
+
+    fn check_removal(&self, progress: &Progress, permanent: bool) -> Result<()> {
+        self.check_source()?;
+        if let Some(seen) = self.stamp.below {
+            let path = &self.path.0;
+            let now = below(path, &mut |_, _, _| progress.check().map(|()| true))?;
+            if permanent {
+                now.checked(path)?;
+            }
+            if now != seen {
+                return Err(Error::new(Code::Changed, path.display().to_string()));
+            }
+            self.check_source()?;
+        }
+        progress.check()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -216,6 +306,9 @@ pub struct Report {
     pub failures: Vec<Failure>,
     /// Created or renamed items, to select in the list.
     pub created: Vec<PathKey>,
+    /// Top-level cut items that actually left their original locations.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub moved_sources: Vec<PathKey>,
     /// Folders that undo or redo moved back, for favorites and tabs to follow.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub moved_folders: Vec<(PathKey, PathKey)>,
@@ -246,8 +339,8 @@ impl Report {
     }
 }
 
-fn added(path: &Path) -> Option<Change> {
-    Some(Change::Added { path: path.to_path_buf(), stamp: stamp_all(path).ok()? })
+pub(crate) fn added(path: &Path) -> Result<Change> {
+    Ok(Change::Added { path: path.to_path_buf(), state: FileState::read(path)?, stamp: stamp_all(path)? })
 }
 
 pub(crate) fn failure(path: &Path, error: Error) -> Failure {
@@ -258,7 +351,8 @@ fn plan_item(path: &Path) -> Result<PlanItem> {
     if path.file_name().is_none() {
         return Err(Error::new(Code::InvalidPath, path.display().to_string()));
     }
-    let stamp = stamp(path)?;
+    let meta = fs::symlink_metadata(paths::io(path))?;
+    let stamp = Stamp::from_metadata(&meta);
     Ok(PlanItem {
         path: PathKey(path.to_path_buf()),
         name: paths::display_name(path),
@@ -268,6 +362,7 @@ fn plan_item(path: &Path) -> Result<PlanItem> {
         replaceable: false,
         merges: false,
         stamp,
+        source: FileState::from_metadata(path, &meta),
         target: None,
         inside: vec![],
         no_bin: false,
@@ -664,6 +759,9 @@ pub fn run_paste(plan: PastePlan, on_conflict: OnConflict, progress: &Progress) 
                 report.created.push(PathKey(created));
                 if report.failures.len() == before {
                     report.done += 1;
+                    if plan.mode == Mode::Move {
+                        report.moved_sources.push(item.path.clone());
+                    }
                 }
             }
             Ok(None) => report.skipped += 1,
@@ -833,9 +931,7 @@ fn paste_one(
 ) -> Result<Option<PathBuf>> {
     let source = &item.path.0;
     let (target, existing) = item.target.as_ref().ok_or(Code::Expired)?;
-    if stamp(source)? != item.stamp {
-        return Err(Error::new(Code::Changed, source.display().to_string()));
-    }
+    item.check_source()?;
     let mut target = target.clone();
     let mut replacement = None;
     if let Some(seen) = existing {
@@ -850,7 +946,7 @@ fn paste_one(
     }
 
     if mode == Mode::Move {
-        let state = FileState::read(source)?;
+        let state = item.source;
         let moved = match replacement {
             None => match platform::rename_noreplace(&paths::io(source), &paths::io(&target)) {
                 Ok(()) => Some(None),
@@ -986,9 +1082,7 @@ fn keep_created(_: &Path, _: Option<SystemTime>) {}
 fn merge_one(item: &PlanItem, mode: Mode, original: Original, report: &mut Report, progress: &Progress) -> Result<Option<PathBuf>> {
     let source = &item.path.0;
     let (target, _) = item.target.as_ref().ok_or(Code::Expired)?;
-    if !stamp(source)?.is_still(&item.stamp) {
-        return Err(Error::new(Code::Changed, source.display().to_string()));
-    }
+    item.check_source()?;
     if stamp(target)?.kind != Kind::Dir {
         return Err(Error::new(Code::Changed, target.display().to_string()));
     }
@@ -1007,6 +1101,7 @@ fn merge_dir(
 ) -> Result<()> {
     progress.check()?;
     let names = fs::read_dir(paths::io(source))?.map(|e| e.map(|e| e.file_name())).collect::<std::io::Result<Vec<_>>>()?;
+    let before = report.failures.len();
     for name in names {
         let (from, to) = (source.join(&name), target.join(&name));
         match merge_child(&from, to, confirmed, how, report, progress) {
@@ -1015,7 +1110,10 @@ fn merge_dir(
             Ok(()) => {}
         }
     }
-    if how.0 == Mode::Move && fs::remove_dir(paths::io(source)).is_ok() {
+    if how.0 == Mode::Move && report.failures.len() == before {
+        // A new child can arrive during a merge. Keep it in place and make
+        // sure the caller knows that this original could not be removed.
+        fs::remove_dir(paths::io(source))?;
         report.touch(source);
         report.chains.push(vec![Change::RemovedDir(source.to_path_buf())]);
     }
@@ -1166,7 +1264,12 @@ pub fn plan_trash(targets: &[PathKey]) -> TrashPlan {
         if targets.iter().any(|other| !same_path(path, &other.0) && paths::is_within(path, &other.0)) {
             continue;
         }
-        match plan_item(path).and_then(|item| Ok(PlanItem { stamp: stamp_all(path)?, ..item })) {
+        match plan_item(path).and_then(|mut item| {
+            if item.kind == Kind::Dir {
+                item.stamp.below = Some(below(path, &mut |_, _, _| Ok(true))?);
+            }
+            Ok(item)
+        }) {
             Ok(item) => plan.items.push(item),
             Err(e) => plan.rejected.push(failure(path, e)),
         }
@@ -1184,15 +1287,16 @@ pub fn run_trash(plan: TrashPlan, progress: &Progress) -> Report {
         }
         let path = &item.path.0;
         progress.working_on(path);
-        let result = stamp_all(path).and_then(|now| {
-            let same = now.is_still(&item.stamp);
-            if same { platform::recycle(path) } else { Err(Error::new(Code::Changed, path.display().to_string())) }
-        });
+        let result = item.check_removal(progress, false).and_then(|()| platform::recycle(path));
         match result {
             Ok(recycled) => {
                 report.done += 1;
                 report.touch(path);
                 report.chains.push(vec![Change::Recycled { original: path.clone(), item: recycled }]);
+            }
+            Err(e) if e.code == Code::Cancelled => {
+                report.cancelled = true;
+                break;
             }
             Err(e) => report.fail(path, e),
         }
@@ -1213,16 +1317,15 @@ pub fn run_delete(plan: TrashPlan, progress: &Progress) -> Report {
         }
         let path = &item.path.0;
         progress.working_on(path);
-        let result = stamp_all(path).and_then(|now| {
-            if !now.is_still(&item.stamp) {
-                return Err(Error::new(Code::Changed, path.display().to_string()));
-            }
-            Ok(delete(path, now.kind)?)
-        });
+        let result = item.check_removal(progress, true).and_then(|()| Ok(delete(path, item.kind)?));
         match result {
             Ok(()) => {
                 report.done += 1;
                 report.touch(path);
+            }
+            Err(e) if e.code == Code::Cancelled => {
+                report.cancelled = true;
+                break;
             }
             Err(e) => report.fail(path, e),
         }
@@ -1487,8 +1590,29 @@ mod tests {
     }
 
     #[test]
+    fn deep_approval_walks_keep_the_path_and_can_stop_early() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut deep = dir.to_path_buf();
+        for _ in 0..192 {
+            deep.push("d");
+            fs::create_dir(paths::io(&deep)).unwrap();
+        }
+        fs::write(paths::io(&deep.join("leaf")), b"text").unwrap();
+        let tree = below(dir, &mut |parent, name, _| {
+            if name == "leaf" {
+                assert_eq!(parent, deep);
+            }
+            Ok(true)
+        }).unwrap();
+        assert_eq!((tree.items, tree.bytes, tree.incomplete), (193, 4, false));
+        assert_eq!(below(dir, &mut |_, _, _| Err(Code::Cancelled.into())).unwrap_err().code, Code::Cancelled);
+        assert_eq!(below(dir, &mut |_, _, _| Ok(false)).unwrap(), Below::default());
+    }
+
+    #[test]
     fn folders_that_changed_inside_are_neither_deleted_nor_recycled() {
-        for change in ["add", "edit", "remove"] {
+        for change in ["add", "edit", "remove", "rename file", "rename folder", "move"] {
             let f = fixture();
             let (dir, inner) = (f.a.join("폴더"), f.a.join("폴더").join("안"));
             fs::create_dir_all(&inner).unwrap();
@@ -1499,13 +1623,16 @@ mod tests {
             match change {
                 "add" => fs::write(inner.join("new.txt"), "new").unwrap(),
                 "edit" => fs::write(inner.join("x.txt"), "longer").unwrap(),
+                "rename file" => fs::rename(inner.join("x.txt"), inner.join("지키기.txt")).unwrap(),
+                "rename folder" => fs::rename(&inner, dir.join("다른 폴더")).unwrap(),
+                "move" => fs::rename(inner.join("x.txt"), dir.join("x.txt")).unwrap(),
                 _ => fs::remove_file(inner.join("x.txt")).unwrap(),
             }
             for report in [run_delete(delete, &Progress::default()), run_trash(trash, &Progress::default())] {
                 assert_eq!(report.done, 0, "{change}");
                 assert_eq!(report.failures[0].error.code, Code::Changed);
             }
-            assert!(inner.is_dir());
+            assert!(dir.is_dir());
         }
     }
 
@@ -1687,6 +1814,22 @@ mod tests {
     }
 
     #[test]
+    fn only_completed_moves_leave_a_cut_selection() {
+        let f = fixture();
+        fs::write(f.a.join("ok.txt"), "ok").unwrap();
+        fs::write(f.a.join("changed.txt"), "before").unwrap();
+        let source = ["문서.txt", "ok.txt", "changed.txt", "missing.txt"].map(|name| key(&f.a.join(name)));
+        let plan = plan_paste(&source, &f.b, Mode::Move).unwrap();
+        fs::write(f.a.join("changed.txt"), "edited after the plan").unwrap();
+        let report = run_paste(plan, OnConflict::Skip, &Progress::default());
+        assert_eq!((report.done, report.skipped, report.failures.len()), (1, 1, 2));
+        assert_eq!(report.moved_sources, [source[1].clone()]);
+        assert_eq!(read(&f.a.join("문서.txt")), "new");
+        assert_eq!(read(&f.a.join("changed.txt")), "edited after the plan");
+        assert_eq!(read(&f.b.join("ok.txt")), "ok");
+    }
+
+    #[test]
     fn partial_failures_are_reported_per_item() {
         let f = fixture();
         fs::write(f.a.join("ok.txt"), "ok").unwrap();
@@ -1695,6 +1838,27 @@ mod tests {
         assert_eq!(r.done, 1);
         assert_eq!(r.failures.len(), 1);
         assert_eq!(r.failures[0].error.code, Code::NotFound);
+    }
+
+    #[test]
+    fn plans_refuse_a_different_source_even_with_matching_size_and_time() {
+        let f = fixture();
+        let file = f.a.join("original.txt");
+        fs::write(&file, "one").unwrap();
+        let time = fs::metadata(&file).unwrap().modified().unwrap();
+        let targets = [key(&file)];
+        let deletion = plan_trash(&targets);
+        let movement = plan_paste(&targets, &f.b, Mode::Move).unwrap();
+        fs::rename(&file, f.a.join("kept.txt")).unwrap();
+        fs::write(&file, "two").unwrap();
+        fs::File::options().write(true).open(&file).unwrap().set_modified(time).unwrap();
+        let report = run_paste(movement, OnConflict::Skip, &Progress::default());
+        assert_eq!(report.done, 0);
+        assert_eq!(report.failures[0].error.code, Code::Changed);
+        let report = run_delete(deletion, &Progress::default());
+        assert_eq!(report.done, 0);
+        assert_eq!(report.failures[0].error.code, Code::Changed);
+        assert_eq!(read(&file), "two");
     }
 
     #[test]

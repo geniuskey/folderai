@@ -680,9 +680,16 @@ fn a_drop_without_anything_usable_fails_clearly() {
 
 /// A list of files as in `CF_HDROP`.
 fn names(file: &Path) -> (u16, Vec<u8>) {
+    file_list(&[file])
+}
+
+fn file_list(paths: &[&Path]) -> (u16, Vec<u8>) {
     let header = DROPFILES { pFiles: size_of::<DROPFILES>() as u32, fWide: true.into(), ..Default::default() };
     let mut files = raw(&header).to_vec();
-    files.extend(file.to_str().unwrap().encode_utf16().chain([0, 0]).flat_map(u16::to_ne_bytes));
+    for file in paths {
+        files.extend(file.to_str().unwrap().encode_utf16().chain([0]).flat_map(u16::to_ne_bytes));
+    }
+    files.extend(0u16.to_ne_bytes());
     (CF_HDROP.0, files)
 }
 
@@ -706,6 +713,26 @@ fn files_that_are_extracted_by_the_drop_are_kept() {
     assert_eq!((dropped.action, dropped.actions), (Action::Copy, vec![Action::Copy]));
     copy(&dropped.sources, dest.path());
     assert_eq!(fs::read_to_string(dest.path().join("문서.txt")).unwrap(), "extracted");
+}
+
+#[test]
+fn temporary_files_with_the_same_name_survive_the_drop() {
+    let window = Window::new();
+    let (one, two, dest) = (temp(), temp(), temp());
+    let (a, b) = (one.path().join("보고서.txt"), two.path().join("보고서.txt"));
+    fs::write(&a, "first").unwrap();
+    fs::write(&b, "second").unwrap();
+    let program = Program::new(Offer { others: vec![file_list(&[&a, &b])], ..Offer::default() });
+    let (session, effect) = window.drop(program.data());
+    assert_eq!(effect, DROPEFFECT_COPY);
+    drop((one, two));
+    let dropped = window.zone.take(session, dest.path()).unwrap().unwrap();
+    assert_eq!(dropped.actions, [Action::Copy]);
+    copy(&dropped.sources, dest.path());
+    assert_eq!(fs::read_to_string(dest.path().join("보고서.txt")).unwrap(), "first");
+    assert_eq!(fs::read_to_string(dest.path().join("보고서 (2).txt")).unwrap(), "second");
+    window.zone.release(session);
+    assert!(window.staged().is_empty());
 }
 
 #[test]

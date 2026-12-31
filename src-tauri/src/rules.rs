@@ -33,7 +33,10 @@ pub fn run_folder(handle: &AppHandle, folder: &Path) -> Option<Duration> {
     let app = handle.try_state::<Shared>()?;
     let mut done = Vec::new();
     let mut due: Option<i64> = None;
-    for rule in lock(&app.rules).of(folder) {
+    // Drop the guard before entering the loop. Both planning and recording a
+    // run need this mutex, and a guard in the iterator lives through the loop.
+    let rules = lock(&app.rules).of(folder);
+    for rule in rules {
         let Ok((entry, next)) = apply(&app, &rule) else { continue };
         done.extend(entry);
         due = match (due, next) {
@@ -68,14 +71,26 @@ fn dry_run(app: &App, rule: &Rule, stopped: &(dyn Fn() -> bool + Sync)) -> Resul
 fn apply(app: &App, rule: &Rule) -> Result<(Option<Done>, Option<i64>)> {
     // A run on request must not meet one that a change started.
     let _alone = lock(&app.rules_running);
-    let plan = dry_run(app, rule, &|| false)?;
+    let current = || lock(&app.rules).rule(rule.id) == Some(rule);
+    if !current() {
+        return Ok((None, None));
+    }
+    let plan = dry_run(app, rule, &|| !current())?;
+    // Reading many documents can take a while. Do not apply a rule that has
+    // been edited, turned off or removed since the folder was queued.
+    if !current() {
+        return Ok((None, None));
+    }
     if plan.steps.is_empty() {
         return Ok((lock(&app.rules).record_failed(rule, plan.failures.len(), now_ms())?, plan.due_ms));
     }
     let (items, failed, entry) = if rule.act == Act::Tag {
-        let paths: Vec<PathKey> = plan.steps.iter().map(|s| s.path.clone()).collect();
-        lock(&app.tags).assign(&paths, &rule.target, true)?;
-        (paths.into_iter().map(|p| (p.clone(), p)).collect(), 0, None)
+        let paths: Vec<PathKey> = plan.steps.iter().filter(|s| s.unchanged()).map(|s| s.path.clone()).collect();
+        let skipped = plan.steps.len() - paths.len();
+        if !paths.is_empty() {
+            lock(&app.tags).assign(&paths, &rule.target, true)?;
+        }
+        (paths.into_iter().map(|p| (p.clone(), p)).collect(), skipped, None)
     } else {
         let id = app.id();
         let (mut report, moved) = app.job(id, |progress| rules::run(&plan, progress));
@@ -207,6 +222,7 @@ pub async fn rules_run(app: State<'_, Shared>, handle: AppHandle, id: u64) -> Re
 #[tauri::command]
 pub async fn rules_undo(app: State<'_, Shared>, id: u64) -> Result<Report> {
     pool(app, move |app| {
+        let _alone = lock(&app.rules_running);
         let done = lock(&app.rules).entry(id).cloned().filter(|d| !d.undone).ok_or(Code::Expired)?;
         let report = match (&done.tag, done.history) {
             (Some(tag), _) => {

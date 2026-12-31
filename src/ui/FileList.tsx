@@ -11,7 +11,7 @@ import type { AnalysisColumn, Column, ColumnWidths, View } from "../layout";
 import {
   activeId, analyzing, chart, chartMatches, clearSelection, clipboard, endRename, fail, getTab, goBack, held, inFolder, isRecent, newTab,
   openNetwork, openRow, placeName, reload, serverOf, renameNext, renaming, select, selectAll, selectedPaths, selectWithin, setSort, settings, startRename, tabTitle,
-  panes, tick, topRow, compareViews, lastChange,
+  panes, tick, topRow, compareViews, lastChange, search, THIS_PC,
 } from "../store";
 import { shareRows } from "../network";
 import { markOf } from "../folderCompare";
@@ -34,6 +34,8 @@ import { MemoMark, TagDots, TagNames } from "./Tags";
 import { tagsChanged } from "../tags";
 import { colorSlots } from "./sunburst";
 import { WINDOWS } from "../os";
+import { focusSearch, searchAllDrives } from "./SearchBox";
+import { readFilters } from "./filterQuery";
 import {
   animates, arrive, depart, enter, iconIn, leavingFrom, morph, showFolder, shutFolder, slide, wayBetween,
 } from "../motion";
@@ -100,7 +102,7 @@ const TABLE_FRAME = 2 * 6 + 2;
 /** The least an analysis leaves for the names. */
 const ANALYSIS_NAME = 140;
 /** The least each of an analysis's other columns keeps: the share its percent, the change its line. */
-const ANALYSIS_MIN: Record<AnalysisColumn, number> = { share: 72, size: 72, trend: 90 };
+const ANALYSIS_MIN: Record<AnalysisColumn, number> = { share: 72, size: 72, trend: 90, modified: 100 };
 /** How far the wheel turns before Ctrl changes the view. */
 const WHEEL_STEP = 60;
 /** A second click this long after the first one renames, as in Explorer. */
@@ -110,6 +112,25 @@ const HOVER_DELAY = 400;
 /** What opens or drags an item, rather than starting a selection rectangle. */
 const HANDLE = ".file-icon, .name .text";
 const px = (n: number) => `${n}px`;
+
+function EmptySearch({ tab }: { tab: Tab }) {
+  const { query } = readFilters(tab.query);
+  const filtered = query !== tab.query.trim();
+  return (
+    <div class="empty empty-search">
+      <Glyph name="search" />
+      <p role="status">{t("noResults")}</p>
+      <small>{t(filtered ? "noResultsFiltered" : "noResultsHint")}</small>
+      <div class="inline">
+        {filtered && <button class="standard reset-filters" onClick={() => void search(tab.id, query)}>{t("filterReset")}</button>}
+        <button class="standard edit-search" onClick={focusSearch}>{t("editSearch")}</button>
+        {tab.path !== THIS_PC && (
+          <button class="standard" onClick={() => void searchAllDrives(tab.id, tab.query).catch(fail)}>{t("allDrivesSearch")}</button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 /** `other` is the right pane of a split view, whose columns have widths of their own. */
 export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) {
@@ -174,7 +195,8 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
   }, [trendWanted, tab.path]);
 
   // The change has no column until there are records to show.
-  const analysisOrder = layout.value.analysisColumns.filter((c) => c !== "trend" || recent);
+  const analysisOrder = layout.value.analysisColumns.filter((c) =>
+    (c !== "trend" || recent) && (c !== "modified" || layout.value.analysisModified));
 
   const margin = grid ? MARGIN.grid : MARGIN.rows;
   // Each column keeps the width it was given, and the list scrolls sideways when they need more room than it has.
@@ -183,6 +205,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
   const widths = !analysis ? saved : {
     ...saved,
     share: Math.max(ANALYSIS_MIN.share, saved.share), size: Math.max(ANALYSIS_MIN.size, saved.size), trend: Math.max(ANALYSIS_MIN.trend, saved.trend),
+    modified: Math.max(ANALYSIS_MIN.modified, saved.modified),
   };
   const tableWidth = !table ? 0 : TABLE_FRAME + (analysis
     ? ANALYSIS_NAME + analysisOrder.reduce((sum, c) => sum + widths[c], 0)
@@ -386,7 +409,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
     const scrollbar = target === el && (e.offsetX >= el.clientWidth || e.offsetY >= el.clientHeight);
     // The middle button opens folders in new tabs, and must not start scrolling.
     if (e.button === 1) e.preventDefault();
-    if (scrollbar || target.closest("input") || (e.button !== 0 && e.button !== 2)) return;
+    if (scrollbar || target.closest("input, button") || (e.button !== 0 && e.button !== 2)) return;
     const head = target.closest<HTMLElement>("[data-group]");
     if (head && e.button === 0) {
       e.preventDefault();
@@ -598,8 +621,11 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
     e.preventDefault();
     e.stopPropagation();
     if (analysis) {
-      const { trendColumn } = layout.peek();
-      openAt(e.clientX, e.clientY, [{ label: t("trendColumn"), checked: trendColumn, run: () => setLayout({ trendColumn: !trendColumn }) }]);
+      const { trendColumn, analysisModified } = layout.peek();
+      openAt(e.clientX, e.clientY, [
+        { label: t("modified"), checked: analysisModified, run: () => setLayout({ analysisModified: !analysisModified }) },
+        { label: t("trendColumn"), checked: trendColumn, run: () => setLayout({ trendColumn: !trendColumn }) },
+      ]);
       return;
     }
     if (!table) return;
@@ -647,7 +673,9 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
 
   /** The share sorts as the size does, since every share is of the same whole. The change does not sort. */
   function analysisHeader(column: AnalysisColumn, i: number) {
-    if (column === "size") return header("size", i < analysisOrder.length - 1 ? analysisEdge(i + 1) : null);
+    if (column === "size" || column === "modified") {
+      return header(column, i < analysisOrder.length - 1 ? analysisEdge(i + 1) : null);
+    }
     const sorts = column === "share";
     const moved = moving?.column === column;
     return (
@@ -721,6 +749,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
     const row = rowAt(i);
     const selected = tab.selected.has(i);
     const size = row ? sizeCell(row.size) : "";
+    const modified = row ? dateTime(row.modified) : "";
     const known = row && "bytes" in row.size ? row.size.bytes : null;
     const share = known === null || !whole ? null : Math.min(1, known / whole);
     const slot = row && slots.get(row.name);
@@ -738,7 +767,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
     const git = row && tab.git ? gitMark(tab.git, row.name, row.folder) : null;
     const versus = row ? markOf(compared, row.name) : null;
     const tip = server ? row?.path : row && [
-      row.name, `${t("type")}: ${typeName(row)}`, `${t("modified")}: ${dateTime(row.modified)}`,
+      row.name, `${t("type")}: ${typeName(row)}`, `${t("modified")}: ${modified}`,
       ...(quiet ? [] : [`${t("size")}: ${size}`]), ...(row.cloud ? [`${t("status")}: ${t(`cloud_${row.cloud}`)}`] : []),
       ...(git ? [`${t("git")}: ${gitLabel(git)}`] : []), ...(versus ? [`${t("compareFolders")}: ${t(`compare_${versus}`)}`] : []),
       ...(row.note ? [row.note] : []),
@@ -769,7 +798,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
       location: (
         <span key="location" class="cell location" role="gridcell" title={row?.location ?? ""}>{row?.location}</span>
       ),
-      modified: <span key="modified" class="cell modified" role="gridcell">{row && dateTime(row.modified)}</span>,
+      modified: <span key="modified" class="cell modified" role="gridcell" title={tooltips ? modified : undefined}>{modified}</span>,
       type: <span key="type" class="cell type" role="gridcell">{row && typeName(row)}</span>,
       created: <span key="created" class="cell created" role="gridcell">{row && dateTime(row.created)}</span>,
       size: (
@@ -843,7 +872,7 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
       >
         {checkboxes && <span class="checkbox" aria-hidden="true">{selected && <Glyph name="check" />}</span>}
         {analysis
-          ? [cells.name, ...analysisOrder.map((c) => (c === "share" ? shareCell : c === "trend" ? trendCell : cells.size))]
+          ? [cells.name, ...analysisOrder.map((c) => (c === "share" ? shareCell : c === "trend" ? trendCell : cells[c]))]
           : shownColumns.map((c) => cells[c])}
       </div>,
     );
@@ -963,9 +992,11 @@ export function FileList({ tab, other = false }: { tab: Tab; other?: boolean }) 
               </button>
             )}
           </div>
+        ) : total === 0 && tab.query && !server && !tab.search?.running && !tab.loading ? (
+          <EmptySearch tab={tab} />
         ) : total === 0 ? (
           <p class={tab.loading && !tab.search?.running ? "empty wait" : "empty"}>
-            {t(tab.search?.running ? "searching" : tab.loading ? "loading" : server ? "noShares" : tab.query ? "noResults" : "emptyFolder")}
+            {t(tab.search?.running ? "searching" : tab.loading ? "loading" : server ? "noShares" : "emptyFolder")}
           </p>
         ) : (
           <div class="space" style={down ? { width: px(lines.extent) } : { height: px(lines.extent) }}>

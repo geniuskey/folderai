@@ -27,3 +27,11 @@ it("forgets cut files once they are moved, but not copies of them", () => {
   forgetMoved(["C:\\b", "C:\\c"]);
   expect(clipHistory.peek()).toEqual([{ mode: "copy", paths: ["C:\\b"] }]);
 });
+
+it("keeps skipped cut items available to retry without duplicating earlier lists", () => {
+  rememberClip({ mode: "move", paths: ["a", "b"] });
+  rememberClip({ mode: "copy", paths: ["a", "c"] });
+  rememberClip({ mode: "move", paths: ["a", "b", "c"] });
+  forgetMoved(["c"]);
+  expect(clipHistory.peek()).toEqual([{ mode: "move", paths: ["a", "b"] }, { mode: "copy", paths: ["a", "c"] }]);
+});

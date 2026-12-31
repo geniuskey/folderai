@@ -91,12 +91,12 @@ pub(crate) fn swap(path: &Path, bytes: &[u8], seen: Stamp) -> Result<Report> {
         }
         return Err(e.into());
     }
-    let stamp = ops::stamp(path)?;
+    let added = ops::added(path)?;
     let mut report = Report { done: 1, ..Report::default() };
     report.touch(path);
     report.chains.push(vec![
         Change::Recycled { original: path.to_path_buf(), item },
-        Change::Added { path: path.to_path_buf(), stamp },
+        added,
     ]);
     report.created.push(PathKey(path.to_path_buf()));
     Ok(report)

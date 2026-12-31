@@ -341,10 +341,27 @@ impl DropZone {
 
 /// Empties the clipboard after its files were moved, unless it has changed.
 pub fn clear_clipboard(window: isize, moved: &[PathKey]) -> Result<()> {
-    match read_clipboard()? {
-        Some(clip) if clip.mode == Mode::Move && clip.paths == moved => write_clipboard(window, &[], Mode::Move),
-        _ => Ok(()),
+    finish_cut(window, moved, moved)
+}
+
+/// If a cut came from history or the clipboard changed meanwhile, leave it
+/// untouched. A skipped, failed or cancelled item remains available to retry.
+fn remaining(clip: Option<Clip>, original: &[PathKey], moved: &[PathKey]) -> Option<Vec<PathKey>> {
+    let mut clip = clip?;
+    if clip.mode != Mode::Move || clip.paths != original || moved.is_empty() {
+        return None;
     }
+    let moved: std::collections::HashSet<_> = moved.iter().collect();
+    clip.paths.retain(|path| !moved.contains(path));
+    (clip.paths.len() != original.len()).then_some(clip.paths)
+}
+
+#[cfg(not(windows))]
+pub fn finish_cut(window: isize, original: &[PathKey], moved: &[PathKey]) -> Result<()> {
+    if let Some(left) = remaining(read_clipboard()?, original, moved) {
+        write_clipboard(window, &left, Mode::Move)?;
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -765,12 +782,15 @@ mod imp {
     }
 
     pub fn read_clipboard() -> Result<Option<Clip>> {
+        if unsafe { IsClipboardFormatAvailable(u32::from(CF_HDROP.0)) }.is_err() {
+            return Ok(None);
+        }
+        Ok(read_open(&Clipboard::open(0)?))
+    }
+
+    fn read_open(_open: &Clipboard) -> Option<Clip> {
         unsafe {
-            if IsClipboardFormatAvailable(u32::from(CF_HDROP.0)).is_err() {
-                return Ok(None);
-            }
-            let _open = Clipboard::open(0)?;
-            let Ok(files) = GetClipboardData(u32::from(CF_HDROP.0)) else { return Ok(None) };
+            let files = GetClipboardData(u32::from(CF_HDROP.0)).ok()?;
             let paths: Vec<PathKey> = file_names(HDROP(files.0)).into_iter().map(PathKey).collect();
             let mut effect = DROPEFFECT_COPY.0;
             if let Ok(data) = GetClipboardData(u32::from(named(CFSTR_PREFERREDDROPEFFECT))) {
@@ -784,13 +804,27 @@ mod imp {
                 }
             }
             let mode = if effect & DROPEFFECT_MOVE.0 != 0 { Mode::Move } else { Mode::Copy };
-            Ok((!paths.is_empty()).then_some(Clip { mode, paths }))
+            (!paths.is_empty()).then_some(Clip { mode, paths })
         }
+    }
+
+    /// Hold the clipboard from comparison through replacement. Another app's
+    /// freshly copied text must not disappear between these two operations.
+    pub fn finish_cut(window: isize, original: &[PathKey], moved: &[PathKey]) -> Result<()> {
+        let open = Clipboard::open(window)?;
+        if let Some(left) = remaining(read_open(&open), original, moved) {
+            write_open(&open, &left, Mode::Move)?;
+        }
+        Ok(())
     }
 
     /// Puts files on the clipboard the way Explorer does. An empty list
     /// empties the clipboard.
     pub fn write_clipboard(window: isize, files: &[PathKey], mode: Mode) -> Result<()> {
+        write_open(&Clipboard::open(window)?, files, mode)
+    }
+
+    fn write_open(_open: &Clipboard, files: &[PathKey], mode: Mode) -> Result<()> {
         let header = DROPFILES { pFiles: size_of::<DROPFILES>() as u32, fWide: true.into(), ..Default::default() };
         let mut list =
             unsafe { std::slice::from_raw_parts((&raw const header).cast::<u8>(), size_of_val(&header)) }.to_vec();
@@ -802,7 +836,6 @@ mod imp {
         let contents =
             [(named(CFSTR_PREFERREDDROPEFFECT), effect.0.to_ne_bytes().to_vec()), (CF_HDROP.0, list)];
         unsafe {
-            let _open = Clipboard::open(window)?;
             EmptyClipboard().map_err(failed)?;
             if files.is_empty() {
                 return Ok(());
@@ -910,6 +943,18 @@ mod tests {
     use super::*;
 
     const ALL: u32 = 7;
+
+    #[test]
+    fn only_rewrite_the_original_cut_and_only_remove_what_moved() {
+        let files = ["a", "b", "c"].map(|name| PathKey(PathBuf::from(name)));
+        let clip = |mode| Some(Clip { mode, paths: files.to_vec() });
+        assert_eq!(remaining(clip(Mode::Move), &files, &files[1..]), Some(files[..1].to_vec()));
+        assert_eq!(remaining(clip(Mode::Move), &files, &files), Some(vec![]));
+        assert_eq!(remaining(clip(Mode::Move), &files, &[]), None);
+        assert_eq!(remaining(clip(Mode::Move), &files[1..], &files[1..]), None);
+        assert_eq!(remaining(clip(Mode::Copy), &files, &files), None);
+        assert_eq!(remaining(None, &files, &files), None);
+    }
 
     #[test]
     fn modifier_keys_choose_like_explorer() {

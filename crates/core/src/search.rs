@@ -622,12 +622,13 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn text_that_is_kept_is_not_read_again() {
+        use std::os::windows::fs::OpenOptionsExt;
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("docs");
         fs::create_dir(&root).unwrap();
         let texts = FullText::new(dir.path().join("texts.db"));
         let job = |folders| crate::fulltext::Job { folders, exclude: crate::index::Exclude::new(vec![], &[]), shown: Shown::ALL, seen: false };
-        for name in ["same.txt", "changed.txt"] {
+        for name in ["same.txt", "changed.txt", "replaced.txt"] {
             fs::write(root.join(name), "사과 나무").unwrap();
         }
         texts.set(Some(job(vec![root.clone()]))).unwrap();
@@ -637,9 +638,16 @@ mod tests {
             assert!(started.elapsed() < Duration::from_secs(30));
             std::thread::sleep(Duration::from_millis(5));
         }
-        // With the same size and time, only what is kept can still say what was there.
-        for (name, later) in [("same.txt", 0), ("changed.txt", 10)] {
+        // Only the index can supply the unchanged file while reads are denied.
+        let same = root.join("same.txt");
+        let held = fs::File::options().read(true).share_mode(0).open(&same).unwrap();
+        assert!(fs::read(&same).is_err());
+        // The replacement has the old size and timestamp, but a different identity.
+        for (name, later) in [("replaced.txt", 0), ("changed.txt", 10)] {
             let time = fs::metadata(root.join(name)).unwrap().modified().unwrap();
+            if later == 0 {
+                fs::rename(root.join(name), dir.path().join("previous.txt")).unwrap();
+            }
             fs::write(root.join(name), "포도 나무").unwrap();
             fs::File::options().write(true).open(root.join(name)).unwrap().set_modified(time + Duration::from_secs(later)).unwrap();
         }
@@ -652,11 +660,14 @@ mod tests {
             rows(&s).into_iter().map(|r| r.name).collect::<Vec<_>>()
         };
         assert_eq!(search("content:사과", false), ["new.txt", "same.txt"]);
-        assert_eq!(search("content:포도", false), ["changed.txt"]);
-        assert_eq!(search("!content:사과", false), ["changed.txt"]);
+        assert_eq!(search("content:포도", false), ["changed.txt", "replaced.txt"]);
+        assert_eq!(search("!content:사과", false), ["changed.txt", "replaced.txt"]);
         assert_eq!(search("사과", true), ["new.txt", "same.txt"]);
         texts.set(None).unwrap();
-        assert_eq!(search("content:포도", false), ["changed.txt", "same.txt"]);
+        assert_eq!(search("content:사과", false), ["new.txt"]);
+        drop(held);
+        assert_eq!(search("content:사과", false), ["new.txt", "same.txt"]);
+        assert_eq!(search("content:포도", false), ["changed.txt", "replaced.txt"]);
     }
 
     #[test]

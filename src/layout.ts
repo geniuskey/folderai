@@ -48,8 +48,19 @@ export const TOOL_GROUP_NAMES = Object.keys(TOOL_GROUPS) as ToolGroup[];
 /** `share` and `trend` are the analysis's own columns. */
 export const COLUMN_WIDTHS = [...COLUMNS, "share", "trend"] as const;
 /** What an analysis shows after the names, which always come first. */
-export const ANALYSIS_COLUMNS = ["share", "size", "trend"] as const;
+export const ANALYSIS_COLUMNS = ["share", "size", "trend", "modified"] as const;
 export type AnalysisColumn = (typeof ANALYSIS_COLUMNS)[number];
+
+/** Keep the user's column order from before the optional date column was added. */
+export function analysisColumnsFrom(order: unknown): readonly AnalysisColumn[] {
+  if (!Array.isArray(order) || new Set(order).size !== order.length || order.some((c) => !ANALYSIS_COLUMNS.includes(c))) {
+    return ANALYSIS_COLUMNS;
+  }
+  if (order.length === ANALYSIS_COLUMNS.length) return order;
+  if (order.length === ANALYSIS_COLUMNS.length - 1 && !order.includes("modified")) return [...order, "modified"];
+  return ANALYSIS_COLUMNS;
+}
+
 export type ColumnWidths = Record<(typeof COLUMN_WIDTHS)[number], number>;
 export type Widths = ColumnWidths & Record<"side" | "files" | "aside", number>;
 export type Layout = Widths & {
@@ -77,6 +88,8 @@ export type Layout = Widths & {
   tagColumn: boolean;
   /** Shows how folders changed lately beside an analysis, where there are daily records. */
   trendColumn: boolean;
+  /** Independent of the modified column in the ordinary details view. */
+  analysisModified: boolean;
   assistant: boolean;
   /** The preview pane, and whether its text wraps. The details pane takes its place. */
   previewPane: boolean;
@@ -104,7 +117,7 @@ export type Layout = Widths & {
 const KEY = "layout";
 export const DEFAULTS: Layout = {
   side: 250, files: 540, aside: 380, name: 420, location: 300, modified: 160, type: 170, size: 120, created: 160, tags: 160, status: 150, git: 80, share: 110, trend: 148, columns: COLUMNS, analysisColumns: ANALYSIS_COLUMNS, view: "details", sort: "name", desc: false, group: null,
-  iconSize: null, hiddenColumns: ["created", "status", "git"], chart: "sunburst",
+  iconSize: null, hiddenColumns: ["created", "status", "git"], analysisModified: false, chart: "sunburst",
   compact: false, sidebar: true, checkboxes: false, extensions: true, assistant: false, previewPane: false, detailsPane: false, explorerPane: false, wrap: false, metadata: false, editorSymbols: false, editorMap: false, editorLineNumbers: true, editorGuides: true, editorFont: 13, editorWide: false, tagColumn: false, trendColumn: true,
   showRecentShortcut: true, showAppFavoritesShortcut: true, showThisPc: true, showNetwork: true, showTags: true,
   hiddenToolGroups: [], twoLineToolbar: true,
@@ -136,9 +149,8 @@ function restore(): Layout {
     // Columns added since then go last, and start hidden if they are hidden by default.
     const added = known ? COLUMNS.filter((c) => !columns.includes(c)) : [];
     saved.columns = known ? [...columns, ...added] : COLUMNS;
-    const order = saved.analysisColumns;
-    saved.analysisColumns = Array.isArray(order) && order.length === ANALYSIS_COLUMNS.length && ANALYSIS_COLUMNS.every((c) => order.includes(c))
-      ? order : ANALYSIS_COLUMNS;
+    saved.analysisColumns = analysisColumnsFrom(saved.analysisColumns);
+    saved.analysisModified = stored.analysisModified === true;
     const { hiddenColumns } = saved;
     saved.hiddenColumns = Array.isArray(hiddenColumns)
       ? [

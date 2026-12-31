@@ -6,7 +6,8 @@ import { t } from "../i18n";
 import { activeId, fail, getTab, notify, placeName, search, serverOf, settings, showSearch, tabs, THIS_PC } from "../store";
 import type { Tab } from "../store";
 import { DrivesArt, Glyph } from "./Icon";
-import { hasFilters, localToday, looksInside, termLabel, terms, withoutTerm } from "./terms";
+import { SearchFilters } from "./SearchFilters";
+import { editableTerms, hasFilters, localToday, looksInside, termLabel, withoutTerm } from "./terms";
 
 /** Searching starts this long after the last key. */
 const PAUSE = 400;
@@ -110,6 +111,7 @@ export async function smartSearch(id: number, text: string, force = false): Prom
 export function SearchBox({ tab }: { tab: Tab }) {
   const query = serverOf(tab) === null ? tab.query : "";
   const [text, setText] = useState(query);
+  const [filters, setFilters] = useState(false);
   const sent = useRef(query);
   const timer = useRef(0);
   const everywhere = tab.path === THIS_PC;
@@ -118,6 +120,7 @@ export function SearchBox({ tab }: { tab: Tab }) {
   const smart = text.trim() !== "" && !special(text);
 
   useLayoutEffect(() => {
+    setFilters(false);
     sent.current = query;
     setText(query);
     return () => clearTimeout(timer.current);
@@ -136,6 +139,23 @@ export function SearchBox({ tab }: { tab: Tab }) {
     sent.current = value.trim();
     void search(tab.id, value);
     suggestFullText(value);
+  };
+  const input = (value: string, composing: boolean) => {
+    setText(value);
+    stopSmartSearch(tab.id);
+    clearTimeout(timer.current);
+    if (!composing) timer.current = window.setTimeout(() => send(value), PAUSE);
+  };
+  const editFilters = () => {
+    clearTimeout(timer.current);
+    stopSmartSearch(tab.id);
+    setFilters(true);
+  };
+  const dismissFilters = () => {
+    setFilters(false);
+    // Opening the picker paused a pending keystroke search. Resume that
+    // search on dismissal without submitting anything from the draft.
+    if (text.trim() !== sent.current) input(text, false);
   };
   /** Reads the text as a request, and otherwise searches for it as it is. */
   const ask = async (value: string, force: boolean) => {
@@ -162,15 +182,16 @@ export function SearchBox({ tab }: { tab: Tab }) {
         title={`${t("searchHelp")} (Ctrl+F)\n${t("smartSearchHelp")} (Ctrl+Enter)`}
         value={text}
         spellcheck={false}
-        onInput={(e) => {
-          const { value } = e.currentTarget;
-          setText(value);
-          // What was being read is no longer what is asked.
-          stopSmartSearch(tab.id);
-          clearTimeout(timer.current);
-          timer.current = window.setTimeout(() => send(value), PAUSE);
-        }}
+        onCompositionStart={() => clearTimeout(timer.current)}
+        onCompositionEnd={(e) => input(e.currentTarget.value, false)}
+        onInput={(e) => input(e.currentTarget.value, e.isComposing)}
         onKeyDown={(e) => {
+          if (!e.isComposing && e.altKey && e.key === "ArrowDown") {
+            e.preventDefault();
+            e.stopPropagation();
+            editFilters();
+            return;
+          }
           if (!e.isComposing && (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "f") {
             e.preventDefault();
             e.stopPropagation();
@@ -204,6 +225,18 @@ export function SearchBox({ tab }: { tab: Tab }) {
         <span class="hint"><Glyph name="search" /></span>
       )}
     </div>
+    <button id="edit-filters" class="icon" type="button" aria-label={t("searchFilters")}
+      title={`${t("searchFilters")} (Alt+↓)`} aria-haspopup="dialog" aria-expanded={filters} onClick={editFilters}>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M1.5 3h13L9.3 8.7v4l-2.6 1.4V8.7Z" />
+      </svg>
+    </button>
+    {filters && <SearchFilters text={text} scope={label} close={dismissFilters} apply={(value) => {
+      setFilters(false);
+      setText(value);
+      send(value);
+      requestAnimationFrame(() => document.getElementById("list")?.focus());
+    }} />}
     <button class={everywhere ? "all-drives on" : "all-drives"} type="button"
       aria-pressed={everywhere} aria-label={t("allDrives")} title={`${t("allDrivesSearch")} (Ctrl+Shift+F)`} onClick={all}>
       <DrivesArt />
@@ -214,7 +247,7 @@ export function SearchBox({ tab }: { tab: Tab }) {
 
 /** The terms of a search as chips that can be removed one by one. */
 export function SearchChips({ tab }: { tab: Tab }) {
-  const found = terms(tab.query);
+  const found = editableTerms(tab.query);
   if (!found.some((x) => x.kind !== "name")) return null;
   return (
     <div class="line filter-chips" role="group" aria-label={t("searchFilters")}>
@@ -223,7 +256,7 @@ export function SearchChips({ tab }: { tab: Tab }) {
         const remove = t("removeFilter", label);
         return (
           <span key={`${term.start}-${term.value}`} class={`filter-chip ${term.kind}`}>
-            <span class="text">{label}</span>
+            <span class="text" title={label}>{label}</span>
             <button class="icon" aria-label={remove} title={remove} onClick={() => void search(tab.id, withoutTerm(tab.query, term))}>
               <Glyph name="close" />
             </button>

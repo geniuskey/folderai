@@ -1,7 +1,7 @@
 {
   "name": "folderai",
   "private": true,
-  "version": "0.5.14",
+  "version": "0.5.15",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -9,6 +9,7 @@
     "dev:web": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
+    "test:e2e": "node e2e/quality.mjs",
     "tauri": "tauri",
     "licenses:update": "node scripts/licenses.mjs",
     "icons": "node scripts/icons.mjs",

@@ -57,22 +57,46 @@ export const looksInside = (query: string) => terms(query).some((x) => x.kind ==
 
 export const hasFilters = (query: string) => terms(query).some((x) => x.kind !== "name");
 
+/** Only independent terms can safely become fields or be removed one by one.
+ * A comparison in a range is not a group, nor is a quoted | an alternative. */
+export function editableTerms(text: string): Term[] {
+  const plain = text.replace(/"[^"]*"/g, "").replace(/(?:^|\s)(?:size|dm|modified|datemodified):[<>]/gi, "");
+  if (/[!|<>"]/.test(plain)) return [];
+  // A quoted phrase attached to an operator such as regex: belongs to it.
+  if (/(?:^|\s)(?!(?:content|about|type|ext|size|dm|modified|datemodified):)[^\s"]+:"/i.test(text)) return [];
+  return terms(text);
+}
+
 export function withoutTerm(query: string, term: Term): string {
   return `${query.slice(0, term.start).trimEnd()} ${query.slice(term.end).trimStart()}`.trim();
 }
 
 const SHIFTS: Record<string, number> = { "": 0, b: 0, k: 10, kb: 10, m: 20, mb: 20, g: 30, gb: 30, t: 40, tb: 40 };
 
-function size(value: string): string {
+/** Byte counts accepted by the native search parser, up to one pebibyte. */
+export function sizeInBytes(value: string): number | null {
   const m = /^(\d+(?:\.\d+)?)([a-z]*)$/i.exec(value);
   const shift = m ? SHIFTS[m[2].toLowerCase()] : undefined;
-  return m && shift !== undefined ? bytes(Math.round(Number(m[1]) * 2 ** shift)) : value;
+  if (!m || shift === undefined) return null;
+  const n = Math.round(Number(m[1]) * 2 ** shift);
+  return n <= 2 ** 50 ? n : null;
+}
+
+function size(value: string): string {
+  const n = sizeInBytes(value);
+  return n === null ? value : bytes(n);
 }
 
 /** `>=a`, `<=b`, `a..b`, `a..`, `..b`, or a value alone. */
 function bounds(value: string, show: (v: string) => string, min: Key, max: Key, aloneIsMin: boolean): string {
-  const at = /^([<>])=?(.*)$/.exec(value);
-  if (at) return t(at[1] === ">" ? min : max, show(at[2]));
+  if (value.startsWith("=")) return "= " + show(value.slice(1));
+  const at = /^([<>])(=?)(.*)$/.exec(value);
+  if (at) {
+    const above = at[1] === ">";
+    if (at[2]) return t(above ? min : max, show(at[3]));
+    const strict = aloneIsMin ? (above ? "sizeMore" : "sizeLess") : (above ? "dateAfter" : "dateBefore");
+    return t(strict, show(at[3]));
+  }
   const range = value.split("..");
   if (range.length === 2) {
     const [a, b] = range;
@@ -83,18 +107,32 @@ function bounds(value: string, show: (v: string) => string, min: Key, max: Key, 
   return aloneIsMin ? t(min, show(value)) : show(value);
 }
 
+const RELATIVE_DATES = new Map<string, Key>([
+  ["today", "groupDate0"], ["yesterday", "groupDate1"], ["thisweek", "filterThisWeek"], ["lastweek", "groupDate3"],
+  ["thismonth", "filterThisMonth"], ["lastmonth", "groupDate5"], ["thisyear", "filterThisYear"], ["lastyear", "filterLastYear"],
+]);
+
+export function dateLabel(value: string): string {
+  const label = RELATIVE_DATES.get(value.toLowerCase());
+  return label ? t(label) : value;
+}
+
+export function sizeLabel(value: string): string {
+  return value.toLowerCase() === "empty" ? t("filterEmpty") : bounds(value, size, "sizeMin", "sizeMax", true);
+}
+
 export function termLabel({ kind, value }: Term): string {
   switch (kind) {
     case "name":
       return t("chipName", value);
     case "ext":
-      return t("chipExt", value.split(",").filter(Boolean).map((x) => `.${x.replace(/^\*?\./, "")}`).join(" "));
+      return t("chipExt", value.split(/[,;]/).filter(Boolean).map((x) => `.${x.replace(/^\*?\./, "")}`).join(" "));
     case "type":
       return /^(folders?|dir|폴더)$/i.test(value) ? t("chipFolders") : t("chipFiles");
     case "size":
-      return t("chipSize", bounds(value, size, "sizeMin", "sizeMax", true));
+      return t("chipSize", sizeLabel(value));
     case "modified":
-      return t("chipModified", bounds(value, (v) => v, "dateFrom", "dateUntil", false));
+      return t("chipModified", bounds(value, dateLabel, "dateFrom", "dateUntil", false));
     case "content":
       return t("chipContent", value);
     case "about":
