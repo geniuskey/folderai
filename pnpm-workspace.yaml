@@ -1,0 +1,4 @@
+# The prerender plugin still requests a parser that depends on old versions
+# of css-what and domutils. Limit this override to the plugin that uses it.
+overrides:
+  "vite-prerender-plugin>node-html-parser": "9.1.0"
