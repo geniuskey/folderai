@@ -92,7 +92,7 @@ mod imp {
     use crate::platform;
     use std::io::Read;
     use std::path::Path;
-    use windows::core::{Interface, Result, HSTRING};
+    use windows::core::{Result, HSTRING};
     use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
     use windows::Globalization::Language;
     use windows::Graphics::Imaging::{
@@ -102,7 +102,6 @@ mod imp {
     use windows::Media::Ocr::OcrEngine;
     use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
     use windows::System::UserProfile::GlobalizationPreferences;
-    use windows_future::IAsyncOperation;
 
     const MAX_FILE: u64 = 64 << 20;
     /// The longest side of what is read, which is enough for the small print
@@ -144,7 +143,7 @@ mod imp {
         let stream = InMemoryRandomAccessStream::new()?;
         let writer = DataWriter::CreateDataWriter(&stream)?;
         writer.WriteBytes(bytes)?;
-        writer.StoreAsync()?.cast::<IAsyncOperation<u32>>()?.join()?;
+        writer.StoreAsync()?.join()?;
         writer.DetachStream()?;
         stream.Seek(0)?;
         Ok(stream)

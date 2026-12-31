@@ -17,12 +17,12 @@
   "dependencies": {
     "@preact/signals": "^2.12.0",
     "@tauri-apps/api": "^2.13.0",
-    "diff": "^9.0.0",
+    "diff": "^10.0.1",
     "highlight.js": "^11.13.0",
-    "markdown-it": "^15.1.1",
+    "markdown-it": "^15.2.1",
     "monaco-editor": "0.52.2",
     "pdfjs-dist": "6.5.438",
-    "postal-mime": "^4.2.1",
+    "postal-mime": "^4.3.0",
     "preact": "^11.3.0",
     "temml": "^0.14.1"
   },
@@ -32,8 +32,8 @@
     "@types/markdown-it": "^14.2.0",
     "playwright-core": "^1.66.1",
     "typescript": "^7.1.2",
-    "vite": "^8.4.4",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
   },
-  "packageManager": "pnpm@12.6.0"
+  "packageManager": "pnpm@12.30.1"
 }
