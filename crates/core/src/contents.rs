@@ -154,8 +154,8 @@ pub(crate) struct Stamp {
 impl Stamp {
     pub fn new(path: &Path, meta: &fs::Metadata) -> Self {
         let mut revision = [0; 24];
-        for (part, value) in revision.chunks_exact_mut(8).zip(platform::file_revision(path, meta)) {
-            part.copy_from_slice(&value.to_le_bytes());
+        for (part, value) in revision.as_chunks_mut::<8>().0.iter_mut().zip(platform::file_revision(path, meta)) {
+            *part = value.to_le_bytes();
         }
         Self { len: meta.len(), modified: modified_ms(meta), revision }
     }
