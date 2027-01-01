@@ -52,11 +52,17 @@ try {
   }
   await header.locator("button").click();
   await page.locator('.head .modified[aria-sort="descending"]').waitFor();
-  const files = () => page.locator('#list .row[data-name$=".txt"]').evaluateAll((rows) => rows.map((r) => r.dataset.name));
-  assert.deepEqual(await files(), ["최신.txt", "이전.txt"]);
+  // Sorting can invalidate the virtual rows before the new page of results arrives.
+  const expectOrder = async (expected) => {
+    await page.waitForFunction((names) => {
+      const rows = document.querySelectorAll('#list .row[data-name$=".txt"]');
+      return rows.length === names.length && names.every((name, i) => rows[i].dataset.name === name);
+    }, expected);
+  };
+  await expectOrder(["최신.txt", "이전.txt"]);
   await header.locator("button").click();
   await page.locator('.head .modified[aria-sort="ascending"]').waitFor();
-  assert.deepEqual(await files(), ["이전.txt", "최신.txt"]);
+  await expectOrder(["이전.txt", "최신.txt"]);
   await page.screenshot({ path: "e2e/out/analysis-dates.png" });
   await page.keyboard.press("Control+Shift+U");
   await page.locator(".head .share").waitFor({ state: "detached" });
